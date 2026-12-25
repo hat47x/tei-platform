@@ -12,7 +12,7 @@ import (
 // This file applies the design's rules when an operator saves a delegated
 // message text on the generated application's maintenance surface.
 //
-// The read side is internal/messageresolve: it resolves which language answers
+// The read side is tools/reference-first-web-target/messageresolve: it resolves which language answers
 // a request and substitutes a delegated column's current text, consulting the
 // review state (an unapproved change never reaches the display). The write side
 // is here, because a save without the design's rules would let an operator
@@ -36,7 +36,7 @@ import (
 //
 //   - It does not approve. A save lands in the store with the review state the
 //     store tracks; an unapproved change never reaches the display
-//     (internal/messageresolve refuses to substitute it).
+//     (tools/reference-first-web-target/messageresolve refuses to substitute it).
 //   - It does not read the store's current text to judge. The judgment is
 //     against the design's declaration and the proposed text alone.
 

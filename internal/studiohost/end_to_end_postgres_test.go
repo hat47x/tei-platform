@@ -3,13 +3,16 @@ package studiohost_test
 import (
 	"context"
 	"database/sql"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"tei/internal/driver"
+	"tei/internal/operations"
 	"tei/internal/realization"
 	"tei/internal/semantic/capabilityinvoke"
 	"tei/internal/standardadapter"
@@ -19,7 +22,11 @@ import (
 
 // This is the END-TO-END evidence the long-running goal asks for: the Studio
 // entrance a screen calls, through the driver chain a CLI also uses, into a real
-// PostgreSQL database, using the REAL reference workspace's declarations.
+// PostgreSQL database, using a copy of the reference workspace's declarations.
+// The unmodified fixture cannot run ExecuteDerivedOperation: sales.order has two
+// persistence targets, so no write scope can be derived (issue #8872,
+// https://github.com/hat47x/tei-platform/issues/8872). To test the update entrance
+// this test uses a copy without that ambiguity (see executionWorkspaceRoot).
 //
 // Every earlier piece was tested on its own:
 //   - standardadapter wrote rows (SQLite, then real PostgreSQL);
@@ -43,6 +50,114 @@ func referenceWorkspaceRoot(t *testing.T) string {
 	return root
 }
 
+// executionWorkspaceRoot copies the standard-crud negative fixture and edits the
+// copy into a workspace a write can run against. The fixture itself stays the
+// negative it documents: it stores sales.order in two databases (the second is a
+// write-only archive) and declares no Contract, so no update scope can derive.
+// The copy drops the archive alias and requires a Contract that writes only the
+// attributes this test updates.
+func executionWorkspaceRoot(t *testing.T) string {
+	t.Helper()
+	src := referenceWorkspaceRoot(t)
+	dst := filepath.Join(t.TempDir(), "workspace")
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
+	if err != nil {
+		t.Fatalf("copy fixture: %v", err)
+	}
+
+	appPath := filepath.Join(dst, "applications", "ledger", "application.tei")
+	raw, err := os.ReadFile(appPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	archive := "\n    database archive {\n        target sales_archive\n        access write\n    }\n"
+	salesAccess := "        target sales_core\n        access read-write\n"
+	if strings.Count(text, archive) != 1 || strings.Count(text, salesAccess) != 1 {
+		t.Fatalf("the fixture's ledger application no longer has the shape this test edits:\n%s", text)
+	}
+	text = strings.Replace(text, archive, "", 1)
+	text = strings.Replace(text, salesAccess,
+		salesAccess+"        requires {\n            contract sales_core.order ^1\n        }\n", 1)
+	if err := os.WriteFile(appPath, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	contracts := filepath.Join(dst, "databases", "sales-core", "contracts")
+	if err := os.MkdirAll(contracts, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	contract := "contract sales_core.order v1.0 {\n    write sales.order.status\n}\n"
+	if err := os.WriteFile(filepath.Join(contracts, "order.tei"), []byte(contract), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dst
+}
+
+// Check the two fixture meanings without PostgreSQL credentials. The real
+// database test below additionally observes the effect through the Studio entrance.
+func TestExecutionWorkspaceDerivesOnlyTheDeclaredStatusWrite(t *testing.T) {
+	const application = "ledger"
+	const operation = "ledger.update.sales.order"
+	original := referenceWorkspaceRoot(t)
+	appPath := filepath.Join(original, "applications", "ledger", "application.tei")
+	before, err := os.ReadFile(appPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := executionWorkspaceRoot(t)
+	if root == original {
+		t.Fatal("execution workspace must be a separate copy")
+	}
+	after, err := os.ReadFile(appPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("building the execution workspace changed the reference application")
+	}
+
+	negative, err := workspace.Load(original)
+	if err != nil {
+		t.Fatalf("load reference fixture: %v", err)
+	}
+	if _, err := operations.BuildOperationContract(negative.World, application, operation); err == nil ||
+		!strings.Contains(err.Error(), "more than one persistence mapping reachable") {
+		t.Fatalf("reference fixture must still refuse ambiguous storage: %v", err)
+	}
+
+	execution, err := workspace.Load(root)
+	if err != nil {
+		t.Fatalf("load execution fixture: %v", err)
+	}
+	contract, err := operations.BuildOperationContract(execution.World, application, operation)
+	if err != nil {
+		t.Fatalf("derive execution contract: %v", err)
+	}
+	scope := contract.UpdateScope
+	if scope == nil || !scope.Derived || len(scope.Attributes) != 1 ||
+		scope.Attributes[0] != "sales.order.status" {
+		t.Fatalf("update scope = %+v, want only sales.order.status", scope)
+	}
+}
+
 // singleAdapter hands one adapter to every binding, which is what a Host with a
 // single writable database composes.
 type singleAdapter struct{ adapter *standardadapter.Adapter }
@@ -62,10 +177,21 @@ func TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres(t *testing.T) {
 		t.Fatal("refusing to create public.orders without the explicit disposable database confirmation")
 	}
 
-	root := referenceWorkspaceRoot(t)
+	// Keep the established parent test name used by the PostgreSQL CI selector.
+	// The two cases run sequentially and each creates its own disposable table.
+	t.Run("original_fixture_refuses_ambiguous_storage", func(t *testing.T) {
+		testDerivedWriteAgainstRealPostgres(t, dsn, referenceWorkspaceRoot(t), false)
+	})
+	t.Run("execution_fixture_applies_and_refuses_stale_write", func(t *testing.T) {
+		testDerivedWriteAgainstRealPostgres(t, dsn, executionWorkspaceRoot(t), true)
+	})
+}
+
+func testDerivedWriteAgainstRealPostgres(t *testing.T, dsn, root string, wantWrite bool) {
+	t.Helper()
 	loaded, err := workspace.Load(root)
 	if err != nil {
-		t.Fatalf("load reference standard-crud: %v", err)
+		t.Fatalf("load standard-crud test workspace: %v", err)
 	}
 
 	writer, err := sql.Open("pgx", dsn)
@@ -135,6 +261,26 @@ func TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres(t *testing.T) {
 		"sales.order.status":          "cancelled",
 		"expected:sales.order.status": "open",
 	})
+	if !wantWrite {
+		// The original fixture has no unambiguous writable scope (#8872).
+		// Preserve the conservative failure envelope from #8874, but also
+		// observe the row independently instead of skipping this negative case.
+		f := response.Failure
+		if response.OK || response.Value != nil || f == nil ||
+			f.Code != "DERIVED_OPERATION_EXECUTION_FAILED" ||
+			f.Stage != "derived-operation" || !f.EffectUnknown || f.Retryable != "lookup_first" {
+			t.Fatalf("ambiguous storage must refuse the update: %+v", response)
+		}
+		var status string
+		if err := reader.QueryRowContext(ctx,
+			`SELECT status FROM public.orders WHERE order_id = 1`).Scan(&status); err != nil {
+			t.Fatalf("independent read after refusal: %v", err)
+		}
+		if status != "open" {
+			t.Fatalf("the refused write changed the row: status=%q, want open", status)
+		}
+		return
+	}
 	if !response.OK || response.Value == nil || response.Failure != nil {
 		t.Fatalf("the entrance did not complete the derived update: failure=%+v", response.Failure)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -38,7 +39,11 @@ func TestBatchedRelationQueryPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal("cannot initialize PostgreSQL driver")
 	}
-	defer db.Close()
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close database: %v", err)
+		}
+	})
 	db.SetMaxOpenConns(1)
 	var dbName string
 	if err := db.QueryRowContext(ctx, "SELECT current_database()").Scan(&dbName); err != nil ||
@@ -55,7 +60,9 @@ func TestBatchedRelationQueryPostgresIntegration(t *testing.T) {
 	t.Cleanup(func() {
 		cleanupCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
-		_, _ = db.ExecContext(cleanupCtx, "DROP TABLE IF EXISTS public.batch_orders, public.batch_customers")
+		if _, err := db.ExecContext(cleanupCtx, "DROP TABLE IF EXISTS public.batch_orders, public.batch_customers"); err != nil {
+			t.Errorf("drop fixture: %v", err)
+		}
 	})
 	for i, entry := range [][3]string{{"O1", "C1", "active"}, {"O2", "C1", "active"}, {"O3", "C2", "inactive"}} {
 		if _, err := db.ExecContext(ctx,
@@ -108,6 +115,7 @@ func TestBatchedRelationQueryPostgresIntegration(t *testing.T) {
 			Relations:   []query.RelationStep{{Relation: "sales.order.customer"}},
 			FetchMode:   query.RelationFetchModeBatch,
 			BatchSize:   2,
+			Sorts:       []query.Sort{{Expression: "batch_orders.id asc"}},
 			// A declared page must not become a second paging clause: batch
 			// fetching owns the LIMIT/OFFSET of each read.
 			PageSize: 1,
@@ -141,8 +149,42 @@ func TestBatchedRelationQueryPostgresIntegration(t *testing.T) {
 	if len(execution.Raw.Rows) != 3 {
 		t.Fatalf("batched read returned %d rows, want 3", len(execution.Raw.Rows))
 	}
-	if len(execution.Raw.Columns) != 2 {
-		t.Fatalf("batched read returned %d columns (%v), want 2: the first batch's columns must be kept",
-			len(execution.Raw.Columns), execution.Raw.Columns)
+	wantColumns := []string{"id", "name"}
+	if !reflect.DeepEqual(execution.Raw.Columns, wantColumns) {
+		t.Fatalf("columns = %v, want %v", execution.Raw.Columns, wantColumns)
+	}
+	if want := [][]any{{"O1", "Alice"}, {"O2", "Alice"}, {"O3", "Bob"}}; !reflect.DeepEqual(execution.Raw.Rows, want) {
+		t.Fatalf("rows = %v, want %v", execution.Raw.Rows, want)
+	}
+
+	// Use no declared page here: this tests the fetch boundary independently
+	// of the separate question of how a declared page combines with batch.
+	for _, tc := range []struct {
+		name   string
+		filter string
+		want   [][]any
+	}{
+		{"empty", "batch_orders.id = 'absent'", [][]any{}},
+		{"exact batch", "batch_orders.id <= 'O2'", [][]any{{"O1", "Alice"}, {"O2", "Alice"}}},
+		{"short last batch", "batch_orders.id <= 'O3'", [][]any{{"O1", "Alice"}, {"O2", "Alice"}, {"O3", "Bob"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, mode := range []query.RelationFetchMode{query.RelationFetchModeEager, query.RelationFetchModeBatch} {
+				t.Run(string(mode), func(t *testing.T) {
+					q := resolved
+					q.Query.FetchMode = mode
+					q.Query.PageSize = 0
+					q.Query.PageOffset = 0
+					q.Query.Filters = []query.Filter{{Expression: tc.filter}}
+					got, err := executor.ExecuteRelationQuery(ctx, q, application.DatabaseRequirement{TargetDatabase: "master_data"}, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !reflect.DeepEqual(got.Raw.Columns, wantColumns) || !reflect.DeepEqual(got.Raw.Rows, tc.want) {
+						t.Fatalf("columns/rows = %v/%v, want %v/%v", got.Raw.Columns, got.Raw.Rows, wantColumns, tc.want)
+					}
+				})
+			}
+		})
 	}
 }

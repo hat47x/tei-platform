@@ -54,10 +54,16 @@ type Finding struct {
 // Entry is one first-reading document of a feature, resolved against the
 // Workspace. Declared is the path as the index wrote it.
 type Entry struct {
-	Path     string            `json:"path"`
-	Declared string            `json:"declared"`
-	Range    sourceindex.Range `json:"range,omitempty"`
-	HasRange bool              `json:"hasRange,omitempty"`
+	Path string `json:"path"`
+	// Declared is the row as the index wrote it; empty for a derived entry.
+	Declared string `json:"declared"`
+	// DeclaredEntry is true when the reading order came from an `entry` row.
+	// Derived is true when the index stated no entry rows and the projection
+	// offers the owned documents in path order instead.
+	DeclaredEntry bool              `json:"declaredEntry,omitempty"`
+	Derived       bool              `json:"derived,omitempty"`
+	Range         sourceindex.Range `json:"range,omitempty"`
+	HasRange      bool              `json:"hasRange,omitempty"`
 }
 
 // Requirement is one `requires` row, after deciding whether it named a feature
@@ -373,7 +379,33 @@ func assignEntries(features []Feature, byID map[core.CanonicalID]int, accepted [
 			}
 			seen[resolved] = true
 			features[at].Entries = append(features[at].Entries, Entry{
-				Path: resolved, Declared: entry.Path, Range: entry.Range, HasRange: true,
+				Path: resolved, Declared: entry.Path, Range: entry.Range, HasRange: true, DeclaredEntry: true,
+			})
+		}
+	}
+	// An index that states no reading order does not leave the reader with
+	// nothing: ownership already names the documents, so the projection offers
+	// them in path order and marks every such entry as derived. The author keeps
+	// the reading order only when the order itself is a decision (a rule before
+	// its examples, a contract before its store). Duplicating the owned file
+	// list as entry rows is therefore optional, not required maintenance.
+	for _, index := range accepted {
+		// Rejected authored rows are not an omitted reading order.
+		if len(index.Entries) > 0 {
+			continue
+		}
+		i := byID[index.ID]
+		var derived []string
+		for _, file := range features[i].Files {
+			if file == features[i].File {
+				continue
+			}
+			derived = append(derived, file)
+		}
+		sort.Strings(derived)
+		for _, file := range derived {
+			features[i].Entries = append(features[i].Entries, Entry{
+				Path: file, Derived: true,
 			})
 		}
 	}

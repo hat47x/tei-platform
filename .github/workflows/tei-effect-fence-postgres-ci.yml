@@ -12,6 +12,9 @@ on:
       - 'internal/execution/**'
       - 'internal/operations/**'
       - 'reference/model-driven-pattern/verification/**'
+      - 'tools/reference-browse-read-dom/screen_command_dom.mjs'
+      - 'reference/model-driven-pattern/workspace/**'
+      - 'internal/screenhtml/**'
       - 'tools/reference-studio-digest-dom/**'
       - 'cmd/tei-studio/assets/**'
       - '.github/workflows/tei-effect-fence-postgres-ci.yml'
@@ -23,8 +26,11 @@ on:
       - 'internal/security/effectcommit/**'
       - 'internal/security/legacyauthorization/**'
       - 'internal/execution/**'
+      - 'internal/screenhtml/**'
       - 'internal/operations/**'
       - 'reference/model-driven-pattern/verification/**'
+      - 'tools/reference-browse-read-dom/screen_command_dom.mjs'
+      - 'reference/model-driven-pattern/workspace/**'
       - 'tools/reference-studio-digest-dom/**'
       - 'cmd/tei-studio/assets/**'
       - '.github/workflows/tei-effect-fence-postgres-ci.yml'
@@ -62,6 +68,11 @@ jobs:
       GOFLAGS: ''
       GOTOOLCHAIN: local
       TEI_EFFECT_POSTGRES_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_effect?sslmode=disable
+      # 組織適格性が出荷の実行ゲートへ接続された経路（internal/execution の
+      # 実PG試験）は、orgaccess Dataset を別DBで読む。このjobは ./internal/execution を
+      # -run なしで全部実行しSKIPを拒否するため、DSNが無いとその試験がSKIPして
+      #  job が落ちる。authスイートと同じserverの第3DBを用意する。
+      TEI_ORGACCESS_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_org_access?sslmode=disable
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - name: 検証対象を取得
@@ -95,12 +106,17 @@ jobs:
 
       - name: PostgreSQLの実依存試験とSKIP・欠落の検査
         shell: bash
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
           go vet ./internal/security/effectcommit/... ./internal/security/legacyauthorization ./internal/execution
           test -z "$(gofmt -l internal/security/effectcommit/postgres internal/execution)"
           # DSNが空だと実DBの試験はSKIPして緑に見える。ここで空を拒否する。
           test -n "${TEI_EFFECT_POSTGRES_DSN:-}"
+          # 組織Dataset用の第3DB。orgaccess読み取りの試験がSKIPしないようにする。
+          test -n "${TEI_ORGACCESS_PG_DSN:-}" || { echo 'TEI_ORGACCESS_PG_DSN is empty; the org-access gate tests would skip' >&2; exit 1; }
+          docker exec "$PG_CONTAINER" createdb -U tei tei_org_access
           log="$RUNNER_TEMP/go-test.log"
           go test -race -count=3 -v ./internal/security/effectcommit/... ./internal/security/legacyauthorization ./internal/execution | tee "$log"
           # 保証水準の宣言（D10）を支える試験は、名前ごとにPASS行が在ることを要求する。
@@ -192,7 +208,10 @@ jobs:
           test -n "$TEI_MDP_PG_DSN"
           test "$TEI_MDP_PG_CONFIRM_ISOLATED" = tei_mdp_e2e
           log="$RUNNER_TEMP/occurrence-move-go-test.log"
-          go test -count=1 -v -timeout 5m -run '^(TestOccurrenceMoveWithBothSetGuardsAndReceipt|TestParallelRosterOccurrencesReadByKey)$' ./reference/model-driven-pattern/verification | tee "$log"
+          # BEGIN generated: ci-selection run "^TestOccurrenceMoveWithBothSetGuardsAndReceipt$|^TestParallelRosterOccurrencesReadByKey$"
+          go test -count=1 -v -timeout 5m -run '^TestOccurrenceMoveWithBothSetGuardsAndReceipt$|^TestParallelRosterOccurrencesReadByKey$' \
+            ./reference/model-driven-pattern/verification | tee -a "$log"
+          # END generated: ci-selection run "^TestOccurrenceMoveWithBothSetGuardsAndReceipt$|^TestParallelRosterOccurrencesReadByKey$"
           grep -Eq '^--- PASS: TestOccurrenceMoveWithBothSetGuardsAndReceipt \(' "$log"
           grep -Eq '^--- PASS: TestParallelRosterOccurrencesReadByKey \(' "$log"
           if grep -Eq '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
@@ -219,9 +238,14 @@ jobs:
           test -f "$TEI_PLAYWRIGHT_ROOT/node_modules/playwright-core/index.mjs"
           export TEI_TEST_BROWSER=google-chrome
           log="$RUNNER_TEMP/u8-screen-browser-go-test.log"
-          go test -count=1 -v -timeout 10m \
-            -run '^TestGeneratedScreenFormSubmitsInARealBrowser$|^TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict$' \
-            ./reference/model-driven-pattern/verification | tee "$log"
+          # BEGIN generated: ci-selection run "^TestGeneratedScreenFormReachesTheReceiptRoute$|^TestGeneratedScreenFormSubmitsInARealBrowser$|^TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict$"
+          go test -count=1 -v -timeout 10m -run '^TestGeneratedScreenFormReachesTheReceiptRoute$|^TestGeneratedScreenFormSubmitsInARealBrowser$|^TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict$' \
+            ./reference/model-driven-pattern/verification | tee -a "$log"
+          # END generated: ci-selection run "^TestGeneratedScreenFormReachesTheReceiptRoute$|^TestGeneratedScreenFormSubmitsInARealBrowser$|^TestTwoBrowsersRacingTheSameDigestProduceOneCommitAndOneConflict$"
+          grep -Eq '^--- PASS: TestGeneratedScreenFormReachesTheReceiptRoute \(' "$log" || {
+            echo 'the operation-ID refusal was not verified against real PostgreSQL' >&2
+            exit 1
+          }
           grep -Eq '^--- PASS: TestGeneratedScreenFormSubmitsInARealBrowser \(' "$log" || {
             echo 'the generated form was not driven in a real browser' >&2
             exit 1

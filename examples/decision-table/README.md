@@ -66,3 +66,22 @@ semantic/sales/shipping-band.tei.md:9:3	warning	DECISION_OVERLAP	row 1 and row 2
 | `semantic/sales/shipping-band.tei.md` | 決定表そのもの（`<!-- tei: decision of ... -->` の印と表） |
 
 書き方の全体は [決定表を書く・読む・確かめる](../../docs/decision-table-authoring.md) にあります。
+
+## この例のフィーチャ索引
+
+`semantic/sales/index.tei.md` は、この例の三つの設計資産（演算子・決定表・Data）を
+一つのフィーチャ `sales.shipping` としてまとめ、読み順を宣言しています。読み順は所有ファイルから導出される既定の順序を使うため、この索引はファイル名を列挙していません。
+
+```sh
+go run ./cmd/tei project-index -workspace examples/decision-table
+go run ./cmd/tei project-index -workspace examples/decision-table -trace sales.shipping -format text
+```
+
+`-trace` は索引と Source Index から、この単位が宣言する意味と、その意味を読む箇所
+（変更範囲）を返します。索引は意味の正本ではありません。決定表と演算子の定義は
+それぞれの Source にあります。
+
+この例の決定表は `<!-- tei: decision of sales.shipping_band ... -->` の印で演算子を
+名指しますが、現在の Source Index は決定表の参照を `usage` として索引していません。
+そのため `-trace sales.shipping` の変更範囲は「Source Index で観測された読取りなし」
+と表示されます。表が演算子を読んでいないという意味ではありません。

@@ -27,15 +27,15 @@ set -uo pipefail
 # is what stops a new module from escaping, and drops only the module test runs.
 #
 # --docs-only exists for changes that touch only plan/ and docs/ (issue #7070). Such
-# a change cannot alter Go compilation or behaviour, so running gofmt, go build, go
+# a change does not alter the product's Go behaviour, so running gofmt, go build, go
 # vet and the 60-minute `go test ./...` verifies nothing about it while consuming the
 # heaviest CI lane. What such a change CAN break is the documentation checks, and
-# those live in their own places: the plan/documentation rules are enforced by
-# `go test ./tools/repository-plan-check`, and two more plan checks are the ADR index
-# comparison and the claim-requalification fixture below. --docs-only runs exactly
-# those three, so a docs-only change is still checked for what it can actually
-# break. It does not replace the full run for code changes: the caller decides by
-# paths.
+# tests that read a guide as their input. The plan/documentation rules are enforced
+# by `go test ./tools/repository-plan-check`; two more plan checks are the ADR index
+# comparison and the claim-requalification fixture below. In addition, the first-
+# and second-change guides share a literal shell block, so --docs-only runs that
+# pure document-sync regression too (#8525). It does not replace the full run for
+# code changes: the caller decides by paths.
 
 fast=false
 fix=false
@@ -159,7 +159,15 @@ if [[ "$docs_only" == false ]]; then
   # condition contradicts what the repository declared about itself. Running it
   # here makes that contract part of every health check instead of a document
   # that only a person remembers to read.
-  run_step "tei ael check -root ." go run ./cmd/tei ael check -root . -format text
+  #
+  # Warnings are failures here too. A warning is a recorded deviation the
+  # declaration does not permit but that the default severity lets pass; on a
+  # clean main it is also how a claimed-but-unread tree is reported
+  # (AEL_NESTED_MODULE_NOT_SCANNED). Gating them keeps the count at zero instead
+  # of turning "clean with warnings" into the new normal. `tei ael check` on
+  # main reports warnings=0 today; if that stops being true, the failure is the
+  # signal to fix the deviation or to declare the debt explicitly.
+  run_step "tei ael check -root ." go run ./cmd/tei ael check -root . -format text -fail-on warning
   # The command conditions run repository code, so they are opt-in for the CI
   # runner that can execute them. A local health check leaves them unrun rather
   # than claiming a pass; TEI_AEL_VERIFY=1 runs them.
@@ -168,6 +176,11 @@ if [[ "$docs_only" == false ]]; then
   else
     printf 'tei ael verify skipped: set TEI_AEL_VERIFY=1 to run the declaration\x27s command conditions\n' >&2
   fi
+  # README-driven BDD makes the human-readable contract runnable with its
+  # independently authored Expected. Discover the full repo set so adding an
+  # eligible README cannot silently escape CI; this runs only in the full/code
+  # health path, not the docs-only plan checks.
+  run_step "readme-bdd -discover (all README contracts)" go run ./tools/readme-bdd -discover -json
 else
   # --docs-only: the plan/documentation checks. They read plan/ and docs/ rather
   # than Go packages, so a plan/docs-only change can break these while leaving
@@ -180,6 +193,13 @@ else
   # the change rather than of the budget.
   run_step "go test ./tools/repository-plan-check" \
     go test -count=1 -timeout 20m ./tools/repository-plan-check
+  # The first- and second-change guides share one literal shell block (apart from
+  # the selected rule). This test reads both documents and catches the drift that
+  # #9322 introduced on main without running the database/browser E2E tests.
+  run_step "first and second change guides keep the same shell block" \
+    go test -count=1 -timeout 5m \
+      -run '^TestSecondChangeRegeneratesWithOnlyThePriceRuleReplaced$' \
+      ./tools/reference-first-web-target
 fi
 # Requalification is a synthetic decision-table fixture, not a live Source/
 # Consumer closure probe. Run it directly so its negative controls cannot

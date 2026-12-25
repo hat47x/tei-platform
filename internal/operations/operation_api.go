@@ -176,6 +176,17 @@ type APIOperationRef struct {
 	// with its reason instead of being omitted, so a reader cannot mistake
 	// "no writable attribute was derived" for "everything may change".
 	UpdateScope *UpdateScope `json:"updateScope,omitempty"`
+	// FixedInputs are server-bound values. They are not request properties:
+	// a generated client cannot choose their value or publish a free target.
+	FixedInputs []FixedInput `json:"fixedInputs,omitempty"`
+	// TransitionGuards and TransitionGuardReads are copied from the contract:
+	// direct reads (including Operator signature inputs) and the sorted stored
+	// attribute union that a save-time precondition must bind.
+	TransitionGuards     []semantic.RuleDirectReads `json:"transitionGuards,omitempty"`
+	TransitionGuardReads []core.CanonicalID         `json:"transitionGuardReads,omitempty"`
+	// Transition is the declared source state, fixed target state and extra
+	// validation rules of a named action. It is absent for an ordinary update.
+	Transition *application.Transition `json:"transition,omitempty"`
 	// DetailSet is copied from the contract for a multi-level save, including
 	// the guard and receipt gaps it states.
 	DetailSet *DetailSetContract `json:"detailSet,omitempty"`
@@ -320,18 +331,22 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 		},
 		Components: APIComponents{Schemas: map[string]any{}},
 		XTeiOperation: APIOperationRef{
-			Kind:              contract.Kind,
-			Target:            target,
-			Origin:            contract.Origin,
-			OverriddenBy:      contract.OverriddenBy,
-			Autonomy:          contract.Autonomy,
-			Concurrency:       contract.Concurrency,
-			Binding:           contract.Binding,
-			Basis:             contract.Basis,
-			UpdateScope:       contract.UpdateScope,
-			DetailSet:         contract.DetailSet,
-			Rules:             contract.Rules,
-			AttributeContract: contract.AttributeContract,
+			Kind:                 contract.Kind,
+			Target:               target,
+			Origin:               contract.Origin,
+			OverriddenBy:         contract.OverriddenBy,
+			Autonomy:             contract.Autonomy,
+			Concurrency:          contract.Concurrency,
+			Binding:              contract.Binding,
+			Basis:                contract.Basis,
+			UpdateScope:          contract.UpdateScope,
+			FixedInputs:          contract.FixedInputs,
+			Transition:           contract.Transition,
+			TransitionGuards:     contract.TransitionGuards,
+			TransitionGuardReads: contract.TransitionGuardReads,
+			DetailSet:            contract.DetailSet,
+			Rules:                contract.Rules,
+			AttributeContract:    contract.AttributeContract,
 		},
 		XTeiTransport: APITransport{
 			Binding:  OperationAPITransportBindingNotDerived,
@@ -345,7 +360,7 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 	// external caller reaches it. When it does, the route, verb and body format
 	// stop being not-derived, and the secret name becomes the document's
 	// security statement — the value stays in the environment that declares it.
-	if bound := httpBindingForCapability(world, contract.Binding); bound != nil {
+	if bound := httpBindingForCapability(world, contract.Binding, routeBasis(contract.Basis, contract.OverriddenBy)); bound != nil {
 		out.XTeiTransport = APITransport{
 			Binding:  bound.Entry,
 			Reason:   "the interaction command of the pattern that drives this capability declares this route, verb and body format",
@@ -385,23 +400,38 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 	}
 	out.XTeiOperation.BusinessKey = businessKey
 
-	requestProperties, requestRequired, requestGaps, err := apiPropertySet(contract.Inputs, types, values, attributeFacets, true, true, proposeInitial)
+	fixedAttributes := map[core.CanonicalID]bool{}
+	for _, fixed := range contract.FixedInputs {
+		fixedAttributes[fixed.Attribute] = true
+	}
+	requestInputs := make([]ContractField, 0, len(contract.Inputs))
+	for _, field := range contract.Inputs {
+		if fixedAttributes[field.Attribute] {
+			continue
+		}
+		requestInputs = append(requestInputs, field)
+	}
+	requestProperties, requestRequired, requestGaps, err := apiPropertySet(requestInputs, types, values, attributeFacets, true, true, proposeInitial)
 	if err != nil {
 		return OperationAPI{}, err
 	}
 	out.Unresolved = append(out.Unresolved, requestGaps...)
 
+	keyed := map[core.CanonicalID]bool{}
+	for _, field := range contract.BusinessKey {
+		keyed[field.Attribute] = true
+	}
+	var mutableInputNames []string
 	// An update whose writable scope the contract derives also accepts those
 	// attributes. They are optional properties: the contract states which
 	// attributes may change, not which must be sent. An attribute the contract
 	// carries no type for is reported instead of being published as a bare
 	// string.
 	if contract.Kind == "update" && contract.UpdateScope != nil && contract.UpdateScope.Derived {
-		keyed := map[core.CanonicalID]bool{}
-		for _, field := range contract.BusinessKey {
-			keyed[field.Attribute] = true
-		}
 		for _, attributeID := range contract.UpdateScope.Attributes {
+			if fixedAttributes[attributeID] {
+				continue
+			}
 			if keyed[attributeID] {
 				continue
 			}
@@ -415,6 +445,15 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 				continue
 			}
 			field.Required = false
+			if name, named := localNameFor(attributeID); named {
+				// An attribute the facet marks not editable (an immutable one,
+				// for example) stays in the request schema as the contract's
+				// x-tei-editable=false statement, but it is not a client
+				// mutable input and therefore not a key of expected.
+				if facet, known := attributeFacets[attributeID]; !known || facet.Editable.Editable {
+					mutableInputNames = append(mutableInputNames, string(name))
+				}
+			}
 			properties, _, gaps, scopeErr := apiPropertySet([]ContractField{field}, types, values, attributeFacets, true, false, false)
 			if scopeErr != nil {
 				return OperationAPI{}, scopeErr
@@ -426,6 +465,36 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 				requestProperties[name] = schema
 			}
 			out.Unresolved = append(out.Unresolved, gaps...)
+		}
+	}
+	if contract.Kind == "update" {
+		// The generated update entry requires the reserved read-value object
+		// ("expected") for ordinary updates, while a transition may omit it
+		// because its fixed state is bound by the server. Both forms accept it
+		// when mutable inputs are sent. Only client-mutable input names may be
+		// keys; a server-fixed transition input is never offered here.
+		expectedProperties := map[string]any{}
+		for _, name := range mutableInputNames {
+			expectedProperties[name] = map[string]any{"type": "string"}
+		}
+		expected := map[string]any{
+			"type":                 "object",
+			"properties":           expectedProperties,
+			"additionalProperties": false,
+			"description":          "value read before the update for each mutable input sent in this request; a server-fixed transition input is never a key",
+			"x-tei-role":           "read-state",
+		}
+		requestProperties[DeclaredUpdateExpectedField] = expected
+		if contract.Transition == nil {
+			requestRequired = append(requestRequired, DeclaredUpdateExpectedField)
+		}
+		if operationDeclaresVersion(world, core.CanonicalID(contract.Target)) {
+			requestProperties[DeclaredUpdateExpectedVersionField] = map[string]any{
+				"type":        "string",
+				"description": "the business row version read before this update",
+				"x-tei-role":  "read-version",
+			}
+			requestRequired = append(requestRequired, DeclaredUpdateExpectedVersionField)
 		}
 	}
 	// A declared digest guard is a required input the contract names without
@@ -473,24 +542,46 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 	return out, nil
 }
 
+// routeBasis names the Pattern whose route an operation uses. A derived operation
+// a Pattern overrides keeps its derived basis, but runs as that Pattern.
+func routeBasis(basis, overriddenBy string) string {
+	if overriddenBy != "" {
+		return "declared:" + overriddenBy
+	}
+	return basis
+}
+
 // httpBindingForCapability returns the http-api binding the capability's command
 // pattern declares, or nil when none does. The pattern's interaction carries the
 // binding; the lookup reads the World rather than a second declaration, so a
 // pattern and a document cannot disagree about the route.
-func httpBindingForCapability(world ir.World, capabilityID string) *application.InteractionBinding {
+//
+// A named operation is one Pattern (basis "declared:<pattern>"). Several
+// operations, in one or more applications, may run the same capability, so only
+// that Pattern's binding is the operation's route. A basis that names no
+// declared Pattern keeps the capability-level lookup: there is no operation
+// identity to narrow it to.
+func httpBindingForCapability(world ir.World, capabilityID, basis string) *application.InteractionBinding {
 	if capabilityID == "" {
 		return nil
 	}
+	declaredBy := patternIDFromDeclaredBasis(basis)
 	for i := range world.Applications {
 		for j := range world.Applications[i].Patterns {
 			pattern := &world.Applications[i].Patterns[j]
 			if pattern.Kind != application.PatternCommand || string(pattern.Capability) != capabilityID {
 				continue
 			}
+			if declaredBy != "" && string(pattern.ID) != declaredBy {
+				continue
+			}
 			if pattern.Interaction == nil {
 				continue
 			}
 			for k := range pattern.Interaction.Commands {
+				if string(pattern.Interaction.Commands[k].Capability) != capabilityID {
+					continue
+				}
 				for _, binding := range pattern.Interaction.Commands[k].Bindings {
 					if binding.Entry == "http-api" {
 						found := binding
@@ -530,6 +621,10 @@ func contractFieldFor(contract OperationContract, attributeID core.CanonicalID) 
 		}
 	}
 	return ContractField{}, false
+}
+
+func operationDeclaresVersion(world ir.World, target core.CanonicalID) bool {
+	return operationVersionAttribute(world, target) != ""
 }
 
 // apiTitle names the document from the operation, not from a hand-written header.

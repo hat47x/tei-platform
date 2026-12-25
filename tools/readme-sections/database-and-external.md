@@ -22,4 +22,5 @@
 | [`reference-oracle-local-fixture/`](../reference-oracle-local-fixture/) | 別用途の既存Oracleに一時的な検証用データを作り、ドライバー・名前付きバインド・読取り専用の効き方・検証根拠の受入れを確認 |
 | [`reference-postgres-header-detail-runtime/`](../reference-postgres-header-detail-runtime/) | PostgreSQL上の親子明細処理の参照実装 |
 | [`reference-postgres-integration/`](../reference-postgres-integration/) | PostgreSQL接続の統合確認 |
+| [`reference-remote-supply/`](../reference-remote-supply/) | TEIが導出した公開契約（`examples/remote-supply`）だけを実装するTEI非依存の供給側HTTPサーバと、出荷CLIの実argv・実HTTPで取込み→実送出→照会→再実行を縦断する試験。公開文書と導出の同和、冪等再送、秘密値の非漏洩、同一`composition.Contract`のlocal/remote両実現を固定する。第三者サービスへの実接続は行わない |
 | [`reference-postgres-migration-rendering/`](../reference-postgres-migration-rendering/) | PostgreSQL向け移行SQLの生成確認 |

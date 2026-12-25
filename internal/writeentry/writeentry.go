@@ -13,7 +13,6 @@ package writeentry
 import (
 	"context"
 	"fmt"
-	"strconv"
 
 	"tei/internal/core"
 	"tei/internal/driver"
@@ -142,9 +141,8 @@ type Resolver struct {
 // StoredDigest answers the READ half of the detailGuard digest for one
 // capability, when that capability declares the digest guard this compositor
 // serves. It is what makes the write half usable: a caller cannot state a
-// digest it has no way to compute. The parent key arrives as text from a
-// screen, and the stored key column is a declared numeric type in the fixtures
-// this serves, so the text is read as an integer first.
+// digest it has no way to compute. Pass the screen's text through unchanged:
+// only the adapter knows the column that the declared relation binds.
 func (r Resolver) StoredDigest(ctx context.Context, capability core.CanonicalID, parentKey string) (string, error) {
 	declaration, _ := CapabilityDeclaration(r.world, capability)
 	if declaration == nil || declaration.DetailGuard != "digest" {
@@ -156,9 +154,6 @@ func (r Resolver) StoredDigest(ctx context.Context, capability core.CanonicalID,
 	}
 	collection := *r.collection
 	collection.OutcomeWords = words
-	if numeric, convErr := strconv.ParseInt(parentKey, 10, 64); convErr == nil {
-		return collection.StoredDigest(ctx, capability, numeric)
-	}
 	return collection.StoredDigest(ctx, capability, parentKey)
 }
 

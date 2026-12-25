@@ -36,7 +36,7 @@ func projectIndexTraceCommand(out io.Writer, workspacePath, worldPath, format, t
 		return emitResult(out, resultFailure("project-index", resultCodeSourceIndexFailed, err), 2)
 	}
 	index := projectindex.Build(result.ManagedFiles, result.FeatureIndexes, sources)
-	trace, found := index.TraceFeature(id)
+	trace, found := index.TraceFeatureWithSources(id, sources)
 	if !found {
 		return emitResult(out, resultFailure("project-index", "PROJECT_INDEX_FEATURE_UNKNOWN",
 			fmt.Errorf("feature %s is not in this Workspace's feature map", id)), 1)
@@ -89,6 +89,10 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) error {
 		fmt.Fprintf(&b, "  なし\n")
 	}
 	for _, entry := range trace.Feature.Entries {
+		if entry.Derived {
+			fmt.Fprintf(&b, "  %s（所有から導出）\n", entry.Path)
+			continue
+		}
 		fmt.Fprintf(&b, "  %s\n", entry.Path)
 	}
 
@@ -110,8 +114,34 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) error {
 		}
 	}
 
+	if len(trace.Declares) > 0 {
+		fmt.Fprintf(&b, "\n宣言する意味:\n")
+		for _, subject := range trace.Declares {
+			fmt.Fprintf(&b, "  %s\n", subject)
+		}
+	}
+
+	fmt.Fprintf(&b, "\n変更範囲（この単位が宣言する意味を読む箇所）:\n")
+	if len(trace.Readers) == 0 {
+		fmt.Fprintf(&b, "  なし（この Load の Source Index が参照を観測していない。未使用や変更安全の証明ではない）\n")
+	}
+	for _, reader := range trace.Readers {
+		place := reader.ArtifactPath
+		if reader.HasRange && reader.Range.Start.Line > 0 {
+			place = fmt.Sprintf("%s:%d", reader.ArtifactPath, reader.Range.Start.Line)
+		}
+		who := string(reader.Feature)
+		if who == "" {
+			who = "所有フィーチャなし"
+		}
+		if reader.Feature == trace.Feature.ID {
+			who += "・同じ単位"
+		}
+		fmt.Fprintf(&b, "  %s <- %s (%s) %s\n", reader.Subject, who, readerRole(reader.Role), place)
+	}
+
 	fmt.Fprintf(&b, "\n参照:\n")
-	fmt.Fprintf(&b, "  入ってくる参照はフィーチャ宛ての辺のみです。所有する意味IDの全利用者を列挙するものではありません。\n")
+	fmt.Fprintf(&b, "  incoming はフィーチャ宛ての辺のみです。変更範囲の節が、所有する意味IDを読む箇所を別に示します。\n")
 	if len(trace.Outgoing) == 0 && len(trace.Incoming) == 0 {
 		fmt.Fprintf(&b, "  なし（この Load の Source Index で観測された辺を含む）\n")
 	}
@@ -150,6 +180,21 @@ func writeProjectIndexTraceText(out io.Writer, trace projectindex.Trace) error {
 	fmt.Fprintf(&b, "\nこの読みは、実装・検証・実行の証明ではありません。参照は宣言とこの Load の Source Index の観測だけです。\n")
 	_, err := io.WriteString(out, b.String())
 	return err
+}
+
+func readerRole(role string) string {
+	switch role {
+	case "usage":
+		return "使用"
+	case "implementation":
+		return "実装"
+	case "authoring":
+		return "オーサリング"
+	case "derived":
+		return "導出"
+	default:
+		return role
+	}
 }
 
 func referenceMark(reference projectindex.Reference) string {

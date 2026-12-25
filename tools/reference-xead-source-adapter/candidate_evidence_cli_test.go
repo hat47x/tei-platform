@@ -100,3 +100,19 @@ func TestRMTSelectedNodeCLIRejectsUnsupportedMode(t *testing.T) {
 		})
 	}
 }
+
+// Without a contract there is nothing to classify against. Printing only the
+// receipt would hide that the requested candidates are missing.
+func TestLocalCandidatesCLIRequiresContract(t *testing.T) {
+	input := filepath.Join(t.TempDir(), "sample.xead")
+	if err := os.WriteFile(input, []byte(`<System FormatVersion="1.2"><Table ID="one"/></System>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output, err := exec.Command("go", "run", ".", "-format", "xead", "-input", input, "-local-candidates").CombinedOutput()
+	if err == nil {
+		t.Fatalf("-local-candidates without -contract was ignored: %s", output)
+	}
+	if !strings.Contains(string(output), "-local-candidates requires -contract") {
+		t.Fatalf("the error does not name the missing flag: %s", output)
+	}
+}

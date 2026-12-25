@@ -1,0 +1,15 @@
+{
+  "demo.line": {
+    "coverage": "partial",
+    "rows": [
+      {
+        "demo.line.qty": 8,
+        "demo.line.cap": 3
+      },
+      {
+        "demo.line.qty": 6,
+        "demo.line.cap": 10
+      }
+    ]
+  }
+}

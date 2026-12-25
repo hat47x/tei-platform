@@ -172,6 +172,10 @@ go run ./cmd/tei validate \
 
 `workspace-files`の各要素は`readByLoader`を持ちます。`true`はそのファイルのバイト列をLoad中にdomain loaderが読んだこと、`false`は管理対象だが解釈されていないことを示します。`workspace-files`の`sourceRootFindings`は、未知・存在しないsource rootを名指しします。`readByLoader:true`だけではParserの意味受理や整合性合格を意味しません。
 
+`standard-components` と `standard-bindings` は、プラグインの標準業務部品と、案件Applicationの属性への結合を宣言するsource rootです。Loaderは宣言を読むだけで、解決・プラグイン選択・意味受理は行いません。`tei standard-bindings -workspace <dir>` が両者を解決し、`resolved`/`partial`/`unresolved`と診断を返します。部品とBindingの構文は[標準業務部品の意味的バインディング](../plan/design/PLUGIN_SEMANTIC_BINDING_AND_STANDARD_COMPONENTS_2026-12.md)を参照してください。
+
+`tei target` も同じ解決を一度だけ読み、Workspaceが宣言した標準機能を `standardFunctions` として返します。Goの生成アプリは規則を運び、注入された標準機能は運ばないため、解決済みの機能は `STANDARD_FUNCTION_NOT_CARRIED`、解決しなかった機能は `STANDARD_FUNCTION_UNRESOLVED`（解決の理由を伴う）で、機能が名指す検証は `STANDARD_VALIDATION_CARRIED`／`STANDARD_VALIDATION_NOT_CARRIED` で示します。`-rule` で名指した規則を未解決の標準機能も名指していれば、生成の前に拒否して規則・機能・部品を名指します。標準機能そのものを生成アプリへ下げることは未実装で、ここで確かめられるのは「黙って欠落していないこと」までです。
+
 `validate -json`の応答には`sourceRootFindings`が入ります。`tei.workspace.yaml`の`sources`に存在しないrootがあれば`severity:"error"`（`ok:false`、終了コード1）、Loaderが解釈しない未知のrootなら`severity:"warning"`です。`workspace-files`に載るがLoaderが読まない近似名のファイル（`.tei.bak`・`Application.tei`など）も`file`付きのwarningとして返します。これらはCanonical Subjectを持たないため`diagnostics`ではなく別の欄です。
 
 `tei.workspace.yaml`はYAML全体ではなく、次の部分集合です。表に無い書き方は`WORKSPACE_LOAD_FAILED`（終了コード2）で拒否され、エラー文に行番号が付きます（2026-11-09から）。
@@ -215,7 +219,7 @@ go run ./cmd/tei model catalog -workspace reference/workspace -namespace sales
 
 - `path`：最上位から親までの経路
 - `children`・`siblings`：子と兄弟。`-limit`件（既定50、上限500）で切り、`total`・`omitted`・種類ごとの件数`kindCounts`を添える
-- `outgoing`・`incoming`：`coverage.derived`に挙がる種類の宣言参照。Relationの参照先、属性の型、Patternが使うData・Relation・Query・Capabilityに加え、規則が名指す属性・関係・比較先・グルーピング属性、能力の入出力と結末、導出型の基底型、Applicationが使う名前空間と規則、関係key対応の両側を、`role`で区別して返す。参照先のIDが存在しなければ`resolved:false`として残す
+- `outgoing`・`incoming`：`coverage.derived`に挙がる種類の宣言参照。Relationの参照先、属性の型、Patternが使うData・Relation・Query・Capabilityに加え、規則が名指す属性・関係・比較先・グルーピング属性・名前付き入力の属性、能力の入出力と結末、導出型の基底型、Applicationが使う名前空間と規則、関係key対応の両側を、`role`で区別して返す。参照先を一意に決められないときは`resolved:false`として残す。名前付き入力は`role=validation-input-attribute`と`inputName`で区別し、演算子の宣言と結び付かない場合も未解決として残す。定数は参照に含めない
 
 **同じ宣言を両方向から辿れます。** 規則が属性を制約していれば、属性の`incoming`にその規則が`validation-attribute`で現れ、規則の`outgoing`にも同じ属性が現れます。片方向だけを返すと、属性を見ている人が「この項目を制約する規則は無い」と読み、変更影響の起点を取り違えます（2026-12-02に修正）。
 
@@ -229,10 +233,12 @@ go run ./cmd/tei model locate -workspace reference/workspace -subject-kind seman
 
 `model locate`の結果には、その要素と配下全体の要注意の件数`attention`も入ります（`model overview`と同じ数え方です）。`result.snapshotFingerprint`は`worldFingerprint`と`sourceIndexFingerprint`を1つにまとめた値で、`inspect`・`model overview`と同じWorkspaceなら同じ値を返します。もう一度読むときに`-expected-fingerprint`へ渡せます。渡した値と一致しない場合は`error.code=STALE_SNAPSHOT`・終了コード2で答えます。
 
+項目の `incoming` にある名前付き入力が `resolved:false` なら、その辺の `from.kind`・`from.id` を `tei inspect` の `-subject-kind`・`-subject-id` に、同じ応答の `result.snapshotFingerprint` を `-expected-fingerprint` に渡します。同じ作業領域を指定すると、`result.sources.references` から規則の宣言に戻れます。これは未解決の入力を調べる起点であり、入力が解決したことや、編集してよいことを示すものではありません。 `STALE_SNAPSHOT` なら、指紋を外さず `model locate` から読み直します。
+
 モデル全体の目次と、どこに問題があるかを先に見るには、`model overview`を使います（2026-11-10から）。最上位の要素（意味名前空間、Application、Query）を区画として並べ、区画ごとに次を返します。
 
 - `descendants`・`kindCounts`：配下の要素数と種類別の件数
-- `attention`：配下のどこかにある要注意の件数。validationのerror・warning、参照先が存在しない宣言参照（`role`別）、重複宣言、Source参照を辿れないWorkspace宣言要素を、別々に数えます。`needsAttention`はどれかが0でないときに`true`です
+- `attention`：配下のどこかにある要注意の件数。validationのerror・warning、未解決の宣言参照（参照先が見つからない、名前付き入力を演算子の署名に結び付けられない等。`role`別）、重複宣言、Source参照を辿れないWorkspace宣言要素を、別々に数えます。`needsAttention`はどれかが0でないときに`true`です
 
 区画の一覧は`-limit`件（既定100、上限1000）で切りますが、`totals`は切った区画も含めた合計です。どの要素にも属さないfinding（対象の無い診断、catalogに無い種類の診断、Source rootのfinding）は`unattributed`に残します。`totals`と`unattributed`のerror・warningを足すと、`model catalog`の`validation`の件数と一致します。`attention`は案内のための件数で、検証の合否ではありません。合否は`validation.ok`か`validate -json`で読みます。カスタム・Extension Slot、業務イベント・状態遷移の欠落、実装との対応、利用者ごとの開示判定はまだ集約していません（`coverage.notDerived`）。MCPの参照adapterでは`tei_model_overview`が同じ結果を返します。
 
@@ -454,6 +460,7 @@ C99では両方のコマンドで `go` の代わりに `c` を指定します。
 `-conformance` は、出荷 Go Target Generator の検査を一回で走らせ、検査ごとの状態と理由を結果の `conformance` として返します。`-build` と `-module` が必要で、`-plan`・`-place`・`-verify`・`-verify-examples` とは併用しません。
 
 - `determinism`：同じ入力で二回生成し、生成物と入力記録が一致する
+- `reproducibility`：同じ生成を二回ビルドし、実行ファイルのバイト（`binaryDigest`）が一致する。`determinism` が生成物について述べるのに対し、こちらは成果物について述べる
 - `formatting`：生成した `.go` が gofmt 済みで、整形を二回かけても同じになる
 - `examples`：ビルドした実行物が、Workspace 自身の例の表が述べる期待に一致する（`-verify-examples` と同じ検査）
 - `incremental`：全面公開の manifest と、既存の公開世代を同じ生成で更新した manifest のバイトが一致する
@@ -465,6 +472,22 @@ tei target -workspace ./workspace -out ./generated-go \
 ```
 
 全検査が合格なら終了コード0、それ以外は `TARGET_CONFORMANCE_FAILED`（終了コード1）で、`conformance.checks` が合格しなかった検査と未実行の検査、その理由を並べます。この実行は `-out` の隣に一時ディレクトリを作るだけで、`-out` 自体は書きません。**合格はこの回の検査の結果であり、Owner 受理・全 Workspace の適合・実行許可ではありません。**
+
+### 生成物から出所を辿る（逆方向）
+
+`-trace` は、**すでに公開した生成物**を読み、各部材がどの設計要素から来たか、各規則が Source のどこで宣言されたかを返します。生成・ビルド・公開・検証はせず、記録と部材のバイトだけを読みます。`-out` だけで動き、Workspace は要りません。
+
+```bash
+tei target -out ./generated-go -trace
+```
+
+- `rules[]`：規則 ID・種別・Source の `artifactPath`・`line`・`column`・その規則を運ぶ `members[]`（順方向）
+- `members[]`：部材パス・manifest の digest・その部材の先頭ヘッダが名指す設計要素（逆方向）。`// Code generated by TEI from <規則ID>; DO NOT EDIT.` の形で書かれており、presence と within の規則も含めて同じ形です。
+- `unlinked`：ヘッダがどの規則も名指さない部材（`app.go` など）。規則に結び付けません。
+- `uncarried`：規則を名指さない部材（記録とバイトの食い違い）。
+- `-workspace` を併用すると、記録された Source の span を**いま持っているバイト**と照合します。`sources[].matches` が false のときは終了コード1と理由を返し、「記録が今のファイルを説明していない」ことを黙りません。
+
+**member が manifest の digest と違えば追跡自体を拒否します**（人が編集した生成物を、生成器が書いたバイトとして規則に結び付けないため）。追跡が述べるのは出所と一致だけで、規則の正しさ・Owner 受理・実行許可ではありません。
 ### 公開する前に、何が書かれ何が変わるかを見る
 
 `-plan` は公開先へ書かず、ビルドもしません。計画した部材、前回公開した世代からの差分、走らなかった段階を返します。
@@ -494,18 +517,20 @@ tei target -workspace ./workspace -out ./generated-go \
 生成物を、既に自分のファイルを持つホスト（既存プロジェクト）のディレクトリへ置くときは `-place` を使います。
 
 ```bash
-tei target -workspace ./workspace -out ./host/internal/generated -place
+tei target -workspace ./workspace -out ./host/cmd/generated -place
 ```
+
+この Go の例で配置するのは `package main` の独立した実行プログラムのソースです。既存の Go コードから `import` して呼び出すライブラリではありません。`-place` はファイルの配置方法を指定するもので、生成物の呼び出し方や既存アプリとの接続を変えるものではありません。
 
 `-place` がない場合、公開は出力先ディレクトリを生成物だけのものとして扱い、TEI の manifest を持たないディレクトリは採用しません。`-place` がある場合、出力先はホストのファイルを持ってよいディレクトリとして扱われます。
 
 - 生成物の部材だけを書き、ホストのほかのファイルは読み取りも変更もしません。
 - 部材のパスにホストのファイルが既にある場合（TEI の manifest が記録していないパス）は、**何も書く前に** `TARGET_PLACEMENT_REFUSED` で拒否します。生成物でホストの手書きファイルを上書きしません（`-replace` でも上書きしません）。
 - 前回の配置が書いた部材は、`-replace` なしでは編集されていれば拒否し、`-replace` で置き換えます。
-- ホストの `go.mod`・`go.sum` は引き継ぎません（生成物のモジュールが必要なら別ディレクトリへ）。
+- 上の例はソースの配置だけです。既存の Go モジュールの中でビルドする場合は、そのプロジェクトが必要な依存関係を管理します。独立したモジュールとしてビルドするなら `-module` と `-build` で生成した `go.mod`・`go.sum`（必要な場合）を使います。配置先にある管理外のモジュールファイルは上書きしません。既存モジュールの下に別の `go.mod` を置くと別モジュールになるため、親側の `go test ./...` だけではその試験を実行できません。生成したモジュールのディレクトリでもビルド・試験します。
 - 生成物の部材だけでなく、配置が書く `input-record.json`・`codegen-manifest.json` も、ホストの管理外ファイルと衝突すれば書き込み前に拒否します。
 - 配置先・部材パス・親ディレクトリが symbolic link や通常ファイルでない場合も、書き込み前に拒否します。hard link、および計画と書き込みの間の並行変更は、内容の digest だけでは所有境界を保証しません。
-- `-plan -place` は、書き込みなしで同じ衝突判定と配置予定を返します。
+- `-plan -place` は、その計画に含まれる部材について、書き込みなしで配置時と同じ衝突判定を行い、配置予定を返します。計画ではビルドを実行しないため、ビルド後の実行物・`build-closure.json`・モジュールファイルまで配置できることは保証しません。
 - C target も同じ `-place`／`-plan` を使えます（C 束縛は対象のクロスコンパイラでビルドするため、`-build`・`-verify` は対象外）。
 - `-place` は `-atomic`（ディレクトリ全体の置換）と併用できません。ホストを丸ごと入れ替えないためです。
 ### 生成した実行物に、記録と期待する答えを問う

@@ -42,11 +42,15 @@ var runPatternRe = regexp.MustCompile(`-run '([^']*)'`)
 // packageTargetRe finds the package a `go test` line names.
 var packageTargetRe = regexp.MustCompile(`\./((?:[A-Za-z0-9_.\-]|\*|/)+)`)
 
-// selection is one `-run` argument and the tests it selects.
+// selection is one `-run` argument and the tests it selects. Package is set
+// for selections that a generated region owns: a region is keyed by its
+// expression and occurrence, and its package is part of what the catalog states
+// per region (#8515 PR3).
 type selection struct {
 	Workflow string   `json:"workflow"`
 	Pattern  string   `json:"pattern"`
 	Tests    []string `json:"tests"`
+	Package  string   `json:"package,omitempty"`
 }
 
 // catalog is the file this tool writes.
@@ -64,9 +68,13 @@ type catalog struct {
 	RequiredByWorkflow map[string][]string `json:"requiredByWorkflow,omitempty"`
 }
 
-// testNames returns every top-level test name in the module.
-func testNames(root string) (map[string]bool, error) {
-	names := map[string]bool{}
+// testIndex returns every top-level test name in the module, mapped to the set
+// of package directories that declare it. A test name can be declared in more
+// than one package (lifecyclepg and lifecyclesqlite both declare
+// TestTwoProcessesCannotBothDispatch), so a single package would silently
+// mis-attribute the name; the set keeps both.
+func testIndex(root string) (map[string]map[string]bool, error) {
+	index := map[string]map[string]bool{}
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -85,18 +93,46 @@ func testNames(root string) (map[string]bool, error) {
 		if readErr != nil {
 			return readErr
 		}
+		pkg, relErr := filepath.Rel(root, filepath.Dir(path))
+		if relErr != nil {
+			return relErr
+		}
+		pkg = filepath.ToSlash(pkg)
 		for _, match := range testFuncStartRe.FindAllStringSubmatch(string(text), -1) {
-			names[match[1]] = true
+			if index[match[1]] == nil {
+				index[match[1]] = map[string]bool{}
+			}
+			index[match[1]][pkg] = true
 		}
 		return nil
 	})
-	return names, err
+	return index, err
 }
 
 // selections returns every `-run` argument in the workflows with the tests it
 // selects. A pattern that compiles but selects nothing is kept with an empty
 // list: that is the case a reader most needs to see.
-func selections(root string, names map[string]bool) ([]selection, error) {
+// stripCommentLines removes full-line comments from a workflow body before it is
+// scanned for -run selections. A commented-out command is prose, not a selection.
+// Generated markers stay: they are comments by syntax but carry the region
+// identity the scan reads.
+func stripCommentLines(body string) string {
+	lines := strings.Split(body, "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") &&
+			!strings.HasPrefix(trimmed, "# BEGIN generated: ci-selection") &&
+			!strings.HasPrefix(trimmed, "# END generated: ci-selection") {
+			out = append(out, "")
+			continue
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
+}
+
+func selections(root string, names map[string]map[string]bool) ([]selection, error) {
 	paths, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
 	if err != nil {
 		return nil, err
@@ -110,8 +146,9 @@ func selections(root string, names map[string]bool) ([]selection, error) {
 		if readErr != nil {
 			return nil, readErr
 		}
-		body := string(text)
+		body := stripCommentLines(string(text))
 		workflow := filepath.Base(path)
+		regionPackages := generatedRegionPackages(body)
 		for _, match := range runPatternRe.FindAllStringSubmatch(body, -1) {
 			pattern := match[1]
 			compiled, compileErr := regexp.Compile(pattern)
@@ -121,14 +158,31 @@ func selections(root string, names map[string]bool) ([]selection, error) {
 				out = append(out, selection{Workflow: workflow, Pattern: pattern, Tests: []string{}})
 				continue
 			}
+			regionPackage := regionPackages[pattern]
 			selected := []string{}
 			for name := range names {
-				if compiled.MatchString(name) {
-					selected = append(selected, name)
+				if !compiled.MatchString(name) {
+					continue
 				}
+				// A generated region runs exactly one package. A repo-wide name
+				// expansion would attribute a same-named test declared in another
+				// package to this region, so the region's entry only takes tests
+				// that package declares: the catalog's tests are the set the
+				// command actually executes.
+				if !packageMatchesRegion(regionPackage, names[name]) {
+					continue
+				}
+				selected = append(selected, name)
 			}
 			sort.Strings(selected)
-			out = append(out, selection{Workflow: workflow, Pattern: pattern, Tests: selected})
+			out = append(out, selection{
+				Workflow: workflow,
+				Pattern:  pattern,
+				Tests:    selected,
+				// A generated region states its package in its command; that is
+				// the package half of the region's catalog entry (#8515 PR3).
+				Package: regionPackages[pattern],
+			})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -142,14 +196,14 @@ func selections(root string, names map[string]bool) ([]selection, error) {
 
 // build assembles the catalog for a module root.
 func build(root string) (catalog, int, error) {
-	names, err := testNames(root)
+	index, err := testIndex(root)
 	if err != nil {
 		return catalog{}, 0, err
 	}
-	if len(names) == 0 {
+	if len(index) == 0 {
 		return catalog{}, 0, fmt.Errorf("no test names found under %s", root)
 	}
-	parts, err := selections(root, names)
+	parts, err := selections(root, index)
 	if err != nil {
 		return catalog{}, 0, err
 	}
@@ -160,7 +214,50 @@ func build(root string) (catalog, int, error) {
 	if reqErr != nil {
 		return catalog{}, 0, reqErr
 	}
-	return catalog{Schema: schema, Selections: parts, RequiredByWorkflow: required}, len(names), nil
+	return catalog{Schema: schema, Selections: parts, RequiredByWorkflow: required}, len(index), nil
+}
+
+// packageMatchesRegion reports whether a package set belongs to the package
+// expression a generated region states. A region may name a subtree
+// (./internal/concern/...), in which case packages under that directory match;
+// otherwise the package must be declared exactly.
+func packageMatchesRegion(packageExpr string, pkgs map[string]bool) bool {
+	if packageExpr == "" {
+		return true
+	}
+	if strings.HasSuffix(packageExpr, "/...") {
+		prefix := strings.TrimSuffix(packageExpr, "/...")
+		for pkg := range pkgs {
+			if pkg == prefix || strings.HasPrefix(pkg, prefix+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	return pkgs[packageExpr]
+}
+
+// validateCatalog checks the half of the contract that does not need a
+// workflow: every test name a catalog selection lists must exist in the
+// repository, and when a selection states a package the test must be declared
+// in that package. A name that does not exist is exactly the drift the catalog
+// is supposed to prevent, so generation refuses it instead of emitting an
+// expression that can never match.
+func validateCatalog(cat catalog, index map[string]map[string]bool) error {
+	for _, part := range cat.Selections {
+		for _, name := range part.Tests {
+			pkgs, known := index[name]
+			if !known || len(pkgs) == 0 {
+				return fmt.Errorf("%s: selection %q lists %q, which is not a test in the repository",
+					part.Workflow, part.Pattern, name)
+			}
+			if !packageMatchesRegion(part.Package, pkgs) {
+				return fmt.Errorf("%s: selection %q states package %q but %q is not declared there",
+					part.Workflow, part.Pattern, part.Package, name)
+			}
+		}
+	}
+	return nil
 }
 
 // unmarshaledCatalog reads a catalog file.
@@ -177,12 +274,59 @@ func unmarshaledCatalog(path string) (catalog, error) {
 }
 
 func main() {
-	catalogOut := flag.String("catalog-out", "", "write the catalog here instead of overwriting anything")
+	catalogPath := flag.String("catalog-out", "", "catalog file: read as the source with -generate/-check, written with -catalog-out")
 	printSummary := flag.Bool("print", false, "print a summary of the selections")
-	check := flag.Bool("check", false, "compare a freshly built catalog with the committed one at -catalog-out")
-	generate := flag.Bool("generate", false, "rewrite the marked -run regions of every workflow from the catalog, then rewrite the catalog")
+	check := flag.Bool("check", false, "check that the committed workflows match the generation from the catalog at -catalog-out")
+	generate := flag.Bool("generate", false, "rewrite the marked regions from the catalog at -catalog-out; the catalog is not rewritten")
 	root := flag.String("root", ".", "module root to read")
 	flag.Parse()
+
+	if *generate || *check {
+		if *catalogPath == "" {
+			fmt.Fprintf(os.Stderr, "repository-ci-selection: -generate and -check need -catalog-out naming the catalog to read\n")
+			os.Exit(2)
+		}
+		index, indexErr := testIndex(*root)
+		if indexErr != nil {
+			fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", indexErr)
+			os.Exit(1)
+		}
+		committed, readErr := unmarshaledCatalog(*catalogPath)
+		if readErr != nil {
+			fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", readErr)
+			os.Exit(1)
+		}
+		if validateErr := validateCatalog(committed, index); validateErr != nil {
+			fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", validateErr)
+			os.Exit(1)
+		}
+		if *generate {
+			// The catalog is the input here. Generation never writes it: a name
+			// is edited in one place, and the workflows follow (#8515 PR3).
+			changed, genErr := generateWorkflows(*root, committed)
+			if genErr != nil {
+				fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", genErr)
+				os.Exit(1)
+			}
+			fmt.Printf("generated %d workflow(s) from %s (%d selections); the catalog was not rewritten\n",
+				len(changed), *catalogPath, len(committed.Selections))
+			return
+		}
+		mismatched, chkErr := checkWorkflows(*root, committed)
+		if chkErr != nil {
+			fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", chkErr)
+			os.Exit(1)
+		}
+		if len(mismatched) > 0 {
+			fmt.Fprintf(os.Stderr, "repository-ci-selection: %s does not generate these workflows:\n", *catalogPath)
+			for _, workflow := range mismatched {
+				fmt.Fprintf(os.Stderr, "  %s\n", workflow)
+			}
+			os.Exit(1)
+		}
+		fmt.Printf("workflows match the generation from %s (%d selections)\n", *catalogPath, len(committed.Selections))
+		return
+	}
 
 	built, testCount, err := build(*root)
 	if err != nil {
@@ -191,60 +335,20 @@ func main() {
 	}
 
 	switch {
-	case *generate:
-		// Generation changes the `-run` expressions, so the catalog is rebuilt
-		// from the generated workflows and written afterwards: one pass leaves
-		// both the workflows and the catalog at a fixed point.
-		if *catalogOut == "" {
-			fmt.Fprintf(os.Stderr, "repository-ci-selection: -generate needs -catalog-out\n")
-			os.Exit(2)
-		}
-		written, genErr := generateWorkflows(*root, built)
-		if genErr != nil {
-			fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", genErr)
-			os.Exit(1)
-		}
-		regenerated, _, buildErr := build(*root)
-		if buildErr != nil {
-			fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", buildErr)
-			os.Exit(1)
-		}
-		raw, marshalErr := json.MarshalIndent(regenerated, "", "  ")
-		if marshalErr != nil {
-			fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", marshalErr)
-			os.Exit(1)
-		}
-		if writeErr := os.WriteFile(*catalogOut, append(raw, '\n'), 0o644); writeErr != nil {
-			fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", writeErr)
-			os.Exit(1)
-		}
-		fmt.Printf("generated %d workflow(s); wrote %s (%d selections)\n", len(written), *catalogOut, len(regenerated.Selections))
-	case *check:
-		if *catalogOut == "" {
-			fmt.Fprintf(os.Stderr, "repository-ci-selection: -check needs -catalog-out\n")
-			os.Exit(2)
-		}
-		committed, readErr := unmarshaledCatalog(*catalogOut)
-		if readErr != nil {
-			fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", readErr)
-			os.Exit(1)
-		}
-		if comparableJSON(built) != comparableJSON(committed) {
-			fmt.Fprintf(os.Stderr, "repository-ci-selection: %s is stale; run -catalog-out to regenerate\n", *catalogOut)
-			os.Exit(1)
-		}
-		fmt.Printf("catalog matches %s (%d selections)\n", *catalogOut, len(built.Selections))
-	case *catalogOut != "":
+	case *catalogPath != "":
+		// Writing the catalog is the explicit refresh (migration) step: it
+		// records what the workflows select today, including each generated
+		// region's package, so the catalog can be used as the source next.
 		raw, marshalErr := json.MarshalIndent(built, "", "  ")
 		if marshalErr != nil {
 			fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", marshalErr)
 			os.Exit(1)
 		}
-		if writeErr := os.WriteFile(*catalogOut, append(raw, '\n'), 0o644); writeErr != nil {
+		if writeErr := os.WriteFile(*catalogPath, append(raw, '\n'), 0o644); writeErr != nil {
 			fmt.Fprintf(os.Stderr, "repository-ci-selection: %v\n", writeErr)
 			os.Exit(1)
 		}
-		fmt.Printf("wrote %s (%d selections, %d tests in the repo)\n", *catalogOut, len(built.Selections), testCount)
+		fmt.Printf("wrote %s (%d selections, %d tests in the repo)\n", *catalogPath, len(built.Selections), testCount)
 	case *printSummary:
 		printCatalogSummary(built, testCount)
 	default:

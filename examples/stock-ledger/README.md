@@ -100,7 +100,7 @@ effect-rule stock.movement.records_on_hand {
 
 **`stage in-transaction` は読み方である。** 効果-commit 境界の `RunEffect` は `after-commit` と `compensation` だけを扱い、`in-transaction` は拒否する（`which the transaction already covers`）。つまりこの規則は、**能力自身の実装が同じ取引の中で行う**ことを宣言するもので、製品が後から適用するものではない。宣言は次の2つの投影で読める。
 
-- `tei operations -workspace examples/stock-ledger -application stock_ledger` → `stock_ledger.create.stock.movement` が `effectRules: ["stock.movement.records_on_hand"]` を持つ。
+- `tei operations -workspace examples/stock-ledger -application stock_ledger` → `stock_ledger.create.stock.movement` が `effectRules: ["stock.movement.records_on_hand", "stock.movement.fulfills_waiting", "stock.movement.consumes_reservation", "stock.movement.projects_last_movement"]` を持つ（2026-12-15に実CLIで実測。記録・引当待ちの消化・引当の消費・最終移動の投影の四つ）。
 - `tei integration-surface -workspace examples/stock-ledger` → `stage: in-transaction`・`viaCapability: stock.stock_item.apply_movement`・`onFailure: reject` を持つ接続として出る。宛先・認証・再試行は `not-derived` のままである（規則は「何が・いつ・どの能力を介して」だけを述べ、宛先を決めない）。
 - `tei data-linkage -workspace examples/stock-ledger` → 別名 `stock` が `stock.movement`・`stock.stock_item` の2つのDataに届き、**選ばれているProviderとそれを選んだenvironment**を返す。`host`・`reachable` は `not-derived` のままである（宣言は格納先とProviderを述べるが、そのinstanceを提供するhostも到達性も述べていない）。
 
@@ -121,16 +121,11 @@ effect-rule stock.movement.records_on_hand {
 
 `stock.warehouse.stock` と `stock.warehouse.movements` の親キー列（`warehouse_id`）は、Persistence Mapping ではなく Relation Storage が持つ。これは参照Workspaceの `sales.order.lines` と同じ形である。
 
-## 物理制約で強制していない規則（未解決）
+## 関係の一意を物理制約で強制する
 
-`stock.warehouse.stock.sku_unique`（倉庫の中で SKU が一意）は、**宣言だけで、データベースは重複を拒否しない**。`tei validate` が `RULE_PHYSICAL_ENFORCEMENT_UNDECLARED` の警告でこの状態を示す。
+`stock.warehouse.stock.sku_unique`（倉庫の中で SKU が一意）は、**親キー付きの複合一意制約**（`warehouse_id` と `sku`）でデータベースが強制する。Persistence Mapping の `unique stock_items_warehouse_sku_key` がそれを宣言し、`tei desired-schema` の DDL に `UNIQUE ("warehouse_id", "sku")` が出る。`tei validate` はこの規則に `RULE_PHYSICAL_ENFORCEMENT_UNDECLARED` を出さない。同じ倉庫に同じ SKU を入れると `23505`（重複キー）で拒否され、別の倉庫の同じ SKU は通る（2026-12-18に実PostgreSQLで確認）。
 
-強制できない理由は二つある。
-
-1. 倉庫の列（`warehouse_id`）は Relation Storage が持ち、Persistence Mapping の列ではない。TEI の物理一意制約は Persistence Mapping の属性にしか付けられない。
-2. `internal/validation/rule_physical_enforcement.go` の `constraintCovers` は、規則の属性集合と**完全に同じ**集合の一意制約だけを強制済みと認める。`(warehouse_id, sku)` の複合一意制約を付けられても、この判定は「過剰」として受理しない。
-
-SKU 単独の一意制約を付けると、別の倉庫に同じ SKU を持つ正しいデータを拒否してしまう。**意味より厳しい制約を付けてはならない**ので、この規則は未強制のまま残す。参照Workspaceの `sales.order.lines.line_number_unique` も同じ警告を受けており、既知の制約である。
+以前は、SKU 単独の一意制約では別倉庫の正しいデータを拒否してしまうため強制できず、`warehouse_id` を併せた複合一意も「規則の属性と完全一致しない」として強制と認められなかった。親キー付きの複合一意を強制として扱う変更（`a55a8ec5c9`）の後、この規則は強制済みになっている。`stock_ledger_cli_cycle_real_db_test.go` は制約を外すと重複が保存でき、答えが変わることも確かめている（規則の宣言だけでは強制されないという限界の観測）。参照Workspaceの `sales.order.lines.line_number_unique` は物理制約が無く、`tei validate` が `RULE_PHYSICAL_ENFORCEMENT_UNDECLARED` を出す（こちらは未強制のまま）。
 
 ## 受入
 
@@ -193,10 +188,202 @@ go test ./cmd/tei -run TestStockLedgerSixStageCycleThroughTheProductCLI -count=1
 
 - ~~**一覧（browse Pattern）の実DB読み取り**~~ **解消。** `tei view -environment` が browse Pattern も読むようになった（PR #6817）。`stock_ledger.warehouse_movements_list` がその実例である。一覧の被覆は常に `partial` で、関係全体の規則は尋ねない。
 - **Application を跨いだ規則の答え**: 一つの Application が複数の関係を持つと、規則の対象関係が揃わない限り `validate` が拒否する。現在は関係ごとに Application を分ける必要がある。
-- **Relation Storage の列を含む複合一意制約**: 上記のとおり、規則の属性を完全一致でしか強制済みと認めないため、親キー列を含む一意性を物理制約で表せない。
 - **棚卸（stock_count）の記録と訂正**: 宣言だけがあって使われていなかった。棚卸を記録する能力（`stock.stock_count.record`）と、現在高を訂正する能力（`stock.stock_item.adjust_to_count`）、両者をつなぐ effect rule（`stock.stock_count.adjusts_on_hand`、`in-transaction`・`on-failure reject`）を足した。実PostgreSQLで確かめた書込みは [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) の「棚卸（stock count）も同じ形で書ける」にある。**訂正は同じ取引の中で行われる**: 棚卸を記録すれば現在高は実地に揃い、拒否されれば記録も現在高も残らない。実測では、数量97の棚卸で現在高が 100→97、数量0の棚卸で 97→0 に動くことを、独立した読み取りで確かめた。
 - **引当（reserved）を動かす能力を足した（Issue #6085 の決着）**: `stock.reservation.place`（確保）・`stock.reservation.release`（解放）を宣言し、`stock.reservation` を Data として持つ。**待ちの方針**: 在庫不足でも受注を成立させる——空きが足りない引当は `waiting`（引当待ち）として記録され、拒否されない。**排他の単位は配備の選択**（`stock_config` の1行で切り替える）: `row` なら空きはその倉庫の行そのもの（`FOR UPDATE`）、`product` なら商品全体が一つの繋ぎで（取引スコープのアドバイザリロック）、**全量を単一の在庫行から確保できるときだけ placed**（最も空きの大きい行、同順は倉庫昇順）。1行で足りなければ **waiting で全行不変**——部分確保の placed は誤った成功であり、分割確保は明示的に非対応である（1件の引当が複数の行にまたがると、単一の記録から解放も消費もできない。#8276 の再レビューで修正）。待ちの消化は**倉庫＋SKUに局所**する（入荷した倉庫の待ちだけを消化する。商品単位の在庫融通は別の業務判断）。**待ちの消化は受付順**（reservation_id 昇順）で、空きが足りない引当に当たったらそこで止める（後の小さい引当を追い越さない）。消化は入荷の**同じ取引の中**で行う（effect rule `stock.movement.fulfills_waiting`、`in-transaction`・`on-failure reject`）。実PostgreSQLでの同時実行の実測は [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) の「引当（reservation）」にある。
 
 **確定後に動く派生も足した**: 在庫行の投影 `lastMovementOn`（この行に最後に記録された入出庫の日付）は、原子性に関わらない値なので、`stage after-commit` で宣言する——記録の確定の後に別の取引で写り、派生が失敗しても記録の確定は戻らない（製品の effectlog の受領に失敗が記録され、独立した観測が可視性を確かめる。実測は [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) の「確定後に動く派生」にある）。
 
 **ライフサイクルの残り2面（#6085 の後に足した）**: 出荷が引当を消費する（`movement` がどの引当を出荷したかを名指すと、現在高と引当を同じ取引で一緒に減らし `fulfilled` にする——`effect rule stock.movement.consumes_reservation`）と、解放が待ちを繰り上げる（解放で生まれた空きを、同じ取引の中で受付順の待ちに渡す——`effect rule stock.reservation.release.fulfills_waiting`）。**受注側（確定）と在庫側の鎖の継ぎ目はここで閉じる**: 受注が確定して引当を置き、出荷がその引当を消費するとき、両側の帳票は一枚の取引の中で一致する。受注側の application とこの台帳を横断 effect rule でつなぐ作業は、この継ぎ目に接続する位置として残してある。
+
+## 振る舞い仕様（README駆動BDD）
+
+S1〜S4 は実DBを使わず、在庫台帳の宣言とCLIの投影を確かめる。S5 は[使い捨てPostgreSQLの前提](#手元で実行する)が揃った場合に、既存の受入試験を名指しして実行する。前提がなければ S5 は `NOT RUN` となり、実DBの読み取りは未確認のまま残る。方法と限界は[README駆動BDD](../../docs/readme-driven-bdd.md)を参照する。
+
+S5 の合格は製品CLIによる読み取りの証拠であり、生成物の起動を示さない。生成・ビルド・起動・HTTP応答は、同じ在庫台帳の[CLI一巡受入](#cliだけで一巡する)が別に確かめる。
+
+```bash
+go run ./tools/readme-bdd -readme examples/stock-ledger/README.md
+```
+
+| 制約ID | 業務上の制約 | 独立Expectedの由来 |
+| --- | --- | --- |
+| S1 | 在庫台帳の宣言は製品の検証を通る | `tei validate` の成功契約（2026-12-15に実測: 終了コード0・末尾`ok`） |
+| S2 | 入出庫の記録は、記録・現在高・引当待ち・引当消費・最終移動の四つのeffect ruleを介し、業務キーと前提条件を持つ | `tei operations` の実測（2026-12-15。本README §現在高は入出庫と一緒に動く・§使っていない標準機構の記述） |
+| S3 | 現在高の更新は `in-transaction`・`stock.stock_item.apply_movement` 経由・`on-failure reject` であり、宛先・認証・再試行を発明しない | `tei integration-surface` の実測（2026-12-15: `records_on_hand` 接続と `not-derived` の配送欄） |
+| S4 | 別名 `stock` は入出庫と在庫行の2 Data・2表に届き、Providerは`postgres`/`development`、hostと到達性は`not-derived`である | `tei data-linkage` の実測（2026-12-15。本README §現在高は入出庫と一緒に動く） |
+| S5 | 倉庫を指定した入出庫明細は実DBの対象行を完全被覆し、数量・日付の答えを返す。基準日が欠ける場合は、その項目を理由として未決定を返す | [Seed](../../testdata/stock-ledger/seed.sql) と [独立Expected](../../testdata/stock-ledger/expected.json) を使う [既存の実DB受入](../../cmd/tei/stock_ledger_pg_test.go) |
+
+S5 を実行する場合は、使い捨てDBの2変数に加え、`TEI_README_BDD_STOCK_LEDGER` を空でない値（例: `1`）に設定する。試験はスキーマを作成・削除するので、共有DBや本番DBでは実行しない。環境変数があっても接続できなければ失敗する。Go の終了コードだけでは試験なし・SKIP を区別できないため、試験と入出庫の副試験の合格行も照合する。
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "S5-postgres-warehouse-movements",
+  "constraint": "S5",
+  "kind": "normal",
+  "cwd": ".",
+  "requires": {
+    "env": ["TEI_README_BDD_STOCK_LEDGER", "TEI_VIEW_PG_DSN", "TEI_VIEW_PG_CONFIRM_ISOLATED"],
+    "reason": "使い捨てPostgreSQLで在庫台帳の実DB受入を実行する"
+  },
+  "argv": ["go", "test", "./cmd/tei", "-count=1", "-v", "-run", "^TestStockLedgerReadsRealPostgresThroughTheProductCLI$/^movements_per_warehouse$"],
+  "timeoutSeconds": 600,
+  "expect": {
+    "exitCode": 0,
+    "stdoutContains": [
+      "--- PASS: TestStockLedgerReadsRealPostgresThroughTheProductCLI (",
+      "--- PASS: TestStockLedgerReadsRealPostgresThroughTheProductCLI/movements_per_warehouse ("
+    ]
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "S1-ledger-validates",
+  "constraint": "S1",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "validate", "-workspace", "examples/stock-ledger"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutEndsWith": "ok"
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "S2-record-operation-effects",
+  "constraint": "S2",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "operations", "-workspace", "examples/stock-ledger", "-application", "stock_ledger"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "schemaVersion": "tei.operations.operation-surface/v0",
+      "effect": "read-only",
+      "application": "stock_ledger"
+    },
+    "stdoutJSONArrayContains": [
+      {
+        "path": "operations",
+        "match": {
+          "id": "stock_ledger.create.stock.movement",
+          "kind": "create",
+          "target": "stock.movement",
+          "origin": "overridden",
+          "overriddenBy": "stock_ledger.record_movement",
+          "binding": "stock.movement.record",
+          "autonomy": "attended",
+          "effects": ["create:stock.movement"],
+          "preconditions": ["stock.movement.moved_on_not_after_counted_on", "stock.movement.quantity_positive"],
+          "effectRules": [
+            "stock.movement.records_on_hand",
+            "stock.movement.fulfills_waiting",
+            "stock.movement.consumes_reservation",
+            "stock.movement.projects_last_movement"
+          ]
+        }
+      }
+    ]
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "S3-on-hand-in-transaction",
+  "constraint": "S3",
+  "kind": "boundary",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "integration-surface", "-workspace", "examples/stock-ledger"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "schemaVersion": "tei.operations.integration-surface/v0",
+      "effect": "read-only"
+    },
+    "stdoutJSONArrayContains": [
+      {
+        "path": "connections",
+        "match": {
+          "ruleId": "stock.movement.records_on_hand",
+          "trigger": "stock.movement.record",
+          "stage": "in-transaction",
+          "effectKind": "update",
+          "effectData": "stock.stock_item",
+          "viaCapability": "stock.stock_item.apply_movement",
+          "onFailure": "reject",
+          "delivery": {
+            "destination": "not-derived",
+            "messageFormat": "not-derived",
+            "authentication": "not-derived",
+            "retry": "not-derived",
+            "idempotencyKey": "not-derived",
+            "deliveryReceipt": "not-derived"
+          }
+        }
+      }
+    ]
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "S4-data-linkage-declared",
+  "constraint": "S4",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "data-linkage", "-workspace", "examples/stock-ledger"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "schemaVersion": "tei.operations.data-linkage/v0",
+      "effect": "read-only"
+    },
+    "stdoutJSONArrayContains": [
+      {
+        "path": "links",
+        "match": {
+          "data": "stock.movement",
+          "table": "public.stock_movements",
+          "targetDatabase": "stock_core",
+          "access": "read-write",
+          "provider": {
+            "selected": "postgres",
+            "environment": "development",
+            "host": "not-derived",
+            "reachable": "not-derived"
+          }
+        }
+      },
+      {
+        "path": "links",
+        "match": {
+          "data": "stock.stock_item",
+          "table": "public.stock_items",
+          "targetDatabase": "stock_core",
+          "access": "read-write",
+          "provider": {
+            "selected": "postgres",
+            "environment": "development",
+            "host": "not-derived",
+            "reachable": "not-derived"
+          }
+        }
+      }
+    ]
+  }
+}
+```

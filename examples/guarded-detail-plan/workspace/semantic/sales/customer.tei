@@ -1,0 +1,29 @@
+﻿namespace sales
+
+data Customer {
+    attribute customer_id type std.identifier
+    attribute name type std.text
+
+    candidate-key CustomerKey {
+        field sales.customer.customer_id
+    }
+}
+
+// 明細集合のダイジェストと試行の記録を、この能力は束縛へ要求する。
+// run-plan は、呼び出し元がその両方を満たすと述べない限り、段の手前で止まる。
+capability sales.customer.save_all {
+    input customer sales.customer
+    outcome saved sales.customer
+    outcome conflict sales.customer
+    effect update sales.customer
+    detailGuard digest
+    receipt required
+}
+
+run-plan sales.customer.save_plan {
+    operation sales.customer.save_all
+    key sales.customer.customer_id
+    resume checkpoint
+    output sales.customer
+    autonomy unattended
+}
