@@ -13,7 +13,7 @@ import (
 
 const (
 	// DSNEnv names the disposable PostgreSQL database.
-	DSNEnv = "TEI_ODR_DSN"
+	DSNEnv = "TEI_ODR_POSTGRES_DSN"
 	// ConfirmEnv must equal ConfirmValue to confirm the database is disposable.
 	ConfirmEnv   = "TEI_ODR_CONFIRM_ISOLATED"
 	ConfirmValue = "tei_odr"
@@ -26,7 +26,7 @@ const usage = `usage: tei-order-data-realization <command> [flags]
 commands:
   design -out DIR      steps 1-4 only (no database); writes DIR/chain-record.json
   run    -out DIR      steps 1-10 against the disposable PostgreSQL database in
-                       TEI_ODR_DSN (TEI_ODR_CONFIRM_ISOLATED=tei_odr is required)
+                       TEI_ODR_POSTGRES_DSN (TEI_ODR_CONFIRM_ISOLATED=tei_odr is required)
 
 flags:
   -workspace DIR       workspace to copy (default reference/workspace); it is only read

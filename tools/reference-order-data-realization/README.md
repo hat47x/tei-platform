@@ -21,7 +21,7 @@ go test ./tools/reference-order-data-realization/ -count=1
 go run ./tools/reference-order-data-realization/cmd/tei-order-data-realization design -out <出力先>
 ```
 
-実DBの試験は、環境変数`TEI_ODR_DSN`(使い捨てのDB)と`TEI_ODR_CONFIRM_ISOLATED=tei_odr`がないとskipします。skipは合格の根拠になりません。工程10は、Pythonが見つからなければskipせずに失敗します(`TEI_ODR_PYTHON`で指定できます)。CIでは[tei-order-data-realization-postgres-ci.yml](../../.github/workflows/tei-order-data-realization-postgres-ci.yml)が、このツールか参照Workspaceの変更で走り、skipを失敗として扱います。
+実DBの試験は、環境変数`TEI_ODR_POSTGRES_DSN`(使い捨てのDB)と`TEI_ODR_CONFIRM_ISOLATED=tei_odr`がないとskipします。skipは合格の根拠になりません。工程10は、Pythonが見つからなければskipせずに失敗します(`TEI_ODR_PYTHON`で指定できます)。CIでは[tei-order-data-realization-postgres-ci.yml](../../.github/workflows/tei-order-data-realization-postgres-ci.yml)が、このツールか参照Workspaceの変更で走り、skipを失敗として扱います。
 
 `reference/workspace`は読むだけです。一時ディレクトリへ三つ複製します(変更前の版R0のまま残す複製、通しで変更する複製、二つの判断を行わない複製)。
 
