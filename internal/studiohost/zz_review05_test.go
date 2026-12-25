@@ -16,7 +16,7 @@ import (
 
 // Review only: the create entrance Studio calls, one input at a time, against real PostgreSQL.
 // "nullable" has optional columns and the table takes NULL. "required" declares every column required and the table is NOT NULL.
-func TestReview05StudioCreateEntrance(t *testing.T) {
+func TestReview05ValueTable(t *testing.T) {
 	for _, null := range []string{"optional", "required"} {
 		t.Run(null, func(t *testing.T) { review05(t, null) })
 	}
@@ -48,14 +48,15 @@ func review05(t *testing.T, null string) {
 			t.Fatal(err)
 		}
 	}
-	edit("semantic/school/student.tei", "    attribute status type std.code\n", "    attribute status type std.code\n    attribute heldOn type std.date\n    attribute seenAt type std.datetime\n    attribute active type std.boolean\n")
+	edit("semantic/school/student.tei", "    attribute status type std.code\n", "    attribute status type std.code\n    attribute heldOn type std.date\n    attribute seenAt type std.datetime\n    attribute active type std.boolean\n    attribute weight type std.decimal\n")
 	edit("databases/school-core/persistence/student.tei",
 		"class_id -> class_id storage int64 required", "class_id -> class_id storage int64 "+null,
 		"score -> score storage decimal required", "score -> score storage decimal "+null,
 		"status -> status storage varchar required\n", "status -> status storage varchar "+null+"\n"+
 			"    column school.student.held_on -> held_on storage date "+null+"\n"+
 			"    column school.student.seen_at -> seen_at storage datetime-tz "+null+"\n"+
-			"    column school.student.active -> active storage boolean "+null+"\n")
+			"    column school.student.active -> active storage boolean "+null+"\n"+
+			"    column school.student.weight -> weight storage decimal(12,3) "+null+"\n")
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +87,7 @@ func review05(t *testing.T, null string) {
 	if _, err := db.Exec(`DROP TABLE IF EXISTS public.school_students`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`CREATE TABLE public.school_students (student_id bigint PRIMARY KEY, class_id bigint` + not + `, full_name text NOT NULL, score numeric` + not + `, status text` + not + `, held_on date` + not + `, seen_at timestamptz` + not + `, active boolean` + not + `)`); err != nil {
+	if _, err := db.Exec(`CREATE TABLE public.school_students (student_id bigint PRIMARY KEY, class_id bigint` + not + `, full_name text NOT NULL, score numeric` + not + `, status text` + not + `, held_on date` + not + `, seen_at timestamptz` + not + `, active boolean` + not + `, weight numeric(12,3)` + not + `)`); err != nil {
 		t.Fatal(err)
 	}
 	adapter, err := standardadapter.New(loaded.World, db, standardadapter.PostgresDialect(), "school_core")
@@ -102,7 +103,7 @@ func review05(t *testing.T, null string) {
 		if _, err := db.Exec(`TRUNCATE public.school_students`); err != nil {
 			t.Fatal(err)
 		}
-		in := map[string]any{"student_id": "1", "class_id": "3", "full_name": "A", "score": "5", "status": "open", "held_on": "2026-12-25", "seen_at": "2026-12-25T09:00:00+09:00", "active": "true"}
+		in := map[string]any{"student_id": "1", "class_id": "3", "full_name": "A", "score": "5", "status": "open", "held_on": "2026-12-25", "seen_at": "2026-12-25T09:00:00+09:00", "active": "true", "weight": "1.5"}
 		if omit {
 			delete(in, column)
 		} else if column != "" {
@@ -127,25 +128,24 @@ func review05(t *testing.T, null string) {
 		t.Logf("REVIEW %s | %s %s | %s | %s", null, column, label, got.Value.Outcome, stored)
 	}
 	try("all-filled", "", nil, false)
-	for _, c := range []string{"student_id", "class_id", "full_name", "score", "status", "held_on", "seen_at", "active"} {
-		try("empty", c, "", false)
-		try("blank", c, " ", false)
-		try("omitted", c, nil, true)
-		try("null", c, nil, false)
+	raw := func(kind, v string) string {
+		var out string
+		if err := db.QueryRow(`SELECT (`+"$1::text)::"+kind+`::text`, v).Scan(&out); err != nil {
+			return "refused"
+		}
+		return "[" + out + "]"
 	}
-	for _, v := range []string{"0", "x", "1.5", " 7 ", "+8", "9223372036854775807", "-9223372036854775808", "9223372036854775808", "-9223372036854775809"} {
-		try("="+v, "class_id", v, false)
+	for _, v := range []string{"5", "+5", "-5", "-0", ".5", "5.", " 5 ", "1e3", "1E-2", "1.2345", "1.2355", "0.0004", "999999999.999", "999999999.9996", "1000000000", "1e400", "1e-400", "1_000", "0x10", "0x1p4", "1,000", "\uff15", "NaN", "Infinity", "-", "."} {
+		try("="+v+" pg="+raw("numeric(12,3)", v), "weight", v, false)
+		try("="+v+" pg="+raw("numeric", v), "score", v, false)
 	}
-	for _, v := range []string{"0", "-1.50", ".", "x", "1e3"} {
-		try("="+v, "score", v, false)
+	for _, v := range []string{"5", "+5", "-0", " 5 ", "1_000", "0x10", "5.0", "\uff15"} {
+		try("="+v+" pg="+raw("bigint", v), "class_id", v, false)
 	}
-	for _, v := range []string{"2026-02-30", "2026/12/25", " 2026-12-25 ", "0000-01-01", "0001-01-01", "9999-12-31"} {
-		try("="+v, "held_on", v, false)
+	for _, v := range []string{"2026-12-25T09:00:00+15:59", "2026-12-25T09:00:00+16:00", "0001-01-01T00:00:00+09:00", "0001-01-01T09:00:00+09:00", "9999-12-31T23:59:59-09:00", "2026-12-25T09:00:00.1234567Z", "2026-12-25T23:59:60Z", "2026-12-25t09:00:00z"} {
+		try("="+v+" pg="+raw("timestamptz", v), "seen_at", v, false)
 	}
-	for _, v := range []string{"2026-12-25T09:00", "2026-12-25T00:00:00Z", "2026-12-25 09:00:00+09:00", "0000-01-01T00:00:00Z", "0001-01-01T00:00:00+09:00", "9999-12-31T23:59:59Z", "2026-12-25T09:00:00+15:59", "2026-12-25T09:00:00+16:00", "2026-12-25T09:00:00+23:59"} {
-		try("="+v, "seen_at", v, false)
-	}
-	for _, v := range []string{"false", "FALSE", "0", "maybe"} {
-		try("="+v, "active", v, false)
+	for _, v := range []string{"true", "TRUE", " true ", "t", "1", "yes"} {
+		try("="+v+" pg="+raw("boolean", v), "active", v, false)
 	}
 }
