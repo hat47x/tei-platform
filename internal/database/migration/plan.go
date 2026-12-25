@@ -17,6 +17,16 @@ import (
 // reconciliation. The native PostgreSQL history table has its own lifecycle.
 // Keep it in the original observation, including the drift fingerprint.
 func CompareApplicationSchema(desired, actual physical.SchemaSnapshot, provider environment.DatabaseProvider) (schemadiff.Diff, error) {
+	if provider == environment.ProviderSQLite && slices.ContainsFunc(actual.Tables, isSQLiteHistory) {
+		declared := slices.IndexFunc(desired.Tables, func(table physical.Table) bool {
+			return strings.EqualFold(table.QualifiedName(), "main."+MigrationHistoryTable)
+		})
+		if declared < 0 {
+			actual.Tables = slices.DeleteFunc(slices.Clone(actual.Tables), isSQLiteHistory)
+		} else if !isSQLiteHistory(desired.Tables[declared]) {
+			return schemadiff.Diff{}, fmt.Errorf("main.%s in the database is the migration history of a generated application, and the model declares another table with that name; give the declared table another name", MigrationHistoryTable)
+		}
+	}
 	if provider != environment.ProviderPostgres {
 		return schemadiff.Compare(desired.Normalize(), actual.Normalize())
 	}
@@ -43,6 +53,20 @@ func CompareApplicationSchema(desired, actual physical.SchemaSnapshot, provider 
 	}
 	actual.Tables = tables
 	return schemadiff.Compare(desired.Normalize(), actual.Normalize())
+}
+
+// isSQLiteHistory recognizes the history table a generated SQLite application
+// creates (tools/reference-application-binary/templates/migrations.go.tmpl) by
+// its columns too: SQLite reserves no name, so a business table may share it.
+func isSQLiteHistory(table physical.Table) bool {
+	var columns []string
+	for _, column := range table.Columns {
+		columns = append(columns, column.Name)
+	}
+	slices.Sort(columns)
+	return table.Schema == "main" && table.Name == MigrationHistoryTable &&
+		(table.Kind == "" || table.Kind == physical.TableKindTable) &&
+		slices.Equal(columns, []string{"applied_at", "checksum", "tool", "version"})
 }
 
 // KeepUnmappedColumns leaves out of a plan every removal of a column the
