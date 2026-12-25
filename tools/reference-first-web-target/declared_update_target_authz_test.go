@@ -839,6 +839,8 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 			{"statement timeout in the update", "update", raise("57014"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"constraint in the update", "update", raise("23505"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
 			{"check in the update", "update", raise("23514"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			// PostgreSQL itself checks this constraint, whose names are values.
+			{"table named after a value in the update", "update", `create temporary table "driver text" (n integer constraint "driver text" check (n > 0)) on commit drop; insert into "driver text" values (0);`, http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
 			{"missing database grant in the update", "update", raise("42501"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"reference restricts", "reference", "", http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
 			{"disconnected at commit", "commit", disconnect, http.StatusBadGateway, "COMMAND_EFFECT_UNKNOWN", "unknown"},
@@ -920,8 +922,8 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				if state := regexp.MustCompile(`errcode = '(\w+)'`).FindStringSubmatch(fault.body); state != nil && !strings.Contains(logged.String(), "SQLSTATE "+state[1]) {
 					t.Errorf("the Host's log does not name SQLSTATE %s: %q", state[1], logged.String())
 				}
-				if fault.where == "reference" && !strings.Contains(logged.String(), " constraint=driver_") {
-					t.Errorf("the Host's log does not name the constraint: %q", logged.String())
+				if fault.where == "reference" && (!strings.Contains(logged.String(), "SQLSTATE 23") || strings.Contains(logged.String(), "driver_")) {
+					t.Errorf("the Host's log holds more or less than the SQLSTATE: %q", logged.String())
 				}
 				if !strings.Contains(logged.String(), "declared update") {
 					t.Errorf("the Host's log does not hold the reason: %q", logged.String())
