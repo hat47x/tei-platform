@@ -2,6 +2,7 @@ package operations
 
 import (
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/detaildigest"
+	"tei/internal/ir"
 )
 
 // InputValueRefusalCode is the closed kind of reason an input value is
@@ -115,6 +117,58 @@ func CheckInputValue(primitive core.CanonicalID, column *persistence.ColumnMappi
 		}
 	}
 	return &raw, nil
+}
+
+// TypingPattern is what may stand in the field while a value is typed: a regular
+// expression, or "" without a limit. It comes from the declarations
+// CheckInputValue reads and admits every value that check accepts, so a screen
+// that holds a field to it stops only what could not be stored.
+func TypingPattern(primitive core.CanonicalID, column *persistence.ColumnMapping) string {
+	kind := storageOfPrimitive(primitive)
+	if column != nil && (kind == "" || column.Storage == persistence.StorageInt64) {
+		kind = column.Storage
+	}
+	switch {
+	case primitive == "std.time":
+		return `^[0-9]{0,2}(:[0-9]{0,2})?$`
+	case kind == persistence.StorageVarchar && column != nil && column.MaxLength != nil:
+		return fmt.Sprintf(`^[\s\S]{0,%d}$`, *column.MaxLength)
+	case kind == persistence.StorageInt64:
+		return `^ *[+-]?[0-9]* *$`
+	case kind == persistence.StorageDecimal:
+		if column != nil {
+			if precision, scale, declared := column.DecimalWidth(); declared {
+				// Zeros at either end carry no value.
+				return fmt.Sprintf(`^ *[+-]?0*[0-9]{0,%d}(\.[0-9]{0,%d}0*)? *$`, precision-scale, scale)
+			}
+		}
+		return `^ *[+-]?[0-9]*(\.[0-9]*)? *$`
+	case kind == persistence.StorageDate:
+		return `^[0-9]{0,4}(-[0-9]{0,2}){0,2}$`
+	case kind == persistence.StorageDateTimeTZ:
+		// Microseconds. A UTC year outside 1-9999 depends on the offset, so only the check can tell.
+		return `^[0-9]{0,4}(-[0-9]{0,2}){0,2}(T[0-9:]{0,8}([.,][0-9]{0,6}0*)?(Z|[+-][0-9:]{0,5})?)?$`
+	}
+	return ""
+}
+
+// InputColumn finds the persisted column the contract named for this
+// attribute. Matching columns that disagree name none.
+func InputColumn(world ir.World, attribute core.CanonicalID, storage, column string) *persistence.ColumnMapping {
+	var found *persistence.ColumnMapping
+	for i := range world.Persistence {
+		for j := range world.Persistence[i].Columns {
+			candidate := &world.Persistence[i].Columns[j]
+			if candidate.Attribute != attribute || string(candidate.Storage) != storage || column != "" && candidate.Column != column {
+				continue
+			}
+			if found != nil && !reflect.DeepEqual(*found, *candidate) {
+				return nil
+			}
+			found = candidate
+		}
+	}
+	return found
 }
 
 // isTextValue reports whether an empty value is a value. The storage decides

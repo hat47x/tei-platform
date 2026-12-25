@@ -391,7 +391,8 @@ function renderExecutionControls(output, plan) {
     if (field.required) input.required = true;
     // The declared width is a contract of the value, not a widget preference:
     // render it as the input's maxlength so a longer value cannot be typed.
-    if (field.maxLength) input.maxLength = field.maxLength;
+    if (field.typing) holdToPattern(input, new RegExp(field.typing, "u"));
+    else if (field.maxLength) input.maxLength = field.maxLength;
     // An initial value is a SUGGESTION for a new record. It goes into the
     // placeholder, never into input.value: pre-filling the control would submit a
     // value the caller never entered as if it were their input.
@@ -420,7 +421,8 @@ function renderExecutionControls(output, plan) {
     input.name = field.attribute;
     input.setAttribute("data-attribute", field.attribute);
     input.required = true;
-    if (field.maxLength) input.maxLength = field.maxLength;
+    if (field.typing) holdToPattern(input, new RegExp(field.typing, "u"));
+    else if (field.maxLength) input.maxLength = field.maxLength;
     label.appendChild(input);
     form.appendChild(label);
     inputs.push(input);
@@ -510,6 +512,23 @@ function renderExecutionControls(output, plan) {
 
   output.appendChild(form);
   output.appendChild(result);
+}
+
+// holdToPattern keeps text out that the declared type cannot hold, typed or
+// pasted. Deleting is never stopped, so a stored value that no longer fits can
+// still be shown and corrected.
+function holdToPattern(input, pattern) {
+  input.addEventListener("beforeinput", (event) => {
+    if (event.data === null || event.isComposing) return;
+    const next = input.value.slice(0, input.selectionStart) + event.data + input.value.slice(input.selectionEnd);
+    if (!pattern.test(next)) event.preventDefault();
+  });
+  // An IME's text cannot be stopped while it is composed.
+  let before = "";
+  input.addEventListener("compositionstart", () => { before = input.value; });
+  input.addEventListener("compositionend", () => {
+    if (!pattern.test(input.value)) input.value = before;
+  });
 }
 
 // runDerivedOperation sends the entered values to the Host and shows what came

@@ -1,6 +1,7 @@
 package operations
 
 import (
+	"regexp"
 	"testing"
 
 	"tei/internal/core"
@@ -109,6 +110,14 @@ func TestTheSharedValueCheck(t *testing.T) {
 		if refusal != nil {
 			got = refuse
 		}
+		// What the check accepts can be typed, one character after another.
+		if pattern := regexp.MustCompile(TypingPattern(core.CanonicalID(c.primitive), &c.column)); got != refuse {
+			for end := range c.raw + "." {
+				if !pattern.MatchString(c.raw[:end]) {
+					t.Errorf("%s %q is accepted but cannot be typed past %q (%s)", c.column.Storage, c.raw, c.raw[:end], pattern)
+				}
+			}
+		}
 		if got != c.want {
 			t.Errorf("%s valueRequired=%v %q = %v (%v), want %v", c.column.Storage, c.valueRequired, c.raw, got, refusal, c.want)
 		}
@@ -145,6 +154,32 @@ func TestTheSharedValueCheckNamesTheRefusalKind(t *testing.T) {
 		_, refusal := CheckInputValue(c.primitive, &c.column, c.valueRequired, c.raw)
 		if refusal == nil || refusal.Code != c.code || refusal.Detail == "" {
 			t.Fatalf("%s %q: refusal=%+v, want code %q with a detail", c.primitive, c.raw, refusal, c.code)
+		}
+	}
+}
+
+// TestADigitPastTheDeclarationCannotBeTyped: a screen stops these at the key.
+func TestADigitPastTheDeclarationCannotBeTyped(t *testing.T) {
+	const opt = persistence.Optional
+	text5, number12, whole := column(persistence.StorageVarchar, opt, 5), column(persistence.StorageDecimal, opt, 12, 3), column(persistence.StorageInt64, opt)
+	number, moment := column(persistence.StorageDecimal, opt), column(persistence.StorageDateTimeTZ, opt)
+	for _, c := range []struct {
+		primitive core.CanonicalID
+		column    persistence.ColumnMapping
+		raw       string
+	}{
+		{"std.text", text5, "あいうえおか"},
+		{"std.text", text5, "12345 "},
+		{"std.decimal", number12, "1.2345"},
+		{"std.decimal", number12, "1000000000"},
+		{"std.decimal", number, "1e"},
+		{"std.decimal", number, "1_"},
+		{"std.identifier", whole, "1."},
+		{"std.datetime", moment, "2026-12-25T09:00:00.1234567"},
+		{"std.datetime", moment, "10000"},
+	} {
+		if pattern := TypingPattern(c.primitive, &c.column); pattern == "" || regexp.MustCompile(pattern).MatchString(c.raw) {
+			t.Errorf("%s %q can be typed (%s)", c.primitive, c.raw, pattern)
 		}
 	}
 }

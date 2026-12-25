@@ -172,6 +172,27 @@ test("a refused value is reported at its field until the field is edited", async
   assert.equal(validity, "");
 });
 
+test("text the declared type cannot hold is kept out, and deleting is not", async () => {
+  const raw = plan();
+  raw.fields[0].typing = "^[\\s\\S]{0,2}$";
+  const {key} = await saveFormWith(raw);
+  const type = (value, data) => {
+    let stopped = false;
+    Object.assign(key, {value, selectionStart: value.length, selectionEnd: value.length});
+    key.emit("beforeinput", {data, preventDefault() { stopped = true; }});
+    return stopped;
+  };
+  assert.equal(type("1", "2"), false);
+  assert.equal(type("12", "3"), true);
+  assert.equal(type("1", "\u{1F600}"), false, "a character, not a UTF-16 unit, is counted");
+  assert.equal(type("12345", null), false, "an old value that no longer fits can be shortened");
+  key.value = "12";
+  key.emit("compositionstart");
+  key.value = "12\u3042";
+  key.emit("compositionend");
+  assert.equal(key.value, "12");
+});
+
 test("a digest response for an older read is dropped, not written", async () => {
   const {h, key, digest, refresh} = await saveForm();
   key.value = "17";
