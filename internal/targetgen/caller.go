@@ -20,7 +20,7 @@ import (
 //
 // The generated program takes no opinion on whether a Rule should hold; it
 // prints the Rule's answer.
-func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader *Reader, detailBindings map[string]string) ([]byte, error) {
+func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader *Reader, detailBindings map[string]string, operations []Operation) ([]byte, error) {
 	if len(out.Trace) == 0 {
 		return nil, fmt.Errorf("no traced Rule to call from the application")
 	}
@@ -424,11 +424,11 @@ func serve() {
 		if detailReader != nil {
 			detailLink = &screenDetailLink{Reader: detailReader, Bindings: detailBindings}
 		}
-		writeScreenHandler(&b, reader, rules, "/", false, detailLink)
+		writeScreenHandler(&b, reader, rules, "/", false, detailLink, operations)
 		writeIdentityHandler(&b, reader)
 		if detailReader != nil {
 			var detail bytes.Buffer
-			writeScreenHandler(&detail, detailReader, nil, "/detail", true, nil)
+			writeScreenHandler(&detail, detailReader, nil, "/detail", true, nil, operations)
 			writeIdentityHandler(&detail, detailReader)
 			renamed, err := renameGeneratedIdentifiers(detail.Bytes(), detailIdentifierMap())
 			if err != nil {

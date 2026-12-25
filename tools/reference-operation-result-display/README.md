@@ -65,10 +65,11 @@ The message text is not an input to classification.
 | Existing answer | Mapping to `submit.Outcome` | Existing display |
 | --- | --- | --- |
 | `status=applied` (no code/conflict) | `Committed` | `confirmed`, write applied; no resend |
-| `status=rejected` with `SAVE_EXPECTED_STATE_CONFLICT` or `row-version`/`expected-state`/`missing` conflict, or an existing conflict code such as `COMMAND_RESOURCE_CONFLICT` | `NotCommitted` + `StatusConflict` | `known-conflict`; reread then a new explicit operation; no resend allowed |
 | `status=rejected` with `COMMAND_EXECUTION_FAILED` or `TIMEOUT`, even beside a conflict value | `Failed` | `failed`, write not established (the code does not show that nothing was written); `lookup-unavailable` and no resend |
-| `status=rejected` with `COMMAND_EFFECT_UNKNOWN`, `COMMAND_PARTIAL_SUCCESS`, `COMMAND_RECORD_FAILED`, or `PROVIDER_PARTIAL`, even beside a conflict value | `Uncertain` | `outcome-unknown` (the code contradicts the status); `lookup-unavailable` and no resend |
-| `status=rejected` otherwise, including `TRANSITION_GUARD_UNRESOLVED`, `TRANSITION_TARGET_FIXED`, `TARGET_OUT_OF_SCOPE`, `HOST_REFUSED`, `HOST_NOT_CONFIGURED`, and `STALE_WORKSPACE_REVISION` | `NotCommitted` with no Runner status | `known-rejection`, write not applied; `check-input`; no resend |
+| `status=rejected` with `SAVE_EXPECTED_STATE_CONFLICT` and no conflict or `row-version`/`expected-state`/`missing`; or `COMMAND_RESOURCE_CONFLICT` / `SAVE_DETAIL_DIGEST_CONFLICT` and no conflict | `NotCommitted` + `StatusConflict` | `known-conflict`; reread then a new explicit operation; no resend allowed |
+| `status=rejected` with `STALE_WORKSPACE_REVISION` and no conflict or `workspace-revision` | `NotCommitted` with no Runner status | `known-rejection`, write not applied; `check-input`; no resend |
+| `status=rejected` with no conflict and a code confirmed to be returned before any write (listed in `declaredUpdateRefusal`), such as `INVALID_REQUEST`, `HOST_REFUSED`, `TRANSITION_GUARD_UNRESOLVED`, `TARGET_OUT_OF_SCOPE`, or `COMMAND_UNAUTHORIZED` | `NotCommitted` with no Runner status | `known-rejection`, write not applied; `check-input`; no resend |
+| every other `status=rejected`: an empty or unlisted code (including `COMMAND_EFFECT_UNKNOWN`, `COMMAND_PARTIAL_SUCCESS`, `COMMAND_RECORD_FAILED`, `PROVIDER_PARTIAL`), or a code that contradicts its conflict value | `Uncertain` | `outcome-unknown`; `lookup-unavailable` and no resend |
 | `status=unknown`, including `COMMAND_EFFECT_UNKNOWN` and `HOST_OUTCOME_UNKNOWN` | `Uncertain` | `outcome-unknown`; no operation ID or usable lookup entry exists in this answer, so `lookup-unavailable` and no resend |
 | unrecognized status, or `applied` with a rejection field | `Uncertain` | stays unknown; never guessed successful |
 
@@ -80,6 +81,61 @@ A stale Workspace revision is a refusal of this generated program, not a
 row-version conflict of the target row, so it is a known rejection rather than
 a known conflict. Conflict recognition uses only the machine-readable
 `conflict`/`code` values; it does not parse message text.
+A conflict value alone does not establish a conflict. A code added later reads
+as an unknown result until it is listed. The generated screen applies the same
+rules and also reads a non-string `status`/`code`/`conflict` as unknown; the
+shared table `testdata/declared_update_answers.json` holds both to them.
+
+One difference is deliberate. A browser may repeat a POST when a reused
+connection closes before the answer, and the page then sees only the second
+answer. So the generated screen keeps the category, but shows the write as
+`not-established` (`screenWrite` in the table) and asks for a reread, unless
+the refusal is decided from the request and the declaration alone. This Go boundary reads the
+answer to one request, so its `not-applied-confirmed` is unchanged.
+
+The generated screen observes this distinction in a real Chrome: a test HTTP
+hop reads the generated app's complete `200 applied` answer (so the Host has
+committed), then answers the browser `421 Misdirected Request` with
+`Connection: close`. Chromium's transport transparently retries the POST once;
+the page script still makes one POST fetch call. A Host
+`403 COMMAND_UNAUTHORIZED` on that retry reaches the page as `known-rejection`
+with write `not-established`; a Host `503 TARGET_PERMISSION_UNAVAILABLE` is
+mapped by the generated route to its `502 HOST_OUTCOME_UNKNOWN` and displayed
+as `outcome-unknown`. Neither says that the first attempt wrote nothing, and
+both refuse a resend. The test observes two POSTs at the HTTP hop, the two
+Host answers above, and the DB row written exactly once.
+
+When the separate GET after an applied answer succeeds and still carries the
+generated screen for the same complete key, the page shows that reread instead
+of leaving old values. With a selected row the fresh operation form's
+`data-target-key` must equal the submitted target; when the row has left the
+list, the fresh page's `.selected-missing` and search form's `selected` value
+must identify that same key. A matching page replaces the selected row/missing
+marker and table, keeps the confirmed result and its disabled submit, and
+updates the displayed version/values of every unedited operation form offered
+for that row. A form with a changed input keeps its old version and expected
+values, so the Host refuses it rather than silently overwriting the person's
+edit; an operation the fresh page no longer offers has its button disabled.
+If a newer operation for the same target has started, the older reread stays
+stale and changes neither display. A different screen/key or an unidentifiable
+page leaves the display alone and reports `confirmed-reread-failed`. No path
+turns either case into a resend. A row whose displayed key or business version
+is empty does not get an operation form: the Host requires a complete non-empty
+key (`KEY_INCOMPLETE`) and version (`PRECONDITION_REQUIRED`).
+
+The real generated multi-operation screen is exercised with two named
+operations on the same order-line key and row version. Each operation has its
+own route and form; the test holds both POST answers to reverse when the page
+receives them. When the newer-started conflict answer arrives first, the late
+older `applied` answer is `stale`, its later GET does not change the displayed
+row/version or the other operation, and the newer result remains current.
+When the older success finishes first, its successful reread updates the
+selected row and every unedited operation form to the new version; a later
+newer conflict result becomes current without reverting that display. A
+success whose reread GET is `503` stays `confirmed-reread-failed` when a later
+newer conflict arrives. Another complete key has its own ordering boundary,
+and re-selecting the same row loads a fresh page with both forms at the new
+version and no result or extra POST.
 
 `reread` is the caller's separate read observation. On `applied` with a failed
 read the write stays `applied-confirmed` and the existing display is
