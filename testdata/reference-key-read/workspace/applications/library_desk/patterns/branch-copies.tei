@@ -1,0 +1,9 @@
+pattern library_desk.branch_copies reference {
+    relation lib.loan.branch_copies
+    datasource main
+    contract-query {
+        contract lib_core.copy
+        query list_by_branch
+        input lib.copy.branch_code -> branch_code
+    }
+}

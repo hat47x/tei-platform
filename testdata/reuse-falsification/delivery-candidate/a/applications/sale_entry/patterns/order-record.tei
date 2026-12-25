@@ -1,0 +1,10 @@
+pattern sale_entry.order_record record {
+    data sale.order
+    interaction {
+        item sale.order.order_id
+        item sale.order.customer_id lookup sale_entry.customer_reference sale.customer.customer_id
+        item sale.order.ship_postal
+        item sale.order.ship_phone
+        item sale.order.ship_address
+    }
+}
