@@ -323,6 +323,9 @@ func TestL5GenerationRefusesAVersionTheTwoReadersReadDifferently(t *testing.T) {
 		{"a version one folder deeper", "archive/" + id + "/migration.tei", version(data("SELECT 1;") + data("SELECT 2;")), "TEI does not"},
 		{"a file that only ends in migration.tei", l5MigrationID + "/old-migration.tei", version(data("SELECT 1;")), "TEI does not"},
 		{"a deeper file with the ID of a version", "archive/x/migration.tei", strings.Replace(version(data("SELECT 1;")), id, l5MigrationID, 1), "more than one"},
+		{"a dialect in capitals", id + "/migration.tei", version("    data sql SQLite {\n        SELECT 1;\n    }\n"), "lower case"},
+		{"a PostgreSQL version of another database with the ID of a version", "../../master-data/migrations/" + l5MigrationID + "/migration.tei", "migration " + l5MigrationID + " {\n    database master_data\n    recovery forward-fix\n    data sql postgres {\n        SELECT 1;\n    }\n}\n", ""},
+		{"a SQLite version of another database with the ID of a version", "../../master-data/migrations/" + l5MigrationID + "/migration.tei", "migration " + l5MigrationID + " {\n    database master_data\n    recovery forward-fix\n    data sql sqlite {\n        SELECT 1;\n    }\n}\n", "more than one"},
 		{"a PostgreSQL version one folder deeper", "archive/" + id + "/migration.tei", version("    data sql postgres {\n        SELECT 1;\n    }\n"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

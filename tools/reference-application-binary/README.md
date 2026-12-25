@@ -42,6 +42,8 @@ go run ./tools/reference-application-binary/cmd/tei-application-binary \
 
 SQLiteの手順がない版は生成を止めません。生成した `migrate` が、その版を示して断ります。版はフォルダー名の順に適用します。
 
+`migrate` が適用後に確かめるのは、版に書いた表と列ができたことだけです。モデルにある列を版に書き忘れても、警告なしに適用済みになります。適用した後のDBを `tei db-introspect -provider sqlite` で観測し、`tei plan-migration -provider sqlite` で比べると見つかります。出たSQLは確認に使うだけで、そのまま流さないでください。
+
 ## `-validations` モード（Validationの規則の門）
 
 Application が `uses validation` で宣言した Validation を、宣言順に評価して最初の不成立で止める Go CLI を生成します。DB・Authorization・効果は持ちません。
