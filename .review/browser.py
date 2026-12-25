@@ -14,7 +14,7 @@ assert len(rows) == 56, len(rows)
 good = {"student_id": "1", "class_id": "3", "full_name": "A", "score": "5", "status": "open", "held_on": "2026-12-25", "seen_at": "2026-12-25T09:00:00+09:00", "active": "true", "weight": "1.5", "ratio": "1", "clock": "10:00"}
 bad = 0
 with sync_playwright() as p:
-    b = p.chromium.launch(); c = b.new_context(permissions=["clipboard-read", "clipboard-write"]); page = c.new_page()
+    b = p.chromium.launch(channel="chrome"); c = b.new_context(permissions=["clipboard-read", "clipboard-write"]); page = c.new_page()
     page.goto(url, wait_until="load")
     page.wait_for_function("document.querySelector('#workspace option')?.value === 'workspace-1'")
     page.locator("#application-id").fill("roster"); page.locator("#operation-id").fill(OP)

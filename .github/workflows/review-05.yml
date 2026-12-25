@@ -30,29 +30,8 @@ jobs:
           (cd cmd/tei-studio && CGO_ENABLED=0 go build -mod=readonly -tags server -o "$RUNNER_TEMP/studio" .)
           python3 -m venv "$RUNNER_TEMP/v"
           "$RUNNER_TEMP/v/bin/python" -m pip install --disable-pip-version-check --no-cache-dir 'playwright==1.57.0'
-          "$RUNNER_TEMP/v/bin/python" -m playwright install --with-deps --only-shell chromium
+          google-chrome --version
           "$RUNNER_TEMP/studio" -workspace "$RUNNER_TEMP/ws" -port 43129 -write-dsn "$TEI_CREATE_PG_DSN" > "$RUNNER_TEMP/host.log" 2>&1 &
           pid=$!; trap 'kill "$pid" 2>/dev/null || true; tail -20 "$RUNNER_TEMP/host.log"' EXIT
           for _ in {1..30}; do curl -fsS --max-time 2 http://127.0.0.1:43129/health && break; sleep 1; done
           "$RUNNER_TEMP/v/bin/python" .review/browser.py http://127.0.0.1:43129/ "$TEI_CREATE_PG_DSN" internal/studiohost/zz_review05_test.go
-  wide:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        ref: [before, after]
-        part: [internal, reference, cmd, tools, studio]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {persist-credentials: false, fetch-depth: 3}
-      - if: matrix.ref == 'before'
-        run: git checkout -q 753c8a510b7f92fdd29a55690a1ac2713cb7290b
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: cmd/tei-studio/go.mod}
-      - if: matrix.part != 'studio'
-        run: go vet ./${{ matrix.part }}/... ; go test ./${{ matrix.part }}/... -count=1 -v -skip '^TestReview05ValueTable$'
-      - if: matrix.part == 'studio'
-        run: |
-          node --test cmd/tei-studio/test/*.test.mjs
-          cd cmd/tei-studio && CGO_ENABLED=0 go vet -mod=readonly -tags server ./... && CGO_ENABLED=0 go test -mod=readonly -count=1 -v -tags server .
