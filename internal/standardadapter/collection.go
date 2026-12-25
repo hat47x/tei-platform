@@ -771,8 +771,12 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 			Precision: column.Precision,
 			Scale:     column.Scale,
 		})
-		if column.Storage == persistence.StorageDecimal {
-			selects = append(selects, column.Column+"::text")
+		if detaildigest.TakesExactText(column.Storage) {
+			// The exact text of the value: a decimal would otherwise arrive rounded
+			// to a provider type, a date as a time.Time and a JSON value as bytes,
+			// none of which the canonical form takes. The rule lives in one place so
+			// the digest read and the diff read cannot drift apart.
+			selects = append(selects, "CAST("+column.Column+" AS TEXT)")
 			continue
 		}
 		selects = append(selects, column.Column)
@@ -1057,6 +1061,14 @@ type storedDetailRow struct {
 func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentValue any, parentCanonical *string) (map[string]storedDetailRow, error) {
 	selects := make([]string, 0, len(detail.Columns))
 	for _, column := range detail.Columns {
+		if detaildigest.TakesExactText(column.Storage) {
+			// Same rule as the digest read: the diff compares canonical values, so
+			// a column whose canonical form is its exact text is read as that text.
+			// Without it a decimal, a date or a JSON value would arrive as the
+			// provider's own type and could not be canonicalized at all.
+			selects = append(selects, "CAST("+column.Column+" AS TEXT)")
+			continue
+		}
 		selects = append(selects, column.Column)
 	}
 	parentColumn, ok := columnMappingForAttribute(detail, detailFK)
