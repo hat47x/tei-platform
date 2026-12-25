@@ -39,8 +39,13 @@ print("## D a business table of that name in capitals"); p=db(f"CREATE TABLE {U}
 check("migrate cannot work beside it",migrate(a,p),lambda g:g.startswith("1 ")); check("tables",tables(p),[U])
 for s in SQL.split(";"): run(p,s)
 check("main",plan(p,"main"),drop(U)); check("fold",plan(p,"fold"),drop(U))
+print("## V a view of that name and those columns")
+for name in (L,U):
+    p=db("CREATE TABLE src"+COLS,f"CREATE VIEW {name} AS SELECT version,checksum,applied_at,tool FROM src"); check(name+": migrate does not take it for its table",migrate(a,p),lambda g:g.startswith("1 "))
+    one,two=plan(p,"main"),plan(p,"fold"); check(name+": the plan is the same before and after",two,one)
 print("## E the usual history with one more column"); p=db(); migrate(a,p); run(p,f"ALTER TABLE {L} ADD COLUMN note TEXT")
 check("migrate still finds it",migrate(a,p),lambda g:"up to date" in g); check("main",plan(p,"main"),drop(L)); check("fold",plan(p,"fold"),drop(L))
+print("## G with the change nothing is printed, so nothing is lost"); b=app(("schema","CREATE TABLE IF NOT EXISTS c(n INTEGER);"),("data","INSERT INTO c VALUES(1);")); p=db(f"CREATE TABLE {U}{COLS}"); migrate(b,p); check("no DROP of the history",[x for x in plan(p,"fold") if L in x.lower()],[]); check("migrate again",migrate(b,p),lambda g:"up to date" in g); check("rows",run(p,"select count(*) from c")[0][0][0],1)
 print("## F after somebody runs the printed DROP")
 for label,create,want,rows in (("plain CREATE","CREATE TABLE c(n INTEGER);",lambda g:g.startswith("1 ") and "already exists" in g,1),("CREATE IF NOT EXISTS","CREATE TABLE IF NOT EXISTS c(n INTEGER);",lambda g:g.startswith("0 applied"),2)):
     b=app(("schema",create),("data","INSERT INTO c VALUES(1);")); p=db(f"CREATE TABLE {U}{COLS}"); migrate(b,p); check(label+": rows before",run(p,"select count(*) from c")[0][0][0],1)
