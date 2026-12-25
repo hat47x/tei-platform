@@ -1,0 +1,50 @@
+name: Day range options (test only)
+on:
+  push:
+    branches: ['review/01-8981-day-range-20261225']
+permissions:
+  contents: read
+concurrency:
+  group: evidence-01-dayrange
+  cancel-in-progress: true
+jobs:
+  range:
+    strategy: {fail-fast: false, matrix: {option: [now, A]}}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: tei_integration_only
+      TEI_SAVEUNIT_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_saveunit_e2e?sslmode=disable
+      TEI_SAVEUNIT_PG_CONFIRM_ISOLATED: tei_saveunit_e2e
+      TEI_COMMAND_STORE_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_command_pg_e2e?sslmode=disable
+      TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED: tei_command_pg_e2e
+      TEI_ADAPTER_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_adapter_e2e?sslmode=disable
+      TEI_ADAPTER_PG_CONFIRM_ISOLATED: tei_adapter_e2e
+      TEI_CONCURRENT_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_concurrent_e2e?sslmode=disable
+      TEI_CONCURRENT_PG_CONFIRM_ISOLATED: tei_concurrent_e2e
+      TEI_CREATE_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_create_e2e?sslmode=disable
+      TEI_CREATE_PG_CONFIRM_ISOLATED: tei_create_e2e
+      TEI_TEST_POSTGRES_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable
+      TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with: {go-version-file: go.mod}
+      - run: createdb -h localhost -U tei tei_saveunit_e2e && createdb -h localhost -U tei tei_command_pg_e2e && createdb -h localhost -U tei tei_adapter_e2e && createdb -h localhost -U tei tei_concurrent_e2e && createdb -h localhost -U tei tei_create_e2e
+      - name: Twelve scenes over HTTP
+        run: |
+          [ '${{ matrix.option }}' = now ] || cp zz_option_a.txt internal/detaildigest/detaildigest.go
+          git diff --stat
+          go test ./tools/reference-first-web-target -run '^TestZZDayRange$' -count=1 -v -timeout 10m > /tmp/a.log 2>&1 && R=0 || R=1
+          grep -E 'ZZ |^--- |^ok|^FAIL|panic|_test.go' /tmp/a.log | cut -c1-600; [ $R = 0 ] || tail -40 /tmp/a.log; exit $R
+      - name: Unit tests of the packages that use the canonical day
+        if: always()
+        run: go test ./internal/detaildigest ./internal/saveunit ./internal/standardadapter ./internal/targetgen -run 'Digest|Canonical|Day|Date|Guard|Collection' -count=1 2>&1 | tail -30
