@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"tei/internal/application"
 	"tei/internal/applicationview"
 	"tei/internal/command"
 	"tei/internal/core"
@@ -21,7 +22,8 @@ import (
 // The body maps each page item to its value as a string (a checkbox as "true" or
 // "false"). An item is named as in the operation's published request schema: by
 // the last part of its attribute name. The values are saved as
-// sent: nothing is read again and nothing is proposed here.
+// sent: nothing is read again and nothing is proposed here. Only a date-time
+// without an offset is completed, with the time zone the application declares.
 type DeclaredCreateHandler struct {
 	Application, Pattern, Capability core.CanonicalID
 	// Invoker must carry the durable executor and the current Authorizer.
@@ -77,6 +79,11 @@ func (h DeclaredCreateHandler) inputs(body map[string]json.RawMessage) (inputs m
 			return item.Attribute == input.Attribute && item.Required
 		}) {
 			return nil, "INVALID_REQUEST", name + " is required and is empty"
+		}
+		if zone := applicationview.MomentZone(h.Invoker.World, h.Application, input.Type); zone != "" {
+			if *value, err = application.InstantIn(zone, *value); err != nil {
+				return nil, "INVALID_COMMAND_INPUT", name + ": " + err.Error()
+			}
 		}
 		inputs[input.Name], placed[name] = *value, true
 	}

@@ -3061,7 +3061,7 @@ func upsertState(states []release.StateSnapshot, state release.StateSnapshot) []
 // part of a persistence mapping today, so the statements carry no numeric(p,s);
 // the definitions do not declare it and this must not guess it.
 func desiredSchemaSQL(snap physical.SchemaSnapshot, provider environment.DatabaseProvider) ([]string, error) {
-	diff, err := schemadiff.Compare(snap, physical.SchemaSnapshot{Database: snap.Database})
+	diff, err := migration.CompareApplicationSchema(snap, physical.SchemaSnapshot{Database: snap.Database}, provider)
 	if err != nil {
 		return nil, err
 	}
