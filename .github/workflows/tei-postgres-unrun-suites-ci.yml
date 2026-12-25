@@ -251,6 +251,23 @@ on:
       - 'internal/detaildigest/**'
       - 'internal/codegen/goemit/**'
       - 'internal/database/providers/postgres/**'
+      - 'cmd/tei/cli_view_*.go'
+      - 'cmd/tei/cli_command_decl.go'
+      - 'cmd/tei/browse_read_pg_test.go'
+      - 'cmd/tei/shop_*_pg_test.go'
+      - 'internal/application/**'
+      - 'internal/applicationview/**'
+      - 'internal/database/persistence/**'
+      - 'internal/database/providers/oracle/**'
+      - 'internal/database/providers/sqlite/**'
+      - 'internal/database/realization/**'
+      - 'internal/database/schematosemantic/**'
+      - 'internal/operations/**'
+      - 'internal/standardcomponent/**'
+      - 'internal/syntax/**'
+      - 'internal/typemapping/**'
+      - 'internal/validation/**'
+      - 'tools/reference-operation-result-display/**'
   push:
     branches: [main]
     paths:
@@ -472,6 +489,23 @@ on:
       - 'internal/detaildigest/**'
       - 'internal/codegen/goemit/**'
       - 'internal/database/providers/postgres/**'
+      - 'cmd/tei/cli_view_*.go'
+      - 'cmd/tei/cli_command_decl.go'
+      - 'cmd/tei/browse_read_pg_test.go'
+      - 'cmd/tei/shop_*_pg_test.go'
+      - 'internal/application/**'
+      - 'internal/applicationview/**'
+      - 'internal/database/persistence/**'
+      - 'internal/database/providers/oracle/**'
+      - 'internal/database/providers/sqlite/**'
+      - 'internal/database/realization/**'
+      - 'internal/database/schematosemantic/**'
+      - 'internal/operations/**'
+      - 'internal/standardcomponent/**'
+      - 'internal/syntax/**'
+      - 'internal/typemapping/**'
+      - 'internal/validation/**'
+      - 'tools/reference-operation-result-display/**'
   workflow_dispatch:
 
 permissions:
@@ -989,10 +1023,10 @@ jobs:
           # END generated: ci-selection run "^TestAnInstructionStepAppliesAlongsideSchema$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsViolationRowsOnRealRows$|^TestCancelledViolationCheckRecordsNothing$|^TestChangedServerIdentityIsRefused$|^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredCommitReplyLost$|^TestDeclaredWrongDatabase$|^TestDivergedRecordRefusesTheRunOnRealDatabase$|^TestHistoryRecordsTheApplicationAndJudgesTheReRun$|^TestNonIdempotentReRunIsRefusedOnRealDatabase$|^TestReverseEngineeringReadsRealPostgresColumns$|^TestServerIdentityIsRecordedAndMatchesTheNextApply$|^TestUnknownServerIdentityIsNotCompared$|^TestViolationRowsVerifyStepFailsWithoutRecordingHistory$|^TestViolationRowsVerifyStepRecordsHistoryWhenClean$"
           # The DDL entry compares a live catalog with the declaration and applies
           # the rename, key replacement and constraint plans it renders.
-          # BEGIN generated: ci-selection run "^TestRealPostgresConstraintRenameOntoAnotherConstraintOfTheTableIsUnresolved$|^TestRealPostgresConstraintRenameOntoUsedNameIsUnresolved$|^TestRealPostgresConstraintRenameWithoutObservationIsUnresolved$|^TestRealPostgresDeclaredConstraintNameAt63BytesIsRenamedAndConverges$|^TestRealPostgresDeclaredConstraintNamesAreRenamedAndConverge$|^TestRealPostgresExistingTablesWithCleanDataGetConstraints$|^TestRealPostgresExistingTablesWithViolationsAreRefusedWithCounts$|^TestRealPostgresExistingTablesWithoutObservationAreUnresolved$|^TestRealPostgresFailedPrimaryKeyReplacementLeavesOldKeyIntact$|^TestRealPostgresGeneratedConstraintNamesAreNotComparedWithObservedNames$|^TestRealPostgresGeneratedNamesMatchDatabasesCreatedWithoutNames$|^TestRealPostgresLongGeneratedNamesAreCreatedAsDecided$|^TestRealPostgresPartitionReferencedForeignKeyRenameObservedOnce$|^TestRealPostgresPartitionedUniqueConstraintRenameObservedOnce$|^TestRealPostgresPrimaryKeyRemovalReferencedByForeignKeyIsRefused$|^TestRealPostgresPrimaryKeyRemovalUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementFollowsTheCurrentCatalogName$|^TestRealPostgresPrimaryKeyReplacementReferencedByForeignKeyIsRefusedNamingIt$|^TestRealPostgresPrimaryKeyReplacementUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementWithDuplicatesIsRefusedWithCounts$|^TestRealPostgresPrimaryKeyReplacementWithoutObservationIsUnresolved$|^TestRealPostgresReferenceSalesCoreConverges$|^TestRealPostgresStaleConstraintRenamePlanIsRefused$|^TestRealPostgresUniqueAndForeignKeyConverge$"
-          go test -count=1 -v -timeout 10m -run '^TestRealPostgresConstraintRenameOntoAnotherConstraintOfTheTableIsUnresolved$|^TestRealPostgresConstraintRenameOntoUsedNameIsUnresolved$|^TestRealPostgresConstraintRenameWithoutObservationIsUnresolved$|^TestRealPostgresDeclaredConstraintNameAt63BytesIsRenamedAndConverges$|^TestRealPostgresDeclaredConstraintNamesAreRenamedAndConverge$|^TestRealPostgresExistingTablesWithCleanDataGetConstraints$|^TestRealPostgresExistingTablesWithViolationsAreRefusedWithCounts$|^TestRealPostgresExistingTablesWithoutObservationAreUnresolved$|^TestRealPostgresFailedPrimaryKeyReplacementLeavesOldKeyIntact$|^TestRealPostgresGeneratedConstraintNamesAreNotComparedWithObservedNames$|^TestRealPostgresGeneratedNamesMatchDatabasesCreatedWithoutNames$|^TestRealPostgresLongGeneratedNamesAreCreatedAsDecided$|^TestRealPostgresPartitionReferencedForeignKeyRenameObservedOnce$|^TestRealPostgresPartitionedUniqueConstraintRenameObservedOnce$|^TestRealPostgresPrimaryKeyRemovalReferencedByForeignKeyIsRefused$|^TestRealPostgresPrimaryKeyRemovalUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementFollowsTheCurrentCatalogName$|^TestRealPostgresPrimaryKeyReplacementReferencedByForeignKeyIsRefusedNamingIt$|^TestRealPostgresPrimaryKeyReplacementUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementWithDuplicatesIsRefusedWithCounts$|^TestRealPostgresPrimaryKeyReplacementWithoutObservationIsUnresolved$|^TestRealPostgresReferenceSalesCoreConverges$|^TestRealPostgresStaleConstraintRenamePlanIsRefused$|^TestRealPostgresUniqueAndForeignKeyConverge$' \
+          # BEGIN generated: ci-selection run "^TestRealPostgresConstraintRenameOntoAnotherConstraintOfTheTableIsUnresolved$|^TestRealPostgresConstraintRenameOntoUsedNameIsUnresolved$|^TestRealPostgresConstraintRenameWithoutObservationIsUnresolved$|^TestRealPostgresDeclaredConstraintNameAt63BytesIsRenamedAndConverges$|^TestRealPostgresDeclaredConstraintNamesAreRenamedAndConverge$|^TestRealPostgresExistingTablesWithCleanDataGetConstraints$|^TestRealPostgresExistingTablesWithViolationsAreRefusedWithCounts$|^TestRealPostgresExistingTablesWithoutObservationAreUnresolved$|^TestRealPostgresFailedPrimaryKeyReplacementLeavesOldKeyIntact$|^TestRealPostgresGeneratedConstraintNamesAreNotComparedWithObservedNames$|^TestRealPostgresGeneratedNamesMatchDatabasesCreatedWithoutNames$|^TestRealPostgresLongGeneratedNamesAreCreatedAsDecided$|^TestRealPostgresMissingReferencesAgreeWithTheForeignKey$|^TestRealPostgresPartitionReferencedForeignKeyRenameObservedOnce$|^TestRealPostgresPartitionedUniqueConstraintRenameObservedOnce$|^TestRealPostgresPrimaryKeyRemovalReferencedByForeignKeyIsRefused$|^TestRealPostgresPrimaryKeyRemovalUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementFollowsTheCurrentCatalogName$|^TestRealPostgresPrimaryKeyReplacementReferencedByForeignKeyIsRefusedNamingIt$|^TestRealPostgresPrimaryKeyReplacementUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementWithDuplicatesIsRefusedWithCounts$|^TestRealPostgresPrimaryKeyReplacementWithoutObservationIsUnresolved$|^TestRealPostgresReferenceSalesCoreConverges$|^TestRealPostgresStaleConstraintRenamePlanIsRefused$|^TestRealPostgresUniqueAndForeignKeyConverge$"
+          go test -count=1 -v -timeout 10m -run '^TestRealPostgresConstraintRenameOntoAnotherConstraintOfTheTableIsUnresolved$|^TestRealPostgresConstraintRenameOntoUsedNameIsUnresolved$|^TestRealPostgresConstraintRenameWithoutObservationIsUnresolved$|^TestRealPostgresDeclaredConstraintNameAt63BytesIsRenamedAndConverges$|^TestRealPostgresDeclaredConstraintNamesAreRenamedAndConverge$|^TestRealPostgresExistingTablesWithCleanDataGetConstraints$|^TestRealPostgresExistingTablesWithViolationsAreRefusedWithCounts$|^TestRealPostgresExistingTablesWithoutObservationAreUnresolved$|^TestRealPostgresFailedPrimaryKeyReplacementLeavesOldKeyIntact$|^TestRealPostgresGeneratedConstraintNamesAreNotComparedWithObservedNames$|^TestRealPostgresGeneratedNamesMatchDatabasesCreatedWithoutNames$|^TestRealPostgresLongGeneratedNamesAreCreatedAsDecided$|^TestRealPostgresMissingReferencesAgreeWithTheForeignKey$|^TestRealPostgresPartitionReferencedForeignKeyRenameObservedOnce$|^TestRealPostgresPartitionedUniqueConstraintRenameObservedOnce$|^TestRealPostgresPrimaryKeyRemovalReferencedByForeignKeyIsRefused$|^TestRealPostgresPrimaryKeyRemovalUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementFollowsTheCurrentCatalogName$|^TestRealPostgresPrimaryKeyReplacementReferencedByForeignKeyIsRefusedNamingIt$|^TestRealPostgresPrimaryKeyReplacementUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementWithDuplicatesIsRefusedWithCounts$|^TestRealPostgresPrimaryKeyReplacementWithoutObservationIsUnresolved$|^TestRealPostgresReferenceSalesCoreConverges$|^TestRealPostgresStaleConstraintRenamePlanIsRefused$|^TestRealPostgresUniqueAndForeignKeyConverge$' \
             ./tools/reference-ddl-entry | tee -a "$log"
-          # END generated: ci-selection run "^TestRealPostgresConstraintRenameOntoAnotherConstraintOfTheTableIsUnresolved$|^TestRealPostgresConstraintRenameOntoUsedNameIsUnresolved$|^TestRealPostgresConstraintRenameWithoutObservationIsUnresolved$|^TestRealPostgresDeclaredConstraintNameAt63BytesIsRenamedAndConverges$|^TestRealPostgresDeclaredConstraintNamesAreRenamedAndConverge$|^TestRealPostgresExistingTablesWithCleanDataGetConstraints$|^TestRealPostgresExistingTablesWithViolationsAreRefusedWithCounts$|^TestRealPostgresExistingTablesWithoutObservationAreUnresolved$|^TestRealPostgresFailedPrimaryKeyReplacementLeavesOldKeyIntact$|^TestRealPostgresGeneratedConstraintNamesAreNotComparedWithObservedNames$|^TestRealPostgresGeneratedNamesMatchDatabasesCreatedWithoutNames$|^TestRealPostgresLongGeneratedNamesAreCreatedAsDecided$|^TestRealPostgresPartitionReferencedForeignKeyRenameObservedOnce$|^TestRealPostgresPartitionedUniqueConstraintRenameObservedOnce$|^TestRealPostgresPrimaryKeyRemovalReferencedByForeignKeyIsRefused$|^TestRealPostgresPrimaryKeyRemovalUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementFollowsTheCurrentCatalogName$|^TestRealPostgresPrimaryKeyReplacementReferencedByForeignKeyIsRefusedNamingIt$|^TestRealPostgresPrimaryKeyReplacementUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementWithDuplicatesIsRefusedWithCounts$|^TestRealPostgresPrimaryKeyReplacementWithoutObservationIsUnresolved$|^TestRealPostgresReferenceSalesCoreConverges$|^TestRealPostgresStaleConstraintRenamePlanIsRefused$|^TestRealPostgresUniqueAndForeignKeyConverge$"
+          # END generated: ci-selection run "^TestRealPostgresConstraintRenameOntoAnotherConstraintOfTheTableIsUnresolved$|^TestRealPostgresConstraintRenameOntoUsedNameIsUnresolved$|^TestRealPostgresConstraintRenameWithoutObservationIsUnresolved$|^TestRealPostgresDeclaredConstraintNameAt63BytesIsRenamedAndConverges$|^TestRealPostgresDeclaredConstraintNamesAreRenamedAndConverge$|^TestRealPostgresExistingTablesWithCleanDataGetConstraints$|^TestRealPostgresExistingTablesWithViolationsAreRefusedWithCounts$|^TestRealPostgresExistingTablesWithoutObservationAreUnresolved$|^TestRealPostgresFailedPrimaryKeyReplacementLeavesOldKeyIntact$|^TestRealPostgresGeneratedConstraintNamesAreNotComparedWithObservedNames$|^TestRealPostgresGeneratedNamesMatchDatabasesCreatedWithoutNames$|^TestRealPostgresLongGeneratedNamesAreCreatedAsDecided$|^TestRealPostgresMissingReferencesAgreeWithTheForeignKey$|^TestRealPostgresPartitionReferencedForeignKeyRenameObservedOnce$|^TestRealPostgresPartitionedUniqueConstraintRenameObservedOnce$|^TestRealPostgresPrimaryKeyRemovalReferencedByForeignKeyIsRefused$|^TestRealPostgresPrimaryKeyRemovalUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementFollowsTheCurrentCatalogName$|^TestRealPostgresPrimaryKeyReplacementReferencedByForeignKeyIsRefusedNamingIt$|^TestRealPostgresPrimaryKeyReplacementUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementWithDuplicatesIsRefusedWithCounts$|^TestRealPostgresPrimaryKeyReplacementWithoutObservationIsUnresolved$|^TestRealPostgresReferenceSalesCoreConverges$|^TestRealPostgresStaleConstraintRenamePlanIsRefused$|^TestRealPostgresUniqueAndForeignKeyConverge$"
           # BEGIN generated: ci-selection run "^TestObservedDecimalWidthMatchesTheDeclaredWidth$"
           go test -count=1 -v -timeout 10m -run '^TestObservedDecimalWidthMatchesTheDeclaredWidth$' \
             ./internal/database/providers/postgres | tee -a "$log"
@@ -1523,6 +1557,7 @@ jobs:
             'TestRealPostgresGeneratedConstraintNamesAreNotComparedWithObservedNames'
             'TestRealPostgresGeneratedNamesMatchDatabasesCreatedWithoutNames'
             'TestRealPostgresLongGeneratedNamesAreCreatedAsDecided'
+            'TestRealPostgresMissingReferencesAgreeWithTheForeignKey'
             'TestRealPostgresPartitionReferencedForeignKeyRenameObservedOnce'
             'TestRealPostgresPartitionedUniqueConstraintRenameObservedOnce'
             'TestRealPostgresPrimaryKeyRemovalReferencedByForeignKeyIsRefused'
