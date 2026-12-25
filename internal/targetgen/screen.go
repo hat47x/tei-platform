@@ -361,7 +361,7 @@ function screenOperationAccept(form, id, seq, target, answer, rereadFailed, afte
   if (!stale) { screenOperationState.appliedSeq[target] = seq; }
   screenOperationState.completed[id] = {seq: seq, target: target, view: view, answer: answer};
   screenOperationRender(form, id, view, stale);
-  if (form.hasAttribute("data-recovery")) { screenRecoveryResult(form, view); }
+  if (form.hasAttribute("data-recovery")) { screenRecoveryResult(form, view, stale); }
   if (view.category === "confirmed" && !rereadFailed) {
     fetch(window.location.href, {method: "GET", cache: "no-store", credentials: "same-origin"})
       .then(function(response) {

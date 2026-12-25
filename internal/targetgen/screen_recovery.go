@@ -24,14 +24,31 @@ function screenRemember(form, body, headers) {
   return true;
 }
 
-function screenRecoveryResult(form, view) {
+// An attempt may be given up only when a second one cannot repeat its write
+// unseen: the save was answered with a refusal, the Host was then asked and
+// holds no receipt, and the request states the row it was decided on, so at
+// most one of two attempts on that row can apply. An unknown outcome never
+// qualifies: nothing answered that save.
+function screenRecoveryReleasable(pending) {
+  var stated = pending.body.expectedVersion !== undefined || Object.keys(pending.body.expected || {}).length !== 0;
+  return pending.answered === "not-established" && pending.lookup === "not-recorded" && stated;
+}
+
+function screenRecoveryResult(form, view, stale) {
+  // A late answer to an older operation does not change what is kept, unless it
+  // confirms the write: this form sends one attempt at a time, so it is its own.
+  if (stale && view.write !== "applied-confirmed") { return; }
   var slot = form.querySelector(".operation-answer");
   var button = form.querySelector(".operation-lookup");
   if (button) { button.remove(); }
+  var release = form.querySelector(".operation-release");
+  if (release) { release.remove(); }
   var key = screenAttemptKey(form);
   var pending;
   try {
-    if (view.category !== "outcome-unknown" && view.category !== "failed") {
+    // Only an answer that settles the write settles the attempt. A conflict or
+    // refusal may be the answer to a repeated POST whose first copy wrote.
+    if (view.write !== "unknown" && view.write !== "not-established") {
       sessionStorage.removeItem(key);
       slot.removeAttribute("data-lookup-failed");
       return;
@@ -47,7 +64,13 @@ function screenRecoveryResult(form, view) {
       Object.prototype.hasOwnProperty.call(current.expected || {}, name) || pending.body[name] === current[name];
   });
   if (!sameKey) { return; }
-  slot.querySelector(".operation-result-display").textContent = "結果不明: 保存が確定したかどうかを確認できません。現在の表示だけでは判定できません。";
+  if (view.write === "not-established" && view.category !== "failed" && pending.answered !== "not-established") {
+    pending.answered = "not-established";
+    try { sessionStorage.setItem(key, JSON.stringify(pending)); } catch (error) { return; }
+  }
+  if (view.category === "outcome-unknown" || view.category === "failed") {
+    slot.querySelector(".operation-result-display").textContent = "結果不明: 保存が確定したかどうかを確認できません。現在の表示だけでは判定できません。";
+  }
   slot.setAttribute("data-action","lookup-operation");
   slot.setAttribute("data-lookup-unavailable","false");
   slot.querySelector(".operation-result-next").textContent = "保存したときの要求で結果を照会してください。再送はしないでください。";
@@ -65,6 +88,11 @@ function screenRecoveryResult(form, view) {
       body: JSON.stringify(pending.body)
     }).then(function(response) {
       return response.json().then(function(result) {
+        if (result.status === "unknown" && result.code === "LOOKUP_NOT_RECORDED" &&
+            JSON.stringify(pending) === sessionStorage.getItem(key)) {
+          pending.lookup = "not-recorded";
+          sessionStorage.setItem(key, JSON.stringify(pending));
+        }
         if (response.status !== 200 || response.headers.get("X-Tei-Attempt") !== pending.attempt) { throw new Error(); }
         return result;
       });
@@ -80,6 +108,34 @@ function screenRecoveryResult(form, view) {
       button.disabled = false;
       slot.setAttribute("data-lookup-failed","true");
       slot.querySelector(".operation-result-next").textContent = "元の保存結果を確認できません。再送せず、照会先と権限を確認してください。";
+      screenRecoveryOfferRelease(form, key, pending);
+    });
+  };
+  screenRecoveryOfferRelease(form, key, pending);
+}
+
+// Giving up an attempt sends nothing. It reads the page again, forgets the
+// attempt, and leaves the next operation to the person and the current values.
+function screenRecoveryOfferRelease(form, key, pending) {
+  if (!screenRecoveryReleasable(pending) || form.querySelector(".operation-release")) { return; }
+  var slot = form.querySelector(".operation-answer");
+  slot.querySelector(".operation-result-next").textContent = "Hostに保存の記録はありません。もう一度照会するか、前の保存を閉じて最新の値からやり直してください。";
+  var release = document.createElement("button");
+  release.type = "button";
+  release.className = "operation-release";
+  release.textContent = "前の保存を閉じて、最新の値を読み直す";
+  form.appendChild(release);
+  release.onclick = function() {
+    if (release.disabled) { return; }
+    release.disabled = true;
+    fetch(window.location.href, {method: "GET", cache: "no-store", credentials: "same-origin"}).then(function(response) {
+      if (!response.ok || JSON.stringify(pending) !== sessionStorage.getItem(key)) { throw new Error(); }
+      sessionStorage.removeItem(key);
+      window.location.reload();
+    }).catch(function() {
+      release.disabled = false;
+      slot.setAttribute("data-release-failed", "true");
+      slot.querySelector(".operation-result-next").textContent = "最新の画面を読めないため、前の保存を閉じていません。";
     });
   };
 }

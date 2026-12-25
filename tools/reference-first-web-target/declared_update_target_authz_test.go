@@ -1376,12 +1376,17 @@ func TestDeclaredWriterRejectsIncompletePhysicalIdentity(t *testing.T) {
 // The owner is compared for a lookup, so what the wire states must reach it.
 // The bound call must also keep the Executor it came with: what one request puts
 // on it (its scope, its permission check inside the save) is lost with another.
+type attemptAuthorizer struct{ err error }
+
+func (a attemptAuthorizer) Authorize(context.Context, command.Request) error { return a.err }
+
 func TestBindingAnAttemptKeepsTheCallAndEveryPrecondition(t *testing.T) {
 	digest := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
 	update := operations.DeclaredUpdate{
 		Application: "app", Pattern: "edit", Capability: "update", Route: "/change", Key: []string{"id", "part"},
 		Mutable: map[string]string{"price": "price"}, Versioned: true, DetailRelation: "lines",
 	}
+	lookup, authorizer := false, attemptAuthorizer{}
 	bind := func(change map[string]any) (owner string, status int, code string) {
 		body := map[string]any{
 			operations.DeclaredUpdateWorkspaceRevisionField: "rev", "id": "1", "part": "2", "price": "35",
@@ -1398,7 +1403,7 @@ func TestBindingAnAttemptKeepsTheCallAndEveryPrecondition(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		call := command.Invoker{Executor: command.PostgresDataExecutor{
+		call := command.Invoker{Authorizer: authorizer, Executor: command.PostgresDataExecutor{
 			Store:       &saveunit.PostgresStore{},
 			ScopeValues: map[core.CanonicalID]string{"order": "1001"},
 		}}
@@ -1412,7 +1417,7 @@ func TestBindingAnAttemptKeepsTheCallAndEveryPrecondition(t *testing.T) {
 			Authorize:  func(context.Context, webcomposition.Principal, string) (bool, error) { return true, nil },
 			Audit:      func(webcomposition.AuditRecord) {},
 			Invoke: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				bound, ok := bindDeclaredAttempt(w, r, false, declaredUpdateStartupConfig{Writer: "w"}, update, "rev", "subject", call)
+				bound, ok := bindDeclaredAttempt(w, r, lookup, declaredUpdateStartupConfig{Writer: "w"}, update, "rev", "subject", call)
 				if !ok {
 					return
 				}
@@ -1455,6 +1460,21 @@ func TestBindingAnAttemptKeepsTheCallAndEveryPrecondition(t *testing.T) {
 		owner, status, code := bind(map[string]any{operations.DeclaredUpdateDetailDigestField: value})
 		if owner != "" || status != http.StatusUnprocessableEntity || code != "PRECONDITION_REQUIRED" {
 			t.Errorf("detail_digest %v: owner %q, %d %s", value, owner, status, code)
+		}
+	}
+	// A lookup tells a permission that could not be read from a denial, as a save does.
+	lookup = true
+	for _, c := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{fmt.Errorf("%w: down", webcomposition.ErrTargetPermissionUnavailable), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE"},
+		{errHostEffectDenied, http.StatusForbidden, "TARGET_PERMISSION_DENIED"},
+	} {
+		authorizer.err = c.err
+		if owner, status, code := bind(nil); owner != "" || status != c.status || code != c.code {
+			t.Errorf("lookup refused with %v: owner %q, %d %s", c.err, owner, status, code)
 		}
 	}
 }

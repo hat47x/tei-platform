@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -51,7 +52,15 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 		Capability: core.CanonicalID(update.Capability), Inputs: input.Inputs, DetailDigest: input.DetailDigest,
 	}
 	principal, ok := webcomposition.PrincipalFromContext(r.Context())
-	if !ok || subjectID == "" || (lookup && call.Authorizer.Authorize(r.Context(), request) != nil) {
+	var denied error
+	if ok && subjectID != "" && lookup {
+		denied = call.Authorizer.Authorize(r.Context(), request)
+	}
+	if errors.Is(denied, webcomposition.ErrTargetPermissionUnavailable) {
+		refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "the target permission could not be determined")
+		return stop, false
+	}
+	if !ok || subjectID == "" || denied != nil {
 		refuseDeclaredUpdate(w, http.StatusForbidden, "TARGET_PERMISSION_DENIED", "the result cannot be disclosed")
 		return stop, false
 	}
