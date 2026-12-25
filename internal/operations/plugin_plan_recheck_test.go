@@ -9,17 +9,11 @@ import (
 // varies whichever fields the test is about.
 func snapshotFixture() (PlanSnapshot, PlanSnapshot) {
 	return PlanSnapshot{
-			DeclarationFingerprint: "decl-1",
-			SourceFingerprint:      "src-1",
-			PluginLockFingerprint:  "lock-1",
-			Permission:             "unknown",
-			SettingsVersion:        nil,
+			DeclarationFingerprint: "decl-1", SourceFingerprint: "src-1",
+			PluginLockFingerprint: "lock-1", Permission: "unknown",
 		}, PlanSnapshot{
-			DeclarationFingerprint: "decl-1",
-			SourceFingerprint:      "src-1",
-			PluginLockFingerprint:  "lock-1",
-			Permission:             "unknown",
-			SettingsVersion:        nil,
+			DeclarationFingerprint: "decl-1", SourceFingerprint: "src-1",
+			PluginLockFingerprint: "lock-1", Permission: "unknown",
 		}
 }
 
@@ -51,8 +45,8 @@ func TestRecheckPlanSnapshotMatchesWhenNothingMoved(t *testing.T) {
 	}
 }
 
-// A movement is reported with both values, in the vocabulary's order, and never
-// as a refusal: the answer is still a completed observation.
+// A movement is reported with both values, in the vocabulary's order; it is a
+// completed comparison and does not make an authorization decision.
 func TestRecheckPlanSnapshotNamesEveryMovement(t *testing.T) {
 	recorded, current := snapshotFixture()
 	current.DeclarationFingerprint = "decl-2"
@@ -81,94 +75,6 @@ func TestRecheckPlanSnapshotNamesEveryMovement(t *testing.T) {
 		if moved.Field == SnapshotFieldPluginLockFingerprint {
 			t.Fatalf("an unchanged field must not be listed: %+v", out.Moved)
 		}
-	}
-}
-
-// The incoming facts are compared only when both sides carry them: a plan
-// without an incoming package is not compared on incoming fields, so a caller
-// cannot read a fabricated movement.
-func TestRecheckPlanSnapshotComparesIncomingOnlyWhenBothSidesCarryIt(t *testing.T) {
-	recorded, current := snapshotFixture()
-	recorded.Incoming = &PlanIncoming{
-		DefinitionFingerprint: "def-1",
-		ArtifactDigest:        "sha256:aaa",
-		Trust: PlanIncomingTrust{
-			Signature:            "verified",
-			Publisher:            "publisher.example",
-			PublicKeyFingerprint: "sha256:bbb",
-			KeyBinding:           "bound",
-			RevocationAsked:      false,
-		},
-	}
-	// No current incoming: the caller supplied no package, so nothing is
-	// compared and nothing is checked.
-	out := RecheckPlanSnapshot(recorded, current)
-	if !out.Matches {
-		t.Fatalf("an unasked incoming must not fabricate a movement: %+v", out.Moved)
-	}
-	for _, name := range out.Checked {
-		if len(name) > len("incoming-") && name[:len("incoming-")] == "incoming-" {
-			t.Fatalf("an incoming field was compared without a current package: %q", name)
-		}
-	}
-	// Both sides carry it: the trust facts are compared too.
-	current.Incoming = &PlanIncoming{
-		DefinitionFingerprint: "def-1",
-		ArtifactDigest:        "sha256:aaa",
-		Trust: PlanIncomingTrust{
-			Signature:            "verified",
-			Publisher:            "publisher.example",
-			PublicKeyFingerprint: "sha256:bbb",
-			KeyBinding:           "bound",
-			RevocationAsked:      false,
-		},
-	}
-	both := RecheckPlanSnapshot(recorded, current)
-	if !both.Matches || len(both.Checked) != len(recheckVocabularyForTest()) {
-		t.Fatalf("both sides must compare every word: %+v", both)
-	}
-	current.Incoming.Trust.Signature = "refused"
-	moved := RecheckPlanSnapshot(recorded, current)
-	if moved.Matches {
-		t.Fatal("a refused signature must be reported as a movement")
-	}
-	found := false
-	for _, movement := range moved.Moved {
-		if movement.Field == SnapshotFieldIncomingTrustSignature {
-			found = true
-			if movement.Recorded != "verified" || movement.Current != "refused" {
-				t.Fatalf("a movement must carry both values: %+v", movement)
-			}
-		}
-	}
-	if !found {
-		t.Fatalf("the trust signature movement must be named: %+v", moved.Moved)
-	}
-}
-
-// A boolean fact is reported in the words vocabulary, not as a second type.
-func TestRecheckPlanSnapshotRendersAskedQuestionAsWords(t *testing.T) {
-	recorded, current := snapshotFixture()
-	recorded.Incoming = &PlanIncoming{Trust: PlanIncomingTrust{RevocationAsked: false}}
-	current.Incoming = &PlanIncoming{Trust: PlanIncomingTrust{RevocationAsked: true}}
-	out := RecheckPlanSnapshot(recorded, current)
-	if len(out.Moved) != 1 || out.Moved[0].Field != SnapshotFieldIncomingTrustRevocation {
-		t.Fatalf("the revocation question must move: %+v", out.Moved)
-	}
-	if out.Moved[0].Recorded != "false" || out.Moved[0].Current != "true" {
-		t.Fatalf("a boolean must be reported as words: %+v", out.Moved[0])
-	}
-}
-
-// The settings version is absent on both sides, and absent and empty are the
-// same fact: a recheck does not introduce a distinction the plan does not have.
-func TestRecheckPlanSnapshotTreatsAbsentAndEmptySettingsVersionAlike(t *testing.T) {
-	recorded, current := snapshotFixture()
-	empty := ""
-	current.SettingsVersion = &empty
-	out := RecheckPlanSnapshot(recorded, current)
-	if !out.Matches {
-		t.Fatalf("absent and empty must be the same fact: %+v", out.Moved)
 	}
 }
 
@@ -201,7 +107,7 @@ func TestVerifyPlanDigestRefusesAPlanThatIsNotThePlanItSays(t *testing.T) {
 // The recorded plan travels as the CLI printed it: an envelope whose result is
 // the plan, or the bare plan. Both decode, and a failed envelope is not a plan.
 func TestRecordedPlanDecodingRoundTripsThroughJSON(t *testing.T) {
-	plan := Plan{Action: PlanActionDisable, Environment: "development"}
+	plan := Plan{SchemaVersion: PluginPlanSchemaVersion, Action: PlanActionDisable, Environment: "development"}
 	plan.Digest = ""
 	finishPlan(&plan)
 	envelope := struct {
@@ -230,6 +136,9 @@ func TestRecordedPlanDecodingRoundTripsThroughJSON(t *testing.T) {
 	if back.Digest != plan.Digest {
 		t.Fatalf("the digest must survive the round trip: %q vs %q", back.Digest, plan.Digest)
 	}
+	if back.SchemaVersion != "tei.plugin-management.plan/v1" {
+		t.Fatalf("round-tripped Plan v1 schema=%q", back.SchemaVersion)
+	}
 }
 
 // The recheck's vocabulary is closed and pinned: a caller that learns the words
@@ -240,27 +149,22 @@ func TestRecordedPlanDecodingRoundTripsThroughJSON(t *testing.T) {
 // adding it here fails the closed-vocabulary test rather than passing silently.
 func recheckVocabularyForTest() []string {
 	return []string{
-		SnapshotFieldSettingsVersion,
 		SnapshotFieldDeclarationFingerprint,
 		SnapshotFieldSourceFingerprint,
 		SnapshotFieldSourceProvenance,
 		SnapshotFieldPluginLockFingerprint,
 		SnapshotFieldTargetLockFingerprint,
 		SnapshotFieldPermission,
-		SnapshotFieldIncomingDefinition,
-		SnapshotFieldIncomingArtifactDigest,
-		SnapshotFieldIncomingTrustSignature,
-		SnapshotFieldIncomingTrustPublisher,
-		SnapshotFieldIncomingTrustKey,
-		SnapshotFieldIncomingTrustKeyBinding,
-		SnapshotFieldIncomingTrustRevocation,
 	}
 }
 
 func TestRecheckSnapshotVocabularyIsClosed(t *testing.T) {
+	if PlanSnapshotRecheckSchemaVersion != "tei.operations.plugin-plan-recheck/v1" {
+		t.Fatalf("recheck schema changed unexpectedly: %q", PlanSnapshotRecheckSchemaVersion)
+	}
 	words := recheckVocabularyForTest()
-	if len(words) != 14 {
-		t.Fatalf("the vocabulary must hold fourteen words, got %d", len(words))
+	if len(words) != 6 {
+		t.Fatalf("the vocabulary must hold six words, got %d", len(words))
 	}
 	seen := map[string]bool{}
 	for _, word := range words {
@@ -314,9 +218,25 @@ func TestRecheckPlanSnapshotComparesTheSourceProvenance(t *testing.T) {
 	}
 }
 
-// An update plan is made from two locks. The target lock rides in the snapshot
-// so a recheck rebuilds it; without it the diff would be vouched for by one lock
-// only.
+// The v1 report keeps one closed comparison vocabulary, including the target
+// lock word. Non-update plans record an empty value, so they compare unchanged.
+func TestRecheckPlanSnapshotComparesAnEmptyTargetLockFact(t *testing.T) {
+	recorded, current := snapshotFixture()
+	out := RecheckPlanSnapshot(recorded, current)
+	if !out.Matches {
+		t.Fatalf("the same empty target-lock fact must match: %+v", out)
+	}
+	found := false
+	for _, name := range out.Checked {
+		if name == SnapshotFieldTargetLockFingerprint {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the v1 fixed vocabulary must still check the target-lock word: %v", out.Checked)
+	}
+}
+
 func TestRecheckPlanSnapshotComparesTheTargetLock(t *testing.T) {
 	recorded, current := snapshotFixture()
 	recorded.TargetLockFingerprint = "target-lock-1"

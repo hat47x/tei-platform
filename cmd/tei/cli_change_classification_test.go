@@ -276,6 +276,211 @@ func TestChangeClassificationReadsAnObservation(t *testing.T) {
 	}
 }
 
+// TestChangeClassificationKeepsTheObservedOldKey pins that the command carries
+// the old key of a primary-key replacement from the observation file to the
+// judgement: counts taken for another old key do not answer this change.
+func TestChangeClassificationKeepsTheObservedOldKey(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	keyed := func(key ...string) physical.SchemaSnapshot {
+		return physical.SchemaSnapshot{Database: core.MustCanonicalID("sales_core"), Tables: []physical.Table{{
+			Schema: "public", Name: "order_lines", Kind: physical.TableKindTable,
+			Columns: []physical.Column{
+				{Name: "order_no", PhysicalType: "pg_catalog.int8"},
+				{Name: "other_no", PhysicalType: "pg_catalog.int8"},
+				{Name: "line_no", PhysicalType: "pg_catalog.int8"},
+			},
+			PrimaryKey: key,
+		}}}
+	}
+	actual, desired := keyed("order_no", "line_no"), keyed("line_no")
+	observed := func(duplicates int64, before ...string) postgres.ConstraintDataCheck {
+		return postgres.ConstraintDataCheck{
+			Kind: postgres.ConstraintDataPrimaryKeyReplace, Table: "public.order_lines",
+			Columns: []string{"line_no"}, BeforeColumns: before,
+			Observed: true, DuplicateRows: duplicates,
+		}
+	}
+	for name, tc := range map[string]struct {
+		checks []postgres.ConstraintDataCheck
+		want   string
+	}{
+		"same old key, clean":      {[]postgres.ConstraintDataCheck{observed(0, "order_no", "line_no")}, "not-required"},
+		"same old key, duplicates": {[]postgres.ConstraintDataCheck{observed(2, "order_no", "line_no")}, "required"},
+		"another old key":          {[]postgres.ConstraintDataCheck{observed(0, "other_no", "line_no")}, "undetermined"},
+		"old key not stated":       {[]postgres.ConstraintDataCheck{observed(0)}, "undetermined"},
+		"both observations": {[]postgres.ConstraintDataCheck{
+			observed(2, "order_no", "line_no"), observed(0, "other_no", "line_no"),
+		}, "required"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			raw, err := json.Marshal(postgres.SchemaObservation{Snapshot: actual, ConstraintData: tc.checks})
+			if err != nil {
+				t.Fatal(err)
+			}
+			observationPath := filepath.Join(dir, "observation.json")
+			if err := os.WriteFile(observationPath, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command(binary, "change-classification",
+				"-desired", writeSnapshotFile(t, dir, "desired.json", desired),
+				"-actual", writeSnapshotFile(t, dir, "actual.json", actual),
+				"-observation", observationPath).Output()
+			if err != nil {
+				t.Fatalf("change-classification failed: %v", err)
+			}
+			var response struct {
+				Assessments []struct {
+					DataMigration string `json:"dataMigration"`
+				} `json:"assessments"`
+			}
+			if err := json.Unmarshal(out, &response); err != nil {
+				t.Fatalf("decode: %v\n%s", err, out)
+			}
+			if len(response.Assessments) != 1 || response.Assessments[0].DataMigration != tc.want {
+				t.Fatalf("assessments=%#v, want one %q", response.Assessments, tc.want)
+			}
+		})
+	}
+}
+
+// TestChangeClassificationDoesNotTrustAZeroCountedBeforeATypeChange pins the
+// same rule through the command: varchar(7) 'AB' and 'AB ' are two values, and
+// one value once the column is char(7), so the zero counted before does not
+// answer the new key.
+func TestChangeClassificationDoesNotTrustAZeroCountedBeforeATypeChange(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	keyed := func(codeType, key string) physical.SchemaSnapshot {
+		return physical.SchemaSnapshot{Database: core.MustCanonicalID("sales_core"), Tables: []physical.Table{{
+			Schema: "public", Name: "codes", Kind: physical.TableKindTable,
+			Columns:    []physical.Column{{Name: "id", PhysicalType: "pg_catalog.int8"}, {Name: "code", PhysicalType: codeType}},
+			PrimaryKey: []string{key},
+		}}}
+	}
+	actual := keyed("pg_catalog.varchar(7)", "id")
+	raw, err := json.Marshal(postgres.SchemaObservation{Snapshot: actual, ConstraintData: []postgres.ConstraintDataCheck{{
+		Kind: postgres.ConstraintDataPrimaryKeyReplace, Table: "public.codes",
+		Columns: []string{"code"}, BeforeColumns: []string{"id"}, Observed: true,
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for codeType, want := range map[string]string{"pg_catalog.varchar(7)": "not-required", "pg_catalog.bpchar(7)": "undetermined"} {
+		t.Run(codeType, func(t *testing.T) {
+			dir := t.TempDir()
+			observationPath := filepath.Join(dir, "observation.json")
+			if err := os.WriteFile(observationPath, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command(binary, "change-classification",
+				"-desired", writeSnapshotFile(t, dir, "desired.json", keyed(codeType, "code")),
+				"-actual", writeSnapshotFile(t, dir, "actual.json", actual),
+				"-observation", observationPath).Output()
+			if err != nil {
+				t.Fatalf("change-classification failed: %v", err)
+			}
+			var response struct {
+				Assessments []struct {
+					DataMigration string `json:"dataMigration"`
+					Change        struct {
+						Kind string `json:"kind"`
+					} `json:"change"`
+				} `json:"assessments"`
+			}
+			if err := json.Unmarshal(out, &response); err != nil {
+				t.Fatalf("decode: %v\n%s", err, out)
+			}
+			found := false
+			for _, assessment := range response.Assessments {
+				if assessment.Change.Kind == "change-primary-key" {
+					found = true
+					if assessment.DataMigration != want {
+						t.Errorf("dataMigration=%q want %q", assessment.DataMigration, want)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("the key change was not judged: %s", out)
+			}
+		})
+	}
+}
+
+// TestChangeClassificationKeepsTheReferencedColumns pins that rows counted
+// against one referenced column do not answer a foreign key to another.
+func TestChangeClassificationKeepsTheReferencedColumns(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	schema := func(references ...string) physical.SchemaSnapshot {
+		child := physical.Table{Schema: "public", Name: "items", Kind: physical.TableKindTable,
+			Columns: []physical.Column{{Name: "code", PhysicalType: "pg_catalog.int8"}}}
+		for _, column := range references {
+			child.ForeignKeys = append(child.ForeignKeys, physical.ForeignKey{Name: "items_" + column + "_fk", Columns: []string{"code"},
+				ReferencedSchema: "public", ReferencedTable: "codes", ReferencedColumns: []string{column}})
+		}
+		return physical.SchemaSnapshot{Database: core.MustCanonicalID("sales_core"), Tables: []physical.Table{child, {
+			Schema: "public", Name: "codes", Kind: physical.TableKindTable,
+			Columns: []physical.Column{{Name: "a", PhysicalType: "pg_catalog.int8"}, {Name: "b", PhysicalType: "pg_catalog.int8"}},
+		}}}
+	}
+	missing := func(column string, rows int64) postgres.ConstraintDataCheck {
+		return postgres.ConstraintDataCheck{Kind: postgres.ConstraintDataForeignKey, Table: "public.items", Columns: []string{"code"},
+			ReferencedTable: "public.codes", ReferencedColumns: []string{column}, Observed: true, MissingReferenceRows: rows}
+	}
+	for name, tc := range map[string]struct {
+		references []string
+		checks     []postgres.ConstraintDataCheck
+		want       map[string]string
+	}{
+		"only the other column counted": {[]string{"a"}, []postgres.ConstraintDataCheck{missing("b", 0)}, map[string]string{"a": "undetermined"}},
+		"the same column counted":       {[]string{"a"}, []postgres.ConstraintDataCheck{missing("a", 0)}, map[string]string{"a": "not-required"}},
+		"both keys, both counted":       {[]string{"a", "b"}, []postgres.ConstraintDataCheck{missing("a", 5), missing("b", 0)}, map[string]string{"a": "required", "b": "not-required"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			raw, err := json.Marshal(postgres.SchemaObservation{Snapshot: schema(), ConstraintData: tc.checks})
+			if err != nil {
+				t.Fatal(err)
+			}
+			observationPath := filepath.Join(dir, "observation.json")
+			if err := os.WriteFile(observationPath, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command(binary, "change-classification",
+				"-desired", writeSnapshotFile(t, dir, "desired.json", schema(tc.references...)),
+				"-actual", writeSnapshotFile(t, dir, "actual.json", schema()),
+				"-observation", observationPath).Output()
+			if err != nil {
+				t.Fatalf("change-classification failed: %v", err)
+			}
+			var response struct {
+				Assessments []struct {
+					DataMigration string `json:"dataMigration"`
+					Change        struct {
+						ForeignKey *physical.ForeignKey `json:"foreignKey"`
+					} `json:"change"`
+				} `json:"assessments"`
+			}
+			if err := json.Unmarshal(out, &response); err != nil {
+				t.Fatalf("decode: %v\n%s", err, out)
+			}
+			got := map[string]string{}
+			for _, assessment := range response.Assessments {
+				if key := assessment.Change.ForeignKey; key != nil {
+					got[key.ReferencedColumns[0]] = assessment.DataMigration
+				}
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("judged %v, want %v", got, tc.want)
+			}
+			for column, want := range tc.want {
+				if got[column] != want {
+					t.Errorf("foreign key to %s: dataMigration=%q want %q", column, got[column], want)
+				}
+			}
+		})
+	}
+}
+
 func TestChangeClassificationRefusesForeignObservationDatabase(t *testing.T) {
 	binary := sharedCLIBinary(t)
 	dir := t.TempDir()

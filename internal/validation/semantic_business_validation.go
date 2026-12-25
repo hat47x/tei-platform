@@ -34,6 +34,35 @@ func declaredInputType(operator semantic.Operator, name string) semantic.Operato
 	return ""
 }
 
+// operatorInputTypeDiagnostics checks the declaration before examples or rules
+// use it. Input is the compatibility spelling of the first explicit type,
+// not a second choice of type. A declaration with no Inputs is still the
+// legacy one-input form and must name a known type in Input.
+func operatorInputTypeDiagnostics(operator semantic.Operator, ref subject.Subject) []Diagnostic {
+	const code = "INVALID_SEMANTIC_OPERATOR_INPUT"
+	var diagnostics []Diagnostic
+	legacyValid := operator.Input.Valid()
+	if !legacyValid {
+		diagnostics = append(diagnostics, errFor(ref, code,
+			"semantic operator %s has invalid input %q", operator.ID, operator.Input))
+	}
+	for i, input := range operator.Inputs {
+		name := input.Name
+		if name == "" {
+			name = "value"
+		}
+		if !input.Type.Valid() {
+			diagnostics = append(diagnostics, errFor(ref, code,
+				"semantic operator %s input %q has unknown type %q", operator.ID, name, input.Type))
+		} else if i == 0 && legacyValid && input.Type != operator.Input {
+			diagnostics = append(diagnostics, errFor(ref, code,
+				"semantic operator %s declares first input %q as %s but its compatibility input says %s",
+				operator.ID, name, input.Type, operator.Input))
+		}
+	}
+	return diagnostics
+}
+
 // isCanonicalReference reports whether an input assignment names an
 // attribute. A decimal literal or a bare word is a constant or a mapping
 // name, not a column, so it is not checked against the relation's rows.
@@ -245,10 +274,9 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 	}
 
 	// subjectInputType is the type of the input the rule subject fills: the
-	// declaration's first declared input when it names one `value`, or its
-	// single Input otherwise.
+	// first declared input regardless of name, or its single Input otherwise.
 	subjectInputType := func(operator semantic.Operator) semantic.OperatorInput {
-		if len(operator.Inputs) > 0 && operator.Inputs[0].Name == "value" {
+		if len(operator.Inputs) > 0 {
 			return operator.Inputs[0].Type
 		}
 		return operator.Input
@@ -257,6 +285,7 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 	// Operator contracts are data. A rule may refer only to a declared one, and
 	// a declaration decides what the rule reads.
 	operators := map[core.CanonicalID]semantic.Operator{}
+	invalidOperatorInputTypes := map[core.CanonicalID]bool{}
 	for _, ns := range w.Semantics {
 		for _, operator := range ns.Operators {
 			operatorSubject := subject.Subject{Kind: "semantic-operator", ID: string(operator.ID)}
@@ -290,6 +319,10 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 					operator.ID,
 					ns.ID,
 				))
+			}
+			if diagnostics := operatorInputTypeDiagnostics(operator, operatorSubject); len(diagnostics) != 0 {
+				out = append(out, diagnostics...)
+				invalidOperatorInputTypes[operator.ID] = true
 			}
 			inputTypes := map[string]semantic.OperatorInput{}
 			for _, input := range operator.Inputs {
@@ -651,15 +684,6 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 					))
 				}
 			}
-			if !operator.Input.Valid() {
-				out = append(out, errFor(
-					operatorSubject,
-					"INVALID_SEMANTIC_OPERATOR_INPUT",
-					"semantic operator %s has invalid input %q",
-					operator.ID,
-					operator.Input,
-				))
-			}
 		}
 	}
 
@@ -818,6 +842,11 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 			switch rule.Kind {
 			case semantic.ValidationOperator:
 				operator, declared := operators[rule.Operator]
+				if invalidOperatorInputTypes[rule.Operator] {
+					// Its inputs already have a declaration diagnostic. Do not
+					// infer the types a rule could read from that declaration.
+					continue
+				}
 				// An operator whose declaration reads a column of the rows is
 				// asked of a relation, so that rule names one; an operator that
 				// reads one record's values is not, and a relation written for it
@@ -875,7 +904,8 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 				if err := semantic.CheckConditionalInput(rule, operator); err != nil {
 					out = append(out, errFor(ruleSubject, "SEMANTIC_VALIDATION_OPERATOR_INPUT_CONDITION_UNSUPPORTED", "%v", err))
 				}
-				if operator.Input == semantic.OperatorInputNumber && attributeExists && !isNumericType(attribute.TypeRef) {
+				inputType := subjectInputType(operator)
+				if inputType == semantic.OperatorInputNumber && attributeExists && !isNumericType(attribute.TypeRef) {
 					out = append(out, errFor(
 						ruleSubject,
 						"SEMANTIC_VALIDATION_OPERATOR_REQUIRES_NUMERIC_ATTRIBUTE",
@@ -892,7 +922,7 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 				// authoring surface sees one source at a time. This is the first
 				// place that holds both, so it is where an assignment naming an
 				// input the operator does not take, a declared input left
-				// unassigned, and a second binding of the subject are refused.
+				// unassigned, and a second binding of any input are refused.
 				if len(operator.Inputs) > 0 {
 					declaredInputNames := make(map[string]bool, len(operator.Inputs))
 					for _, input := range operator.Inputs {
@@ -902,8 +932,8 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 						}
 						declaredInputNames[name] = true
 					}
-					assignedInputs := make(map[string]bool, len(rule.Inputs))
-					for _, assignment := range rule.Inputs {
+					firstAssignment := make(map[string]int, len(rule.Inputs))
+					for index, assignment := range rule.Inputs {
 						if !declaredInputNames[assignment.Name] {
 							out = append(out, errFor(
 								ruleSubject,
@@ -922,7 +952,19 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 							))
 							continue
 						}
-						assignedInputs[assignment.Name] = true
+						// A received World may bypass the authoring parser. Point
+						// to both entries, without choosing either value or hiding
+						// an independent type or column error on the other one.
+						if first, duplicate := firstAssignment[assignment.Name]; duplicate {
+							out = append(out, errFor(
+								ruleSubject,
+								"SEMANTIC_VALIDATION_OPERATOR_INPUT_DOUBLE_BOUND",
+								"operator semantic validation %s assigns operator %s input %q at both inputs[%d] and inputs[%d]; assign it only once",
+								rule.ID, rule.Operator, assignment.Name, first, index,
+							))
+						} else {
+							firstAssignment[assignment.Name] = index
+						}
 						// The value an assignment states is read in the type its
 						// declaration gives (section 8.3). The authoring surface
 						// checks this when the operator is declared in the same
@@ -985,7 +1027,7 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 						if name == "" {
 							name = "value"
 						}
-						if !assignedInputs[name] {
+						if _, assigned := firstAssignment[name]; !assigned {
 							out = append(out, errFor(
 								ruleSubject,
 								"SEMANTIC_VALIDATION_OPERATOR_INPUT_UNASSIGNED",
@@ -1004,7 +1046,7 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 				// false`), which sends the author looking at the read instead of
 				// at the declaration (#4359).
 				if attributeExists {
-					if refusal := subjectAttributeTypeIssue(subjectInputType(operator), attribute.TypeRef,
+					if refusal := subjectAttributeTypeIssue(inputType, attribute.TypeRef,
 						types, isDateType); refusal != "" {
 						out = append(out, errFor(
 							ruleSubject,
@@ -1012,7 +1054,7 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 							"semantic validation %s uses operator %s, whose first input reads %s, but %s has type %s: %s",
 							rule.ID,
 							rule.Operator,
-							subjectInputType(operator),
+							inputType,
 							rule.Attribute,
 							attribute.TypeRef,
 							refusal,

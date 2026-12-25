@@ -1,4 +1,6 @@
-# 事実の出所を記録しない事実集合は、照合できない（2026-12-13）
+# 事実の出所を記録しない事実集合は、照合できない（2026-12-13、v0 Plan/Recheck history）
+
+> **現行のPlan v1/Recheck v1 contractではありません。** #7155 PR2でPlanはincoming package/設定versionを含まず、Recheckは6語（宣言・Source fingerprint/出所・current/target Lock fingerprint・permission）を比較します。v0保存Planのdigest/input移行は行わず、このファイルとraw証拠は当時の設計・観測として残します。
 
 Issue: [#2550](https://github.com/hat47x/tei-platform/issues/2550)・[#2553](https://github.com/hat47x/tei-platform/issues/2553)・[#4377](https://github.com/hat47x/tei-platform/issues/4377)
 

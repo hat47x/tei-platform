@@ -64,9 +64,11 @@ func TestSubjectKindEnumsMatchTheAdvertisedKindLists(t *testing.T) {
 	// The inspection count moved 19 -> 23 when the declared elements that were
 	// parsed, anchored and validated but never placed in the index became
 	// readable: semantic-period, semantic-calendar, semantic-effect-rule and
-	// semantic-run-plan (#1130). The pin is updated with that change rather
-	// than removed, so the next widening still has to be a decision.
-	if len(operations.InspectionSubjectKinds) != 23 {
+	// semantic-run-plan (#1130). It moved to 24 when semantic-operator became
+	// canonically inspectable alongside the DSL explanation surface. Keep the
+	// pin rather than removing it, so the next widening still has to be a
+	// decision.
+	if len(operations.InspectionSubjectKinds) != 24 {
 		t.Fatalf("inspection kinds changed to %d; update the CLI advertisement and this pin together",
 			len(operations.InspectionSubjectKinds))
 	}

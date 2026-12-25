@@ -128,13 +128,6 @@ func writeGeneration(dir string, prepared prepared) (Outcome, error) {
 	return outcomeOf(prepared), nil
 }
 
-// ReadPrevious returns the records of a directory published earlier. exists is
-// false when the directory itself does not exist. A directory that exists
-// without a manifest is an error wrapping ErrUnowned.
-func ReadPrevious(dir string) (manifest record.Manifest, input record.InputRecord, exists bool, err error) {
-	return readPrevious(dir)
-}
-
 func validateGeneration(gen Generation) error {
 	if gen.Writer == "" {
 		return fmt.Errorf("a generation must name its writer")
@@ -161,7 +154,10 @@ func validateGeneration(gen Generation) error {
 	return nil
 }
 
-func readPrevious(dir string) (record.Manifest, record.InputRecord, bool, error) {
+// ReadPrevious returns the records of a directory published earlier. exists is
+// false when the directory does not exist. A directory without a manifest
+// returns an error wrapping ErrUnowned.
+func ReadPrevious(dir string) (record.Manifest, record.InputRecord, bool, error) {
 	info, err := os.Stat(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -172,50 +168,60 @@ func readPrevious(dir string) (record.Manifest, record.InputRecord, bool, error)
 	if !info.IsDir() {
 		return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("output path %s is not a directory", dir)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, ManifestName))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return record.Manifest{}, record.InputRecord{}, false, err
+	}
+	defer root.Close()
+	manifest, input, err := readPreviousRoot(root, dir)
+	return manifest, input, err == nil, err
+}
+
+func readPreviousRoot(root *os.Root, dir string) (record.Manifest, record.InputRecord, error) {
+	raw, err := root.ReadFile(ManifestName)
 	if err != nil {
 		if os.IsNotExist(err) {
 			// The caller is told what to do, not only what is missing: a first
 			// generation needs a directory that does not exist yet, or one that
 			// has valid records from a previous generation. Naming only the missing
 			// file leaves a first-time caller guessing which of the two it has.
-			return record.Manifest{}, record.InputRecord{}, false,
+			return record.Manifest{}, record.InputRecord{},
 				fmt.Errorf("%w: %s; name an output directory that does not exist yet, or reuse an output directory with valid records from a previous generation (including %s); do not create a manifest by hand",
 					ErrUnowned, dir, ManifestName)
 		}
-		return record.Manifest{}, record.InputRecord{}, false, err
+		return record.Manifest{}, record.InputRecord{}, err
 	}
 	var manifest record.Manifest
 	if err := unmarshalStrict(raw, &manifest); err != nil {
-		return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s: %w", ManifestName, dir, err)
+		return record.Manifest{}, record.InputRecord{}, fmt.Errorf("%s in %s: %w", ManifestName, dir, err)
 	}
 	if err := manifest.Validate(); err != nil {
-		return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s: %w", ManifestName, dir, err)
+		return record.Manifest{}, record.InputRecord{}, fmt.Errorf("%s in %s: %w", ManifestName, dir, err)
 	}
 	var input record.InputRecord
-	rawInput, err := os.ReadFile(filepath.Join(dir, InputRecordName))
+	rawInput, err := root.ReadFile(InputRecordName)
 	switch {
 	case err == nil:
 		if err := unmarshalStrict(rawInput, &input); err != nil {
-			return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s: %w", InputRecordName, dir, err)
+			return record.Manifest{}, record.InputRecord{}, fmt.Errorf("%s in %s: %w", InputRecordName, dir, err)
 		}
 		if err := input.Validate(); err != nil {
-			return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s: %w", InputRecordName, dir, err)
+			return record.Manifest{}, record.InputRecord{}, fmt.Errorf("%s in %s: %w", InputRecordName, dir, err)
 		}
 		if manifest.Input != record.DigestHex(rawInput) {
-			return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s does not name the input record beside it", ManifestName, dir)
+			return record.Manifest{}, record.InputRecord{}, fmt.Errorf("%s in %s does not name the input record beside it", ManifestName, dir)
 		}
 	case os.IsNotExist(err):
 		if manifest.Input != "" {
-			return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s names a missing input record: %w", ManifestName, dir, err)
+			return record.Manifest{}, record.InputRecord{}, fmt.Errorf("%s in %s names a missing input record: %w", ManifestName, dir, err)
 		}
 		// A generation written before the input record existed. Verify
 		// still works; the caller learns that the record is missing from
 		// the zero value.
 	default:
-		return record.Manifest{}, record.InputRecord{}, false, err
+		return record.Manifest{}, record.InputRecord{}, err
 	}
-	return manifest, input, true, nil
+	return manifest, input, nil
 }
 
 // unmarshalStrict reads exactly one record and refuses unknown fields.

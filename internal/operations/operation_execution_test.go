@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/ir"
 	"tei/internal/semantic"
@@ -86,13 +87,22 @@ func TestOperationContractCarriesTheRunPlanExecutionFace(t *testing.T) {
 	if contract.Execution.Effect.UnknownPolicy != "lookup-first" {
 		t.Fatalf("unknown effect policy=%q; a declared effect that ends without a known outcome must be looked up", contract.Execution.Effect.UnknownPolicy)
 	}
-	if contract.Execution.Retry.Policy != "not-derived" || contract.Execution.Retry.MaxAttempts != 0 {
-		t.Fatalf("a retry policy was invented: %+v", contract.Execution.Retry)
+	// Retry is split by owner: the failure class comes from the command
+	// boundary's shared vocabulary, and the attempt budget is declared
+	// nowhere. Neither half may be fabricated into the other.
+	if contract.Execution.Retry.Policy != "boundary-classified" || contract.Execution.Retry.MaxAttempts != 0 {
+		t.Fatalf("the retry face is not split as declared: %+v", contract.Execution.Retry)
+	}
+	if contract.Execution.Retry.Attempts != "not-declared" {
+		t.Fatalf("an attempt budget was invented: %+v", contract.Execution.Retry)
+	}
+	if want := []string{"retryable", "not_retryable", "lookup_first"}; !reflect.DeepEqual(contract.Execution.Retry.Vocabulary, want) {
+		t.Fatalf("retry vocabulary=%v, want the shared %v", contract.Execution.Retry.Vocabulary, want)
 	}
 	if contract.Execution.Resources.Derived {
 		t.Fatalf("resource limits were invented: %+v", contract.Execution.Resources)
 	}
-	if contract.Execution.Delegation.ExternalExecution != "not-derived" {
+	if contract.Execution.Delegation.Mode != "not-derived" {
 		t.Fatalf("external execution was invented: %+v", contract.Execution.Delegation)
 	}
 	if !containsAuthorityLimit(contract.Execution.AuthorityLimits, "external-admission-is-not-execution") {
@@ -149,6 +159,124 @@ func TestMultiplePlansAreReportedSeparately(t *testing.T) {
 	}
 	if contract.Execution.Plans[0].Plan != "sales.customer.audit" || contract.Execution.Plans[1].Plan != "sales.customer.close" {
 		t.Fatalf("plans are not deterministically ordered: %+v", contract.Execution.Plans)
+	}
+}
+
+// declaredDelegationWorld adds the `bind http-api` declaration to the
+// operation's command pattern, the same declaration the operation-api
+// projection reads for its x-tei-transport section.
+func declaredDelegationWorld() ir.World {
+	world := executionContractWorld()
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID:         "app.register_command",
+		Kind:       application.PatternCommand,
+		Capability: "sales.customer.register",
+		Interaction: &application.Interaction{Commands: []application.InteractionCommand{{
+			Capability: "sales.customer.register",
+			Bindings: []application.InteractionBinding{{
+				Entry:      "http-api",
+				Route:      "/customers",
+				Method:     "post",
+				BodyFormat: "json",
+				SecretRef:  "customer-api-credential",
+			}},
+		}}},
+	})
+	return world
+}
+
+// TestDeclaredDelegationIsReadFromTheSameBindingTheAPIDs tests that a remote
+// realization declared once is reported by the execution face with the same
+// route, method and secret *name* the operation-api projection publishes.
+func TestDeclaredDelegationIsReadFromTheSameBindingTheAPIDs(t *testing.T) {
+	contract, err := BuildOperationContract(declaredDelegationWorld(), "app", "app.create.sales.customer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contract.Execution == nil {
+		t.Fatal("no execution face")
+	}
+	delegation := contract.Execution.Delegation
+	if delegation.Mode != "declared" {
+		t.Fatalf("delegation=%+v, want a declared remote binding", delegation)
+	}
+	if delegation.Entry != "http-api" || delegation.Route != "/customers" || delegation.Method != "post" {
+		t.Fatalf("delegation=%+v, want the binding's own entry, route and method", delegation)
+	}
+	if delegation.SecretRef != "customer-api-credential" {
+		t.Fatalf("secretRef=%q, want the declared secret name", delegation.SecretRef)
+	}
+	if !strings.Contains(delegation.Reason, "still not an execution result") {
+		t.Fatalf("the reason does not keep the admission/execution line: %q", delegation.Reason)
+	}
+}
+
+// TestAnOperationWithoutABindingReportsNoDelegation fixes the gap side: no
+// declaration means a reason, not an invented endpoint.
+func TestAnOperationWithoutABindingReportsNoDelegation(t *testing.T) {
+	contract, err := BuildOperationContract(executionContractWorld(), "app", "app.create.sales.customer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	delegation := contract.Execution.Delegation
+	if delegation.Mode != "not-derived" {
+		t.Fatalf("delegation=%+v, want not-derived", delegation)
+	}
+	if delegation.Entry != "" || delegation.Route != "" || delegation.Method != "" || delegation.SecretRef != "" {
+		t.Fatalf("delegation=%+v invented a binding", delegation)
+	}
+}
+
+// TestTheExecutionClassComposesExistingDeclarations fixes the closed class
+// vocabulary: each class is a projection of facts stated elsewhere in the
+// contract, so a caller branching on one word and a caller reading the effect
+// and delegation sections cannot disagree.
+func TestTheExecutionClassComposesExistingDeclarations(t *testing.T) {
+	effectNone := executionEffectContract(semantic.Capability{})
+	effectDeclared := executionEffectContract(semantic.Capability{
+		Effect: &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: "sales.customer"},
+	})
+	delegNone := executionDelegationFor(ir.World{}, "", "")
+	delegDeclared := ExecutionDelegation{Mode: "declared", Entry: "http-api", Route: "/customers", Method: "post"}
+
+	cases := []struct {
+		name        string
+		effect      ExecutionEffectContract
+		delegation  ExecutionDelegation
+		wantClass   string
+		wantBasisIn string
+	}{
+		{
+			name:   "no effect and no remote binding is pure computation",
+			effect: effectNone, delegation: delegNone,
+			wantClass: ExecutionClassPureComputation, wantBasisIn: "neither a data effect nor a remote binding",
+		},
+		{
+			name:   "a declared effect is a business effect",
+			effect: effectDeclared, delegation: delegNone,
+			wantClass: ExecutionClassBusinessEffect, wantBasisIn: "declares a data effect",
+		},
+		{
+			name:   "a declared remote binding alone is an external call",
+			effect: effectNone, delegation: delegDeclared,
+			wantClass: ExecutionClassExternalCall, wantBasisIn: "declares no data effect",
+		},
+		{
+			name:   "both are named, neither hides the other",
+			effect: effectDeclared, delegation: delegDeclared,
+			wantClass: ExecutionClassBusinessEffect + "+" + ExecutionClassExternalCall, wantBasisIn: "both",
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			class, basis := executionClassFor(testCase.effect, testCase.delegation)
+			if class != testCase.wantClass {
+				t.Fatalf("class=%q, want %q", class, testCase.wantClass)
+			}
+			if !strings.Contains(basis, testCase.wantBasisIn) {
+				t.Fatalf("basis=%q does not name %q", basis, testCase.wantBasisIn)
+			}
+		})
 	}
 }
 

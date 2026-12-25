@@ -1,4 +1,6 @@
-# 適合性と切替に、信頼の段を置く（2026-12-12）
+# 適合性と切替に、信頼の段を置く（2026-12-12、historical context）
+
+> 本書と参照先は、PluginPlanにinstall/incomingが存在した期間の設計履歴です。#7155 PR2はPlan内のpackage/trust分岐を撤去し、package eligibilityは`plugin-package-adoption`の境界に戻します。適合性・switchの現在の信頼projectionはこの履歴とは別の契約です。
 
 Issue: [#2044](https://github.com/hat47x/tei-platform/issues/2044)・[#5877](https://github.com/hat47x/tei-platform/issues/5877)・[#6055](https://github.com/hat47x/tei-platform/issues/6055)
 
