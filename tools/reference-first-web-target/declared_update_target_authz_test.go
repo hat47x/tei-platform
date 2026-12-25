@@ -1228,19 +1228,35 @@ func TestAnAttemptKeepsThePermissionCheckInsideTheSave(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				r.Header.Set("X-Tei-Writer", writer)
 				r.Header.Set("X-Tei-Attempt", fmt.Sprintf("%032x", i+1))
+				if strings.HasSuffix(r.URL.Path, "/result") {
+					r.Header.Set("X-Tei-Lookup", "1")
+					wiring.resultHandler.ServeHTTP(w, r)
+					return
+				}
 				wiring.Handler.ServeHTTP(w, r)
 			}))
 			defer server.Close()
-			got := shelfPost(t, server.URL+update.Route, sessionKey, csrfIssuer, "editor", map[string]any{
+			body := map[string]any{
 				"order_line_id": "3", "unit_price": "25", "expected": map[string]string{"unit_price": "0"},
 				"expectedVersion": "1", "workspaceRevision": sourceindex.ModelRevision(index),
-			})
+			}
+			got := shelfPost(t, server.URL+update.Route, sessionKey, csrfIssuer, "editor", body)
 			var receipts int
 			if err := db.QueryRow(`select count(*) from public.tei_update_receipts`).Scan(&receipts); err != nil {
 				t.Fatal(err)
 			}
 			if row := normalStartSnapshot(t, db)[2]; got.status != c.status || row != c.row || receipts != c.receipts || asked != 1 {
 				t.Errorf("status=%d body=%s row=%s receipts=%d asked=%d, want %d %s %d 1", got.status, got.raw, row, receipts, asked, c.status, c.row, c.receipts)
+			}
+			if _, err := db.Exec(`drop table public.tei_update_receipts`); err != nil {
+				t.Fatal(err)
+			}
+			var logged bytes.Buffer
+			log.SetOutput(&logged)
+			got = shelfPost(t, server.URL+update.Route+"/result", sessionKey, csrfIssuer, "editor", body)
+			log.SetOutput(os.Stderr)
+			if got.status != http.StatusServiceUnavailable || got.answer.Code != "LOOKUP_UNAVAILABLE" || !strings.Contains(logged.String(), "SQLSTATE 42P01") {
+				t.Errorf("lookup without its journal: status=%d body=%s log=%q", got.status, got.raw, logged.String())
 			}
 		})
 	}
