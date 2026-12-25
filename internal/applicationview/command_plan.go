@@ -2,14 +2,14 @@ package applicationview
 
 import (
 	"fmt"
-	"math"
+	"reflect"
 	"sort"
-	"strconv"
-	"time"
 
 	"tei/internal/application"
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/ir"
+	"tei/internal/operations"
 	"tei/internal/semantic"
 )
 
@@ -139,7 +139,10 @@ func BuildCommandPlan(world ir.World, applicationID, patternID, capabilityID cor
 	}
 	for _, input := range command.Inputs {
 		value, provided := values[input.Name]
-		null := provided && emptyMeansNull(world, plan.Effect, input.Attribute, input.Type, value, types)
+		null, refusal := false, ""
+		if provided {
+			value, null, refusal = checkInput(world, plan.Effect, input.Attribute, input.Type, value, values, types)
+		}
 		plan.Inputs = append(plan.Inputs, CommandPlanInput{
 			Name:      input.Name,
 			Type:      input.Type,
@@ -153,11 +156,8 @@ func BuildCommandPlan(world ir.World, applicationID, patternID, capabilityID cor
 			plan.Missing = append(plan.Missing, input.Name)
 			continue
 		}
-		if null {
-			continue
-		}
-		if err := checkCommandValue(input.Type, value, types); err != nil {
-			plan.Invalid = append(plan.Invalid, CommandPlanIssue{Input: input.Name, Message: err.Error()})
+		if refusal != "" {
+			plan.Invalid = append(plan.Invalid, CommandPlanIssue{Input: input.Name, Message: refusal})
 		}
 	}
 	if plan.Effect != nil {
@@ -229,7 +229,10 @@ func buildCommandPatternPlan(world ir.World, applicationID, patternID, capabilit
 		// (a value domain, for instance) has nothing to look up and silently
 		// passes. The record-pattern path resolves the binding; this one must too.
 		attribute := commandAttributeFor(world, applicationID, patternID, capabilityID, name)
-		null := provided && emptyMeansNull(world, plan.Effect, attribute, input.Type, value, types)
+		null, refusal := false, ""
+		if provided {
+			value, null, refusal = checkInput(world, plan.Effect, attribute, input.Type, value, values, types)
+		}
 		plan.Inputs = append(plan.Inputs, CommandPlanInput{
 			Name: name, Type: input.Type, Value: value, Provided: provided, Null: null,
 			Attribute: attribute,
@@ -238,11 +241,8 @@ func buildCommandPatternPlan(world ir.World, applicationID, patternID, capabilit
 			plan.Missing = append(plan.Missing, name)
 			continue
 		}
-		if null {
-			continue
-		}
-		if err := checkCommandValue(input.Type, value, types); err != nil {
-			plan.Invalid = append(plan.Invalid, CommandPlanIssue{Input: name, Message: err.Error()})
+		if refusal != "" {
+			plan.Invalid = append(plan.Invalid, CommandPlanIssue{Input: name, Message: refusal})
 		}
 	}
 	for _, outcome := range capability.Outcomes {
@@ -273,32 +273,86 @@ func periodForEffect(world ir.World, data core.CanonicalID) *CommandPeriodRef {
 	return nil
 }
 
-// emptyMeansNull reports whether an empty input of a create stands for "no
-// value": an empty string is no date, time or number, so where the attribute may
-// be omitted it is NULL. An empty text stays an empty text. An update keeps
-// refusing it, because there it would clear a stored value.
-func emptyMeansNull(world ir.World, effect *CommandEffect, attributeID, typeRef core.CanonicalID, value string, types map[core.CanonicalID]semantic.Type) bool {
-	if value != "" || effect == nil || effect.Kind != string(semantic.DataEffectCreate) {
-		return false
+// checkInput applies the shared input check and returns the text to store, or
+// whether it is NULL, or why the value is refused. A create stores what the
+// check returns. An update stores the text as given, and an empty value there
+// would clear a stored one, so it is refused.
+func checkInput(world ir.World, effect *CommandEffect, attributeID, typeRef core.CanonicalID, value string, values map[string]string, types map[core.CanonicalID]semantic.Type) (string, bool, string) {
+	column, required := inputColumn(world, effect, attributeID)
+	create := effect != nil && effect.Kind == string(semantic.DataEffectCreate)
+	if read, stated := values["expected:"+string(attributeID)]; !create && stated && read == value {
+		// The row already holds this value, so its column is not asked again.
+		column = nil
 	}
-	switch primitiveTypeOf(typeRef, types) {
-	case "std.integer", "std.decimal", "std.money", "std.date", "std.datetime", "std.time":
-	default:
-		return false
+	stored, refusal := operations.CheckInputValue(primitiveTypeOf(typeRef, types), column, create && required, value)
+	switch {
+	case refusal != nil:
+		return value, false, refusalSentence(refusal.Code, value, column)
+	case stored == nil && !create:
+		return value, false, refusalSentence(operations.InputValueRequired, value, column)
+	case stored == nil:
+		return value, true, ""
+	case !create:
+		return value, false, ""
 	}
+	return *stored, false, ""
+}
+
+func refusalSentence(code operations.InputValueRefusalCode, value string, column *persistence.ColumnMapping) string {
+	switch code {
+	case operations.InputValueRequired, operations.InputValueNotNullable:
+		return "値が空です"
+	case operations.InputValueTooLong:
+		return fmt.Sprintf("%sは%d文字を超えています", value, *column.MaxLength)
+	case operations.InputValueDoesNotFit:
+		precision, scale, _ := column.DecimalWidth()
+		return fmt.Sprintf("%sは全体%d桁・小数%d桁に収まりません", value, precision, scale)
+	case operations.InputValueNotAnInteger:
+		return value + "は整数ではありません"
+	case operations.InputValueNotANumber:
+		return value + "は数値ではありません"
+	case operations.InputValueNotABoolean:
+		return value + "はtrue/falseではありません"
+	case operations.InputValueNotADate:
+		return value + "はYYYY-MM-DDではありません"
+	case operations.InputValueNotAMoment:
+		return value + "はオフセット付きの日時（RFC3339、秒の小数は6桁まで）ではありません"
+	case operations.InputValueNotATime:
+		return value + "はHH:MMではありません"
+	}
+	return value + "は使えない値です"
+}
+
+// inputColumn finds the one column the effect stores an input in. Two mappings
+// that disagree name none.
+func inputColumn(world ir.World, effect *CommandEffect, attributeID core.CanonicalID) (*persistence.ColumnMapping, bool) {
+	if effect == nil || attributeID == "" {
+		return nil, false
+	}
+	required := false
 	for _, namespace := range world.Semantics {
 		for _, data := range namespace.Data {
-			if data.ID != effect.Data {
-				continue
-			}
 			for _, attribute := range data.Attributes {
-				if attribute.ID == attributeID {
-					return !attribute.Required
+				if data.ID == effect.Data && attribute.ID == attributeID {
+					required = attribute.Required
 				}
 			}
 		}
 	}
-	return false
+	var found *persistence.ColumnMapping
+	for i := range world.Persistence {
+		for j := range world.Persistence[i].Columns {
+			column := &world.Persistence[i].Columns[j]
+			if world.Persistence[i].SemanticData != effect.Data || column.Attribute != attributeID {
+				continue
+			}
+			if found != nil && !reflect.DeepEqual(*found, *column) {
+				return nil, required
+			}
+			found = column
+		}
+	}
+	return found, required
 }
 
 func primitiveTypeOf(typeRef core.CanonicalID, types map[core.CanonicalID]semantic.Type) core.CanonicalID {
@@ -311,36 +365,4 @@ func primitiveTypeOf(typeRef core.CanonicalID, types map[core.CanonicalID]semant
 		primitive = typ.Underlying
 	}
 	return primitive
-}
-
-func checkCommandValue(typeRef core.CanonicalID, value string, types map[core.CanonicalID]semantic.Type) error {
-	switch primitiveTypeOf(typeRef, types) {
-	case "std.integer":
-		if _, err := strconv.ParseInt(value, 10, 64); err != nil {
-			return fmt.Errorf("%sは整数ではありません", value)
-		}
-	case "std.decimal", "std.money":
-		// ParseFloat also reads NaN and Inf, which PostgreSQL would store as a number.
-		if number, err := strconv.ParseFloat(value, 64); err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
-			return fmt.Errorf("%sは数値ではありません", value)
-		}
-	case "std.boolean":
-		if value != "true" && value != "false" {
-			return fmt.Errorf("%sはtrue/falseではありません", value)
-		}
-	case "std.date":
-		// Go has a year 0; PostgreSQL does not.
-		if day, err := time.Parse("2006-01-02", value); err != nil || day.Year() < 1 {
-			return fmt.Errorf("%sはYYYY-MM-DDではありません", value)
-		}
-	case "std.datetime":
-		if moment, err := time.Parse(time.RFC3339, value); err != nil || moment.UTC().Year() < 1 {
-			return fmt.Errorf("%sはオフセット付きの日時（RFC3339）ではありません", value)
-		}
-	case "std.time":
-		if _, err := time.Parse("15:04", value); err != nil {
-			return fmt.Errorf("%sはHH:MMではありません", value)
-		}
-	}
-	return nil
 }
