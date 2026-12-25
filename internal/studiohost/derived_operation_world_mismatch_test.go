@@ -81,7 +81,7 @@ func TestTheEntrancesRefuseAWorldTheServiceWasNotComposedFrom(t *testing.T) {
 	const application = "ledger"
 
 	t.Run("the composed world is the loaded one", func(t *testing.T) {
-		root := standardCRDWorkspace(t)
+		root := validationWorkspace(t)
 		service := &identityExecution{worldFingerprint: worldFingerprintOf(t, root)}
 		host := hostOverRoot(t, root, service)
 
@@ -92,7 +92,7 @@ func TestTheEntrancesRefuseAWorldTheServiceWasNotComposedFrom(t *testing.T) {
 		if service.readCalls != 1 {
 			t.Fatalf("digest reads = %d, want 1", service.readCalls)
 		}
-		run := host.ExecuteDerivedOperation("workspace-1", application, operation, map[string]any{"sales.order.order_id": "1"})
+		run := host.ExecuteDerivedOperation("workspace-1", application, operation, map[string]any{"sales.order.order_id": "1", "sales.order.status": "open"})
 		if !run.OK || run.Value == nil {
 			t.Fatalf("a same-revision save was refused: %+v", run)
 		}
@@ -102,7 +102,7 @@ func TestTheEntrancesRefuseAWorldTheServiceWasNotComposedFrom(t *testing.T) {
 	})
 
 	t.Run("a service composed from another world is refused", func(t *testing.T) {
-		root := standardCRDWorkspace(t)
+		root := validationWorkspace(t)
 		service := &identityExecution{worldFingerprint: "sha256:not-this-world"}
 		host := hostOverRoot(t, root, service)
 
@@ -125,7 +125,7 @@ func TestTheEntrancesRefuseAWorldTheServiceWasNotComposedFrom(t *testing.T) {
 	t.Run("the same root edited after composition is refused", func(t *testing.T) {
 		// Copy the fixture so the edit belongs to this test. The host and the
 		// service are over the same root; only the Source changes on disk.
-		base := standardCRDWorkspace(t)
+		base := validationWorkspace(t)
 		root := t.TempDir()
 		if err := os.CopyFS(root, os.DirFS(base)); err != nil {
 			t.Fatalf("copy the fixture: %v", err)
@@ -134,7 +134,7 @@ func TestTheEntrancesRefuseAWorldTheServiceWasNotComposedFrom(t *testing.T) {
 		service := &identityExecution{worldFingerprint: composedFingerprint}
 		host := hostOverRoot(t, root, service)
 
-		before := host.ExecuteDerivedOperation("workspace-1", application, operation, map[string]any{"sales.order.order_id": "1"})
+		before := host.ExecuteDerivedOperation("workspace-1", application, operation, map[string]any{"sales.order.order_id": "1", "sales.order.status": "open"})
 		if !before.OK {
 			t.Fatalf("a pre-edit save was refused: %+v", before)
 		}
