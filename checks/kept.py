@@ -91,6 +91,14 @@ db,w=pg(T0+"CREATE TABLE p(id bigint);"),ws(); d=w[0]
 h=d+"/hist.json"; open(h,"w").write('{"database":"sales_core","tool":"native","entries":[]}'); plan2("postgres",d,dsn(db))
 for b in (M,B):
     r=subprocess.run([b,"database-reconcile","-workspace",d,"-database","sales_core","-provider","postgres","-actual",d+"/actual.json","-history",h],capture_output=True,text=True); ck("reconcile still reports the table "+("(main)" if b==M else "(fix)"),r.returncode==0 and "drop-table" in r.stdout,(r.returncode,r.stderr[:200]))
+w=ws(); d=w[0]
+import glob
+src=glob.glob(d+"/**/persistence/*.tei",recursive=True)[0]; sem=[f for f in glob.glob(d+"/semantic/**/*.tei",recursive=True)][0]
+print("rec workspace files",src[len(d):],sem[len(d):]); print("rec mapping",repr(open(src).read())); print("rec semantic",repr(open(sem).read()))
+db=pg("CREATE TABLE o(id bigint PRIMARY KEY, legacy bigint UNIQUE, up bigint REFERENCES o(legacy)); INSERT INTO o VALUES(7,1,NULL);"); g=plan2("postgres",d,dsn(db)); ck("self reference to an unmapped column is kept",only_add(g) and "kept foreign key" in g[2],g)
+db=pg("CREATE TABLE o(id bigint PRIMARY KEY, legacy bigint UNIQUE); ALTER TABLE o ADD CONSTRAINT o_fk FOREIGN KEY (id) REFERENCES o(legacy) NOT VALID;"); w=ws(); g=plan2("postgres",w[0],dsn(db)); ck("a foreign key from a mapped column to an unmapped one is kept",only_add(g) and "kept foreign key o_fk on public.o:" in g[2],g); print("rec main =>",plan2("postgres",w[0],dsn(db),b=M)[:2]); plan2("postgres",w[0],dsn(db),"-write-version"); g=run(B,db,w,V(1)); ck("it is still there after apply",g=="applied" and psql(db,"select count(*) from pg_constraint where conname='o_fk'")=="1",g)
+db=pg("CREATE TABLE o(id bigint PRIMARY KEY); CREATE UNIQUE INDEX u ON o(id); CREATE TABLE audit(oid bigint); ALTER TABLE audit ADD FOREIGN KEY (oid) REFERENCES o(id);"); w=ws(); rec("kept table, unmapped unique index beside the key",plan2("postgres",w[0],dsn(db)))
+db=pg("CREATE TABLE o(id bigint NOT NULL); CREATE UNIQUE INDEX u ON o(id); CREATE TABLE audit(oid bigint REFERENCES o(id)); ALTER TABLE o ADD PRIMARY KEY (id);"); w=ws(); rec("kept table references an unmapped unique index: plan",plan2("postgres",w[0],dsn(db),"-write-version")); rec("... apply",run(B,db,w,V(1),"-allow-destructive",V(1))); rec("... index and key left",psql(db,"select (select count(*) from pg_indexes where indexname='u')||'|'||(select count(*) from pg_constraint where contype='f')"))
 print("## sqlite")
 def lite(sql):
     global n; n+=1; p=f"/tmp/u{n}.db"; c=sqlite3.connect(p); c.executescript("CREATE TABLE o(id INTEGER NOT NULL, PRIMARY KEY(id)); INSERT INTO o VALUES(7);"+sql); c.close(); return p
