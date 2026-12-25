@@ -78,7 +78,7 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 {{end}}
 {{if .SelectedMissing}}<p class="selected-missing">The selected key is not in this result.</p>{{end}}
 {{if .OperationForms}}<section class="operations"><h2>Operations on the selected row</h2>
-{{range .OperationForms}}<form class="operation" method="post" action="{{.Route}}" data-operation-id="{{.ID}}" data-target-key="{{$.SelectedToken}}" data-body="{{.Body}}"{{if .Recovery}} data-recovery="{{.Recovery}}"{{end}} onsubmit="return screenOperationSubmit(event, this)">
+{{range .OperationForms}}<form class="operation" method="post" action="{{.Route}}" data-operation-id="{{.ID}}" data-target-key="{{$.SelectedToken}}" data-body="{{.Body}}"{{if .Recovery}} data-recovery="{{.Recovery}}" data-recovery-row="{{$.RecoveryRow}}"{{end}} onsubmit="return screenOperationSubmit(event, this)">
 <h3>{{.ID}}</h3>
 {{range .Mutable}}<label>{{.Name}} <input name="{{.Name}}" value="{{.Value}}"></label>
 {{end}}<button type="submit">Send operation</button>
@@ -433,7 +433,7 @@ function screenOperationSubmit(event, form) {
   });
   return false;
 }
-` + screenRecoveryScript + `</script>{{end}}</main>
+` + screenRecoveryScript + `</script>{{end}}` + screenResumePanel + `</main>
 </body>
 </html>
 `
@@ -701,10 +701,27 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("var screenRecoveryFor = map[string]string{\n")
 	for _, operation := range operations {
 		if operation.Writer != "" {
-			fmt.Fprintf(b, "\t%s: %s,\n", quote(operation.ID), quote(operation.Writer+"@"+operation.Revision))
+			fmt.Fprintf(b, "\t%s: fmt.Sprintf(\"%%x\", sha256.Sum256([]byte(%s))),\n", quote(operation.ID), quote(operation.ID+"@"+operation.Writer+"@"+operation.Revision))
 		}
 	}
 	b.WriteString("}\n\n")
+	b.WriteString(`func (d screenData) RecoveryRow() string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(d.SelectedToken)))
+}
+
+// A search can return no rows at all. Routes come from this generation,
+// never from the browser's saved data.
+func (screenData) RecoverySources() map[string]string {
+	sources := make(map[string]string)
+	for _, operation := range screenOperations {
+		if source := screenRecoveryFor[operation.ID]; source != "" {
+			sources[operation.Route] = source
+		}
+	}
+	return sources
+}
+
+`)
 	b.WriteString("// screenOperationField names one operation input and the displayed Attribute that supplies it.\n")
 	b.WriteString("type screenOperationField struct {\n\tName string\n\tAttribute string\n}\n\n")
 	b.WriteString("// screenOperationSpec is one declared operation whose readable material exists in this screen.\n")

@@ -91,14 +91,14 @@ func (s *PostgresStore) WithReceipts(table ReceiptTable) (*ReceiptableStore, err
 // because the save's transaction has already committed by the time a confirmed
 // result exists.
 func (r *ReceiptableStore) RecordReceipt(ctx context.Context, receipt SaveReceipt) error {
-	return r.insertReceipt(ctx, r.db, receipt)
+	return r.insertReceipt(ctx, r.db, receipt, nil)
 }
 
 type receiptWriter interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-func (r *ReceiptableStore) insertReceipt(ctx context.Context, db receiptWriter, receipt SaveReceipt) error {
+func (r *ReceiptableStore) insertReceipt(ctx context.Context, db receiptWriter, receipt SaveReceipt, resume []byte) error {
 	if receipt.OperationID == "" {
 		return &SaveError{Code: "SAVE_RECEIPT_NO_IDENTITY", Message: "a confirmed result needs an operation identity"}
 	}
@@ -109,13 +109,24 @@ func (r *ReceiptableStore) insertReceipt(ctx context.Context, db receiptWriter, 
 		// blank record: refuse and say the record was not written.
 		return &SaveError{Code: "SAVE_RECEIPT_WRITE_FAILED", Message: err.Error(), Cause: err}
 	}
+	args := []any{receipt.OperationID, receipt.Owner, receipt.Generation, string(receipt.Application), string(receipt.Pattern), string(applied)}
 	query := fmt.Sprintf(
 		`INSERT INTO %s (operation_id, owner, generation, application, pattern, applied) VALUES ($1,$2,$3,$4,$5,$6)`,
 		r.table)
-	if _, err := db.ExecContext(ctx, query,
-		receipt.OperationID, receipt.Owner, receipt.Generation, string(receipt.Application), string(receipt.Pattern), string(applied),
-	); err != nil {
+	if resume != nil {
+		query = fmt.Sprintf(`INSERT INTO %s (operation_id, owner, generation, application, pattern, applied, resume_request) VALUES ($1,$2,$3,$4,$5,$6,$7)`, r.table)
+		args = append(args, resume)
+	}
+	result, err := db.ExecContext(ctx, query, args...)
+	if err != nil {
+		if resume != nil {
+			// A database error could contain the failed row, including the request.
+			return &SaveError{Code: "SAVE_RECEIPT_WRITE_FAILED", Message: "the resumable receipt was not recorded"}
+		}
 		return &SaveError{Code: "SAVE_RECEIPT_WRITE_FAILED", Message: err.Error(), Cause: err}
+	}
+	if count, err := result.RowsAffected(); err != nil || count != 1 {
+		return &SaveError{Code: "SAVE_RECEIPT_WRITE_FAILED", Message: "expected one recorded receipt"}
 	}
 	return nil
 }
@@ -178,6 +189,7 @@ func (r *ReceiptableStore) ForAttempt(operationID, owner string, generation int)
 }
 
 type transactionReceipt struct {
+	resume             []byte
 	journal            *ReceiptableStore
 	operationID, owner string
 	generation         int
@@ -187,5 +199,43 @@ func (a *transactionReceipt) record(ctx context.Context, tx *sql.Tx, unit *SaveU
 	return a.journal.insertReceipt(ctx, tx, SaveReceipt{
 		OperationID: a.operationID, Owner: a.owner, Generation: a.generation,
 		Application: unit.Application, Pattern: unit.Pattern, Applied: applied,
-	})
+	}, a.resume)
+}
+
+// ForResumableAttempt is the explicit opt-in to retaining an application
+// request in the same receipt row. The deployment must have added a nullable
+// resume_request bytea column. Check it before the caller starts the command;
+// a schema change after this check still aborts the transaction at INSERT.
+func (r *ReceiptableStore) ForResumableAttempt(ctx context.Context, operationID, owner string, generation int, request []byte) (*PostgresStore, error) {
+	store, err := r.ForAttempt(operationID, owner, generation)
+	if err != nil {
+		return nil, err
+	}
+	var enabled bool
+	err = r.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid=pg_catalog.to_regclass($1)
+		AND attname='resume_request' AND NOT attisdropped AND atttypid='pg_catalog.bytea'::regtype
+	)`, r.table).Scan(&enabled)
+	if err != nil || !enabled || len(request) == 0 {
+		return nil, &SaveError{Code: "SAVE_RECEIPT_UNAVAILABLE", Message: "a resumable receipt requires a request and a configured journal"}
+	}
+	store.attempt.resume = append([]byte(nil), request...)
+	return store, nil
+}
+
+// ResumeRequest returns private lookup material only. It does not establish
+// an outcome. The Host must validate the owner binding before using the key,
+// reauthorize, and match the actual confirmed receipt before disclosure.
+func (r *ReceiptableStore) ResumeRequest(ctx context.Context, operationID string, maxBytes int) (string, []byte, error) {
+	var owner string
+	var request []byte
+	query := fmt.Sprintf(`SELECT owner,resume_request FROM %s WHERE operation_id=$1 AND pg_catalog.octet_length(resume_request) BETWEEN 1 AND $2`, r.table)
+	err := r.db.QueryRowContext(ctx, query, operationID, maxBytes).Scan(&owner, &request)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, &SaveError{Code: "SAVE_PG_READ_FAILED", Message: "the receipt request could not be read"}
+	}
+	return owner, request, nil
 }

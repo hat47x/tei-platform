@@ -1,5 +1,5 @@
 // The Go test owns the relay and both DB observers. No response is supplied
-// by Playwright. Only explicit clicks on the generated form send requests.
+// by Playwright. Only explicit clicks in the generated screen send POSTs.
 import assert from "node:assert/strict";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -20,13 +20,13 @@ try {
   url.searchParams.set("order_id", "1001");
   url.searchParams.set("selected", JSON.stringify({ "sales.order_line.order_line_id": "3" }));
   await context.addCookies(Object.entries(input.cookies).map(([name, value]) => ({ name, value, url: url.origin })));
-  const page = await context.newPage();
-  page.setDefaultTimeout(10000);
+  context.setDefaultTimeout(10000);
   const errors = [], posts = [];
-  page.on("pageerror", error => errors.push(error.message));
-  page.on("request", request => {
+  context.on("page", tab => tab.on("pageerror", error => errors.push(error.message)));
+  context.on("request", request => {
     if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
   });
+  let page = await context.newPage();
   const form = page.locator("form.operation");
   const price = form.locator('input[name="unit_price"]');
   const save = form.locator('button[type="submit"]');
@@ -44,6 +44,7 @@ try {
   await price.fill("35");
   const lost = await click(save, input.route);
   const attempt = lost.request().headers()["x-tei-attempt"];
+  assert.equal(lost.request().headers()["x-tei-resume-required"], "1");
   const original = lost.request().postDataJSON();
   assert.match(attempt, /^[0-9a-f]{32}$/);
   assert.deepEqual(original, { order_line_id: "3", unit_price: "35", expected: { unit_price: "25" }, expectedVersion: "2" });
@@ -54,26 +55,60 @@ try {
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ phase, attempt }));
   };
-  const reload = async () => {
-    await page.reload();
-    await unknown.waitFor();
-    const current = JSON.parse(await form.getAttribute("data-body"));
-    assert.equal(current.expected.unit_price, "35");
-    assert.equal(current.expectedVersion, "3");
-    assert.equal(await save.isDisabled(), true);
-    await lookup.waitFor();
+  await page.reload();
+  await unknown.waitFor();
+  const current = JSON.parse(await form.getAttribute("data-body"));
+  assert.equal(current.expected.unit_price, "35");
+  assert.equal(current.expectedVersion, "3");
+  assert.equal(await save.isDisabled(), true);
+  await lookup.waitFor();
+  const resumeKey = "tei.resume.v1." + attempt;
+  const checkDurableHint = async () => {
+    const storage = await page.evaluate(() => Object.entries(localStorage));
+    assert.equal(storage.length, 1);
+    assert.equal(storage[0][0], resumeKey);
+    const hint = JSON.parse(storage[0][1]);
+    assert.deepEqual(Object.keys(hint).sort(), ["row", "source"]);
+    assert.match(hint.row, /^[a-f0-9]{64}$/);
+    assert.match(hint.source, /^[a-f0-9]{64}$/);
   };
-  await reload();
+  await checkDurableHint();
   assert.deepEqual(posts, [input.route]);
   checkpoint("lost");
-  const phases = ["other", "copy", ...(input.rebound ? ["rebound"] : []), "missing", "signed-out", "revoked", "scope", "original"];
+  const phases = ["same-tab", "same-tab-scope", "other", "copy", ...(input.rebound ? ["rebound"] : []), "missing", "altered", "signed-out", "revoked", "scope", "original"];
   for (const phase of phases) {
     assert.equal(await receive(), phase);
-    if (phase !== "other") await reload();
+    const resume = !phase.startsWith("same-tab");
+    if (phase === "other") {
+      const differentOrder = new URL(input.url);
+      differentOrder.searchParams.set("order_id", "1002");
+      // The original tab no longer shows the selected row.
+      await page.goto(differentOrder.href);
+      assert.equal(await page.locator("form.operation").count(), 0);
+      await page.locator("[data-recovery-list] button.operation-lookup").waitFor();
+      await page.close();
+      page = await context.newPage();
+      // Even with a new tab, the selected row must not offer a second save.
+      await page.goto(url.href);
+      assert.equal(await page.evaluate(() => sessionStorage.length), 0);
+      assert.equal(await page.locator('form.operation button[type="submit"]').isDisabled(), true);
+      await page.locator("[data-recovery-list] button.operation-lookup").waitFor();
+      await page.goto(differentOrder.href);
+    } else if (phase !== "same-tab") {
+      await page.reload();
+    }
+    const panel = resume ? page.locator("[data-recovery-list]") : form;
+    if (resume) {
+      assert.deepEqual((await page.locator("[data-screen-rows] td.key").allTextContents()).sort(), ["4", "5"]);
+      assert.equal(await page.locator("form.operation").count(), 0);
+      await panel.locator('.operation-answer[data-category="outcome-unknown"]').waitFor();
+      await checkDurableHint();
+    }
     await context.setExtraHTTPHeaders(phase === "signed-out" ? {} : input.headers);
-    const result = await click(lookup, input.route + "/result");
+    const result = await click(panel.locator("button.operation-lookup"), input.route + "/result");
     assert.equal(result.request().headers()["x-tei-attempt"], attempt);
-    assert.deepEqual(result.request().postDataJSON(), original);
+    if (resume) assert.equal(result.request().headers()["x-tei-lookup"], "1");
+    assert.deepEqual(result.request().postDataJSON(), resume ? { resume: true } : original);
     let timer;
     const answer = await Promise.race([
       result.json(),
@@ -84,17 +119,18 @@ try {
     if (phase === "original") {
       assert.equal(result.status(), 200);
       assert.equal(answer.code, "LOOKUP_CONFIRMED");
-      await form.locator('.operation-answer[data-category="confirmed"][data-reread-applied="true"]').waitFor();
-      assert.equal(await save.isDisabled(), true);
-      await page.reload();
-      assert.equal(await price.inputValue(), "35");
-      assert.equal(await lookup.count(), 0);
-      assert.equal(await unknown.count(), 0);
+      await panel.locator('.operation-answer[data-category="confirmed"]').waitFor();
+      await page.goto(url.href);
+      assert.equal(await page.locator('form.operation input[name="unit_price"]').inputValue(), "35");
+      assert.equal(await page.locator("button.operation-lookup").count(), 0);
+      assert.equal(await page.locator('.operation-answer[data-category="outcome-unknown"]').count(), 0);
+      assert.equal(await page.evaluate(id => JSON.stringify(localStorage).includes(id), attempt), false);
     } else {
       assert.equal(result.status(), 502);
       assert.equal(answer.code, "LOOKUP_UNAVAILABLE");
-      await form.locator('.operation-answer[data-category="outcome-unknown"][data-lookup-failed="true"]').waitFor();
-      assert.equal(await save.isDisabled(), true);
+      await panel.locator('.operation-answer[data-category="outcome-unknown"][data-lookup-failed="true"]').waitFor();
+      await checkDurableHint();
+      if (!resume) assert.equal(await save.isDisabled(), true);
     }
     checkpoint(phase);
   }

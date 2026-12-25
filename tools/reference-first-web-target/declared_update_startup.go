@@ -390,6 +390,16 @@ func buildDeclaredUpdateWiring(
 				refuseDeclaredUpdate(w, http.StatusConflict, "ATTEMPT_MODE_MISMATCH", "result lookup and save routes cannot be interchanged")
 				return
 			}
+			if !validResumeMode(r.Header, lookup, config.Writer) {
+				refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_ATTEMPT", "a resumable save requires a bound attempt")
+				return
+			}
+			if lookup {
+				subjectID, ok := subject()
+				if !ok || !restoreDeclaredAttempt(w, r, config, update, revision, subjectID, store) {
+					return
+				}
+			}
 			withAttempt := func(call command.Invoker) (command.Invoker, bool) {
 				if !lookup && len(r.Header.Values("X-Tei-Attempt")) == 0 {
 					return call, true

@@ -212,6 +212,7 @@ func openWriterDB(t *testing.T, name string, legacy bool) *sql.DB {
 	if e != nil {
 		t.Fatal(e)
 	}
+	ddl += "; ALTER TABLE public.tei_update_receipts ADD COLUMN IF NOT EXISTS resume_request bytea"
 	if _, e = db.Exec(ddl); e != nil {
 		t.Fatal(e)
 	}
@@ -590,6 +591,7 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 	}
 	failed.Header = p.headers.Clone()
 	failed.Header.Set("X-Tei-Attempt", strings.Repeat("a", 32))
+	failed.Header.Set("X-Tei-Resume-Required", "1")
 	response, err := (&http.Client{Timeout: 30 * time.Second}).Do(failed)
 	if err != nil {
 		t.Fatal(err)
@@ -609,10 +611,37 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		t.Fatal(err)
 	}
 	t.Logf("receipt failure: HTTP %d, price and audit rolled back", response.StatusCode)
+	// Simulate a deployment with the previous schema. The Host must refuse
+	// a resumable save before the UPDATE, even if an ordinary save could run.
+	if _, err := p.selectedDB.Exec("alter table public.tei_update_receipts rename column resume_request to old_column"); err != nil {
+		t.Fatal(err)
+	}
+	unavailable, err := http.NewRequest("POST", p.appURL+p.route, bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unavailable.Header = failed.Header.Clone()
+	unavailable.Header.Set("X-Tei-Attempt", strings.Repeat("b", 32))
+	res, err := (&http.Client{Timeout: 30 * time.Second}).Do(unavailable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected unknown from unavailable Host, got %d", res.StatusCode)
+	}
+	if err := p.selectedDB.QueryRow("select last_value from public.writer_audit_id_seq").Scan(&sequence); err != nil || sequence != 2 {
+		t.Fatalf("update reached trigger without resume column: sequence=%d err=%v", sequence, err)
+	}
+	p.assertDB(1)
+	t.Log("missing resume column: refused before UPDATE")
+	if _, err := p.selectedDB.Exec("alter table public.tei_update_receipts rename column old_column to resume_request"); err != nil {
+		t.Fatal(err)
+	}
 	checkWriterRecovery(t, p)
 	read("35", "3")
 	p.assertDB(2)
-	if p.attempts.Load() != 5 || p.dropped.Load() != 1 {
+	if p.attempts.Load() != 6 || p.dropped.Load() != 1 {
 		t.Fatalf("unexpected writes=%d or lost replies=%d", p.attempts.Load(), p.dropped.Load())
 	}
 }
