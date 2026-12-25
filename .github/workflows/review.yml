@@ -2,26 +2,48 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  join:
+  cli:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
-    services:
-      postgres:
-        image: postgres:16
-        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_m}
-        ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U tei" --health-interval 3s --health-retries 20
-    env: {TEI_TEST_POSTGRES_DSN: "postgres://tei:tei_integration_only@localhost:5432/tei_m?sslmode=disable"}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "09da106e3b7d1a904dd3976fef5d867b7849d192", fetch-depth: 0}
+        with: {ref: "256050ab53d20e6d50a181089c87873e3db4c47a", fetch-depth: 0}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {path: review}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          set -eo pipefail
-          B=c86c6d4d92b625b90bdacc7226ea2ca124c638a7; git fetch -q origin $B; git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit $B
-          echo "ok joined $(git rev-parse HEAD^{tree})"; go vet ./internal/database/migration ./cmd/tei
-          go test -count=1 -v ./internal/database/migration >/tmp/m || { grep -E 'FAIL|_test.go' /tmp/m; exit 1; }
-          echo "ok migration PASS $(grep -c '^--- PASS' /tmp/m) SKIP $(grep -c '^--- SKIP' /tmp/m || true) FAIL $(grep -c '^--- FAIL' /tmp/m || true)"; grep -E '^--- SKIP' /tmp/m || true
-          go test -count=1 -v -run 'DesiredSchema' ./cmd/tei | grep -E '^--- |^ok|^FAIL'
+          set -e
+          go build -o /tmp/tei-fold ./cmd/tei & a=$!
+          go build -o /tmp/gen ./tools/reference-application-binary/cmd/tei-application-binary; wait $a
+          git checkout -q 256050ab53d20e6d50a181089c87873e3db4c47a^; go build -o /tmp/tei-main ./cmd/tei; git checkout -q 256050ab53d20e6d50a181089c87873e3db4c47a
+          python3 review/checks/case.py
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "256050ab53d20e6d50a181089c87873e3db4c47a", fetch-depth: 0}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {path: review}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
+      - shell: bash
+        run: |
+          D=internal/database/migration; go vet ./$D || exit 1
+          go test -count=1 -v ./$D >/tmp/t; r=$?; echo "ok tests exit $r PASS $(grep -c '^--- PASS' /tmp/t) SKIP $(grep -c '^--- SKIP' /tmp/t) FAIL $(grep -c '^--- FAIL' /tmp/t)"; [ $r = 0 ] || { grep -E 'FAIL|_test.go' /tmp/t; exit 1; }
+          try(){ cp $D/plan.go /tmp/p; python3 - "$2" "$3" <<'P'
+          import sys
+          p="internal/database/migration/plan.go"; b=open(p).read(); assert b.count(sys.argv[1])==1; open(p,"w").write(b.replace(sys.argv[1],sys.argv[2]))
+          P
+          go build ./$D || { echo "NG $1 does not build"; X=1; }
+          if go test -count=1 -run TestApplicationSchema ./$D >/tmp/o; then echo "NG $1 survives"; X=1; else echo "ok $1 detected"; fi; cp /tmp/p $D/plan.go; }
+          L='"version", "checksum", "applied_at", "tool"}'
+          try "no version" "$L" '"checksum", "applied_at", "tool"}'; try "no checksum" "$L" '"version", "applied_at", "tool"}'; try "no applied_at" "$L" '"version", "checksum", "tool"}'; try "no tool" "$L" '"version", "checksum", "applied_at"}'
+          try "exact columns" 'strings.EqualFold(column.Name, name)' 'column.Name == name'; try "exact table" 'strings.EqualFold(table.Name, MigrationHistoryTable)' 'table.Name == MigrationHistoryTable'
+          try "any schema" 'table.Schema == "main" && ' ''; try "views" '(table.Kind == "" || table.Kind == physical.TableKindTable)' 'true'
+          cp review/checks/declared_probe_test.go.txt $D/declared_probe_test.go
+          echo "## probe head"; go test -count=1 -v -run TestDeclaredProbe ./$D | grep -E '^probe|FAIL|\.go:'
+          git checkout -q 256050ab53d20e6d50a181089c87873e3db4c47a^; echo "## probe main"; go test -count=1 -v -run TestDeclaredProbe ./$D | grep -E '^probe|FAIL|\.go:'
+          exit ${X:-0}

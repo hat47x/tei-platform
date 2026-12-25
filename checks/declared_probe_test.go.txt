@@ -1,0 +1,48 @@
+package migration_test
+
+import (
+	"fmt"
+	"testing"
+
+	"tei/internal/database/migration"
+	"tei/internal/database/physical"
+	"tei/internal/environment"
+)
+
+// Records, without judging, what a plan does to the history when the model declares a table of that name.
+func TestDeclaredProbe(t *testing.T) {
+	table := func(name, kind string, columns ...string) physical.Table {
+		out := physical.Table{Schema: "main", Name: name, Kind: physical.TableKindTable, PrimaryKey: columns[:1]}
+		for _, c := range columns {
+			out.Columns = append(out.Columns, physical.Column{Name: c, PhysicalType: kind, Nullable: c == "note"})
+		}
+		return out
+	}
+	const low, up = "tei_migration_history", "TEI_MIGRATION_HISTORY"
+	four := []string{"version", "checksum", "applied_at", "tool"}
+	five := append(append([]string{}, four...), "note")
+	for _, c := range []struct {
+		name             string
+		declared, actual physical.Table
+	}{
+		{"declared other columns, DB four", table(low, "TEXT", "id", "note"), table(low, "TEXT", four...)},
+		{"declared four, DB four", table(low, "TEXT", four...), table(low, "TEXT", four...)},
+		{"declared four of another type, DB four", table(low, "INTEGER", four...), table(low, "TEXT", four...)},
+		{"declared four of another type in capitals, DB four", table(up, "INTEGER", four...), table(low, "TEXT", four...)},
+		{"declared four+note, DB four", table(low, "TEXT", five...), table(low, "TEXT", four...)},
+		{"declared four, DB four+note", table(low, "TEXT", four...), table(low, "TEXT", five...)},
+		{"declared other columns, DB four+note", table(low, "TEXT", "id", "note"), table(low, "TEXT", five...)},
+	} {
+		diff, err := migration.CompareApplicationSchema(physical.SchemaSnapshot{Database: "s", Tables: []physical.Table{c.declared}}, physical.SchemaSnapshot{Database: "s", Tables: []physical.Table{c.actual}}, environment.ProviderSQLite)
+		if err != nil {
+			fmt.Printf("probe %s => refused: %.60s\n", c.name, err)
+			continue
+		}
+		kinds := []string{}
+		for _, change := range diff.Changes {
+			kinds = append(kinds, string(change.Kind))
+		}
+		sql, err := migration.Render(environment.ProviderSQLite, diff)
+		fmt.Printf("probe %s => %v SQL %q err %.150v\n", c.name, kinds, sql, err)
+	}
+}
