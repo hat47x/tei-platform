@@ -1,4 +1,0 @@
-﻿pattern governance_administration.grant_exception command {
-    capability governance.exception.grant
-}
-

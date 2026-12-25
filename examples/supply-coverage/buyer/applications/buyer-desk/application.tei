@@ -1,9 +1,0 @@
-application buyer_desk {
-    uses semantic purchase
-    uses validation purchase.purchase_request.quantity_positive
-
-    database purchase {
-        target purchase_core
-        access read-write
-    }
-}
