@@ -198,7 +198,7 @@ func writeAdoptionNextActionsText(out io.Writer, report adoption.NextActionsRepo
 	}
 	uniformActionReasons := adoptionTextUniformActionReasons(report.Actions)
 	if uniformActionReasons != nil {
-		if _, err := fmt.Fprintf(out, "why (all %d actions with an owner):\n", uniformActionReasons.count); err != nil {
+		if _, err := fmt.Fprintf(out, "why (all %d actions with a reason):\n", uniformActionReasons.count); err != nil {
 			return err
 		}
 		for _, line := range uniformActionReasons.lines {
@@ -383,8 +383,9 @@ func adoptionTextUniformDiagnostics(tables []adoption.TableAdoption) []string {
 }
 
 // adoptionTextUniformActionReasons summarises the reason lines of the actions
-// that state reasons. It is nil when the reasons differ or when an action states
-// none, so a mixed report keeps a line per action.
+// that state reasons. It counts reasons, not owners: a finished or undecidable
+// object states a reason and names no owner. It is nil when the reasons differ,
+// so a mixed report keeps a line per action.
 func adoptionTextUniformActionReasons(actions []adoption.NextAction) *adoptionTextUniformOwnerBlock {
 	blocks := make([][]string, 0, len(actions))
 	for _, action := range actions {

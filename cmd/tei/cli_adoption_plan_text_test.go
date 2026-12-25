@@ -343,7 +343,7 @@ func TestAdoptionPlanTextStatesUniformOwnerAndReasonBlocksOnce(t *testing.T) {
 	}
 	for _, want := range []string{
 		"owner (all 3 actions with an owner):",
-		"why (all 3 actions with an owner):",
+		"why (all 3 actions with a reason):",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("next-actions does not state %q:\n%s", want, out.String())
@@ -360,12 +360,33 @@ func TestAdoptionPlanTextStatesUniformOwnerAndReasonBlocksOnce(t *testing.T) {
 	if err := writeAdoptionNextActionsText(&out, report); err != nil {
 		t.Fatalf("next-actions mixed: %v", err)
 	}
-	if strings.Contains(out.String(), "why (all 3 actions with an owner):") {
+	if strings.Contains(out.String(), "why (all 3 actions with a reason):") {
 		t.Fatalf("mixed reasons were summarised:\n%s", out.String())
 	}
 	if !strings.Contains(out.String(), "  why: the-gate-is-closed-by-an-authored-declaration") ||
 		!strings.Contains(out.String(), "  why: mapping-complete-but-no-accepted-business-key") {
 		t.Fatalf("a mixed reason line was lost:\n%s", out.String())
+	}
+}
+
+// A finished object states a reason and names no owner. The summary must count
+// what it summarises, so a report without any owner must not mention one.
+func TestAdoptionNextActionsTextDoesNotCountOwnersThatAreNotThere(t *testing.T) {
+	report := adoption.NextActionsReport{Database: "sales_core",
+		Actions: []adoption.NextAction{
+			{Object: "public.t01", Action: adoption.ActionNone, Reasons: []string{"no-next-stage-and-no-gate"}},
+			{Object: "public.t02", Action: adoption.ActionNone, Reasons: []string{"no-next-stage-and-no-gate"}},
+		},
+		Totals: adoption.NextActionTotals{Actions: 2, None: 2}}
+	var out bytes.Buffer
+	if err := writeAdoptionNextActionsText(&out, report); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "why (all 2 actions with a reason):\n  why: no-next-stage-and-no-gate\n") {
+		t.Fatalf("the shared reason is not summarised:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "with an owner") || strings.Contains(out.String(), "owner:") {
+		t.Fatalf("a report without an owner mentions one:\n%s", out.String())
 	}
 }
 
