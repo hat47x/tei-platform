@@ -89,6 +89,29 @@ try {
       }
       assert.deepEqual(posts, [input.route, input.route + "/result"]);
       await step(c.name + " looked");
+      // Stand in for a regenerated screen: the kept attempt names an earlier
+      // source revision. This page can only say so; a new tab can go on.
+      await page.evaluate(() => {
+        const key = Object.keys(sessionStorage).find(k => k.includes("tei.pending.v1"));
+        const kept = JSON.parse(sessionStorage.getItem(key));
+        kept.source = kept.source.slice(0, kept.source.lastIndexOf("@") + 1) + "earlier";
+        sessionStorage.setItem(key, JSON.stringify(kept));
+      });
+      await page.reload();
+      await form.locator('.operation-answer[data-source-changed="true"]').waitFor();
+      assert.match(await next.textContent(), /新しいタブ/);
+      assert.equal(await lookup.count() + await release.count(), 0);
+      assert.equal(await save.isDisabled(), true);
+      const tab = await context.newPage();
+      tab.on("pageerror", error => errors.push(error.message));
+      await tab.goto(url.href);
+      const fresh = tab.locator("form.operation");
+      assert.equal(await fresh.locator('input[name="unit_price"]').inputValue(), c.from);
+      await fresh.locator('input[name="unit_price"]').fill(c.next);
+      await fresh.locator('button[type="submit"]').click();
+      await fresh.locator('.operation-answer[data-category="confirmed"][data-reread-applied="true"]').waitFor();
+      assert.deepEqual(posts, [input.route, input.route + "/result"]);
+      await step(c.name + " new tab saved");
       continue;
     }
     await release.waitFor();

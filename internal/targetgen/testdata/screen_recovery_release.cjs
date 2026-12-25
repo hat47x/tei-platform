@@ -8,7 +8,7 @@ class El{constructor(t,c){this.tag=t;this.className=c||'';this.a={};this.kids=[]
  get textContent(){return this._t+this.kids.map(k=>k.textContent).join(' ')} set textContent(v){this._t=v;this.kids=[]}
  querySelectorAll(s){const o=[];for(const k of this.kids){if(s[0]==='.'&&k.className===s.slice(1))o.push(k);o.push(...k.querySelectorAll(s))}return o}
  querySelector(s){for(const k of this.kids){if((s[0]==='.'&&k.className===s.slice(1))||(s==='button[type="submit"]'&&k.tag==='button'&&k.type==='submit'))return k;const r=k.querySelector(s);if(r)return r}return null}}
-var mk=function(rev,body){const f=new El('form','operation');f.a={'data-operation-id':'app.update.d','data-target-key':'k1',action:'/op','data-body':JSON.stringify(body),'data-recovery':'w@'+rev};
+var mk=function(rev,body,writer='w'){const f=new El('form','operation');f.a={'data-operation-id':'app.update.d','data-target-key':'k1',action:'/op','data-body':JSON.stringify(body),'data-recovery':writer+'@'+rev};
  const b=new El('button');b.type='submit';f.appendChild(b);f.appendChild(new El('div','operation-answer'));return f}
 function world(file,store,forms,reply,inputs,page){const calls=[];const c=vm.createContext({console,crypto:webcrypto,Uint8Array,JSON,Array,Object,
  sessionStorage:{getItem:k=>k in store?store[k]:null,setItem:(k,v)=>{store[k]=v},removeItem:k=>{delete store[k]}},
@@ -36,6 +36,14 @@ const tick = () => new Promise(r => setTimeout(r, 5));
       got.releaseAfterLookup = !!release; got.keptAfterLookup = kept();
       if (release) { release.onclick(); await tick(); got.keptAfterRelease = kept(); }
       got.calls = w2.calls.map(call => call.join(" "));
+    }
+    if (c.regenerated) {
+      const next = mk("r2", c.body, c.writer), w3 = world(file, store, [next], () => { throw Error("sent"); }, {}, () => next);
+      await tick();
+      got.keptAfterLookup = kept(); got.calls = w3.calls.map(call => call.join(" "));
+      got.buttons = ["lookup", "release"].filter(name => next.querySelector(".operation-" + name));
+      got.next = next.querySelector(".operation-result-next").textContent;
+      got.submit = !next.querySelector('button[type="submit"]').disabled;
     }
     out.push(got);
   }

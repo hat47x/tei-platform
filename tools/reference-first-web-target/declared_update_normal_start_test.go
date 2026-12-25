@@ -1961,7 +1961,7 @@ func checkWriterRelease(t *testing.T, p *writerProbe) {
 		{"name": "before lookup", "from": "60", "version": "6", "old": "65", "lookup": "LOOKUP_CONFIRMED", "shownVersion": "7"},
 		{"name": "other writer", "from": "65", "version": "7", "old": "75", "lookup": missing, "shown": "70", "shownVersion": "8", "next": "75"},
 		{"name": "database failure", "from": "75", "version": "9", "old": "85", "lookup": missing, "shown": "75", "shownVersion": "9", "next": "80"},
-		{"name": "commit failure", "from": "80", "version": "10", "old": "90", "lookup": missing, "answer": "unknown"},
+		{"name": "commit failure", "from": "80", "version": "10", "old": "90", "lookup": missing, "answer": "unknown", "next": "95"},
 	}})
 	events := json.NewDecoder(output)
 	// Each step names the row and the number of committed updates an
@@ -2106,6 +2106,8 @@ create constraint trigger refuse_commit after insert on public.tei_update_receip
 	at("commit failure looked", "80", "10", 9)
 	looked(absent)
 	send("commit failure looked")
+	at("commit failure new tab saved", "95", "11", 10)
+	send("commit failure new tab saved")
 	_ = input.Close()
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("browser: %v", err)
