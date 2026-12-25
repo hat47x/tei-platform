@@ -283,11 +283,14 @@ func TestDeclaredProviderRequiredRunnerBlocksOnUncommittedRevocation(t *testing.
 
 // authorityLockPauseProvider pauses the executor immediately after its real
 // PostgreSQL CheckAuthority has acquired the authority row lock. This controls
-// the lock order without relying on scheduler timing.
+// the lock order without relying on scheduler timing. It pauses once more
+// immediately before the real Commit, where the lock must still be held.
 type authorityLockPauseProvider struct {
 	inner         Provider
 	checkReturned chan<- int32
 	resume        <-chan struct{}
+	commitReached chan<- struct{}
+	resumeCommit  <-chan struct{}
 }
 
 func (p authorityLockPauseProvider) Guarantee() effectcommit.Guarantee {
@@ -313,6 +316,8 @@ func (p authorityLockPauseProvider) Begin(ctx context.Context) (effectcommit.Tra
 		Transaction:   tx,
 		checkReturned: p.checkReturned,
 		resume:        p.resume,
+		commitReached: p.commitReached,
+		resumeCommit:  p.resumeCommit,
 		backendPID:    backendPID,
 	}, nil
 }
@@ -321,7 +326,25 @@ type authorityLockPauseTransaction struct {
 	effectcommit.Transaction
 	checkReturned chan<- int32
 	resume        <-chan struct{}
+	commitReached chan<- struct{}
+	resumeCommit  <-chan struct{}
 	backendPID    int32
+}
+
+func (t authorityLockPauseTransaction) Commit(ctx context.Context) error {
+	select {
+	case t.commitReached <- struct{}{}:
+	case <-ctx.Done():
+		_ = t.Transaction.Rollback()
+		return ctx.Err()
+	}
+	select {
+	case <-t.resumeCommit:
+		return t.Transaction.Commit(ctx)
+	case <-ctx.Done():
+		_ = t.Transaction.Rollback()
+		return ctx.Err()
+	}
 }
 
 func (t authorityLockPauseTransaction) CheckAuthority(ctx context.Context, scope effectcommit.Scope, epochs legacyauthorization.AuthorityEpochs) (bool, error) {
@@ -363,8 +386,12 @@ func TestDeclaredProviderRequiredRunnerExecutorLocksBeforeRevocation(t *testing.
 
 	authorityChecked := make(chan int32, 1)
 	resumeExecutor := make(chan struct{})
+	commitReached := make(chan struct{}, 1)
+	resumeCommit := make(chan struct{})
 	var releaseOnce sync.Once
 	releaseExecutor := func() { releaseOnce.Do(func() { close(resumeExecutor) }) }
+	var commitOnce sync.Once
+	releaseCommit := func() { commitOnce.Do(func() { close(resumeCommit) }) }
 	type executeResult struct {
 		result effectcommit.Result
 		err    error
@@ -381,6 +408,7 @@ func TestDeclaredProviderRequiredRunnerExecutorLocksBeforeRevocation(t *testing.
 	t.Cleanup(func() {
 		cancel()
 		releaseExecutor()
+		releaseCommit()
 		if executorStarted && !executorJoined {
 			select {
 			case <-executed:
@@ -400,7 +428,7 @@ func TestDeclaredProviderRequiredRunnerExecutorLocksBeforeRevocation(t *testing.
 		}
 	})
 
-	provider := authorityLockPauseProvider{inner: owner, checkReturned: authorityChecked, resume: resumeExecutor}
+	provider := authorityLockPauseProvider{inner: owner, checkReturned: authorityChecked, resume: resumeExecutor, commitReached: commitReached, resumeCommit: resumeCommit}
 	runner := requiredRunner(t, provider, nil)
 	executorStarted = true
 	go func() {
@@ -471,6 +499,27 @@ func TestDeclaredProviderRequiredRunnerExecutorLocksBeforeRevocation(t *testing.
 	}
 
 	releaseExecutor()
+	// The effect and receipt are written but not committed. The revoker must
+	// still wait here: a lock released any earlier than Commit fails this check.
+	select {
+	case <-commitReached:
+	case result := <-executed:
+		executorJoined = true
+		t.Fatalf("executor finished without reaching commit: %+v err=%v", result.result, result.err)
+	case <-ctx.Done():
+		t.Fatalf("executor did not reach commit: %v", ctx.Err())
+	}
+	var stillBlocked bool
+	if err := f.pool.QueryRow(ctx,
+		"SELECT $1::integer = ANY(pg_blocking_pids($2::integer))", executorPID, revokerPID,
+	).Scan(&stillBlocked); err != nil {
+		t.Fatalf("inspect PostgreSQL lock wait before commit: %v", err)
+	}
+	if !stillBlocked {
+		t.Fatalf("revoker backend %d no longer waits on executor backend %d before commit; the authority lock was released early", revokerPID, executorPID)
+	}
+
+	releaseCommit()
 	select {
 	case result := <-executed:
 		executorJoined = true
