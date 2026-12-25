@@ -236,7 +236,7 @@ func TestTheExecutionClassComposesExistingDeclarations(t *testing.T) {
 	effectDeclared := executionEffectContract(semantic.Capability{
 		Effect: &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: "sales.customer"},
 	})
-	delegNone := executionDelegationFor(ir.World{}, "")
+	delegNone := executionDelegationFor(ir.World{}, "", "")
 	delegDeclared := ExecutionDelegation{Mode: "declared", Entry: "http-api", Route: "/customers", Method: "post"}
 
 	cases := []struct {

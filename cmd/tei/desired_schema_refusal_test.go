@@ -62,13 +62,23 @@ func TestTheDatabaseAndProviderRefusalsNameTheValuesThatWork(t *testing.T) {
 		t.Run("unsupported provider (introspection wording)", func(t *testing.T) {
 			// The introspection commands phrase the same refusal as "unsupported
 			// database provider"; the leading phrase is preserved and the supported
-			// providers follow it.
+			// providers follow it. Only the providers this binary can introspect are
+			// offered, so a known-but-unregistered provider is named as unsupported
+			// instead of "not implemented".
 			message := unsupportedDatabaseProviderMessage("postgre")
 			if !strings.Contains(message, "unsupported database provider") {
 				t.Fatalf("the introspection refusal lost its phrase: %s", message)
 			}
-			if !strings.Contains(message, string(environment.ProviderPostgres)) {
-				t.Fatalf("the introspection refusal does not name postgres: %s", message)
+			for _, registered := range []string{
+				string(environment.ProviderPostgres),
+				string(environment.ProviderSQLite),
+			} {
+				if !strings.Contains(message, registered) {
+					t.Fatalf("the introspection refusal does not name the registered provider %s: %s", registered, message)
+				}
+			}
+			if strings.Contains(message, string(environment.ProviderMySQL)) {
+				t.Fatalf("the introspection refusal offers a provider this binary cannot introspect: %s", message)
 			}
 			if strings.Contains(message, string(environment.ProviderGeneric)) {
 				t.Fatalf("the introspection refusal offers generic as a provider: %s", message)
