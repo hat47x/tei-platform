@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"tei/internal/command"
 	"tei/internal/failure"
 	"tei/internal/security/effectcommit"
 	"tei/internal/security/effectcommit/submit"
@@ -87,6 +88,15 @@ func TestDSH071520ResidualAfter9422(t *testing.T) {
 		if !found {
 			t.Fatal("NotRecorded is missing from DispositionMeanings")
 		}
+		notRecorded := submit.Outcome{Disposition: submit.NotRecorded, OperationID: in.OperationID}
+		view, err := ord.Classify(ord.Evidence{Outcome: &notRecorded, OperationID: in.OperationID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("NotRecorded display=%s write=%s action=%s resend=%s allowed=%t", view.Category, view.Write, view.Action, view.Resend, view.ResendAllowed)
+		if view.Write != ord.WriteNotEstablished || view.ResendAllowed {
+			t.Errorf("NotRecorded display=%s/%s (resendAllowed=%t); want not-established and no resend", view.Category, view.Write, view.ResendAllowed)
+		}
 	})
 
 	t.Run("Execute accepts another operation's receipt", func(t *testing.T) {
@@ -107,6 +117,53 @@ func TestDSH071520ResidualAfter9422(t *testing.T) {
 			t.Errorf("wrong-ID Execute display allowed a resend")
 		}
 	})
+}
+
+// Ten lookup failures of the same typed-error vocabulary as the write
+// boundary. An inquiry error is about the inquiry, not about the earlier
+// write: none may say confirmed applied or confirmed not applied, and none may
+// offer a resend, whether or not a failed lookup Outcome accompanies it.
+func TestDSH071711LookupTypedErrorsNeverSettle(t *testing.T) {
+	for _, code := range []string{"COMMAND_UNAUTHORIZED", "COMMAND_BUSINESS_DENIED", "COMMAND_RESOURCE_CONFLICT", "COMMAND_TRANSACTION_BEGIN_FAILED", "TIMEOUT"} {
+		for _, withOutcome := range []bool{false, true} {
+			name := code + "/error only"
+			ev := ord.Evidence{OperationID: "op-1", LookupAvailable: true, FromLookup: true,
+				Error: &command.ExecutionError{Code: code, Message: "lookup"}}
+			if withOutcome {
+				name = code + "/with failed outcome"
+				ev.Outcome = &submit.Outcome{Disposition: submit.Failed, OperationID: "op-1"}
+			}
+			t.Run(name, func(t *testing.T) {
+				view, err := ord.Classify(ev)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("typed lookup error %s: display=%s write=%s action=%s resend=%s allowed=%t", name, view.Category, view.Write, view.Action, view.Resend, view.ResendAllowed)
+				if view.Write == ord.WriteAppliedConfirmed || view.Write == ord.WriteNotAppliedConfirmed {
+					t.Errorf("a typed lookup error settled the earlier attempt: %s/%s", view.Category, view.Write)
+				}
+				if view.ResendAllowed || view.Resend == ord.ResendNow || view.Action == ord.ActionRetryOperation {
+					t.Errorf("a typed lookup error offered a resend: action=%s resend=%s allowed=%t", view.Action, view.Resend, view.ResendAllowed)
+				}
+			})
+		}
+	}
+}
+
+// FromLookup is false for the ordinary write boundary. Its three pre-execution
+// refusals must keep their existing known-rejection signal.
+func TestDSH071711ExecutePreRefusalUnchanged(t *testing.T) {
+	for _, err := range []error{submit.ErrIntentRejected, submit.ErrInvalidIntent, submit.ErrGrantUnavailable} {
+		t.Run(err.Error(), func(t *testing.T) {
+			view, cerr := ord.Classify(ord.Evidence{OperationID: "op-1", Error: err})
+			if cerr != nil {
+				t.Fatal(cerr)
+			}
+			if view.Write != ord.WriteNotAppliedConfirmed {
+				t.Errorf("ordinary execution refuse displayed write=%s, want not-applied-confirmed", view.Write)
+			}
+		})
+	}
 }
 
 func (r *dsh071255Runner) Execute(context.Context, effectcommit.Request, legacyauthorization.AuthorizationGrant) (effectcommit.Result, error) {
