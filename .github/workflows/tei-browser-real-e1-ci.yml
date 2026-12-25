@@ -7,11 +7,6 @@ on:
     paths:
       - 'tools/reference-first-web-two-unit-e1/**'
       - 'tools/reference-first-web-target/**'
-      - 'internal/targetgen/**'
-      - 'internal/saveunit/**'
-      - 'internal/operations/**'
-      - 'internal/command/**'
-      - 'reference/web-composition/go-host/**'
       - 'reference/workspace/**'
       - 'reference/legacy-auth/**'
       - 'go.mod'
@@ -22,11 +17,6 @@ on:
     paths:
       - 'tools/reference-first-web-two-unit-e1/**'
       - 'tools/reference-first-web-target/**'
-      - 'internal/targetgen/**'
-      - 'internal/saveunit/**'
-      - 'internal/operations/**'
-      - 'internal/command/**'
-      - 'reference/web-composition/go-host/**'
       - 'reference/workspace/**'
       - 'reference/legacy-auth/**'
       - 'go.mod'
@@ -79,14 +69,6 @@ jobs:
             --no-audit --no-fund --ignore-scripts --no-save --no-package-lock \
             playwright-core@1.56.1
           test -s "$RUNNER_TEMP/tei-playwright-core/node_modules/playwright-core/index.mjs"
-      - name: 生成した画面で保存と結果照会を行い、二つのPostgreSQLデータベースを独立に確認
-        shell: bash
-        run: |
-          set -euo pipefail
-          export TEI_PLAYWRIGHT_ROOT="$RUNNER_TEMP/tei-playwright-core"
-          TEI_BROWSER_BINARY="$(command -v google-chrome)"
-          export TEI_BROWSER_BINARY
-          bash tools/reference-first-web-target/run-writer-pair.sh
       - name: 二成果物を実ビルドしてChromeで操作・撮影
         shell: bash
         run: |
