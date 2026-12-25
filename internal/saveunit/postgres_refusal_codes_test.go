@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 
 	"tei/internal/core"
@@ -318,5 +319,32 @@ func TestAFailedSnapshotReadIsNotAnAbsentRow(t *testing.T) {
 	snapshot, err = read(t, &refusalDB{})
 	if err != nil || len(snapshot) != 0 {
 		t.Fatalf("an absent row: snapshot %v, err %v", snapshot, err)
+	}
+}
+
+// A resumable save needs a place for its request. When the journal cannot be
+// asked, the attempt is refused with no store, and only the question was sent.
+func TestResumableAttemptIsRefusedWhenTheJournalCannotBeAsked(t *testing.T) {
+	fake := &refusalDB{queryErr: errors.New("connection lost beside a private value")}
+	db := sql.OpenDB(fake)
+	defer db.Close()
+	store, err := saveunit.NewPostgresStore(db, receiptTestWorld{}, []saveunit.PostgresStoreMapping{orderMapping()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, err := store.WithReceipts("public.sl_receipts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, err := journal.ForResumableAttempt(context.Background(), "attempt", "owner", 1, []byte(`{"id":"1"}`))
+	var refused *saveunit.SaveError
+	if bound != nil || !errors.As(err, &refused) || refused.Code != "SAVE_RECEIPT_UNAVAILABLE" {
+		t.Fatalf("store=%v error=%v, want SAVE_RECEIPT_UNAVAILABLE and no store", bound, err)
+	}
+	if strings.Contains(err.Error(), "private") {
+		t.Errorf("the refusal repeats the database's text: %v", err)
+	}
+	if len(fake.statements) != 1 || !strings.HasPrefix(fake.statements[0], "SELECT EXISTS") {
+		t.Errorf("statements sent: %q, want the one question about the column", fake.statements)
 	}
 }

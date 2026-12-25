@@ -3,6 +3,7 @@ package saveunit_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -135,6 +136,40 @@ func TestPostgresRecordsAConfirmedResult(t *testing.T) {
 	// "no record for this operation" from "the answer is not known yet".
 	if _, found, err := recorder.LookupReceipt(ctx, "op-never-run"); err != nil || found {
 		t.Fatalf("an unknown operation: found=%t err=%v", found, err)
+	}
+
+	// 4. A resumable attempt needs the nullable bytea column and a request. The
+	// table made above has no such column until a deployment adds it.
+	resumable := func(step, want string, request []byte) {
+		t.Helper()
+		bound, err := recorder.ForResumableAttempt(ctx, "op-resume", "worker-1", 1, request)
+		var refused *saveunit.SaveError
+		if want == "" {
+			if err != nil || bound == nil {
+				t.Fatalf("%s: store=%v err=%v, want a bound store", step, bound, err)
+			}
+		} else if bound != nil || !errors.As(err, &refused) || refused.Code != want {
+			t.Fatalf("%s: store=%v err=%v, want %s and no store", step, bound, err, want)
+		}
+	}
+	alter := func(statement string) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, `ALTER TABLE public.sl_receipts `+statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	request := []byte(`{"id":"1"}`)
+	resumable("no column", "SAVE_RECEIPT_UNAVAILABLE", request)
+	alter(`ADD COLUMN resume_request text`)
+	resumable("a column of another type", "SAVE_RECEIPT_UNAVAILABLE", request)
+	alter(`DROP COLUMN resume_request`)
+	resumable("a dropped column", "SAVE_RECEIPT_UNAVAILABLE", request)
+	alter(`ADD COLUMN resume_request bytea`)
+	resumable("no request", "SAVE_RECEIPT_UNAVAILABLE", nil)
+	resumable("the column and a request", "", request)
+	// The receipt recorded before the column existed holds no request to resume.
+	if owner, held, err := recorder.ResumeRequest(ctx, receipt.OperationID, 1<<16); err != nil || owner != "" || held != nil {
+		t.Fatalf("an earlier receipt offered a request: owner=%q request=%q err=%v", owner, held, err)
 	}
 
 	// A store without a receipt table cannot carry the capability at all, so the
