@@ -19,9 +19,9 @@ func TestLogReasonNamesTheFailureWithoutItsValues(t *testing.T) {
 	stored := &pgconn.PgError{
 		Severity: "ERROR", Code: "23505", Message: `duplicate key value "ACME-secret"`,
 		Detail: "Key (name)=(ACME-secret) already exists.", Hint: "ACME-secret", Where: "ACME-secret",
-		SchemaName: "public", TableName: "customers", ConstraintName: "customers_name_key",
+		SchemaName: "ACME-secret", TableName: "ACME-secret", ColumnName: "ACME-secret", ConstraintName: "ACME-secret",
 	}
-	const named = "SQLSTATE 23505 schema=public table=customers constraint=customers_name_key"
+	const named = "SQLSTATE 23505"
 	saved := &saveunit.SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: stored.Error(), Cause: stored}
 	for _, c := range []struct {
 		name string

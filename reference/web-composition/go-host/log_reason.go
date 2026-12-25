@@ -22,11 +22,11 @@ var ErrTargetPermissionUnavailable = errors.New("the target permission could not
 
 // LogReason describes err for a log without any stored or submitted value. A
 // database puts row values into its message and detail, and the errors around it
-// repeat them, so no such text is used: only failure codes, the SQLSTATE, the
-// names of the database objects, errors whose text is fixed (a refused or reset
-// connection, a finished transaction) and, where there is nothing else, the Go
-// type. A trigger that raises with a value as its CONSTRAINT, TABLE or COLUMN
-// names an object that way, and that value is logged.
+// repeat them, so no such text is used: only failure codes, the SQLSTATE,
+// errors whose text is fixed (a refused or reset connection, a finished
+// transaction) and, where there is nothing else, the Go type. The names of the
+// database objects are left out too: a trigger can put a value there, by RAISE
+// or by naming a temporary table after it.
 func LogReason(err error) string {
 	var parts []string
 	add := func(part string) {
@@ -51,15 +51,7 @@ func LogReason(err error) string {
 			add(e.Error())
 			return
 		case *pgconn.PgError:
-			part := "SQLSTATE " + e.Code
-			for _, name := range []struct{ label, value string }{
-				{"schema", e.SchemaName}, {"table", e.TableName}, {"column", e.ColumnName}, {"constraint", e.ConstraintName},
-			} {
-				if name.value != "" {
-					part += " " + name.label + "=" + name.value
-				}
-			}
-			add(part)
+			add("SQLSTATE " + e.Code)
 			return
 		case *saveunit.SaveError:
 			add(e.Code)
