@@ -599,6 +599,11 @@ export function planOperationForm(form) {
       message: valueOf(message.message) || valueOf(message.rule),
     }));
 
+  // The version the caller read is a precondition, not a field: the save compares
+  // it and writes the next one, so its attribute is never offered as a value.
+  const version = (Array.isArray(form.readPreconditions) ? form.readPreconditions : [])
+    .find((precondition) => precondition && precondition.role === "read-version");
+
   return {
     ok: problems.length === 0,
     problems,
@@ -618,7 +623,9 @@ export function planOperationForm(form) {
     keyFields: fields.filter((field) => field.key),
     detailFields: fields.filter((field) => field.role === "detail-set"),
     detailDigestFields: fields.filter((field) => field.role === "detail-digest"),
-    editFields: fields.filter((field) => !field.readOnly && field.role !== "detail-set"),
+    editFields: fields.filter((field) => !field.readOnly && field.role !== "detail-set" &&
+      !(version && field.attribute === valueOf(version.attribute))),
+    versionInput: version ? valueOf(version.name) : "",
     readOnlyFields: fields.filter((field) => field.readOnly),
     actions,
     rules,
