@@ -43,6 +43,7 @@ import (
 	"tei/internal/database/persistence"
 	"tei/internal/database/sqlgen"
 	postgresdialect "tei/internal/database/sqlgen/postgres"
+	"tei/internal/detaildigest"
 	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/operations"
@@ -364,9 +365,13 @@ func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, m
 			// refusal, not this adapter's, so it is not silently filled.
 			continue
 		}
+		boundValue, canonicalErr := canonicalAdapterValue(column, value)
+		if canonicalErr != nil {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf("bind %s.%s: %w", mapping.SemanticData, column.Column, canonicalErr)
+		}
 		columns = append(columns, column.Column)
 		args = append(args, column.Column)
-		bound[column.Column] = value
+		bound[column.Column] = boundValue
 	}
 	if len(columns) == 0 {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("create of %s carries no value the persistence mapping stores", mapping.SemanticData)
@@ -473,17 +478,25 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 				"update of %s names %s, which the derived update scope does not include (scope: %s)",
 				mapping.SemanticData, column.Attribute, scopeAttributesText(scope.Attributes))
 		}
-		assignments[column.Column] = value
+		boundValue, canonicalErr := canonicalAdapterValue(column, value)
+		if canonicalErr != nil {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf("bind %s.%s: %w", mapping.SemanticData, column.Column, canonicalErr)
+		}
+		assignments[column.Column] = boundValue
 	}
 	for attribute, value := range values {
 		if !isExpectedStateName(attribute) {
 			continue
 		}
-		column, ok := columnForAttribute(mapping, core.CanonicalID(trimExpectedPrefix(attribute)))
+		column, ok := columnMappingForAttribute(mapping, core.CanonicalID(trimExpectedPrefix(attribute)))
 		if !ok {
 			return capabilityinvoke.BusinessResult{}, fmt.Errorf("expected state names %s, which mapping %s does not store", attribute, mapping.ID)
 		}
-		where = append(where, sqlgen.Condition{Column: column, Operator: "=", Value: value})
+		boundValue, canonicalErr := canonicalAdapterValue(column, value)
+		if canonicalErr != nil {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf("bind expected %s: %w", attribute, canonicalErr)
+		}
+		where = append(where, sqlgen.Condition{Column: column.Column, Operator: "=", Value: boundValue})
 	}
 	if len(assignments) == 0 {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s names no column to change", mapping.SemanticData)
@@ -651,6 +664,31 @@ func (a *Adapter) keyConditions(mapping persistence.Mapping, values map[string]a
 		conditions = append(conditions, sqlgen.Condition{Column: column, Operator: "=", Value: value})
 	}
 	return conditions, nil
+}
+
+// canonicalAdapterValue returns the value the single-row adapter binds for one
+// column. A calendar day and a moment are canonicalized by the same definition
+// as the detail-set digest: the connection's DateStyle or TimeZone must not
+// decide what a value means. Other storages keep the caller's value unchanged.
+// The primary-key conditions and the version preconditions do not go through
+// this helper; their accepted spellings stay unchanged.
+func canonicalAdapterValue(column persistence.ColumnMapping, value any) (any, error) {
+	switch column.Storage {
+	case persistence.StorageDate, persistence.StorageDateTimeTZ:
+		canonical, err := detaildigest.CanonicalValue(detaildigest.Column{
+			Attribute: string(column.Attribute),
+			Storage:   column.Storage,
+		}, value)
+		if err != nil {
+			return nil, err
+		}
+		if canonical == nil {
+			return nil, nil
+		}
+		return *canonical, nil
+	default:
+		return value, nil
+	}
 }
 
 // exec runs one statement in its own transaction and reports how many rows it
