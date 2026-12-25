@@ -51,6 +51,8 @@ func TestTheSharedValueCheck(t *testing.T) {
 		{"std.text", text5, false, "あいうえお", "あいうえお"},
 		{"std.text", text5, false, "あいうえおか", refuse},
 		{"std.text", text, false, "あいうえおか", "あいうえおか"},
+		{"std.text", text5, false, "abcd ", "abcd "},
+		{"std.text", text5, false, "abcde ", refuse},
 		// Decimal spelling.
 		{"std.decimal", number, false, "-1.50", "-1.50"},
 		{"std.decimal", number, false, "1e3", refuse},
@@ -93,6 +95,8 @@ func TestTheSharedValueCheck(t *testing.T) {
 		{"std.integer", number12, false, "1.5", refuse},
 		{"std.decimal", number12, false, "0.0005", refuse},
 		{"std.decimal", number12, false, "-999999999.999", "-999999999.999"},
+		{"std.datetime", moment, false, "2026-12-25T09:00:00.1234567Z", refuse},
+		{"std.datetime", moment, false, "9999-12-31T23:59:59-09:00", refuse},
 		{"std.datetime", moment, false, "2026-12-25T09:00:00.1234560Z", "2026-12-25T09:00:00.123456Z"},
 	} {
 		stored, refusal := CheckInputValue(c.primitive, &c.column, c.valueRequired, c.raw)

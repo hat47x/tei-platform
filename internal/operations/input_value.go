@@ -30,8 +30,8 @@ func CheckInputValue(primitive core.CanonicalID, column *persistence.ColumnMappi
 			return nil, "a value is required"
 		}
 		if column != nil && storage == persistence.StorageVarchar && column.MaxLength != nil {
-			// PostgreSQL drops spaces past the width instead of refusing them.
-			if utf8.RuneCountInString(strings.TrimRight(raw, " ")) > *column.MaxLength {
+			// PostgreSQL would silently drop spaces past the width; they count here.
+			if utf8.RuneCountInString(raw) > *column.MaxLength {
 				return nil, fmt.Sprintf("the column holds at most %d characters", *column.MaxLength)
 			}
 		}
