@@ -1,8 +1,0 @@
-{
-  "schemaVersion": "tei.cli.plugin-package-sign/v0",
-  "ok": false,
-  "error": {
-    "code": "INVALID_ARGUMENT",
-    "message": "the signing key is 1 bytes; a 32-byte seed or a 64-byte private key is expected"
-  }
-}
