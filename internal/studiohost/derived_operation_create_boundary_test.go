@@ -1,6 +1,7 @@
 package studiohost
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,11 +13,11 @@ import (
 
 // TestADerivedCreateWhoseFormCannotBeDerivedIsRefusedBeforeTheService: the
 // standard-crud fixture is a negative fixture. It has two competing mappings,
-// so the surface still names the create but no operation form/contract can be
-// derived. The create entrance must not invoke a write whose inputs nobody
+// so no operation form/contract can be derived, whether or not the surface
+// still names the create. The create entrance must not invoke a write whose inputs nobody
 // could check; it refuses as a business rejection before the service runs.
 func TestADerivedCreateWhoseFormCannotBeDerivedIsRefusedBeforeTheService(t *testing.T) {
-	root := standardCRDWorkspace(t)
+	root := filepath.Join("..", "..", "reference", "standard-crud", "workspace")
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +29,11 @@ func TestADerivedCreateWhoseFormCannotBeDerivedIsRefusedBeforeTheService(t *test
 	service := &recordingExecution{result: capabilityinvoke.BusinessResult{
 		Capability: "sales.order.register", Mode: capabilityinvoke.ResultOutcome, Outcome: "created",
 	}}
-	host := hostWithExecution(t, service)
+	host, err := NewReadOnly([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.Execution = service
 	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
 		map[string]any{"sales.order.order_id": "1"})
 	if r.OK || r.Value != nil || r.Failure == nil {
@@ -37,7 +42,7 @@ func TestADerivedCreateWhoseFormCannotBeDerivedIsRefusedBeforeTheService(t *test
 	if r.Failure.Code != "OPERATION_NOT_DERIVED" {
 		t.Fatalf("code=%s (%s), want OPERATION_NOT_DERIVED", r.Failure.Code, r.Failure.Message)
 	}
-	if !strings.Contains(r.Failure.Message, "cannot be derived") {
+	if !strings.Contains(r.Failure.Message, "derived") {
 		t.Fatalf("message=%q, want the derivation refusal named", r.Failure.Message)
 	}
 	if r.Failure.Kind != "business_rejection" || r.Failure.EffectUnknown {

@@ -11,6 +11,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/operations"
 	"tei/internal/semantic/capabilityinvoke"
+	"tei/internal/workspace"
 )
 
 // These tests fix what the Studio's derived-write entrance answers, using
@@ -418,7 +419,19 @@ func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const update, create = "ledger.update.sales.order", "ledger.create.sales.order"
+	const update = "ledger.update.sales.order"
+	// A create has no version to compare, so this check leaves it to the create's
+	// own input check.
+	loaded, err := workspace.Load(versioned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for kind, refused := range map[string]bool{"update": true, "create": false} {
+		operation := operations.Operation{ID: "ledger." + kind + ".sales.order", Kind: kind, Target: "sales.order"}
+		if failure := refuseMalformedVersion(loaded.World, &operation, map[string]any{"expectedVersion": "abc"}); (failure != nil) != refused {
+			t.Fatalf("%s: failure=%+v, want refused=%v", kind, failure, refused)
+		}
+	}
 	for _, c := range []struct {
 		name, root, operation string
 		version               any
@@ -431,7 +444,6 @@ func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
 		{"an integer", versioned, update, "3", false},
 		{"an integer with spaces", versioned, update, " 3 ", false},
 		{"not stated", versioned, update, nil, false},
-		{"a create has no version to compare", versioned, create, "abc", false},
 		{"no declared version", standardCRDWorkspace(t), update, "abc", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
