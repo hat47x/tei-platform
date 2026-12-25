@@ -31,6 +31,8 @@ print("## A the usual history"); p=db(); check("migrate",migrate(a,p),lambda g:g
 print("## B made by hand in capitals before the first migrate"); p=db(f"CREATE TABLE {U}{COLS}")
 check("migrate uses it",migrate(a,p),lambda g:g.startswith("0 applied")); check("tables",tables(p),sorted([U,"orders","order_lines"])); check("rows in it",run(p,f"select version from {U}")[0],[("20261225_001",)]); check("again",migrate(a,p),lambda g:"up to date" in g)
 check("main",plan(p,"main"),drop(U)); check("fold",plan(p,"fold"),[])
+print("## B2 the columns in capitals too"); p=db(f"CREATE TABLE {U}{COLS.replace('version','VERSION').replace('tool','TOOL')}")
+check("migrate uses it",migrate(a,p),lambda g:g.startswith("0 applied")); check("main",plan(p,"main"),drop(U)); check("fold",plan(p,"fold"),[])
 print("## C the usual history, renamed to capitals later"); p=db(); migrate(a,p); run(p,f"ALTER TABLE {L} RENAME TO x",f"ALTER TABLE x RENAME TO {U}")
 check("migrate still finds it",migrate(a,p),lambda g:"up to date" in g); check("main",plan(p,"main"),drop(U)); check("fold",plan(p,"fold"),[])
 print("## D a business table of that name in capitals"); p=db(f"CREATE TABLE {U}(id TEXT, note TEXT)")

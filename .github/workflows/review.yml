@@ -7,7 +7,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "e982d60220a346bd5cc0b1c05a7389b3202c3da9"}
+        with: {ref: "54b8d84a29b43cb6063531bc7d8978f3d2fc5505"}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
@@ -16,9 +16,15 @@ jobs:
         run: |
           set -e
           go build -o /tmp/tei-main ./cmd/tei; go build -o /tmp/gen ./tools/reference-application-binary/cmd/tei-application-binary
-          python3 - <<'P'
-          p="internal/database/migration/plan.go"; b=open(p).read(); o='table.Schema == "main" && table.Name == MigrationHistoryTable'; assert b.count(o)==1
-          open(p,"w").write(b.replace(o,'table.Schema == "main" && strings.EqualFold(table.Name, MigrationHistoryTable)'))
-          P
-          go build -o /tmp/tei-fold ./cmd/tei; { go test -count=1 -v ./internal/database/migration > /tmp/t || true; echo "ok trial tests PASS $(grep -c "^--- PASS" /tmp/t) FAIL $(grep -c "^--- FAIL" /tmp/t || true)"; grep -E "^ *--- FAIL|_test.go:" /tmp/t | grep -v SKIP | head -5 || true; }; git checkout -q internal
+          git fetch -q origin c86c6d4d92b625b90bdacc7226ea2ca124c638a7; git checkout -q c86c6d4d92b625b90bdacc7226ea2ca124c638a7; go vet ./internal/database/migration; go build -o /tmp/tei-fold ./cmd/tei
+          go test -count=1 -v ./internal/database/migration > /tmp/t || { grep -E "FAIL|_test.go" /tmp/t; exit 1; }
+          echo "ok tests PASS $(grep -c "^--- PASS" /tmp/t) FAIL 0"; grep -E "InCapitals|in_capitals|the_history_table" /tmp/t
           python3 review/checks/case.py
+          try(){ cp internal/database/migration/plan.go /tmp/p; python3 - "$2" "$3" <<'P'
+          import sys
+          p="internal/database/migration/plan.go"; b=open(p).read(); assert b.count(sys.argv[1])==1; open(p,"w").write(b.replace(sys.argv[1],sys.argv[2]))
+          P
+          if go test -count=1 -run TestApplicationSchema ./internal/database/migration >/tmp/o; then echo "NG $1 survives"; X=1; else echo "ok $1 detected"; fi; cp /tmp/p internal/database/migration/plan.go; }
+          try "exact table name" 'strings.EqualFold(table.Name, MigrationHistoryTable)' 'table.Name == MigrationHistoryTable'
+          try "exact column names" 'strings.ToLower(column.Name)' 'column.Name'
+          exit ${X:-0}
