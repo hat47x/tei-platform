@@ -13,13 +13,13 @@ import (
 // foreignKeyTypePairs lists, as {referencing, referenced}, the different types
 // a TEI declaration can state that PostgreSQL still joins in a foreign key.
 // Direction matters: int8 may refer to numeric, and numeric may not refer to
-// int8.
-var foreignKeyTypePairs = map[[2]string]bool{
-	{"pg_catalog.varchar", "pg_catalog.text"}:     true,
-	{"pg_catalog.text", "pg_catalog.varchar"}:     true,
-	{"pg_catalog.date", "pg_catalog.timestamptz"}: true,
-	{"pg_catalog.timestamptz", "pg_catalog.date"}: true,
-	{"pg_catalog.int8", "pg_catalog.numeric"}:     true,
+// int8. Not a map: its init code would stay in binaries that never use it.
+var foreignKeyTypePairs = [][2]string{
+	{"pg_catalog.varchar", "pg_catalog.text"},
+	{"pg_catalog.text", "pg_catalog.varchar"},
+	{"pg_catalog.date", "pg_catalog.timestamptz"},
+	{"pg_catalog.timestamptz", "pg_catalog.date"},
+	{"pg_catalog.int8", "pg_catalog.numeric"},
 }
 
 // RefuseForeignKeyTypes refuses a diff that adds a foreign key whose declared
@@ -130,9 +130,9 @@ func refuseForeignKeyTypesBetweenStatements(desired physical.SchemaSnapshot, dif
 // declarableTypes are the types foreignKeyTypePairs is complete for. A database
 // may hold others, and PostgreSQL joins many of them (int8 and int4, varchar
 // and bpchar).
-var declarableTypes = map[string]bool{
-	"pg_catalog.bool": true, "pg_catalog.date": true, "pg_catalog.int8": true, "pg_catalog.jsonb": true,
-	"pg_catalog.numeric": true, "pg_catalog.text": true, "pg_catalog.timestamptz": true, "pg_catalog.varchar": true,
+var declarableTypes = []string{
+	"pg_catalog.bool", "pg_catalog.date", "pg_catalog.int8", "pg_catalog.jsonb",
+	"pg_catalog.numeric", "pg_catalog.text", "pg_catalog.timestamptz", "pg_catalog.varchar",
 }
 
 // foreignKeyJoins says whether PostgreSQL joins the two types in a foreign key.
@@ -140,5 +140,6 @@ var declarableTypes = map[string]bool{
 func foreignKeyJoins(from, to string) bool {
 	fromBase, _, _ := strings.Cut(from, "(")
 	toBase, _, _ := strings.Cut(to, "(")
-	return !declarableTypes[fromBase] || !declarableTypes[toBase] || fromBase == toBase || foreignKeyTypePairs[[2]string{fromBase, toBase}]
+	return !slices.Contains(declarableTypes, fromBase) || !slices.Contains(declarableTypes, toBase) || fromBase == toBase ||
+		slices.Contains(foreignKeyTypePairs, [2]string{fromBase, toBase})
 }

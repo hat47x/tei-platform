@@ -287,9 +287,7 @@ func checkCommandValue(typeRef core.CanonicalID, value string, types map[core.Ca
 		}
 	case "std.datetime":
 		if _, err := time.Parse(time.RFC3339, value); err != nil {
-			if _, err := time.Parse("2006-01-02T15:04", value); err != nil {
-				return fmt.Errorf("%sは日時ではありません", value)
-			}
+			return fmt.Errorf("%sはオフセット付きの日時（RFC3339）ではありません", value)
 		}
 	case "std.time":
 		if _, err := time.Parse("15:04", value); err != nil {

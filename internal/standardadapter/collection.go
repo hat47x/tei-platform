@@ -503,6 +503,7 @@ func (c *CollectionAdapter) hasManyRelation(parentData, target core.CanonicalID)
 // a composite key rather than silently using its first attribute.
 func (c *CollectionAdapter) parentPrimaryKey(parentData core.CanonicalID) (core.CanonicalID, error) {
 	var pk []core.CanonicalID
+	var parent persistence.Mapping
 	for _, mapping := range c.World.Persistence {
 		if mapping.SemanticData != parentData {
 			continue
@@ -510,8 +511,13 @@ func (c *CollectionAdapter) parentPrimaryKey(parentData core.CanonicalID) (core.
 		if c.Database != "" && mapping.Database != c.Database {
 			continue
 		}
-		pk = mapping.PrimaryKey
+		pk, parent = mapping.PrimaryKey, mapping
 		break
+	}
+	if len(pk) > 0 {
+		if err := requirePrimaryKeyIdentity(c.World, parent); err != nil {
+			return "", err
+		}
 	}
 	switch len(pk) {
 	case 0:
@@ -519,7 +525,7 @@ func (c *CollectionAdapter) parentPrimaryKey(parentData core.CanonicalID) (core.
 	case 1:
 		return pk[0], nil
 	default:
-		return "", fmt.Errorf("the parent mapping of %s declares a %d-attribute primary key; a composite parent key is not supported by this adapter and is refused rather than partially applied", parentData, len(pk))
+		return "", &UnsupportedKeyError{Message: fmt.Sprintf("the parent mapping of %s declares a %d-attribute primary key; a composite parent key is not supported by this adapter and is refused rather than partially applied", parentData, len(pk))}
 	}
 }
 
@@ -743,8 +749,12 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 			Precision: column.Precision,
 			Scale:     column.Scale,
 		})
-		if column.Storage == persistence.StorageDecimal {
-			selects = append(selects, column.Column+"::text")
+		if detaildigest.TakesExactText(column.Storage) {
+			// The exact text of the value: a decimal would otherwise arrive rounded
+			// to a provider type, a date as a time.Time and a JSON value as bytes,
+			// none of which the canonical form takes. The rule lives in one place so
+			// the digest read and the diff read cannot drift apart.
+			selects = append(selects, "CAST("+column.Column+" AS TEXT)")
 			continue
 		}
 		selects = append(selects, column.Column)
@@ -1014,6 +1024,14 @@ type storedDetailRow struct {
 func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentValue any, parentCanonical *string) (map[string]storedDetailRow, error) {
 	selects := make([]string, 0, len(detail.Columns))
 	for _, column := range detail.Columns {
+		if detaildigest.TakesExactText(column.Storage) {
+			// Same rule as the digest read: the diff compares canonical values, so
+			// a column whose canonical form is its exact text is read as that text.
+			// Without it a decimal, a date or a JSON value would arrive as the
+			// provider's own type and could not be canonicalized at all.
+			selects = append(selects, "CAST("+column.Column+" AS TEXT)")
+			continue
+		}
 		selects = append(selects, column.Column)
 	}
 	parentColumn, ok := columnMappingForAttribute(detail, detailFK)
