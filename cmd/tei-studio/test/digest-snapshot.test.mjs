@@ -291,3 +291,42 @@ test("a stale-digest conflict is displayed as the declared business answer", asy
   assert.ok(result, "the execute result paragraph is rendered");
   assert.match(result.textContent, /conflict/, "the declared conflict word is shown, not a generic failure");
 });
+
+test("an update of a versioned row asks for the version that was read and sends it", async () => {
+  const versioned = {
+    effect: "read-only",
+    operation: "roster.update.school.course",
+    title: "course",
+    kind: "update",
+    fields: [
+      {name: "course_id", attribute: "school.course.course_id", control: "text", required: true, readOnly: true, key: true},
+      {name: "course_name", attribute: "school.course.course_name", control: "text"},
+      {name: "revision", attribute: "school.course.revision", control: "number"},
+    ],
+    updateScope: {derived: true, attributes: ["school.course.course_name", "school.course.revision"]},
+    readPreconditions: [
+      {name: "expected", role: "read-state", required: true},
+      {name: "expectedVersion", role: "read-version", required: true, attribute: "school.course.revision"},
+    ],
+    businessKey: ["course_id"],
+    binding: "school.course.save",
+    authorityLimits: ["form-is-not-execution-authority"],
+  };
+  const {readPreconditions, ...unversioned} = versioned;
+  for (const [raw, names] of [
+    [versioned, ["school.course.course_name", "school.course.course_id", "expectedVersion"]],
+    [unversioned, ["school.course.course_name", "school.course.revision", "school.course.course_id"]],
+  ]) {
+    const h = await boot();
+    const shown = h.element("view-operation-form").emit("click")[0];
+    h.calls[0].resolve(success(raw));
+    await shown;
+    const controls = h.form().querySelectorAll("input[data-attribute]");
+    assert.deepEqual(controls.map((control) => control.getAttribute("data-attribute")), names);
+    for (const control of controls) control.value = "3";
+    h.form().emit("submit", {preventDefault() {}});
+    assert.equal(h.calls[1].method, "main.StudioBridge.ExecuteDerivedOperation");
+    assert.deepEqual(Object.keys(h.calls[1].args[3]).sort(), [...names].sort());
+    assert.equal(h.calls[1].args[3][names[2]], "3");
+  }
+});
