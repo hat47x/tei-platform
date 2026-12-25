@@ -260,6 +260,26 @@ func TestTheMigrationRoleFromObservationToAppliedDeclaration(t *testing.T) {
 		}
 	}
 
+	// 20260826_001 is still declared and not applied. The next version by hand
+	// runs only when it states what it follows.
+	next := filepath.Join(versions, "20261224_002", "migration.tei")
+	if err := os.MkdirAll(filepath.Dir(next), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"", "parent 20261224_001"} {
+		if err := os.WriteFile(next, []byte("migration 20261224_002 {\n    database sales_core\n    recovery forward-fix\n    "+line+"\n    schema sql postgres {\n        CREATE TABLE public.next (id int4);\n    }\n}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		output, err := exec.Command(cli, "migration-apply", "-workspace", workspaceRoot, "-version", "20261224_002", "-instance", "sales_core.dev", "-apply").Output()
+		if (err == nil) != (line != "") || line == "" && !bytes.Contains(output, []byte("version 20260826_001, whose name comes before it")) {
+			t.Fatalf("next version with %q: %v", line, err)
+		}
+		var ran, recorded bool
+		if err := db.QueryRow(`SELECT to_regclass('public.next') IS NOT NULL, EXISTS (SELECT 1 FROM public.tei_migration_history WHERE id = '20261224_002')`).Scan(&ran, &recorded); err != nil || ran != (line != "") || recorded != ran {
+			t.Fatalf("next version with %q: ran %v, recorded %v: %v", line, ran, recorded, err)
+		}
+	}
+
 }
 
 // buildProductCLI builds the command under test, because the loop this test
