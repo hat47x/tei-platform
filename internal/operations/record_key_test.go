@@ -141,6 +141,65 @@ func TestAKeyThatCannotAddressARowGivesOneAnswerEverywhere(t *testing.T) {
 	}
 }
 
+// A stored attribute without a type (#8563). As a key it leaves only list, like
+// any key no row can be addressed by. The list contract is refused as well, but
+// for its output and not for the key: the same attribute outside the key refuses
+// the same contract, while the surface and the composition, which do not read
+// output types, still carry every operation. Declaring the type settles both.
+func TestAStoredAttributeWithoutATypeRefusesTheContractForItsOutput(t *testing.T) {
+	const region = core.CanonicalID("sales.customer.region")
+	const untyped = "attribute sales.customer.region declares no semantic type"
+	all := []string{"list", "read", "create", "update"}
+	for _, step := range []struct {
+		name    string
+		typeRef core.CanonicalID
+		inKey   bool
+		kinds   []string
+		state   string
+	}{
+		{"key without a type", "", true, []string{"list"}, CompositionPartial},
+		{"other attribute without a type", "", false, all, CompositionUsable},
+		{"key with a type", "std.code", true, all, CompositionUsable},
+		{"other attribute with a type", "std.code", false, all, CompositionUsable},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			world := writeContractWorld()
+			data := &world.Semantics[0].Data[0]
+			data.Attributes = append(data.Attributes, semantic.Attribute{ID: region, Symbol: "region", TypeRef: step.typeRef})
+			world.Persistence[0].Columns = append(world.Persistence[0].Columns, persistenceColumn(string(region), "region"))
+			if step.inKey {
+				data.CandidateKeys[0].Attributes = []core.CanonicalID{"sales.customer.customer_id", region}
+			}
+
+			surface := DeriveOperationSurface(world, "app")
+			var kinds []string
+			for _, operation := range surface.Operations {
+				kinds = append(kinds, operation.Kind)
+			}
+			if !reflect.DeepEqual(kinds, step.kinds) {
+				t.Fatalf("operations=%v, want %v", kinds, step.kinds)
+			}
+			if recipe := compositionOf(t, DeriveStandardRecipes(world, "app"), "sales.customer"); string(recipe.State) != step.state {
+				t.Fatalf("recipe=%s, want %s", recipe.State, step.state)
+			}
+			if step.typeRef != "" {
+				for _, kind := range all {
+					conditionContract(t, world, core.CanonicalID("app."+kind+".sales.customer"))
+				}
+				return
+			}
+			list := conditionRefusal(t, world, "app.list.sales.customer")
+			if !strings.Contains(list, "output sales.customer.region: "+untyped) || strings.Contains(list, "identity key") {
+				t.Fatalf("list refusal %q, want the output type and not the key", list)
+			}
+			read := conditionRefusal(t, world, "app.read.sales.customer")
+			if !strings.Contains(read, untyped) || strings.Contains(read, "unresolved-identity-key") != step.inKey {
+				t.Fatalf("read refusal %q, want the missing type, named as the key only when it is one", read)
+			}
+		})
+	}
+}
+
 // The header of a collection save is addressed by the same key condition.
 func TestACollectionWhoseHeaderKeyIsNotStoredIsNotDerived(t *testing.T) {
 	world := collectionTestWorld(true)
