@@ -81,3 +81,98 @@ func TestTheGeneratedSaveRouteDoesNotTurnAnUnreadableHostAnswerIntoARefusal(t *t
 		})
 	}
 }
+
+// The lookup route and the save route never stand in for each other. A request
+// whose route, marker or attempt does not fit is refused before the Host sees
+// it, and a Host answer confirms an attempt only when it names that attempt.
+func TestTheGeneratedLookupRouteRefusesWhatItCannotTieToOneAttempt(t *testing.T) {
+	root := declaredLineSaveWorkspace(t, "ORDER BY line_number, order_line_id")
+	type hostAnswer struct {
+		status        int
+		body, attempt string
+	}
+	var reply atomic.Value
+	var path atomic.Value
+	var posts atomic.Int64
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts.Add(1)
+		path.Store(r.URL.Path)
+		_, _ = io.Copy(io.Discard, r.Body)
+		answer := reply.Load().(hostAnswer)
+		if answer.attempt != "" {
+			w.Header().Set("X-Tei-Attempt", answer.attempt)
+		}
+		w.WriteHeader(answer.status)
+		_, _ = io.WriteString(w, answer.body)
+	}))
+	defer host.Close()
+	bound := startDeclaredApp(t, root, host.URL, "development/sales/sales_core.order_line")
+	unbound := startDeclaredApp(t, root, host.URL)
+
+	const save, result = "/order-lines/unit-price", "/order-lines/unit-price/result"
+	const attempt, other = "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"
+	const applied = `{"status":"applied"}`
+	const confirmed = `{"status":"applied","code":"LOOKUP_CONFIRMED"}`
+	for _, tc := range []struct {
+		name, app, route  string
+		markers, attempts []string
+		host              hostAnswer
+		wantStatus        int
+		wantAnswer        string
+		wantCode          string
+		wantPosts         int64
+	}{
+		{"a lookup marker on the save route", bound, save, []string{"1"}, []string{attempt}, hostAnswer{200, applied, ""}, 400, "unknown", "INVALID_LOOKUP_ROUTE", 0},
+		{"a lookup without its marker", bound, result, nil, []string{attempt}, hostAnswer{200, confirmed, attempt}, 400, "unknown", "INVALID_LOOKUP_ROUTE", 0},
+		{"a lookup with another marker", bound, result, []string{"2"}, []string{attempt}, hostAnswer{200, confirmed, attempt}, 400, "unknown", "INVALID_LOOKUP_ROUTE", 0},
+		{"a lookup with two markers", bound, result, []string{"1", "1"}, []string{attempt}, hostAnswer{200, confirmed, attempt}, 400, "unknown", "INVALID_LOOKUP_ROUTE", 0},
+		{"a lookup without an attempt", bound, result, []string{"1"}, nil, hostAnswer{200, confirmed, attempt}, 400, "unknown", "INVALID_ATTEMPT", 0},
+		{"a short attempt", bound, save, nil, []string{attempt[:31]}, hostAnswer{200, applied, ""}, 400, "unknown", "INVALID_ATTEMPT", 0},
+		{"an attempt that is not lower-case hexadecimal", bound, save, nil, []string{strings.ToUpper(attempt)}, hostAnswer{200, applied, ""}, 400, "unknown", "INVALID_ATTEMPT", 0},
+		{"two attempts", bound, save, nil, []string{attempt, other}, hostAnswer{200, applied, ""}, 400, "unknown", "INVALID_ATTEMPT", 0},
+		{"an attempt without an explicit writer", unbound, save, nil, []string{attempt}, hostAnswer{200, applied, ""}, 400, "unknown", "INVALID_ATTEMPT", 0},
+		{"a save with one attempt", bound, save, nil, []string{attempt}, hostAnswer{200, applied, ""}, 200, "applied", "", 1},
+		{"a confirmed lookup", bound, result, []string{"1"}, []string{attempt}, hostAnswer{200, confirmed, attempt}, 200, "applied", "LOOKUP_CONFIRMED", 1},
+		{"the answer of a save", bound, result, []string{"1"}, []string{attempt}, hostAnswer{200, applied, attempt}, 502, "unknown", "LOOKUP_UNAVAILABLE", 1},
+		{"a confirmation of another attempt", bound, result, []string{"1"}, []string{attempt}, hostAnswer{200, confirmed, other}, 502, "unknown", "LOOKUP_UNAVAILABLE", 1},
+		{"a confirmation that names no attempt", bound, result, []string{"1"}, []string{attempt}, hostAnswer{200, confirmed, ""}, 502, "unknown", "LOOKUP_UNAVAILABLE", 1},
+		{"an attempt the Host did not record", bound, result, []string{"1"}, []string{attempt}, hostAnswer{409, `{"status":"unknown","code":"LOOKUP_NOT_RECORDED"}`, ""}, 502, "unknown", "LOOKUP_UNAVAILABLE", 1},
+		{"a refused lookup", bound, result, []string{"1"}, []string{attempt}, hostAnswer{403, `{"status":"rejected","code":"TARGET_PERMISSION_DENIED"}`, ""}, 502, "unknown", "LOOKUP_UNAVAILABLE", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reply.Store(tc.host)
+			posts.Store(0)
+			path.Store("")
+			request, err := http.NewRequest(http.MethodPost, "http://"+tc.app+tc.route,
+				strings.NewReader(`{"order_line_id":"3","unit_price":"25","expected":{"unit_price":"0"},"expectedVersion":"1"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set("Content-Type", "application/json")
+			for _, marker := range tc.markers {
+				request.Header.Add("X-Tei-Lookup", marker)
+			}
+			for _, id := range tc.attempts {
+				request.Header.Add("X-Tei-Attempt", id)
+			}
+			response, err := (&http.Client{Timeout: 40 * time.Second}).Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			var answer struct{ Status, Code string }
+			if err := json.NewDecoder(response.Body).Decode(&answer); err != nil {
+				t.Fatal(err)
+			}
+			if response.StatusCode != tc.wantStatus || answer.Status != tc.wantAnswer || answer.Code != tc.wantCode {
+				t.Errorf("answered %d %s %s, want %d %s %s", response.StatusCode, answer.Status, answer.Code, tc.wantStatus, tc.wantAnswer, tc.wantCode)
+			}
+			if posts.Load() != tc.wantPosts {
+				t.Errorf("the Host was asked %d times, want %d", posts.Load(), tc.wantPosts)
+			}
+			if tc.wantPosts == 1 && path.Load() != tc.route {
+				t.Errorf("the Host was asked at %v, want %s", path.Load(), tc.route)
+			}
+		})
+	}
+}

@@ -63,3 +63,44 @@ func TestRecordReceiptNeedsAnOperationIdentity(t *testing.T) {
 		}
 	}
 }
+
+// One journal entry belongs to one attempt. A store without a complete identity,
+// or one that already carries an attempt, is refused before any transaction, and
+// binding leaves the shared store unbound for the next request.
+func TestForAttemptNeedsOneCompleteIdentity(t *testing.T) {
+	store := &PostgresStore{}
+	journal, err := store.WithReceipts("public.sl_receipts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, err := journal.ForAttempt("attempt", "owner", 1)
+	if err != nil || bound == nil || bound.attempt == nil {
+		t.Fatalf("a complete identity was not bound: %v", err)
+	}
+	if store.attempt != nil {
+		t.Fatal("binding one attempt changed the shared store")
+	}
+	again, err := bound.WithReceipts("public.sl_receipts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		journal    *ReceiptableStore
+		id, owner  string
+		generation int
+	}{
+		{"no operation identity", journal, "", "owner", 1},
+		{"no owner", journal, "attempt", "", 1},
+		{"no generation", journal, "attempt", "owner", 0},
+		{"a store that already carries an attempt", again, "next", "owner", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.journal.ForAttempt(tc.id, tc.owner, tc.generation)
+			var saveErr *SaveError
+			if got != nil || !errors.As(err, &saveErr) || saveErr.Code != "SAVE_RECEIPT_INVALID" {
+				t.Fatalf("store=%v error=%v, want SAVE_RECEIPT_INVALID and no store", got, err)
+			}
+		})
+	}
+}
