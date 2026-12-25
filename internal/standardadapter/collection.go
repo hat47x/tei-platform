@@ -43,6 +43,7 @@ import (
 	"tei/internal/detaildigest"
 	"tei/internal/ir"
 	"tei/internal/receiptjournal"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 )
@@ -170,6 +171,14 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 		return capabilityinvoke.BusinessResult{}, err
 	}
 
+	parentVersion, err := versionColumnOf(parentMapping)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	if _, err := versionColumnOf(detailMapping); err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+
 	parentKey, err := parentKeyValue(parentMapping, values)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
@@ -277,6 +286,20 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 
 	if err := c.replaceDetailSet(ctx, tx, detailMapping, detailFK, parentKey, rows); err != nil {
 		return capabilityinvoke.BusinessResult{}, err
+	}
+	// The parent's version covers its detail set: whoever read the parent before
+	// this save must not overwrite it afterwards. A save that left the set as it
+	// was leaves the version alone.
+	if parentVersion != "" {
+		saved, err := c.storedDigest(ctx, tx, detailMapping, detailFK, parentKey)
+		if err != nil {
+			return capabilityinvoke.BusinessResult{}, err
+		}
+		if saved != storedDigest {
+			if err := c.advanceParentVersion(ctx, tx, parentMapping, parentVersion, parentKey); err != nil {
+				return capabilityinvoke.BusinessResult{}, err
+			}
+		}
 	}
 	if receiptRequired {
 		// Same transaction: a record that fails takes the effect with it, so the
@@ -824,6 +847,11 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 // rather than silently written as NULL or the old value (owner decision,
 // #8363). A DELETE that a RESTRICT refuses fails the whole transaction: the
 // caller's defer rolls it back, so nothing is applied.
+//
+// A detail row's own declared version belongs to this adapter: it advances with
+// the row's UPDATE and starts at firstVersion. The value a caller sends back is
+// what it read; the digest has already proved that read is current, so the
+// value is neither compared nor written.
 func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentKey any, rows []any) error {
 	var parentColumn persistence.ColumnMapping
 	parentDeclared := false
@@ -880,7 +908,7 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 			// The row is being kept: every non-key, non-parent column must be
 			// stated so the UPDATE means the same final value as an INSERT.
 			for _, column := range detail.Columns {
-				if column.Attribute == detailFK || column.Attribute == detail.PrimaryKey[0] {
+				if column.Attribute == detailFK || column.Attribute == detail.PrimaryKey[0] || column.Attribute == detail.VersionAttribute {
 					continue
 				}
 				if _, present := row[string(column.Attribute)]; !present {
@@ -890,6 +918,9 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 			}
 			changed := false
 			for _, column := range detail.Columns {
+				if column.Attribute == detail.VersionAttribute {
+					continue
+				}
 				expected := old.values[column.Attribute]
 				var actual *string
 				if column.Attribute == detailFK {
@@ -906,10 +937,15 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 						actual = &trimmed
 					}
 				}
-				if !equalCanonical(expected, actual) {
-					changed = true
-					break
+				if equalCanonical(expected, actual) {
+					continue
 				}
+				// The rule of PostgresStore.CheckImmutableChange: a stored NULL is
+				// not yet a declared value, so it may be set once.
+				if expected != nil && declaredImmutable(c.World, detail.SemanticData, column.Attribute) {
+					return &saveunit.UnchangedField{Data: detail.SemanticData, Field: column.Attribute, Key: keyColumn.Column + "=" + *keyCanonical}
+				}
+				changed = true
 			}
 			if !changed {
 				continue
@@ -922,6 +958,10 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 			position := 0
 			for _, column := range detail.Columns {
 				if column.Attribute == detail.PrimaryKey[0] {
+					continue
+				}
+				if column.Attribute == detail.VersionAttribute {
+					assignments = append(assignments, column.Column+" = "+column.Column+" + 1")
 					continue
 				}
 				position++
@@ -981,6 +1021,9 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 				continue
 			}
 			value, present := row[string(column.Attribute)]
+			if column.Attribute == detail.VersionAttribute {
+				value, present = firstVersion, true
+			}
 			if !present {
 				continue
 			}
@@ -1359,7 +1402,7 @@ func validateDetailRows(detail persistence.Mapping, detailFK core.CanonicalID, p
 			}
 		}
 		for _, column := range detail.Columns {
-			if column.Attribute == detailFK {
+			if column.Attribute == detailFK || column.Attribute == detail.VersionAttribute {
 				continue
 			}
 			value, present := row[string(column.Attribute)]
