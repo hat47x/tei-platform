@@ -198,9 +198,9 @@ func ClassifyLookup(result effectcommit.Result, err error) Outcome {
 		out.Disposition = Replayed
 	case effectcommit.StatusNotRecorded:
 		out.Disposition = NotRecorded
-	case effectcommit.StatusDenied, effectcommit.StatusConflict:
-		out.Disposition = NotCommitted
 	default:
+		// A refused or conflicting lookup is an answer about the lookup, never
+		// evidence that the looked-up operation wrote nothing.
 		out.Disposition = Failed
 	}
 	return out
@@ -253,9 +253,12 @@ func (c Caller) Lookup(ctx context.Context, grant legacyauthorization.Authorizat
 	}
 	req, err := RequestFromGrant(c.Spec, grant, in)
 	if err != nil {
-		return refusalOutcome(err, in), err
+		return Outcome{Disposition: Failed}, err
 	}
 	out := ClassifyLookup(c.Runner.Lookup(ctx, req, grant))
+	if out.Disposition == Replayed && out.OperationID != in.OperationID {
+		out.Disposition = Failed
+	}
 	if out.OperationID == "" {
 		out.OperationID = in.OperationID
 	}
