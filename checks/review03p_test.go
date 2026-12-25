@@ -113,8 +113,11 @@ func TestReview03PARefusedKeyStaysOnItsLine(t *testing.T) {
 	var logged bytes.Buffer
 	log.SetOutput(&logged)
 	defer log.SetOutput(os.Stderr)
-	got := shelfPost(t, host, sessionKey, csrf, "editor", map[string]any{"workspaceRevision": revision, "label_code": "SL-1\nFORGED line", "expected": map[string]string{"status": "draft"}, "expectedVersion": "1"})
+	got := shelfPost(t, host, sessionKey, csrf, "editor", map[string]any{"workspaceRevision": revision, "label_code": "SL-1\nFORGED line", "expectedVersion": "1"})
 	log.SetOutput(os.Stderr)
+	if got.answer.Code != "COMMAND_UNAUTHORIZED" {
+		t.Errorf("not refused by the authorization: %s", got.raw)
+	}
 	t.Logf("RESULT refused key: %d %s | log=%q | own line=%v", got.status, got.answer.Code, logged.String(), strings.Contains(logged.String(), "\nFORGED"))
 }
 
