@@ -55,13 +55,14 @@ func CompareApplicationSchema(desired, actual physical.SchemaSnapshot, provider 
 // isSQLiteHistory recognizes the history table a generated SQLite application
 // creates (tools/reference-application-binary/templates/migrations.go.tmpl) by
 // its columns too: SQLite reserves no name, so a business table may share it.
+// SQLite ignores the case of a name, and so does the generated migrate.
 func isSQLiteHistory(table physical.Table) bool {
 	var columns []string
 	for _, column := range table.Columns {
-		columns = append(columns, column.Name)
+		columns = append(columns, strings.ToLower(column.Name))
 	}
 	slices.Sort(columns)
-	return table.Schema == "main" && table.Name == MigrationHistoryTable &&
+	return table.Schema == "main" && strings.EqualFold(table.Name, MigrationHistoryTable) &&
 		(table.Kind == "" || table.Kind == physical.TableKindTable) &&
 		slices.Equal(columns, []string{"applied_at", "checksum", "tool", "version"})
 }
