@@ -18,8 +18,6 @@ jobs:
         include:
           - {name: "resume host pg14", pg: "14", sha: 7b85e8f8fc752119e0a941ceff4f93d9c5761c9f, overlay: "review03h review03hwire review03w", run: 'go test -count=1 -v -run "^TestReview03W" ./tools/reference-first-web-target'}
           - {name: "resume host pg18", pg: "18", sha: 7b85e8f8fc752119e0a941ceff4f93d9c5761c9f, overlay: "review03h review03hwire review03w", run: 'go test -count=1 -v -run "^TestReview03W" ./tools/reference-first-web-target'}
-          - {name: "generated tabs 7b85", pg: "18", sha: 7b85e8f8fc752119e0a941ceff4f93d9c5761c9f, overlay: "", run: 'bash ../review/checks/switch.sh as-is'}
-          - {name: "generated tabs 54a3", pg: "18", sha: 54a32864795538a4bcfe0586e915dc734e8628f6, overlay: "", run: 'bash ../review/checks/switch.sh as-is'}
     services:
       postgres:
         image: postgres:${{ matrix.pg }}

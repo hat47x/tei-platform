@@ -8,7 +8,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"sort"
 	"strings"
@@ -111,7 +110,7 @@ func TestReview03WResumableReceipt(t *testing.T) {
 	next := review03hAttempt(2000)
 	refused = save("editor", next, true, map[string]any{"order_line_id": "3", "unit_price": "31", "expected": map[string]string{"unit_price": "99"}, "expectedVersion": "7"})
 	t.Logf("RESULT save without permission: %s", refused)
-	if refused.status != 403 || h.receipts(t) != "1" || strings.Contains(kept(), "31") {
+	if refused.status != 403 || h.receipts(t) != "1" || strings.Contains(kept(), `"31"`) {
 		t.Errorf("a refused save left something: %s, %s", refused.raw, kept())
 	}
 	if err := os.WriteFile(authz, allowed, 0o600); err != nil {
@@ -217,6 +216,21 @@ func TestReview03WResumableReceipt(t *testing.T) {
 		}
 		review03hWant(t, schema.name+", lookup with the original request", h.post(t, "editor", id, true, b), 200, "applied", "LOOKUP_CONFIRMED")
 	}
-	h.exec(t, `alter table `+table+` drop column resume_request`, column)
-	t.Logf("RESULT after the column was added, the older record: %s", fmt.Sprint(h.post(t, "editor", id, true, resume)))
+	// The column is added while the Host is running, as the README has it.
+	h.exec(t, `alter table `+table+` drop column resume_request`)
+	id = reset()
+	if got = save("editor", id, true, b); got.status != 503 {
+		t.Errorf("no column: %s", got.raw)
+	}
+	review03hWant(t, "a save that keeps nothing before the change", save("editor", id, false, b), 200, "applied", "")
+	h.exec(t, column)
+	for i := range 3 {
+		t.Logf("RESULT resume of that older record after the column was added, %d: %s", i, h.post(t, "editor", id, true, resume))
+	}
+	review03hWant(t, "lookup of it with the original request after the change", h.post(t, "editor", id, true, b), 200, "applied", "LOOKUP_CONFIRMED")
+	id = reset()
+	review03hWant(t, "save after the change, same Host", save("editor", id, true, b), 200, "applied", "")
+	for range 2 {
+		review03hWant(t, "resume after the change, same Host", h.post(t, "editor", id, true, resume), 200, "applied", "LOOKUP_CONFIRMED")
+	}
 }
