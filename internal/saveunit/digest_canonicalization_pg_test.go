@@ -217,7 +217,7 @@ func canonicalizationFixture(t *testing.T) (*sql.DB, ir.World, *standardadapter.
 		`DROP TABLE IF EXISTS public.canon_enrollments`,
 		`DROP TABLE IF EXISTS public.canon_courses`,
 		`CREATE TABLE public.canon_courses (course_id bigint PRIMARY KEY, course_name text)`,
-		`CREATE TABLE public.canon_enrollments (enrollment_id bigint PRIMARY KEY, course_id bigint NOT NULL, student_id text, status text)`,
+		`CREATE TABLE public.canon_enrollments (enrollment_id bigint PRIMARY KEY, course_id bigint NOT NULL, student_id char(5), status text)`,
 	} {
 		if _, err := db.ExecContext(ctx, ddl); err != nil {
 			t.Fatalf("fixture: %v", err)
