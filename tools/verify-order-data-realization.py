@@ -147,7 +147,7 @@ def main():
         receipt["imageId"] = run(["docker", "image", "inspect", "--format", "{{.Id}}", args.image])
         receipt["goVersion"] = run([args.go, "version"])
         env = dict(os.environ)
-        env["TEI_ODR_POSTGRES_DSN"] = f"postgres://postgres@127.0.0.1:{port}/{DATABASE}?sslmode=disable"
+        env["TEI_ODR_DSN"] = f"postgres://postgres@127.0.0.1:{port}/{DATABASE}?sslmode=disable"
         env["TEI_ODR_CONFIRM_ISOLATED"] = DATABASE
         env["TEI_ODR_OUT_DIR"] = str(out)
         env["TEI_ODR_PYTHON"] = sys.executable
