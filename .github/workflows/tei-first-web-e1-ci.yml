@@ -19,19 +19,7 @@ on:
       - 'go.sum'
       - '.github/workflows/tei-first-web-e1-ci.yml'
   push:
-    branches: [main]
-    paths:
-      - 'tools/reference-first-web-target/**'
-      - 'tools/reference-operation-result-display/**'
-      - 'tools/reference-target-package-evidence/**'
-      - 'tools/reference-first-web-target-manifest-capture/**'
-      - 'tools/reference-runtime-snapshot/**'
-      - 'reference/workspace/**'
-      - 'reference/legacy-auth/**'
-      - 'go.mod'
-      - 'go.sum'
-      - '.github/workflows/tei-first-web-e1-ci.yml'
-
+    branches: [claude06/ci-main-chain8-20261226]
 permissions:
   contents: read
 
