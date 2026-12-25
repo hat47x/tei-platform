@@ -13,11 +13,18 @@ import (
 
 // TestADerivedCreateWhoseFormCannotBeDerivedIsRefusedBeforeTheService: the
 // standard-crud fixture is a negative fixture. It has two competing mappings,
-// so no operation form/contract can be derived, whether or not the surface
-// still names the create. The create entrance must not invoke a write whose inputs nobody
+// so the surface still names the create but no operation form/contract can be
+// derived. The create entrance must not invoke a write whose inputs nobody
 // could check; it refuses as a business rejection before the service runs.
 func TestADerivedCreateWhoseFormCannotBeDerivedIsRefusedBeforeTheService(t *testing.T) {
-	root := filepath.Join("..", "..", "reference", "standard-crud", "workspace")
+	// This test uses the fixture source directly, not the helper that some
+	// branches rewrite into a single-writer positive. The source keeps both
+	// writer aliases, so the create stays underivable after the directional
+	// route derivation (#9416) too.
+	root, pathErr := filepath.Abs(filepath.Join("..", "..", "reference", "standard-crud", "workspace"))
+	if pathErr != nil {
+		t.Fatal(pathErr)
+	}
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +49,11 @@ func TestADerivedCreateWhoseFormCannotBeDerivedIsRefusedBeforeTheService(t *test
 	if r.Failure.Code != "OPERATION_NOT_DERIVED" {
 		t.Fatalf("code=%s (%s), want OPERATION_NOT_DERIVED", r.Failure.Code, r.Failure.Message)
 	}
-	if !strings.Contains(r.Failure.Message, "derived") {
+	// Before the directional route split the surface still names the create
+	// while its form cannot be derived; after it the same negative fixture has
+	// no create operation at all. Both are the same pre-service refusal.
+	if !strings.Contains(r.Failure.Message, "cannot be derived") &&
+		!strings.Contains(r.Failure.Message, "is not derived for this application") {
 		t.Fatalf("message=%q, want the derivation refusal named", r.Failure.Message)
 	}
 	if r.Failure.Kind != "business_rejection" || r.Failure.EffectUnknown {
