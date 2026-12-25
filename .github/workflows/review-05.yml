@@ -1,0 +1,58 @@
+name: review 05-9442
+on:
+  push:
+    branches: [review/05-9442-20261225]
+permissions:
+  contents: read
+jobs:
+  chrome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: {POSTGRES_USER: tei_browse, POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_create_e2e}
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U tei_browse" --health-interval 3s --health-timeout 4s --health-retries 20
+    env:
+      TEI_CREATE_PG_DSN: postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_create_e2e?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: cmd/tei-studio/go.mod}
+      - run: |
+          set -euo pipefail
+          go test ./internal/studiohost -count=1 -v -run '^TestReview05ValueTable$'
+          psql "$TEI_CREATE_PG_DSN" -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS public.school_students" -c "CREATE TABLE public.school_students (student_id bigint PRIMARY KEY, class_id bigint, full_name varchar(5) NOT NULL, score numeric, status text, held_on date, seen_at timestamptz, active boolean, weight numeric(12,3), ratio numeric, clock text)"
+          cp -r reference/model-driven-pattern/workspace "$RUNNER_TEMP/ws"
+          python3 .review/ws.py "$RUNNER_TEMP/ws"
+          (cd cmd/tei-studio && CGO_ENABLED=0 go build -mod=readonly -tags server -o "$RUNNER_TEMP/studio" .)
+          python3 -m venv "$RUNNER_TEMP/v"
+          "$RUNNER_TEMP/v/bin/python" -m pip install --disable-pip-version-check --no-cache-dir 'playwright==1.57.0'
+          "$RUNNER_TEMP/v/bin/python" -m playwright install --with-deps --only-shell chromium
+          "$RUNNER_TEMP/studio" -workspace "$RUNNER_TEMP/ws" -port 43129 -write-dsn "$TEI_CREATE_PG_DSN" > "$RUNNER_TEMP/host.log" 2>&1 &
+          pid=$!; trap 'kill "$pid" 2>/dev/null || true; tail -20 "$RUNNER_TEMP/host.log"' EXIT
+          for _ in {1..30}; do curl -fsS --max-time 2 http://127.0.0.1:43129/health && break; sleep 1; done
+          "$RUNNER_TEMP/v/bin/python" .review/browser.py http://127.0.0.1:43129/ "$TEI_CREATE_PG_DSN" internal/studiohost/zz_review05_test.go
+  wide:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [before, after]
+        part: [internal, reference, cmd, tools, studio]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, fetch-depth: 3}
+      - if: matrix.ref == 'before'
+        run: git checkout -q 753c8a510b7f92fdd29a55690a1ac2713cb7290b
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: cmd/tei-studio/go.mod}
+      - if: matrix.part != 'studio'
+        run: go vet ./${{ matrix.part }}/... ; go test ./${{ matrix.part }}/... -count=1 -v -skip '^TestReview05ValueTable$'
+      - if: matrix.part == 'studio'
+        run: |
+          node --test cmd/tei-studio/test/*.test.mjs
+          cd cmd/tei-studio && CGO_ENABLED=0 go vet -mod=readonly -tags server ./... && CGO_ENABLED=0 go test -mod=readonly -count=1 -v -tags server .
