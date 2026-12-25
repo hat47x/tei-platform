@@ -7,7 +7,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "868ac50a1e5cca851113a4447e19f2a9b2ec7bb2", fetch-depth: 0}
+        with: {ref: "38f5fd68fc80c1586448438555e02923ef073a6e", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
