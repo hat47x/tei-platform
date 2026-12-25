@@ -3,8 +3,30 @@ package main
 import (
 	"encoding/json"
 	"path/filepath"
+	"sync"
 	"testing"
 )
+
+// The repository-backed tests are read-only. Share one scan of the working
+// tree per test process, not a committed catalog or a cross-run cache.
+var buildRepositoryCatalog = sync.OnceValues(func() (catalogFixture, error) {
+	built, count, err := build(filepath.Join("..", ".."))
+	return catalogFixture{built, count}, err
+})
+
+type catalogFixture struct {
+	catalog
+	testCount int
+}
+
+func repositoryCatalog(t *testing.T) catalogFixture {
+	t.Helper()
+	fixture, err := buildRepositoryCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fixture
+}
 
 // TestCommittedCatalogMatchesTheWorkflows keeps the catalog from drifting.
 //
@@ -12,11 +34,7 @@ import (
 // regenerated whenever a `-run` argument changes. Without this check the file
 // silently describes a selection no workflow makes.
 func TestCommittedCatalogMatchesTheWorkflows(t *testing.T) {
-	root := filepath.Join("..", "..")
-	built, _, err := build(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	built := repositoryCatalog(t).catalog
 	committed, err := unmarshaledCatalog(filepath.Join("testdata", "ci-selection-catalog.json"))
 	if err != nil {
 		t.Fatalf("read the committed catalog: %v", err)
@@ -30,10 +48,7 @@ func TestCommittedCatalogMatchesTheWorkflows(t *testing.T) {
 // argument that selects nothing means a rename left the workflow behind, and a
 // job that selects nothing reports `ok` while running no test.
 func TestEverySelectionNamesATest(t *testing.T) {
-	built, _, err := build(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
+	built := repositoryCatalog(t).catalog
 	if len(built.Selections) == 0 {
 		t.Fatal("no selection found; the check would pass without reading any")
 	}
@@ -49,11 +64,8 @@ func TestEverySelectionNamesATest(t *testing.T) {
 // so a workflow whose `-run` is written in a shape this tool cannot read shows
 // up as a count mismatch rather than as a silently smaller catalog.
 func TestCatalogAgreesWithTheWorkflows(t *testing.T) {
-	root := filepath.Join("..", "..")
-	built, testCount, err := build(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	fixture := repositoryCatalog(t)
+	built, testCount := fixture.catalog, fixture.testCount
 	raw, err := json.Marshal(built)
 	if err != nil {
 		t.Fatal(err)

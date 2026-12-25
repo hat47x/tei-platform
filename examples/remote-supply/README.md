@@ -61,6 +61,7 @@ go run ./cmd/tei external-utilization -document examples/remote-supply/published
 | C1 | 宣言された遠隔bindingが実行面に載り、経路・動詞・secret名（値ではない）が契約から読める | `patterns/answer-request.tei` の `bind http-api` の値 |
 | C2 | 作用と遠隔の両方を一語で隠さない。効果が不明なときの扱いは共有語彙の `lookup-first`、再試行の級は境界が決め試行回数は未宣言 | capability の `effect create supply.inquiry`、外部呼出しの不明効果の規約、実行境界の失敗分類 |
 | C3 | 存在しない操作は拒否し、空の契約や既定の答えで成功を装わない | 未知の操作IDは契約を作れない |
+| C4 | 計画の答えが、その段を**業務作用かつ外部呼出し**として載せ、委譲不可と述べ、照会の三語を名指す | capability の `effect create` と pattern の `bind http-api` |
 
 ```tei-readme-bdd
 {
@@ -133,6 +134,37 @@ go run ./cmd/tei external-utilization -document examples/remote-supply/published
 }
 ```
 
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "C4-plan-answer-carries-delegation",
+  "constraint": "C4",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "run-plan", "-workspace", "examples/remote-supply", "-run-plan", "supply.answers", "-input", "inquiry_id=Q-1"],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONArrayContains": [
+      {
+        "path": "result.preflight.delegation",
+        "match": {
+          "operation": "supply.answer.request",
+          "class": "business-effect+external-call",
+          "eligible": false,
+          "entry": "http-api",
+          "lookup": {
+            "kind": "external-call-lookup",
+            "observed": "lookup-observed",
+            "notFound": "lookup-not-found",
+            "error": "lookup-error"
+          }
+        }
+      }
+    ]
+  }
+}
+```
 この節が言うのは観測した範囲の一致だけです。遠隔への実送出・受領・結果受理、配備、認可、および実行面を委譲の許可として使えることは、下の「示さないこと」に残ります。
 
 ## この例が示さないこと
@@ -143,3 +175,51 @@ go run ./cmd/tei external-utilization -document examples/remote-supply/published
 - **Capability→外部呼出しの結合機構**: 業務capabilityの実装を遠隔呼出しへ束ねる宣言（U14/U18の草案段階）はありません。遠隔呼出しは呼出し元のBindingとCLIで行われます。
 - **照会応答の本文**: `external-call` の照会結果は状態・digest・適合を返し、本文は運びません。業務回答の値を読むのは呼出し側です（試験の remote adapter がその形を示します）。
 - **第三者サービス・TLS・流量制御・課金**: 試験はローカル実HTTPのみです。
+
+## 計画の段としての照会（run plan の照会と外部呼出しの結線）
+
+`semantic/supply/supply.tei` は、この操作を段に持つ実行計画 `supply.answers` も宣言する。段の効果が不明なまま前回の実行が終わったとき、`tei run-plan` は同じ冪等キーで供給者へ**実照会**を行い、外部呼出しの既存の語で答えを分ける。
+
+- `lookup-not-found`: そのIDで何も送られていない。段は `ready` になり、再実行してよい。
+- `lookup-error`: 照会が答えられなかった（拒否・通信断・終了0でも403等）。段は `blocked` になり、境界の言葉が detail に載る。**終了0や結果JSONの有無を照会成功と読み替えない。**
+- `lookup-observed`: 受信者が答えた、というだけ。適用済みかは呼出し元の明示判断（`-lookup-observed-means applied|not-applied`、既定は未決で `blocked`）があるときだけ決まる。
+
+```sh
+tei run-plan -workspace examples/remote-supply -run-plan supply.answers \
+  -input inquiry_id=Q-1 -run-log run.jsonl \
+  -lookup-binding binding.json \
+  -lookup-document examples/remote-supply/published/supply-answers.openapi.json \
+  -lookup-operation remote_supply.create.supply.inquiry \
+  -lookup-key-template 'attempt-{attempt}/{operation}'
+```
+
+`binding.json` は呼出し元の選択（起点URL・資格情報の環境変数名・タイムアウト・照会経路）であり、公開文書はそれを運ばない。資格情報の値は環境変数（例の `environment.tei` の `TEI_SUPPLY_CREDENTIAL`）から読む。行動は `tools/reference-remote-supply/plan_lookup_test.go` が実CLI・実HTTPで固定する。
+この例の `run.jsonl` には、作用が不明な段 `supply.answer.request` の送出試行 `1` が `unresolvedAttempts` に記録されているものとする。最新が照会だけの試行 `2` でも、上のテンプレートは送出時と同じ `attempt-1/supply.answer.request` を問う。下の `-dry-run` はキーの形を示すだけで、送出も run の記録も作らない。
+
+`{attempt}` は**実際に送出した試行**（run の記録の `unresolvedAttempts`）に置き換わる。直前の試行ではない——照会だけを行って止まった試行は送出していないので、その試行を問うと未発見から「未作用」と読み、送出済みの仕事を再実行してしまう。送出した試行を記録から特定できないときは、照会は行わず段で止まる。
+
+## 再送の同一性は、公開文書が何を宣言しているかで決まる
+
+同一キーの再送は「照会が `lookup-not-found` を記録したときだけ」に限定されているが、その判断は**受信者が呼出し元の冪等ヘッダーを読む**ことに依存する。`tei external-call` の応答は `retry.keyBasis` で、その根拠がどこから来るかを証拠つきで答える。
+
+- `declared-by-contract`: 公開文書の操作が、Binding が使うヘッダーをパラメータとして宣言している。
+- `caller-asserted`: 文書はそのヘッダーを宣言していない。**同一性は呼出し元の主張**であり、契約の陳述ではない。
+- `contract-names-another-key`: 文書は別名の冪等ヘッダーを宣言している。Binding のヘッダーは受信者が読むと文書化されていない。
+- `no-caller-key`: Binding が冪等ヘッダーを名指していない。
+
+この例の公開文書は **ヘッダーを一つも宣言していない** ため、`Idempotency-Key` の扱いは `caller-asserted` になる（サーバは実際に読むが、開示文書はそう述べていない）。`-rerun` はこの4語のうち**矛盾**（`contract-names-another-key`）だけを送信前に拒否し、文書の沈黙は禁止と読まずに呼出し元の判断へ残す。
+
+```sh
+tei external-call -document examples/remote-supply/published/supply-answers.openapi.json \
+  -binding binding.json -operation remote_supply.create.supply.inquiry \
+  -input inquiry_id=Q-1 -input item_code=A-100 -input requested_quantity=3 \
+  -idempotency-key attempt-1/supply.answer.request -dry-run
+```
+
+行動は `tools/reference-remote-supply/key_basis_cli_test.go` が実CLIで固定する（dry-run は受信0回で `caller-asserted`、文書変種が別名の冪等ヘッダーを宣言すると `RERUN_KEY_NOT_DECLARED_BY_CONTRACT`）。
+
+## 補償は契約から導けない
+
+この公開文書は「何を・どこへ・どの型で送るか」と受理の状態コードを述べるが、**取消・補償の操作は宣言していない**。文書自身も `unresolved` で「成功時の答えは導出していない」と述べている。しかも取込み（`tei external-contract`）は、その文書自身の未解決を運ばない — 取込みの `unresolved` は「取り込めなかった欄」だけを並べるため、**取込みの沈黙は「文書が outcome を述べている」証拠にならない**。
+
+したがって、受理（202）だけを観測した段で「取消できる」と読むことはできない。補償を実行するか・何を戻すかは消費側の業務判断であり、この契約から条件を導かない。この非対称は `tools/reference-remote-supply/compensation_gap_test.go` が、公開文書と取込みの両方を読んで固定する。

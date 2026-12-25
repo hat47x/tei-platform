@@ -156,3 +156,49 @@ func TestAReceiptIsSuppliedByTheRunLog(t *testing.T) {
 		t.Fatalf("without a run log the receipt declaration must be reported: %+v", items)
 	}
 }
+
+// TestAnExecutedRunBlocksAStepWhoseRequirementItCannotSatisfy fixes the
+// executed path: a run that is asked to execute still stops before the step when
+// the configured environment cannot supply a declared requirement, and the
+// blocked step names the declaration. Nothing runs, so nothing is silently
+// reported as done.
+func TestAnExecutedRunBlocksAStepWhoseRequirementItCannotSatisfy(t *testing.T) {
+	root := requirementWorkspace(t)
+	runLog := t.TempDir() + "/run.jsonl"
+	code, envelope := runRunPlan(t, runPlanInputs{
+		Workspace:   root,
+		Plan:        "guarded_unattended",
+		Inputs:      []string{"orderedon=2026-10-15"},
+		RunLogPath:  runLog,
+		Application: "app",
+		Execute:     true,
+	})
+	if code != 0 {
+		t.Fatalf("code=%d envelope=%v", code, envelope)
+	}
+	run, ok := envelope["result"].(map[string]any)["run"].(map[string]any)
+	if !ok {
+		t.Fatalf("the answer carries no run: %v", envelope)
+	}
+	steps, ok := run["steps"].([]any)
+	if !ok || len(steps) != 1 {
+		t.Fatalf("run.steps=%v, want one step", run["steps"])
+	}
+	step, ok := steps[0].(map[string]any)
+	if !ok {
+		t.Fatalf("run.steps[0]=%v", steps[0])
+	}
+	if step["status"] != "blocked" {
+		t.Fatalf("status=%v, want blocked", step["status"])
+	}
+	detail, _ := step["detail"].(string)
+	if !strings.Contains(detail, "detailGuard digest") {
+		t.Fatalf("the blocked step does not name the declaration: %q", detail)
+	}
+	// The run's own decision was to start, and it then stopped before the
+	// step: those are two facts and the answer keeps both.
+	decision, ok := run["decision"].(map[string]any)
+	if !ok || decision["action"] != "start" {
+		t.Fatalf("run.decision=%v, want a start decision that the step then stopped", run["decision"])
+	}
+}

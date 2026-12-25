@@ -35,9 +35,26 @@ const DocumentVersion = "tei.ael/v0"
 type Document struct {
 	Version string `json:"version"`
 	Name    string `json:"name"`
+	// Module optionally pins the Go module path this declaration was written
+	// for. When set, the scanner refuses a repository whose go.mod declares a
+	// different module instead of judging a tree the author did not mean. An
+	// omitted Module keeps the checker generic: it reads whatever go.mod the
+	// root has, which is what a customer repository with its own declaration
+	// needs. Pinning it is how a caller turns a "wrong root" mistake into
+	// exit 2 instead of a report about the wrong repository.
+	Module string `json:"module,omitempty"`
 	// Roots are directories relative to the check root that are scanned for Go
 	// packages. An empty list means ["."].
 	Roots []string `json:"roots,omitempty"`
+	// NestedModules names directories whose own go.mod makes them separate Go
+	// modules, which the declaration wants read as part of this architecture.
+	// Without an entry the scanner skips such a tree and only reports that it
+	// did, because another module is a separate build unit. An entry opts that
+	// tree in: its packages are scanned, owned by the component whose path
+	// contains it, and its external imports are judged against that module's own
+	// go.mod. This is opt-in so a declaration that names nothing keeps the
+	// previous scope.
+	NestedModules []string `json:"nestedModules,omitempty"`
 	// Excludes are path prefixes, or glob patterns when they contain a wildcard,
 	// that name directories AEL does not own.
 	Excludes      []string       `json:"excludes,omitempty"`
@@ -77,6 +94,9 @@ type Layer struct {
 type Edge struct {
 	From string `json:"from"`
 	To   string `json:"to"`
+	// Reason states why the layer order cannot express this pair, so a reader
+	// of the declaration sees the justification instead of inferring it.
+	Reason string `json:"reason,omitempty"`
 }
 
 // Modules states the external-module policy. Declared is the set of modules
@@ -130,10 +150,13 @@ type Constraint struct {
 	// IncludeGenerated makes a constraint apply to generated files too. The
 	// default is false: a generated file is not an authoring decision.
 	IncludeGenerated bool `json:"includeGenerated,omitempty"`
-	// IncludeTests makes a constraint apply to *_test.go files too. The
-	// default is false: a test that ends its process is testing the process,
-	// not an authoring decision the product makes.
-	IncludeTests bool `json:"includeTests,omitempty"`
+	// IncludeTests controls whether *_test.go files are checked. The default
+	// differs by kind, because the two kinds assert different things: an import
+	// constraint is about the library a consumer compiles, so a test's import
+	// does not ship and the default is true (a test still compiles into the
+	// package's test binary); a symbol constraint is about a decision the
+	// authoring code makes, so the default is false.
+	IncludeTests *bool `json:"includeTests,omitempty"`
 	// IncludeMainPackages makes a constraint apply to package main too. The
 	// default is false: a generator program under internal/ is still a program
 	// that decides its own exit, while the rule is about libraries that a

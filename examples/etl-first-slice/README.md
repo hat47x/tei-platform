@@ -75,6 +75,7 @@ go run ./tools/reference-etl-batch-slice/cmd/tei-etl-batch-slice \
 | C1 | データ作用を宣言しない3段は、いずれも `class: pure-computation` かつ `eligible: true`（答えが結果そのもので、後から観測する効果が無い） | 3 capability が `effect` を宣言しないこと |
 | C2 | `tei run-plan` は preflight であり、**実行も記録もしない**。実行の欄は現れず、段は `ready` のまま | サブコマンド名と、`-execute` を付けていないこと |
 | C3 | 存在しない計画は拒否し、空の計画や既定の答えで成功を装わない | 未知の計画IDは計画を作れない |
+| C4 | 記録の保存先を渡していない実行は、**何も残らない**と文で述べる（欄を空にして記録があると思わせない） | `-run-log`・`-lifecycle`を渡していないこと |
 
 ```tei-readme-bdd
 {
@@ -146,3 +147,28 @@ go run ./tools/reference-etl-batch-slice/cmd/tei-etl-batch-slice \
 
 この節が言うのは観測した範囲の一致だけです。委譲の実行、EKIへの送出、結果照会、実DBへの作用は、下の「確かめられないこと」に残ります。
 
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "C4-nothing-is-recorded",
+  "constraint": "C4",
+  "kind": "boundary",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "run-plan", "-workspace", "examples/etl-first-slice/workspace", "-run-plan", "etl.first_slice.batch", "-input", "order_id=1001"],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "result": {
+        "preflight": {
+          "evidence": {
+            "journal": false,
+            "lifecycle": false
+          }
+        }
+      }
+    },
+    "stdoutContains": ["no run journal was supplied", "no durable lifecycle was supplied"]
+  }
+}
+```

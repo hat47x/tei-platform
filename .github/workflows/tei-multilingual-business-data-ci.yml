@@ -73,7 +73,13 @@ jobs:
             exit 1
           fi
           go vet ./reference/multilingual-business-data
-          go test -race -count=1 ./reference/multilingual-business-data
+          # An empty DSN would make the PostgreSQL test skip and exit 0, so
+          # reject it before the run, then read the skip reason from the log.
+          test -n "${TEI_MULTILINGUAL_PG_DSN:-}" || { echo "TEI_MULTILINGUAL_PG_DSN is empty; the PostgreSQL test would skip" >&2; exit 1; }
+          log="$RUNNER_TEMP/multilingual-go-test.log"
+          go test -race -count=1 -v ./reference/multilingual-business-data | tee "$log"
+          bash tools/check-real-postgres-skip.sh "$log"
+          grep -Eq -- '^--- PASS: TestPostgresRelationalRoundTrip \(' "$log"
       - name: SQLite実データの保存・再読込・検索を検証
         shell: bash
         run: |
