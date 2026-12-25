@@ -23,8 +23,17 @@ func CompareApplicationSchema(desired, actual physical.SchemaSnapshot, provider 
 		})
 		if declared < 0 {
 			actual.Tables = slices.DeleteFunc(slices.Clone(actual.Tables), isSQLiteHistory)
-		} else if !isSQLiteHistory(desired.Tables[declared]) {
-			return schemadiff.Diff{}, fmt.Errorf("main.%s in the database is the migration history of a generated application, and the model declares another table with that name; give the declared table another name", MigrationHistoryTable)
+		} else {
+			diff, err := schemadiff.Compare(desired.Normalize(), actual.Normalize())
+			if err != nil {
+				return schemadiff.Diff{}, err
+			}
+			if !isSQLiteHistory(desired.Tables[declared]) || slices.ContainsFunc(diff.Changes, func(change schemadiff.Change) bool {
+				return strings.EqualFold(change.Table, "main."+MigrationHistoryTable)
+			}) {
+				return schemadiff.Diff{}, fmt.Errorf("main.%s in the database is the migration history of a generated application, and the model declares that table differently; give the declared table another name, or remove it from the model", MigrationHistoryTable)
+			}
+			return diff, nil
 		}
 	}
 	if provider != environment.ProviderPostgres {
@@ -55,19 +64,18 @@ func CompareApplicationSchema(desired, actual physical.SchemaSnapshot, provider 
 	return schemadiff.Compare(desired.Normalize(), actual.Normalize())
 }
 
-// isSQLiteHistory recognizes the history table a generated SQLite application
-// creates (tools/reference-application-binary/templates/migrations.go.tmpl) by
-// its columns too: SQLite reserves no name, so a business table may share it.
-// SQLite ignores the case of a name, and so does the generated migrate.
+// isSQLiteHistory recognizes a table that a generated SQLite application uses as
+// its history (tools/reference-application-binary/templates/migrations.go.tmpl):
+// the name and the four columns its migrate reads and writes, in any case because
+// SQLite ignores it. SQLite reserves no name, so a business table may share it.
 func isSQLiteHistory(table physical.Table) bool {
-	var columns []string
-	for _, column := range table.Columns {
-		columns = append(columns, strings.ToLower(column.Name))
+	for _, name := range []string{"version", "checksum", "applied_at", "tool"} {
+		if !slices.ContainsFunc(table.Columns, func(column physical.Column) bool { return strings.EqualFold(column.Name, name) }) {
+			return false
+		}
 	}
-	slices.Sort(columns)
 	return table.Schema == "main" && strings.EqualFold(table.Name, MigrationHistoryTable) &&
-		(table.Kind == "" || table.Kind == physical.TableKindTable) &&
-		slices.Equal(columns, []string{"applied_at", "checksum", "tool", "version"})
+		(table.Kind == "" || table.Kind == physical.TableKindTable)
 }
 
 // KeepUnmappedColumns leaves out of a plan every removal of a column the

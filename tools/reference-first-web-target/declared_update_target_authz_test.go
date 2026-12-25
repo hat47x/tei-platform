@@ -824,7 +824,7 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 		// A database fault is not a refusal, its text stays in the Host's log, and
 		// only a fault at COMMIT leaves the effect unknown.
 		raise := func(code string) string {
-			return `raise exception E'driver text\nforged line' using errcode = '` + code + `';`
+			return `raise exception E'driver text\nforged line' using errcode = '` + code + `', schema = 'driver text', table = 'driver text', column = 'driver text', constraint = E'driver text\nforged line';`
 		}
 		const disconnect = `perform pg_terminate_backend(pg_backend_pid());`
 		for _, fault := range []struct {
@@ -919,6 +919,9 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				}
 				if state := regexp.MustCompile(`errcode = '(\w+)'`).FindStringSubmatch(fault.body); state != nil && !strings.Contains(logged.String(), "SQLSTATE "+state[1]) {
 					t.Errorf("the Host's log does not name SQLSTATE %s: %q", state[1], logged.String())
+				}
+				if fault.where == "reference" && !strings.Contains(logged.String(), " constraint=driver_") {
+					t.Errorf("the Host's log does not name the constraint: %q", logged.String())
 				}
 				if !strings.Contains(logged.String(), "declared update") {
 					t.Errorf("the Host's log does not hold the reason: %q", logged.String())

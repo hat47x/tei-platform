@@ -12,6 +12,8 @@ import (
 	"text/template"
 	"time"
 
+	"tei/internal/sourceindex"
+	"tei/internal/workspace"
 	"tei/tools/reference-application-binary/internal/teiparse"
 )
 
@@ -169,7 +171,6 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	ctx := &GenerationContext{
 		SchemaVersion:    "tei.application-binary.generation/v0",
 		ApplicationID:    applicationID,
-		SourceRevision:   sourceRevision(workspaceRoot),
 		ModelRevision:    modelRevision(world),
 		GeneratorID:      "tei.support.application-binary",
 		GeneratorVersion: "0.1.0",
@@ -184,6 +185,9 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	ctx.Databases = world.Databases
 	ctx.Migrations = world.Migrations
 	ctx.MigrationViews = migrationViews(world.Migrations)
+	if ctx.SourceRevision, err = sourceRevision(workspaceRoot); err != nil {
+		return nil, fmt.Errorf("source revision: %w", err)
+	}
 
 	prov := map[string]any{
 		"schemaVersion":       ctx.SchemaVersion,
@@ -465,29 +469,27 @@ func extractValidations(app *teiparse.Application) []Validation {
 	return validations
 }
 
-func sourceRevision(root string) string {
-	return "sha256:" + simpleDirFingerprint(root)
+// sourceRevision is the revision of the managed Source that `tei model catalog`
+// reports as its modelRevision. ModelRevision here is another value: what this
+// generator read.
+func sourceRevision(root string) (string, error) {
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		return "", err
+	}
+	index, err := workspace.BuildSourceIndexFromLoad(root, loaded)
+	if err != nil {
+		return "", err
+	}
+	return sourceindex.ModelRevision(index), nil
 }
 
+// modelRevision hashes the world as JSON, which follows pointers; %+v prints the
+// address of a nested one, such as a Migration, instead of what it holds.
 func modelRevision(world *teiparse.World) string {
-	return "sha256:" + simpleStringFingerprint(fmt.Sprintf("%+v", world))
-}
-
-func simpleDirFingerprint(root string) string {
-	entries, _ := os.ReadDir(root)
-	var names []string
-	for _, e := range entries {
-		names = append(names, e.Name())
-	}
-	return simpleStringFingerprint(strings.Join(names, "\n"))
-}
-
-func simpleStringFingerprint(s string) string {
-	var h uint64
-	for i := 0; i < len(s); i++ {
-		h = h*31 + uint64(s[i])
-	}
-	return fmt.Sprintf("%016x", h)
+	content, _ := json.Marshal(world) // strings only, so it cannot fail
+	sum := sha256.Sum256(content)
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 func toGoType(id string) string {
