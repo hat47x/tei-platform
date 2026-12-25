@@ -136,7 +136,7 @@ func TestTheStudioCreateEntranceKeepsTheOldMomentBehaviourUntilTheScreenReportsI
 	for _, strict := range []string{
 		"2026-12-25T09:00:00.1234567Z", "9999-12-31T23:59:59-09:00", "0001-01-01T00:00:00+09:00",
 	} {
-		if _, refusal := operations.CheckInputValue("std.datetime", nil, false, strict); refusal == "" {
+		if _, refusal := operations.CheckInputValue("std.datetime", nil, false, strict); refusal == nil {
 			t.Fatalf("the shared CheckInputValue must keep refusing %q", strict)
 		}
 	}

@@ -106,11 +106,45 @@ func TestTheSharedValueCheck(t *testing.T) {
 		if stored != nil {
 			got = *stored
 		}
-		if refusal != "" {
+		if refusal != nil {
 			got = refuse
 		}
 		if got != c.want {
-			t.Errorf("%s valueRequired=%v %q = %v (%s), want %v", c.column.Storage, c.valueRequired, c.raw, got, refusal, c.want)
+			t.Errorf("%s valueRequired=%v %q = %v (%v), want %v", c.column.Storage, c.valueRequired, c.raw, got, refusal, c.want)
+		}
+	}
+}
+
+// TestTheSharedValueCheckNamesTheRefusalKind: the entrance writes its own
+// sentence from a closed kind, so each refusal must carry the kind of the rule
+// that stopped it (C13 asked for InputValueRefusal{Code, Detail}).
+func TestTheSharedValueCheckNamesTheRefusalKind(t *testing.T) {
+	const opt, req = persistence.Optional, persistence.Required
+	text, text5 := column(persistence.StorageVarchar, req), column(persistence.StorageVarchar, req, 5)
+	number, number12 := column(persistence.StorageDecimal, opt), column(persistence.StorageDecimal, opt, 12, 3)
+	whole, day := column(persistence.StorageInt64, opt), column(persistence.StorageDate, opt)
+	moment, truth := column(persistence.StorageDateTimeTZ, opt), column(persistence.StorageBoolean, opt)
+	for _, c := range []struct {
+		primitive     core.CanonicalID
+		column        persistence.ColumnMapping
+		valueRequired bool
+		raw           string
+		code          InputValueRefusalCode
+	}{
+		{"std.text", text, true, "", InputValueRequired},
+		{"std.decimal", column(persistence.StorageDecimal, req), false, "", InputValueNotNullable},
+		{"std.text", text5, false, "123456", InputValueTooLong},
+		{"std.integer", whole, false, "9223372036854775808", InputValueNotAnInteger},
+		{"std.decimal", number, false, "1e3", InputValueNotANumber},
+		{"std.boolean", truth, false, "maybe", InputValueNotABoolean},
+		{"std.date", day, false, "2026-02-30", InputValueNotADate},
+		{"std.datetime", moment, false, "2026-12-25T09:00:00", InputValueNotAMoment},
+		{"std.time", text, false, "9時", InputValueNotATime},
+		{"std.decimal", number12, false, "1.2345", InputValueDoesNotFit},
+	} {
+		_, refusal := CheckInputValue(c.primitive, &c.column, c.valueRequired, c.raw)
+		if refusal == nil || refusal.Code != c.code || refusal.Detail == "" {
+			t.Fatalf("%s %q: refusal=%+v, want code %q with a detail", c.primitive, c.raw, refusal, c.code)
 		}
 	}
 }

@@ -127,11 +127,11 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
 		stored, refusal := operations.CheckInputValue(primitive, column, field.Required, text)
 		// shortcut: a moment finer than a microsecond, or outside the UTC years
 		// 1-9999, is stored as before, until the screen reports it at the field.
-		if moment, err := time.Parse(time.RFC3339, text); refusal != "" && persistence.StorageType(storage) == persistence.StorageDateTimeTZ && err == nil && moment.Year() >= 1 {
-			stored, refusal = &text, ""
+		if moment, err := time.Parse(time.RFC3339, text); refusal != nil && persistence.StorageType(storage) == persistence.StorageDateTimeTZ && err == nil && moment.Year() >= 1 {
+			stored, refusal = &text, nil
 		}
-		if refusal != "" {
-			return out, businessRejection("INVALID_COMMAND_INPUT", "input "+key+" is not a valid value: "+refusal)
+		if refusal != nil {
+			return out, businessRejection("INVALID_COMMAND_INPUT", "input "+key+" is not a valid value: "+refusal.Detail)
 		}
 		if stored == nil {
 			out[key] = nil
