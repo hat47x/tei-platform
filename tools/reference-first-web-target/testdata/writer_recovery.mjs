@@ -92,9 +92,11 @@ try {
       assert.equal(await unknown.count(), 0);
     } else {
       assert.equal(result.status(), 502);
-      assert.equal(answer.code, "LOOKUP_UNAVAILABLE");
+      assert.equal(answer.code, ["rebound", "missing"].includes(phase) ? "LOOKUP_NOT_RECORDED" : "LOOKUP_UNAVAILABLE");
       await form.locator('.operation-answer[data-category="outcome-unknown"][data-lookup-failed="true"]').waitFor();
       assert.equal(await save.isDisabled(), true);
+      // The answer to the save was lost, so no lookup lets it be given up.
+      assert.equal(await form.locator(".operation-release").count(), 0);
     }
     checkpoint(phase);
   }

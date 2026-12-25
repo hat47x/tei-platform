@@ -396,6 +396,12 @@ func operationHandlerFor(w http.ResponseWriter, r *http.Request, lookup bool) {
 			len(response.Header.Values("X-Tei-Attempt")) == 1 && response.Header.Get("X-Tei-Attempt") == attempt {
 			w.Header().Set("X-Tei-Attempt", attempt)
 			answer(w, http.StatusOK, host200)
+		} else if response.StatusCode == http.StatusConflict && len(raw) <= 1<<20 &&
+			json.Unmarshal(raw, &host200) == nil && host200.Status == "unknown" &&
+			host200.Code == "LOOKUP_NOT_RECORDED" && host200.Conflict == "" {
+			// The Host looked and holds no receipt it can show. That is not proof
+			// that nothing was written, but it is not a failed lookup either.
+			answer(w, http.StatusBadGateway, operationAnswer{Status: "unknown", Code: "LOOKUP_NOT_RECORDED"})
 		} else {
 			answer(w, http.StatusBadGateway, operationAnswer{Status: "unknown", Code: "LOOKUP_UNAVAILABLE"})
 		}
@@ -415,10 +421,12 @@ func operationHandlerFor(w http.ResponseWriter, r *http.Request, lookup bool) {
 	switch {
 	case parsed && host200.Status == "applied" && response.StatusCode == http.StatusOK:
 		answer(w, http.StatusOK, host200)
-	// A 5xx does not say that nothing was written, except this one refusal: the
-	// Host answers it before the change, when the database's isolation differs.
+	// A 5xx does not say that nothing was written, except these two refusals.
+	// The Host answers them before the change, or after it undid the change: the
+	// database's isolation differs, or the target permission cannot be read.
 	case parsed && host200.Status == "rejected" && response.StatusCode >= 400 &&
-		(response.StatusCode < 500 || response.StatusCode == http.StatusServiceUnavailable && host200.Code == "ENVIRONMENT_PREREQUISITE_MISMATCH" && host200.Conflict == ""):
+		(response.StatusCode < 500 || response.StatusCode == http.StatusServiceUnavailable && host200.Conflict == "" &&
+			(host200.Code == "ENVIRONMENT_PREREQUISITE_MISMATCH" || host200.Code == "TARGET_PERMISSION_UNAVAILABLE")):
 		answer(w, response.StatusCode, host200)
 	case parsed && host200.Status == "unknown":
 		answer(w, http.StatusBadGateway, host200)
