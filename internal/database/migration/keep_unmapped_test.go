@@ -71,6 +71,7 @@ func TestKeepUnmappedKeepsTablesAndViews(t *testing.T) {
 
 	mapped.ForeignKeys = []physical.ForeignKey{
 		{Name: "f_audit", Columns: []string{"id"}, ReferencedSchema: "public", ReferencedTable: "legacy_audit", ReferencedColumns: []string{"id"}},
+		{Name: "f_no_schema", Columns: []string{"id"}, ReferencedTable: "legacy_audit", ReferencedColumns: []string{"id"}},
 		{Name: "f_self", Columns: []string{"id"}, ReferencedSchema: "public", ReferencedTable: "orders", ReferencedColumns: []string{"id"}},
 	}
 	diff, err := schemadiff.Compare(physical.SchemaSnapshot{Tables: []physical.Table{declared}}, physical.SchemaSnapshot{Tables: []physical.Table{mapped, audit, view}})
@@ -78,7 +79,7 @@ func TestKeepUnmappedKeepsTablesAndViews(t *testing.T) {
 		t.Fatal(err)
 	}
 	diff, kept := KeepUnmapped(diff)
-	if want := []string{"public.legacy_audit", "public.legacy_view", "foreign key f_audit on public.orders"}; !reflect.DeepEqual(kept, want) {
+	if want := []string{"public.legacy_audit", "public.legacy_view", "foreign key f_no_schema on public.orders", "foreign key f_audit on public.orders"}; !reflect.DeepEqual(kept, want) {
 		t.Errorf("kept=%q want %q", kept, want)
 	}
 	// The foreign key between mapped tables is one the mapping could state.
