@@ -52,6 +52,14 @@ H='DROP TABLE "main"."tei_migration_history";'; O='DROP TABLE "main"."other";'
 p=db(); step("applied",a,p,True); plan("after migrate",p,("statements "+str([H]),"statements []"))
 c=sqlite3.connect(p); c.execute("CREATE TABLE other(id TEXT)"); c.commit(); c.close(); plan("with an undeclared table",p,("statements "+str([O,H]),"statements "+str([O])))
 q=db(SQL+"CREATE TABLE tei_migration_history(id TEXT, note TEXT);"); plan("a business table of that name",q,("statements "+str([H]),"statements "+str([H])))
-print("## a version planned with based-on"); shutil.rmtree(MIG); os.makedirs(MIG); r=tei("db-introspect","-provider","sqlite","-dsn",db(),"-database","sales_core","-snapshot-out","/tmp/e.json"); r=tei("plan-migration","-workspace",WS,"-database","sales_core","-provider","sqlite","-actual","/tmp/e.json","-version","20261225_001","-write-version"); assert r.returncode==0,r.stderr
-r=sh("/tmp/gen-pr","-workspace",WS,"-application","order_entry","-out","/tmp/outb","-binary","/tmp/appb",cwd=TOOL); ok=r.returncode!=0 and "based-on" in r.stderr+r.stdout; bad+=not ok; print("ok " if ok else "NG ","generator refuses => exit",r.returncode,(r.stderr+r.stdout).strip()[:560])
+print("## the model declares a table of that name")
+def model(name):
+    W2="/tmp/m-"+name; shutil.copytree("reference/workspace",W2); f=W2+"/databases/sales-core/persistence/order.tei"; s=open(f).read(); assert s.count("table public.orders")==1; open(f,"w").write(s.replace("table public.orders","table public."+name)); return W2
+for name in ("tei_migration_history","TEI_MIGRATION_HISTORY"):
+    FULL=model(name)
+    for BIN in ("/tmp/tei-main","/tmp/tei"):
+        got=differs(p); fix=BIN=="/tmp/tei"; ok=("another table with that name" in got) if fix else True; bad+=not ok; print("ok " if ok else "NG ",name,BIN[5:],"=>",got)
+FULL="/tmp/ws"
+print("## a version planned with based-on"); shutil.rmtree(MIG); os.makedirs(MIG); B="/tmp/wsb"; shutil.copytree(FULL,B); r=tei("db-introspect","-provider","sqlite","-dsn",db(),"-database","sales_core","-snapshot-out","/tmp/e.json"); r=tei("plan-migration","-workspace",B,"-database","sales_core","-provider","sqlite","-actual","/tmp/e.json","-version","20261225_001","-write-version"); assert r.returncode==0,r.stderr
+import glob; new=glob.glob(B+"/databases/*/migrations/20261225_001"); assert len(new)==1,new; shutil.copytree(new[0],MIG+"/20261225_001"); r=sh("/tmp/gen-pr","-workspace",WS,"-application","order_entry","-out","/tmp/outb","-binary","/tmp/appb",cwd=TOOL); ok=r.returncode!=0 and "based-on" in r.stderr+r.stdout; bad+=not ok; print("ok " if ok else "NG ","generator refuses => exit",r.returncode,(r.stderr+r.stdout).strip()[:560])
 print("NG:",bad); sys.exit(bool(bad))

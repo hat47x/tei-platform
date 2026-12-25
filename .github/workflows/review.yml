@@ -2,22 +2,23 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  check9347:
+  sqlite:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: 79fbdae92af34e987f64f9bea8cfff4551cb3853, fetch-depth: 0}
+        with: {ref: "4dff905f1c6a526466dab3351d06c49fb68f3bc8", fetch-depth: 0}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {path: review}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          set -eo pipefail
-          K=tools/repository-ci-selection/testdata/ci-selection-catalog.json
-          B=6718d4e9f9256a8cf45db9490fca79b61e181660
-          req(){ python3 -c "import json,sys;print(sum(len(v) for v in json.load(sys.stdin)['requiredByWorkflow'].values()))"; }
-          echo "ok required main $(req <$K)"
-          git fetch -q origin $B; git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit $B
-          echo "ok required joined $(req <$K)"
-          go run ./tools/repository-ci-selection -check -catalog-out $K 2>&1 | tail -4; echo "ok check passed"
-          go test -count=1 ./tools/repository-ci-selection
+          set -e
+          Q=$(git rev-parse HEAD); T=./tools/reference-application-binary
+          git checkout -q 79fbdae92af34e987f64f9bea8cfff4551cb3853; go build -o /tmp/tei-main ./cmd/tei
+          git fetch -q origin 98d13692bf174af129387d47f94a24ad31269753; git checkout -q 98d13692bf174af129387d47f94a24ad31269753; go build -o /tmp/tei ./cmd/tei
+          go vet ./internal/database/migration; go test -count=1 -v -run 'TestApplicationSchema' ./internal/database/migration | grep -E '^ *---|^ok|^FAIL|want'
+          go test -count=1 ./internal/database/... 2>&1 | grep -v "no test files"
+          git checkout -q $Q; go build -o /tmp/gen-pr $T/cmd/tei-application-binary
+          python3 review/checks/sqlite.py
