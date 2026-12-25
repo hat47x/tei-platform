@@ -37,7 +37,7 @@ func TestKeepUnmappedColumnsKeepsWhatIsOnThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	diff, kept := KeepUnmappedColumns(diff)
+	diff, kept := KeepUnmapped(diff)
 	wantKept := []string{"public.t.Legacy", "unique constraint u_legacy on public.t", "foreign key f_legacy on public.t", "foreign key shared on public.t", "index i_expression on public.t (which columns its expression or predicate reads was not observed)", "index i_included on public.t", "index i_legacy on public.t", "index i_partial on public.t (which columns its expression or predicate reads was not observed)"}
 	if !reflect.DeepEqual(kept, wantKept) {
 		t.Errorf("kept=%q\nwant %q", kept, wantKept)
@@ -55,8 +55,29 @@ func TestKeepUnmappedColumnsKeepsWhatIsOnThem(t *testing.T) {
 
 func TestKeepUnmappedColumnsPlansAnExpressionIndexOfAFullyMappedTable(t *testing.T) {
 	index := physical.Index{Name: "i", Keys: []physical.IndexKey{{Expression: &physical.ProviderExpression{Provider: "postgres", Source: "lower(code)"}}}}
-	diff, kept := KeepUnmappedColumns(schemadiff.Diff{Changes: []schemadiff.Change{{Kind: schemadiff.DropIndex, Table: "public.t", Index: &index}}})
+	diff, kept := KeepUnmapped(schemadiff.Diff{Changes: []schemadiff.Change{{Kind: schemadiff.DropIndex, Table: "public.t", Index: &index}}})
 	if len(kept) != 0 || len(diff.Changes) != 1 {
 		t.Fatalf("kept=%q changes=%+v", kept, diff.Changes)
+	}
+}
+
+func TestKeepUnmappedKeepsTablesAndViews(t *testing.T) {
+	mapped := physical.Table{Schema: "public", Name: "orders", Columns: []physical.Column{{Name: "id", PhysicalType: "pg_catalog.int8"}}}
+	audit, view := mapped, mapped
+	audit.Name = "legacy_audit"
+	view.Name, view.Kind = "legacy_view", physical.TableKindView
+	declared := mapped
+	declared.Columns = append([]physical.Column{{Name: "note", PhysicalType: "pg_catalog.text", Nullable: true}}, mapped.Columns...)
+
+	diff, err := schemadiff.Compare(physical.SchemaSnapshot{Tables: []physical.Table{declared}}, physical.SchemaSnapshot{Tables: []physical.Table{mapped, audit, view}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	diff, kept := KeepUnmapped(diff)
+	if want := []string{"public.legacy_audit", "public.legacy_view"}; !reflect.DeepEqual(kept, want) {
+		t.Errorf("kept=%q want %q", kept, want)
+	}
+	if len(diff.Changes) != 1 || diff.Changes[0].Kind != schemadiff.AddColumn {
+		t.Errorf("only the mapped table's change belongs in the plan: %+v", diff.Changes)
 	}
 }
