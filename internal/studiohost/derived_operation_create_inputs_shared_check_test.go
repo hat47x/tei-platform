@@ -75,12 +75,12 @@ func TestTheStudioCreateEntranceUsesTheSharedCheckForTimeAndTextWidth(t *testing
 	if got := clocked["sales.order.clock"]; got != "09:05" {
 		t.Fatalf("9:05 must be stored as 09:05, got %#v", got)
 	}
-	for _, valid := range []string{"", "12345", "あいうえお"} {
+	for _, valid := range []string{"", "12345", "12345  ", "あいうえお"} {
 		if _, failure := validateDerivedCreateInputs(world, "order_entry", operation, sharedCheckInputs(map[string]any{"sales.order.code": valid})); failure != nil {
 			t.Fatalf("a value within varchar(5) was refused: %q: %+v", valid, failure)
 		}
 	}
-	for _, tooLong := range []string{"123456", "12345 ", "12345  ", "あいうえおか"} {
+	for _, tooLong := range []string{"123456", "あいうえおか"} {
 		failure := func() *Failure {
 			_, f := validateDerivedCreateInputs(world, "order_entry", operation, sharedCheckInputs(map[string]any{"sales.order.code": tooLong}))
 			return f

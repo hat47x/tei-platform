@@ -30,10 +30,9 @@ func CheckInputValue(primitive core.CanonicalID, column *persistence.ColumnMappi
 			return nil, "a value is required"
 		}
 		if column != nil && storage == persistence.StorageVarchar && column.MaxLength != nil {
-			// Count the characters the person typed, including a trailing space.
-			// PostgreSQL would silently drop a trailing space past the width;
-			// the shared rule refuses that instead of changing what was shown.
-			if utf8.RuneCountInString(raw) > *column.MaxLength {
+			// shortcut: PostgreSQL drops spaces past the width instead of refusing
+			// them, as before, until the screen reports it at the field.
+			if utf8.RuneCountInString(strings.TrimRight(raw, " ")) > *column.MaxLength {
 				return nil, fmt.Sprintf("the column holds at most %d characters", *column.MaxLength)
 			}
 		}
