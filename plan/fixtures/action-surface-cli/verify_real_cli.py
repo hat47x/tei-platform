@@ -20,14 +20,13 @@ EXPECTED_OPERATIONS = (
     "ledger.list.sales.note",
     "ledger.list.sales.order",
     "ledger.read.sales.order",
-    "ledger.create.sales.order",
-    "ledger.update.sales.order",
 )
 EXPECTED_GAPS = (
     "sales.note/create/missing-semantics",
     "sales.note/read/missing-semantics",
+    "sales.order/create/conflict",
     "sales.order/list/conflict",
-    "sales.order/retire/missing-input",
+    "sales.order/update/conflict",
 )
 
 
@@ -93,7 +92,7 @@ def main() -> None:
     rule = surface.get("rule", {})
     require(rule.get("id") == "tei.operation-surface/standard-crud",
             "wrong derivation rule")
-    require(rule.get("version") == "v6" and bool(rule.get("fingerprint")),
+    require(rule.get("version") == "v7" and bool(rule.get("fingerprint")),
             "rule version/fingerprint missing")
     require(bool(surface.get("authorityLimits")),
             "surface must explicitly deny being runtime authority")
@@ -118,15 +117,13 @@ def main() -> None:
         operation = by_id[key]
         require(operation["autonomy"] == "unattended" and not operation.get("effects"),
                 f"read derivation changed: {key}")
-    for kind, binding in (("create", "sales.order.register"),
-                          ("update", "sales.order.cancel")):
-        op = by_id[f"ledger.{kind}.sales.order"]
-        require(op.get("autonomy") == "attended", f"{kind} is unattended")
-        require(op.get("binding") == binding, f"{kind} binding changed")
-        require(op.get("effects") == [f"{kind}:sales.order"],
-                f"{kind} effect changed")
-    require(by_id["ledger.update.sales.order"].get("concurrency") == "expected-state",
-            "update lost concurrency constraint")
+    # Two aliases can write sales.order, so no writer is chosen for the caller.
+    for kind in ("create", "update"):
+        gap = next(item for item in gaps
+                   if item["target"] == "sales.order" and item["kind"] == kind)
+        require(all(name in gap["detail"] for name in
+                    ("archive -> sales_archive.order", "sales -> sales_core.order")),
+                f"{kind} conflict does not name both writers: {gap['detail']}")
 
     # The same 'operations' command takes '-out' and writes an actual FILE.
     # Discovery of 'operations' as a read-only surface must not grant this
