@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"tei/internal/command"
@@ -556,6 +557,16 @@ func TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates(t *testing.
 	hook = func() error { return nil }
 	shelfRefused(t, "rule with a raw slash", send("SL/3"), http.StatusForbidden, "COMMAND_UNAUTHORIZED")
 	unchanged("rule with a raw slash")
+	// The refused key is the caller's text: it stays on the log line it is in.
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	got = send("SL-1\nFORGED")
+	log.SetOutput(os.Stderr)
+	shelfRefused(t, "key with a line break", got, http.StatusForbidden, "COMMAND_UNAUTHORIZED")
+	if line := logged.String(); strings.Count(line, "\n") != 1 || !strings.Contains(line, "FORGED") {
+		t.Errorf("the refused key broke the log line: %q", line)
+	}
+	unchanged("key with a line break")
 	// A grant given before keys were encoded names the row whose key is the
 	// literal text "SL%2F3". It must keep that row and must not reach "SL/3".
 	changed := func(step, want string) {
@@ -903,8 +914,11 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				if strings.Contains(got.raw, "driver") || strings.Contains(got.raw, "SQLSTATE") {
 					t.Errorf("the driver's text reached the caller: %s", got.raw)
 				}
-				if strings.Contains(logged.String(), "\nforged") {
-					t.Errorf("the database's text starts a line of its own in the log: %q", logged.String())
+				if strings.Contains(logged.String(), "driver text") || strings.Contains(logged.String(), "forged") || strings.Contains(logged.String(), "Key (") {
+					t.Errorf("the database's text reached the Host's log: %q", logged.String())
+				}
+				if state := regexp.MustCompile(`errcode = '(\w+)'`).FindStringSubmatch(fault.body); state != nil && !strings.Contains(logged.String(), "SQLSTATE "+state[1]) {
+					t.Errorf("the Host's log does not name SQLSTATE %s: %q", state[1], logged.String())
 				}
 				if !strings.Contains(logged.String(), "declared update") {
 					t.Errorf("the Host's log does not hold the reason: %q", logged.String())
