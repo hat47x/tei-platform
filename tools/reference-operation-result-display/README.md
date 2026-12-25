@@ -62,16 +62,31 @@ enum or result type; the caller then uses the ordinary `Classify`, as in
 `Classify(DeclaredUpdateAnswerEvidence(answer.Status, answer.Code, answer.Conflict, read))`.
 The message text is not an input to classification.
 
+This adapter reads **save** answers only. A result-inquiry answer (for example
+`200 LOOKUP_CONFIRMED`, `409 LOOKUP_NOT_RECORDED`, or `502 LOOKUP_UNAVAILABLE`)
+must not be passed to it: a lookup refusal or failure says nothing about the
+original write, and only a confirmed matching attempt may establish that the
+save happened. The generated screen applies that rule itself (only
+`200 LOOKUP_CONFIRMED` with the matching attempt header is confirmed; every
+other lookup answer leaves the outcome unknown).
+
 | Existing answer | Mapping to `submit.Outcome` | Existing display |
 | --- | --- | --- |
 | `status=applied` (no code/conflict) | `Committed` | `confirmed`, write applied; no resend |
-| `status=rejected` with `COMMAND_EXECUTION_FAILED` or `TIMEOUT`, even beside a conflict value | `Failed` | `failed`, write not established (the code does not show that nothing was written); `lookup-unavailable` and no resend |
+| `status=rejected` with `COMMAND_EXECUTION_FAILED`, `TIMEOUT`, or the typed `UNDECLARED_COMMAND_EFFECT` technical failure, even beside a conflict value | `Failed` | `failed`, write not established (the code does not show that nothing was written); `lookup-unavailable` and no resend |
 | `status=rejected` with `SAVE_EXPECTED_STATE_CONFLICT` and no conflict or `row-version`/`expected-state`/`missing`; or `COMMAND_RESOURCE_CONFLICT` / `SAVE_DETAIL_DIGEST_CONFLICT` and no conflict | `NotCommitted` + `StatusConflict` | `known-conflict`; reread then a new explicit operation; no resend allowed |
 | `status=rejected` with `STALE_WORKSPACE_REVISION` and no conflict or `workspace-revision` | `NotCommitted` with no Runner status | `known-rejection`, write not applied; `check-input`; no resend |
-| `status=rejected` with no conflict and a code confirmed to be returned before any write (listed in `declaredUpdateRefusal`), such as `INVALID_REQUEST`, `HOST_REFUSED`, `TRANSITION_GUARD_UNRESOLVED`, `TARGET_OUT_OF_SCOPE`, or `COMMAND_UNAUTHORIZED` | `NotCommitted` with no Runner status | `known-rejection`, write not applied; `check-input`; no resend |
+| `status=rejected` with no conflict and a code confirmed to be returned before any write (listed in `declaredUpdateRefusal`), such as `INVALID_REQUEST`, `HOST_REFUSED`, `TRANSITION_GUARD_UNRESOLVED`, `TARGET_OUT_OF_SCOPE`, `COMMAND_UNAUTHORIZED`, or the existing business-rejection code `COMMAND_BUSINESS_DENIED` | `NotCommitted` with no Runner status | `known-rejection`, write not applied; `check-input`; no resend |
 | every other `status=rejected`: an empty or unlisted code (including `COMMAND_EFFECT_UNKNOWN`, `COMMAND_PARTIAL_SUCCESS`, `COMMAND_RECORD_FAILED`, `PROVIDER_PARTIAL`), or a code that contradicts its conflict value | `Uncertain` | `outcome-unknown`; `lookup-unavailable` and no resend |
 | `status=unknown`, including `COMMAND_EFFECT_UNKNOWN` and `HOST_OUTCOME_UNKNOWN` | `Uncertain` | `outcome-unknown`; no operation ID or usable lookup entry exists in this answer, so `lookup-unavailable` and no resend |
 | unrecognized status, or `applied` with a rejection field | `Uncertain` | stays unknown; never guessed successful |
+
+`COMMAND_BUSINESS_DENIED` and `UNDECLARED_COMMAND_EFFECT` are existing codes
+in the command failure vocabulary. The adapter recognises them for the review
+of #8350; that recognition does not make the Invoker emit either one. Raw
+storage codes such as `RECORD_MISSING` and `SAVE_PG_KEY_NOT_UNIQUE` stay
+unknown at this boundary until the producer normalises a proven refusal under
+the agreed command contract.
 
 For an unknown or failed result without a usable lookup entry, the next action
 also says that a re-read showing the expected value is not evidence that this
