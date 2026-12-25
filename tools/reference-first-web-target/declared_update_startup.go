@@ -337,7 +337,7 @@ func buildDeclaredUpdateWiring(
 			if err == nil {
 				return nil
 			}
-			log.Printf("declared update refused inside its save: %v", err)
+			log.Printf("declared update refused inside its save: %q", err)
 			if errors.Is(err, errHostEffectDenied) {
 				return &command.ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "the permission is no longer current", Cause: err}
 			}

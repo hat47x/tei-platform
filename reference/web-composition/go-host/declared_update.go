@@ -336,6 +336,7 @@ func invocationAnswer(err error) (int, DeclaredUpdateAnswer) {
 	case err == nil:
 		return http.StatusOK, DeclaredUpdateAnswer{Status: "applied"}
 	case command.EffectMayBeUnknown(err):
+		log.Printf("declared update effect unknown: %q", err)
 		return http.StatusBadGateway, DeclaredUpdateAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "the change may have been applied; read the row before deciding, do not resend"}
 	// An Executor that wraps the save may have written before the conflict, and
 	// the Invoker does not report that as a conflict.
@@ -360,7 +361,7 @@ func invocationAnswer(err error) (int, DeclaredUpdateAnswer) {
 		// connection, a constraint, a trigger's message. That belongs in the log.
 		var save *saveunit.SaveError
 		if code != "TARGET_PERMISSION_UNAVAILABLE" && (errors.As(err, &save) || !failure.IsBusinessRejection(err)) {
-			log.Printf("declared update failed: %v", err)
+			log.Printf("declared update failed: %q", err)
 			message = "the request failed; the Host's log has the reason"
 		}
 		return status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message}
