@@ -48,6 +48,7 @@ for label,create,want,rows in (("plain CREATE","CREATE TABLE c(n INTEGER);",lamb
 print("## D the model declares a table of that name")
 def declared(tag,*cols):
     w="/tmp/ws_"+tag; shutil.copytree(FULL,w); os.makedirs(w+"/semantic/hist")
+    f=w+"/databases/sales-core/database.tei"; t=open(f).read(); assert t.count("uses semantic sales\n")==1,t; open(f,"w").write(t.replace("uses semantic sales\n","uses semantic sales\n    uses semantic hist\n"))
     camel=lambda c:"".join(x if i==0 else x.title() for i,x in enumerate(c.split("_")))
     open(w+"/semantic/hist/hist.tei","w").write("namespace hist\n\ndata Entry {\n"+"".join(f"    attribute {camel(c)} type {t}\n" for c,t,_,_ in cols)+"}\n")
     open(w+"/databases/sales-core/persistence/hist.tei","w").write("persist sales_core.hist {\n    database sales_core\n    semantic hist.entry\n    table public.tei_migration_history\n\n"+"".join(f"    column hist.entry.{c} -> {c} storage {s} {r}\n" for c,_,s,r in cols)+f"\n    primary-key hist.entry.{cols[0][0]}\n}}\n")
