@@ -557,6 +557,16 @@ func TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates(t *testing.
 	hook = func() error { return nil }
 	shelfRefused(t, "rule with a raw slash", send("SL/3"), http.StatusForbidden, "COMMAND_UNAUTHORIZED")
 	unchanged("rule with a raw slash")
+	// The refused key is the caller's text: it stays on the log line it is in.
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	got = send("SL-1\nFORGED")
+	log.SetOutput(os.Stderr)
+	shelfRefused(t, "key with a line break", got, http.StatusForbidden, "COMMAND_UNAUTHORIZED")
+	if line := logged.String(); strings.Count(line, "\n") != 1 || !strings.Contains(line, "FORGED") {
+		t.Errorf("the refused key broke the log line: %q", line)
+	}
+	unchanged("key with a line break")
 	// A grant given before keys were encoded names the row whose key is the
 	// literal text "SL%2F3". It must keep that row and must not reach "SL/3".
 	changed := func(step, want string) {

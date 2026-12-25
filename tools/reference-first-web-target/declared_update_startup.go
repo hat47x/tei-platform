@@ -150,9 +150,10 @@ type targetAuthorizer struct {
 }
 
 // The refusal reason stays in the Host's log; the answer carries fixed text.
+// It names the requested key, so it is quoted: a key cannot start a new line.
 func (a targetAuthorizer) Authorize(ctx context.Context, request command.Request) error {
 	if err := a.rules.Authorize(ctx, request); err != nil {
-		log.Printf("declared update refused: %v", err)
+		log.Printf("declared update refused: %q", err.Error())
 		return err
 	}
 	if a.effect == nil {
