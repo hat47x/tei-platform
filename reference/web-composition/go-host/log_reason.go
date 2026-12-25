@@ -2,9 +2,14 @@ package webcomposition
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
+	"syscall"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -13,8 +18,11 @@ import (
 
 // LogReason describes err for a log without any stored or submitted value. A
 // database puts row values into its message and detail, and the errors around it
-// repeat them, so no message text is used: only failure codes, the SQLSTATE, the
-// names of the database objects and, where there is nothing else, the Go type.
+// repeat them, so no such text is used: only failure codes, the SQLSTATE, the
+// names of the database objects, errors whose text is fixed (a refused or reset
+// connection, a finished transaction) and, where there is nothing else, the Go
+// type. A trigger that raises with a value as its CONSTRAINT, TABLE or COLUMN
+// names an object that way, and that value is logged.
 func LogReason(err error) string {
 	var parts []string
 	add := func(part string) {
@@ -28,11 +36,16 @@ func LogReason(err error) string {
 			return
 		}
 		switch err {
-		case context.DeadlineExceeded, context.Canceled:
+		case context.DeadlineExceeded, context.Canceled, ErrTargetPermissionUnavailable,
+			sql.ErrTxDone, sql.ErrNoRows, sql.ErrConnDone, driver.ErrBadConn,
+			io.EOF, io.ErrUnexpectedEOF, net.ErrClosed:
 			add(err.Error())
 			return
 		}
 		switch e := err.(type) {
+		case syscall.Errno:
+			add(e.Error())
+			return
 		case *pgconn.PgError:
 			part := "SQLSTATE " + e.Code
 			for _, name := range []struct{ label, value string }{
