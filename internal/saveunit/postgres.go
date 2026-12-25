@@ -497,6 +497,25 @@ func postgresValue(column persistence.ColumnMapping, value string) (any, error) 
 	}
 }
 
+// postgresFieldValue is postgresValue plus the calendar-day canonical form for
+// a field value. The connection's DateStyle must not decide which day an
+// ambiguous spelling means. Key conditions and version preconditions keep using
+// postgresValue directly: their accepted spellings are a separate decision.
+func postgresFieldValue(column persistence.ColumnMapping, value string) (any, error) {
+	if column.Storage != persistence.StorageDate {
+		return postgresValue(column, value)
+	}
+	canonical, err := detaildigest.CanonicalValue(
+		detaildigest.Column{Attribute: string(column.Attribute), Storage: column.Storage}, value)
+	if err != nil {
+		return nil, err
+	}
+	if canonical == nil {
+		return nil, nil
+	}
+	return *canonical, nil
+}
+
 // PostgresTransaction is one database transaction of a save unit.
 type PostgresTransaction struct {
 	tx     *sql.Tx
@@ -1159,7 +1178,7 @@ func (s *PostgresStore) insertChange(ctx context.Context, tx *sql.Tx, entry Post
 					change.Data, field.mapped.Column),
 			}
 		case field.change.Value != nil:
-			bound, err := postgresValue(field.mapped, *field.change.Value)
+			bound, err := postgresFieldValue(field.mapped, *field.change.Value)
 			if err != nil {
 				return err
 			}
@@ -1332,7 +1351,7 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 						change.Data, field.mapped.Column),
 				}
 			}
-			bound, err := postgresValue(field.mapped, *field.change.Value)
+			bound, err := postgresFieldValue(field.mapped, *field.change.Value)
 			if err != nil {
 				return err
 			}
@@ -1570,7 +1589,7 @@ func (s *PostgresStore) expectedStateCondition(change EntityChange, firstPlaceho
 			parts = append(parts, quoted+" is null")
 			continue
 		}
-		bound, err := postgresValue(mapped, change.ExpectedState[attribute])
+		bound, err := postgresFieldValue(mapped, change.ExpectedState[attribute])
 		if err != nil {
 			return "", nil, err
 		}
