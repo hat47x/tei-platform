@@ -59,7 +59,7 @@ func sharedCheckInputs(overrides map[string]any) map[string]any {
 // TestTheStudioCreateEntranceUsesTheSharedCheckForTimeAndTextWidth fixes the
 // entry-level consequences of the shared check: a time 9:05 is stored as its
 // canonical 09:05, an optional time that is empty is NULL (not an empty
-// string), and characters are counted including a trailing space.
+// string), and a trailing space is not counted (PostgreSQL drops it; C05 8068755203).
 func TestTheStudioCreateEntranceUsesTheSharedCheckForTimeAndTextWidth(t *testing.T) {
 	world, operation := sharedCheckWorld(t)
 	out, failure := validateDerivedCreateInputs(world, "order_entry", operation, sharedCheckInputs(nil))
