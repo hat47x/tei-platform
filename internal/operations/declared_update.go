@@ -45,6 +45,10 @@ type DeclaredUpdate struct {
 	// Versioned is true when the persistence mapping declares a business row
 	// version for the target Data.
 	Versioned bool
+	// DetailRelation is the detail set whose digest the caller must state
+	// (detail_digest), because the Capability declares `detailGuard digest`.
+	// Empty means no guard is declared and the field is not accepted.
+	DetailRelation core.CanonicalID
 	// Transition is the declared source state, fixed target state and extra
 	// validation rules of an explicit named action. It is nil for ordinary
 	// updates. The save boundary, not this derivation, evaluates it.
@@ -62,6 +66,7 @@ const (
 	DeclaredUpdateExpectedField          = "expected"
 	DeclaredUpdateExpectedVersionField   = "expectedVersion"
 	DeclaredUpdateWorkspaceRevisionField = "workspaceRevision"
+	DeclaredUpdateDetailDigestField      = string(detailDigestInput)
 )
 
 // DeriveDeclaredUpdate derives the declared update of operationID. It refuses
@@ -121,6 +126,9 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 		TransitionGuards:     append([]semantic.RuleDirectReads(nil), op.TransitionGuards...),
 		TransitionGuardReads: append([]core.CanonicalID(nil), op.TransitionGuardReads...),
 	}
+	if op.DetailSet != nil {
+		out.DetailRelation = op.DetailSet.Relation
+	}
 	for _, name := range op.BusinessKey {
 		out.Key = append(out.Key, string(name))
 	}
@@ -142,7 +150,7 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 	for name, property := range schema.Properties {
 		if property.Attribute == "" {
 			switch name {
-			case DeclaredUpdateExpectedField, DeclaredUpdateExpectedVersionField, DeclaredUpdateWorkspaceRevisionField:
+			case DeclaredUpdateExpectedField, DeclaredUpdateExpectedVersionField, DeclaredUpdateWorkspaceRevisionField, DeclaredUpdateDetailDigestField:
 				// Reserved request fields are not semantic write attributes:
 				// their values are read value/version guards handled below.
 				continue
