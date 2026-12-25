@@ -490,6 +490,11 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 				"update of %s names %s, which the derived update scope does not include (scope: %s)",
 				mapping.SemanticData, column.Attribute, scopeAttributesText(scope.Attributes))
 		}
+		// The contract does not offer an immutable attribute as an input, so naming
+		// one is refused without reading the stored value.
+		if declaredImmutable(a.World, mapping.SemanticData, column.Attribute) {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s names %s, which is declared immutable", mapping.SemanticData, column.Attribute)
+		}
 		assignments[column.Column] = value
 	}
 	for attribute, value := range values {
@@ -551,6 +556,22 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
 		Outcome: updatedWord, Payload: map[string]any{"table": mapping.Table, "affected": affected},
 	}, nil
+}
+
+func declaredImmutable(world ir.World, data, attribute core.CanonicalID) bool {
+	for _, namespace := range world.Semantics {
+		for _, candidate := range namespace.Data {
+			if candidate.ID != data {
+				continue
+			}
+			for _, declared := range candidate.Attributes {
+				if declared.ID == attribute {
+					return declared.Immutable
+				}
+			}
+		}
+	}
+	return false
 }
 
 // updateScopeForCapability finds the operation contract bound to this capability
