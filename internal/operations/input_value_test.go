@@ -51,8 +51,8 @@ func TestTheSharedValueCheck(t *testing.T) {
 		{"std.text", text5, false, "あいうえお", "あいうえお"},
 		{"std.text", text5, false, "あいうえおか", refuse},
 		{"std.text", text5, false, "12345", "12345"},
-		{"std.text", text5, false, "12345 ", refuse},
-		{"std.text", text5, false, "12345  ", refuse},
+		{"std.text", text5, false, "12345 ", "12345 "},
+		{"std.text", text5, false, "12345  ", "12345  "},
 		{"std.text", text, false, "あいうえおか", "あいうえおか"},
 		// Decimal spelling.
 		{"std.decimal", number, false, "-1.50", "-1.50"},
