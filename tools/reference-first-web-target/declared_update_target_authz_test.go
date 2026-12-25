@@ -1245,7 +1245,7 @@ func TestDeclaredReceiptOwnerBindsOriginalAttempt(t *testing.T) {
 	for label, field := range map[string]*string{
 		"database": &cfg.WriterDatabase, "cluster": &cfg.WriterSystemID, "writer": &cfg.Writer,
 		"scope": &cfg.ScopeOrderID, "action": &cfg.ActionID, "operation": &cfg.OperationID,
-		"issuer": &principal.Issuer, "subject": &principal.Subject,
+		"issuer": &principal.Issuer, "subject": &principal.Subject, "detail digest": &req.DetailDigest,
 	} {
 		saved := *field
 		*field += "2"
