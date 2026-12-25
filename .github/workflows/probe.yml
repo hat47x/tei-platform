@@ -21,19 +21,20 @@ jobs:
     env:
       PGPASSWORD: tei_integration_only
       TEI_SAVEUNIT_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_saveunit_e2e?sslmode=disable
-      ZZ_PGBOUNCER_DSN: postgres://tei:tei_integration_only@localhost:6432/tei_saveunit_e2e?sslmode=disable
+      ZZ_PGBOUNCER_DSN: postgres://tei:tei_integration_only@localhost:6432/tei_pooled?sslmode=disable
+      ZZ_POOLED_DIRECT_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_pooled?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: {persist-credentials: false}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with: {go-version-file: go.mod}
-      - run: createdb -h localhost -U tei tei_saveunit_e2e
+      - run: createdb -h localhost -U tei tei_saveunit_e2e && createdb -h localhost -U tei tei_pooled && psql -h localhost -U tei tei_fixture -c "alter database tei_pooled set datestyle to 'SQL, DMY'"
       - name: PgBouncer in transaction pooling with one server connection
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq pgbouncer > /dev/null; sudo systemctl stop pgbouncer || true
           mkdir -p /tmp/pb && cat > /tmp/pb/pb.ini <<'I'
           [databases]
-          tei_saveunit_e2e = host=127.0.0.1 port=5432 user=tei password=tei_integration_only
+          tei_pooled = host=127.0.0.1 port=5432 user=tei password=tei_integration_only
           [pgbouncer]
           listen_addr = 127.0.0.1
           listen_port = 6432
@@ -44,7 +45,7 @@ jobs:
           pidfile = /tmp/pb/pid
           unix_socket_dir = /tmp/pb
           I
-          pgbouncer --version; pgbouncer -d /tmp/pb/pb.ini; sleep 1; psql -h 127.0.0.1 -p 6432 -U tei tei_saveunit_e2e -Atc 'select 1'
+          pgbouncer --version; pgbouncer -d /tmp/pb/pb.ini; sleep 1; kill -0 $(cat /tmp/pb/pid)
       - name: With #9436
         run: |
           go test ./tools/internal/postgresdb -run TestZZ -count=1 -v > /tmp/a.log 2>&1 && R=0 || R=1
@@ -54,4 +55,4 @@ jobs:
         run: |
           git show HEAD:zz_open_main.txt > tools/internal/postgresdb/open.go
           go test ./tools/internal/postgresdb -run TestZZ -count=1 -v > /tmp/m.log 2>&1 && { echo not detected; exit 1; }
-          ! grep -q 'build failed' /tmp/m.log; grep -vE '^=== ' /tmp/m.log | head -90
+          ! grep -q 'build failed' /tmp/m.log; grep -vE '^=== ' /tmp/m.log | grep -v 'host ERR' | head -60

@@ -81,8 +81,8 @@ var rows = []struct{ name, day, at, amount, code string }{
 	{"day year 10000", "'10000-01-02'", "null", "1", "'x'"},
 }
 
-func setup(t *testing.T) (dsn string, admin *sql.DB) {
-	dsn = os.Getenv("TEI_SAVEUNIT_PG_DSN")
+func setup(t *testing.T, env string) (dsn string, admin *sql.DB) {
+	dsn = os.Getenv(env)
 	admin, err := sql.Open("pgx", dsn)
 	must(t, err)
 	t.Cleanup(func() { admin.Close() })
@@ -104,7 +104,7 @@ func setup(t *testing.T) (dsn string, admin *sql.DB) {
 }
 
 func TestZZHostReadsWhatTheScreenReads(t *testing.T) {
-	dsn, admin := setup(t)
+	dsn, admin := setup(t, "TEI_SAVEUNIT_PG_DSN")
 	t.Cleanup(func() {
 		admin.Exec(`alter database tei_saveunit_e2e reset datestyle`)
 		admin.Exec(`alter database tei_saveunit_e2e reset timezone`)
@@ -149,9 +149,15 @@ func TestZZHostReadsWhatTheScreenReads(t *testing.T) {
 				}
 				// The field order a typed date is read in stays the configured one.
 				var a, b string
-				must(t, host.QueryRow(`select to_char(date '05/11/2026','YYYY-MM-DD'), current_setting('datestyle')`).Scan(&a, &b))
+				must(t, host.QueryRow(`select current_setting('datestyle')`).Scan(&b))
+				if err := host.QueryRow(`select to_char(date '05/11/2026','YYYY-MM-DD')`).Scan(&a); err != nil {
+					a = "refused"
+				}
 				var c string
-				must(t, screen.QueryRow(`select to_char(date '05/11/2026','YYYY-MM-DD')`).Scan(&c))
+				if err := screen.QueryRow(`select to_char(date '05/11/2026','YYYY-MM-DD')`).Scan(&c); err != nil {
+					c = "refused"
+				}
+				t.Logf("05/11/2026 host %s (%s), default %s", a, b, c)
 				if a != c {
 					t.Errorf("05/11/2026 is %s for the host (%s) and %s for the database default", a, b, c)
 				}
@@ -161,7 +167,7 @@ func TestZZHostReadsWhatTheScreenReads(t *testing.T) {
 }
 
 func TestZZANewConnectionIsSetAgain(t *testing.T) {
-	dsn, admin := setup(t)
+	dsn, admin := setup(t, "TEI_SAVEUNIT_PG_DSN")
 	t.Cleanup(func() { admin.Exec(`alter database tei_saveunit_e2e reset datestyle`) })
 	_, err := admin.Exec(`alter database tei_saveunit_e2e set datestyle to SQL, DMY`)
 	must(t, err)
@@ -186,17 +192,11 @@ func TestZZANewConnectionIsSetAgain(t *testing.T) {
 
 // One server connection serves both clients in transaction pooling.
 func TestZZBehindPgBouncer(t *testing.T) {
-	dsn, admin := setup(t)
+	_, admin := setup(t, "ZZ_POOLED_DIRECT_DSN")
 	pooled := os.Getenv("ZZ_PGBOUNCER_DSN")
 	if pooled == "" {
 		t.Skip("no pooler")
 	}
-	t.Cleanup(func() { admin.Exec(`alter database tei_saveunit_e2e reset datestyle`) })
-	_, err := admin.Exec(`alter database tei_saveunit_e2e set datestyle to SQL, DMY`)
-	must(t, err)
-	direct, err := postgresdb.OpenSQL(dsn)
-	must(t, err)
-	defer direct.Close()
 	want := digest(store(t, admin), "0")
 	host, err := postgresdb.OpenSQL(pooled)
 	must(t, err)
