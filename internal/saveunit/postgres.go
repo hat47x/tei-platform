@@ -1906,8 +1906,9 @@ func (s *PostgresStore) keyConditionFromKey(data core.CanonicalID, key string, f
 func classifyPostgresWriteError(err error, change EntityChange) error {
 	if isPostgresUniqueViolation(err) {
 		return &SaveError{
-			Code:    "SAVE_APPLY_FAILED",
-			Cause:   &ReferenceFailure{Code: ReferenceRecordExists, Message: fmt.Sprintf("%s %s already exists", change.Data, KeyText(change.Key))},
+			Code: "SAVE_APPLY_FAILED",
+			// The driver's error stays in the chain: it names the constraint.
+			Cause:   fmt.Errorf("%w: %w", &ReferenceFailure{Code: ReferenceRecordExists, Message: fmt.Sprintf("%s %s already exists", change.Data, KeyText(change.Key))}, err),
 			Message: err.Error(),
 		}
 	}

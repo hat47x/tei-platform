@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -907,8 +908,11 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				if strings.Contains(got.raw, "driver") || strings.Contains(got.raw, "SQLSTATE") {
 					t.Errorf("the driver's text reached the caller: %s", got.raw)
 				}
-				if strings.Contains(logged.String(), "\nforged") {
-					t.Errorf("the database's text starts a line of its own in the log: %q", logged.String())
+				if strings.Contains(logged.String(), "driver text") || strings.Contains(logged.String(), "forged") || strings.Contains(logged.String(), "Key (") {
+					t.Errorf("the database's text reached the Host's log: %q", logged.String())
+				}
+				if state := regexp.MustCompile(`errcode = '(\w+)'`).FindStringSubmatch(fault.body); state != nil && !strings.Contains(logged.String(), "SQLSTATE "+state[1]) {
+					t.Errorf("the Host's log does not name SQLSTATE %s: %q", state[1], logged.String())
 				}
 				if !strings.Contains(logged.String(), "declared update") {
 					t.Errorf("the Host's log does not hold the reason: %q", logged.String())

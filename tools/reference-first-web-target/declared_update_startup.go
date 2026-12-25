@@ -165,11 +165,20 @@ func (a targetAuthorizer) Authorize(ctx context.Context, request command.Request
 	if err == nil {
 		return nil
 	}
-	log.Printf("declared update refused by the Host effect check: %v", err)
+	log.Printf("declared update refused by the Host effect check: %q", hostEffectLogReason(err))
 	if errors.Is(err, errHostEffectDenied) {
 		return err
 	}
 	return fmt.Errorf("%w: %w", webcomposition.ErrTargetPermissionUnavailable, err)
+}
+
+// hostEffectLogReason tells a denial from a check that could not decide. The
+// check may read a database, so its own text can hold stored values.
+func hostEffectLogReason(err error) string {
+	if errors.Is(err, errHostEffectDenied) {
+		return errHostEffectDenied.Error()
+	}
+	return webcomposition.LogReason(err)
 }
 
 func refuseDeclaredUpdate(w http.ResponseWriter, status int, code, message string) {
@@ -381,7 +390,7 @@ func buildDeclaredUpdateWiring(
 			if err == nil {
 				return nil
 			}
-			log.Printf("declared update refused inside its save: %q", err)
+			log.Printf("declared update refused inside its save: %q", hostEffectLogReason(err))
 			if errors.Is(err, errHostEffectDenied) {
 				return &command.ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "the permission is no longer current", Cause: err}
 			}
@@ -513,7 +522,7 @@ func buildDeclaredUpdateWiring(
 				return
 			}
 			if err := requireDeclaredUpdateScope(r, db, config.ScopeOrderID, update.Key, lineQuery); errors.Is(err, webcomposition.ErrTargetPermissionUnavailable) {
-				log.Printf("declared update scope could not be read: %v", err)
+				log.Printf("declared update scope could not be read: %q", webcomposition.LogReason(err))
 				refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE",
 					"the target permission could not be determined")
 				return
