@@ -307,6 +307,11 @@ func buildDeclaredUpdateWiring(
 	if err != nil {
 		return nil, err
 	}
+	if update.DetailRelation != "" {
+		if err := store.CheckDefaultIsolation(context.Background()); err != nil {
+			return nil, fmt.Errorf("declared update %s: %w", config.OperationID, err)
+		}
+	}
 	// The declared transition target is written even when the Capability has no
 	// input for it.
 	fixed := map[core.CanonicalID]string{}
@@ -337,7 +342,7 @@ func buildDeclaredUpdateWiring(
 			if err == nil {
 				return nil
 			}
-			log.Printf("declared update refused inside its save: %v", err)
+			log.Printf("declared update refused inside its save: %q", err)
 			if errors.Is(err, errHostEffectDenied) {
 				return &command.ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "the permission is no longer current", Cause: err}
 			}
