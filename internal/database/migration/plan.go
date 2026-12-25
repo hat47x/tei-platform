@@ -81,7 +81,9 @@ func isSQLiteHistory(table physical.Table) bool {
 // KeepUnmapped leaves out of a plan every removal of a table, a view or a column
 // the Workspace does not map, with the unique constraints, foreign keys and
 // indexes on such a column and the foreign keys to such a table or column, and of
-// a mapped column's default. It returns what it kept.
+// a mapped column's default. A unique constraint or index a kept foreign key
+// references is kept too: without it SQLite refuses every later write to that
+// key's table. It returns what it kept.
 //
 // Neither the version Source nor the applied history records which tables and
 // columns TEI created, so "the mapping no longer names it" cannot be told from
@@ -90,7 +92,7 @@ func isSQLiteHistory(table physical.Table) bool {
 //
 // The observation does not list the columns an index expression or predicate
 // reads, so on a table with an unmapped column such an index is kept too.
-func KeepUnmapped(diff schemadiff.Diff) (schemadiff.Diff, []string) {
+func KeepUnmapped(diff schemadiff.Diff, actual physical.SchemaSnapshot) (schemadiff.Diff, []string) {
 	key := func(parts ...string) string { return strings.ToLower(strings.Join(parts, "\x1f")) }
 	unmapped, unmappedIn, declared := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	unmappedTable := map[string]bool{}
@@ -110,6 +112,25 @@ func KeepUnmapped(diff schemadiff.Diff) (schemadiff.Diff, []string) {
 			declared[key(change.Table, name, strconv.FormatBool(change.ForeignKey != nil))] = true
 		}
 	}
+	// A dropped table's own foreign keys are not in the diff, so they are read from
+	// the observation. A key's columns may be listed in any order.
+	uniqueKey := func(table string, columns []string) string {
+		columns = slices.Clone(columns)
+		for i := range columns {
+			columns[i] = strings.ToLower(columns[i])
+		}
+		slices.Sort(columns)
+		return key(append([]string{table}, columns...)...)
+	}
+	referencedByKept := map[string]bool{}
+	for _, table := range actual.Tables {
+		name := table.QualifiedName()
+		for _, fk := range table.ForeignKeys {
+			if unmappedTable[key(name)] || slices.ContainsFunc(fk.Columns, func(column string) bool { return unmapped[key(name, column)] }) {
+				referencedByKept[uniqueKey(referencedTable(name, fk), fk.ReferencedColumns)] = true
+			}
+		}
+	}
 	var changes []schemadiff.Change
 	var kept []string
 	for _, change := range diff.Changes {
@@ -127,13 +148,13 @@ func KeepUnmapped(diff schemadiff.Diff) (schemadiff.Diff, []string) {
 			item := kind + " " + name + " on " + change.Table
 			keep := slices.ContainsFunc(columns, func(column string) bool { return unmapped[key(change.Table, column)] })
 			if fk := change.ForeignKey; fk != nil {
-				schema := fk.ReferencedSchema
-				if schema == "" { // SQLite observes none: the table is in the same schema.
-					schema, _, _ = strings.Cut(change.Table, ".")
-				}
-				referenced := schema + "." + fk.ReferencedTable
+				referenced := referencedTable(change.Table, *fk)
 				keep = keep || unmappedTable[key(referenced)] ||
 					slices.ContainsFunc(fk.ReferencedColumns, func(column string) bool { return unmapped[key(referenced, column)] })
+			}
+			if !keep && referencedByKept[uniqueKey(change.Table, uniqueColumns(change))] {
+				keep = true
+				item += " (a foreign key that is kept references it)"
 			}
 			if !keep && unmappedIn[key(change.Table)] && readsUnlistedColumns(change.Index) {
 				keep = true
@@ -160,6 +181,28 @@ func KeepUnmapped(diff schemadiff.Diff) (schemadiff.Diff, []string) {
 	}
 	diff.Changes = changes
 	return diff, kept
+}
+
+func referencedTable(table string, fk physical.ForeignKey) string {
+	schema := fk.ReferencedSchema
+	if schema == "" { // SQLite observes none: the table is in the same schema.
+		schema, _, _ = strings.Cut(table, ".")
+	}
+	return schema + "." + fk.ReferencedTable
+}
+
+// uniqueColumns returns the columns a foreign key can reference through the
+// changed constraint or index, or nil when it cannot.
+func uniqueColumns(change schemadiff.Change) (columns []string) {
+	if change.UniqueConstraint != nil {
+		return change.UniqueConstraint.Columns
+	}
+	if change.Index != nil && change.Index.Unique && change.Index.Predicate == nil {
+		for _, indexKey := range change.Index.Keys {
+			columns = append(columns, indexKey.Column)
+		}
+	}
+	return columns
 }
 
 func readsUnlistedColumns(index *physical.Index) bool {
