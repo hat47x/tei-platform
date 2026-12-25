@@ -3,8 +3,11 @@ package migration_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"tei/internal/database/migration"
 	"tei/internal/syntax"
@@ -20,11 +23,16 @@ import (
 // apply has something to run.
 func serverIdentityDefinition(t *testing.T, id string) migration.Definition {
 	t.Helper()
+	return schemaDefinition(t, id, `CREATE TABLE IF NOT EXISTS public.server_identity_probe (`+tableColumnFor(id)+`)`)
+}
+
+func schemaDefinition(t *testing.T, id, statement string) migration.Definition {
+	t.Helper()
 	src := `migration ` + id + ` {
     database sales_core
     recovery forward-fix
     schema sql postgres {
-        CREATE TABLE IF NOT EXISTS public.server_identity_probe (` + tableColumnFor(id) + `)
+        ` + statement + `
     }
 }`
 	definition, err := syntax.NewParser(src).ParseMigration()
@@ -127,20 +135,47 @@ func TestChangedServerIdentityIsRefused(t *testing.T) {
 	}
 }
 
-// A row written before the column existed carries no identity. It is skipped
-// rather than guessed at, so upgrading the binary does not refuse a database
-// whose history predates the record.
+// A history table from before the column existed is refused until its owner adds
+// the column. Its rows then carry no identity, which is skipped rather than
+// guessed at, and a role that may only add history can apply the next version.
 func TestUnknownServerIdentityIsNotCompared(t *testing.T) {
 	db := throwawayDB(t, realDSN(t))
 	if err := applyServerIdentity(t, db, serverIdentityDefinition(t, "20261212_205")); err != nil {
 		t.Fatalf("the first apply failed: %v", err)
 	}
-	if _, err := db.Exec(
-		`UPDATE public.`+migration.MigrationHistoryTable+` SET "server_identity" = '' WHERE "database" = $1`,
-		"sales_core"); err != nil {
-		t.Fatalf("clear the recorded server: %v", err)
+	exec := func(query string) {
+		t.Helper()
+		if _, err := db.Exec(query); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
 	}
-	if err := applyServerIdentity(t, db, serverIdentityDefinition(t, "20261212_206")); err != nil {
+	exec(`ALTER TABLE public.tei_migration_history DROP COLUMN server_identity`)
+	next := schemaDefinition(t, "20261212_206", `ALTER TABLE public.server_identity_probe ADD COLUMN added text`)
+	if err := applyServerIdentity(t, db, next); err == nil || !strings.Contains(err.Error(), `column "server_identity" does not exist`) {
+		t.Fatalf("a history table without the column was not refused for it: %v", err)
+	}
+	exec(`ALTER TABLE public.tei_migration_history ADD COLUMN server_identity text NOT NULL DEFAULT ''`)
+
+	role := fmt.Sprintf("tei_history_writer_%d", time.Now().UnixNano())
+	exec(`CREATE ROLE ` + role + ` LOGIN PASSWORD 'local_fixture_only'`)
+	t.Cleanup(func() { db.Exec(`DROP OWNED BY ` + role + `; DROP ROLE ` + role) })
+	exec(`GRANT USAGE ON SCHEMA public TO ` + role)
+	exec(`ALTER TABLE public.server_identity_probe OWNER TO ` + role)
+	exec(`GRANT SELECT, INSERT ON public.tei_migration_history TO ` + role)
+	u, err := url.Parse(realDSN(t))
+	if err != nil {
+		t.Fatalf("invalid DSN: %v", err)
+	}
+	u.User, u.Path = url.UserPassword(role, "local_fixture_only"), "/"+currentDatabaseName(t, db)
+	writer, err := sql.Open("pgx", u.String())
+	if err != nil {
+		t.Fatalf("database connection: %v", err)
+	}
+	defer writer.Close()
+	if err := applyServerIdentity(t, writer, next); err != nil {
 		t.Fatalf("a history without a recorded server refused the next apply: %v", err)
+	}
+	if got := len(historyRows(t, db)); got != 2 {
+		t.Fatalf("history holds %d entries, want 2", got)
 	}
 }
