@@ -141,7 +141,7 @@ func BuildCommandPlan(world ir.World, applicationID, patternID, capabilityID cor
 		value, provided := values[input.Name]
 		null, refusal := false, ""
 		if provided {
-			null, refusal = checkInput(world, plan.Effect, input.Attribute, input.Type, value, types)
+			value, null, refusal = checkInput(world, plan.Effect, input.Attribute, input.Type, value, types)
 		}
 		plan.Inputs = append(plan.Inputs, CommandPlanInput{
 			Name:      input.Name,
@@ -231,7 +231,7 @@ func buildCommandPatternPlan(world ir.World, applicationID, patternID, capabilit
 		attribute := commandAttributeFor(world, applicationID, patternID, capabilityID, name)
 		null, refusal := false, ""
 		if provided {
-			null, refusal = checkInput(world, plan.Effect, attribute, input.Type, value, types)
+			value, null, refusal = checkInput(world, plan.Effect, attribute, input.Type, value, types)
 		}
 		plan.Inputs = append(plan.Inputs, CommandPlanInput{
 			Name: name, Type: input.Type, Value: value, Provided: provided, Null: null,
@@ -273,16 +273,19 @@ func periodForEffect(world ir.World, data core.CanonicalID) *CommandPeriodRef {
 	return nil
 }
 
-// checkInput applies the shared input check. NULL is an answer only a create may
+// checkInput applies the shared input check and returns the text to store. NULL is an answer only a create may
 // give: in an update an empty value would clear a stored one.
-func checkInput(world ir.World, effect *CommandEffect, attributeID, typeRef core.CanonicalID, value string, types map[core.CanonicalID]semantic.Type) (bool, string) {
+func checkInput(world ir.World, effect *CommandEffect, attributeID, typeRef core.CanonicalID, value string, types map[core.CanonicalID]semantic.Type) (string, bool, string) {
 	column, required := inputColumn(world, effect, attributeID)
 	create := effect != nil && effect.Kind == string(semantic.DataEffectCreate)
 	stored, refusal := operations.CheckInputValue(primitiveTypeOf(typeRef, types), column, create && required, value)
 	if refusal == "" && stored == nil && !create {
 		refusal = "a value is required"
 	}
-	return stored == nil && refusal == "", refusal
+	if refusal != "" || stored == nil {
+		return value, refusal == "", refusal
+	}
+	return *stored, false, ""
 }
 
 // inputColumn finds the one column the effect stores an input in. Two mappings

@@ -53,9 +53,12 @@ func CheckInputValue(primitive core.CanonicalID, column *persistence.ColumnMappi
 		}
 	}
 	if primitive == "std.time" {
-		if _, err := time.Parse("15:04", raw); err != nil {
+		clock, err := time.Parse("15:04", raw)
+		if err != nil {
 			return nil, "a time is HH:MM"
 		}
+		// The column is a varchar, where 9:05 and 09:05 are two values.
+		raw = clock.Format("15:04")
 	}
 	if storage == persistence.StorageDateTimeTZ {
 		canonical, err := detaildigest.CanonicalValue(detaildigest.Column{Storage: storage}, raw)

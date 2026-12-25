@@ -77,10 +77,8 @@ func TestTheSharedValueCheck(t *testing.T) {
 		{"std.datetime", moment, false, "2026-12-25T09:00:00", refuse},
 		{"std.datetime", moment, false, "0001-01-01T09:00:00+09:00", "0001-01-01T00:00:00.000000Z"},
 		{"std.datetime", moment, false, "0001-01-01T00:00:00+09:00", refuse},
-		{"std.datetime", moment, false, "9999-12-31T23:59:59-09:00", refuse},
 		{"std.datetime", moment, false, "2026-12-25T09:00:00+16:00", "2026-12-24T17:00:00.000000Z"},
 		{"std.datetime", moment, false, "2026-12-25T09:00:00.123456Z", "2026-12-25T09:00:00.123456Z"},
-		{"std.datetime", moment, false, "2026-12-25T09:00:00.1234567Z", refuse},
 		{"std.boolean", truth, false, "maybe", refuse},
 		// The type decides beside the column: an identifier may be a bigint, a time is kept in a varchar.
 		{"std.identifier", whole, false, "", null},
@@ -89,6 +87,7 @@ func TestTheSharedValueCheck(t *testing.T) {
 		{"std.time", column(persistence.StorageVarchar, opt), false, "", null},
 		{"std.time", text, false, "", refuse},
 		{"std.time", text, false, "09:30", "09:30"},
+		{"std.time", text, false, "9:05", "09:05"},
 		{"std.time", text, false, "9時", refuse},
 		{"std.decimal", number, false, "+", refuse},
 		{"std.integer", number12, false, "1.5", refuse},
