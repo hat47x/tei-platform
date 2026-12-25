@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 
 	"tei/internal/command"
@@ -92,6 +93,7 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 	w.Header().Set("Content-Type", "application/json")
 	receipt, found, err := journal.LookupReceipt(r.Context(), id)
 	if err != nil {
+		log.Printf("declared update lookup could not read its receipt: %q", webcomposition.LogReason(err))
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "unknown", Code: "LOOKUP_UNAVAILABLE"})
 		return stop, false
