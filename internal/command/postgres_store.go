@@ -51,8 +51,9 @@ type PostgresDataExecutor struct {
 	// with code COMMAND_UNAUTHORIZED only when the permission is not current; any
 	// other error is reported as COMMAND_TRANSACTION_BEGIN_FAILED, a technical
 	// failure that wrote nothing.
-	// The transaction keeps the database's default isolation, so the check must
-	// lock the permission rows it reads (FOR UPDATE) and must not commit. An
+	// The transaction is READ COMMITTED when the save compares the shown detail
+	// rows, and otherwise keeps the database's default isolation. So the check
+	// must lock the permission rows it reads (FOR UPDATE) and must not commit. An
 	// Executor that wraps this one may have written first, so the Invoker reports
 	// either answer as a failed execution.
 	ConfirmInTransaction func(context.Context, *sql.Tx, Request) error
