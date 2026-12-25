@@ -47,6 +47,7 @@ func TestApplicationSchemaKeepsTheSQLiteHistoryOutOfPlans(t *testing.T) {
 	}
 	const name = migration.MigrationHistoryTable
 	history := table("main", name, "version", "checksum", "applied_at", "tool")
+	capitals := table("main", strings.ToUpper(name), "VERSION", "checksum", "applied_at", "tool")
 	view := history
 	view.Kind = physical.TableKindView
 	for _, tc := range []struct {
@@ -55,12 +56,15 @@ func TestApplicationSchemaKeepsTheSQLiteHistoryOutOfPlans(t *testing.T) {
 		changes         int
 	}{
 		{"the history table", nil, []physical.Table{history}, 0},
+		{"the history table in capitals", nil, []physical.Table{capitals}, 0},
 		{"beside an undeclared table", nil, []physical.Table{history, table("main", "other", "id")}, 1},
 		{"a business table of the same name", nil, []physical.Table{table("main", name, "id", "note")}, 1},
+		{"a business table of the same name in capitals", nil, []physical.Table{table("main", strings.ToUpper(name), "id", "note")}, 1},
 		{"one more column", nil, []physical.Table{table("main", name, "version", "checksum", "applied_at", "tool", "note")}, 1},
 		{"a view of the same shape", nil, []physical.Table{view}, 1},
 		{"another schema", nil, []physical.Table{table("archive", name, "version", "checksum", "applied_at", "tool")}, 1},
 		{"a declared table of the same shape", []physical.Table{history}, []physical.Table{history}, 0},
+		{"a declared table of the same shape in capitals", []physical.Table{capitals}, []physical.Table{history}, 0},
 		{"a declared table of the same shape, missing", []physical.Table{history}, nil, 1 + len(history.Columns)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -77,7 +81,7 @@ func TestApplicationSchemaKeepsTheSQLiteHistoryOutOfPlans(t *testing.T) {
 	}
 	for _, declared := range []physical.Table{
 		table("main", name, "id", "note"),
-		table("main", strings.ToUpper(name), "version", "checksum", "applied_at", "tool"),
+		table("main", strings.ToUpper(name), "id", "note"),
 	} {
 		desired := physical.SchemaSnapshot{Database: "sales", Tables: []physical.Table{declared}}
 		actual := physical.SchemaSnapshot{Database: "sales", Tables: []physical.Table{history}}
