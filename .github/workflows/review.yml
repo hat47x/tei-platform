@@ -2,32 +2,26 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  handwritten:
+  sqlite:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {ref: "0fe1b772da1a16cfbc24286c94447a0fd1293d63", fetch-depth: 0}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {path: review}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
-      - shell: bash {0}
+      - shell: bash
         run: |
-          go build -o /tmp/gen ./tools/reference-application-binary/cmd/tei-application-binary || exit 1
-          git checkout -q 3a703323d2ba1f5f72045a17521165c6c7a59fe0; go build -o /tmp/tei ./cmd/tei || exit 1; git checkout -q 0fe1b772da1a16cfbc24286c94447a0fd1293d63
-          cp -r reference/workspace /tmp/ws
-          /tmp/tei desired-schema -workspace /tmp/ws -database sales_core -provider sqlite -format sql > /tmp/new.sql; echo "R desired-schema exit $? tables $(grep -c 'CREATE TABLE' /tmp/new.sql)"
-          echo '{"database":"sales_core"}' > /tmp/actual.json
-          /tmp/tei plan-migration -workspace /tmp/ws -database sales_core -provider sqlite -actual /tmp/actual.json -version 20261225_001 -plan-source > /tmp/plan.tei; echo "R plan exit $?"
-          norm() { tr -s ' \n;' ' ' | sed 's/^ //;s/ $//'; }
-          sed -n '/schema sql sqlite {/,/^    }/p' /tmp/plan.tei | sed '1d;$d' | norm > /tmp/a; norm < /tmp/new.sql > /tmp/b; cmp -s /tmp/a /tmp/b && echo "R the plan from an empty database and desired-schema state the same SQL" || { echo "R SQL differs"; diff <(fold -w150 /tmp/a) <(fold -w150 /tmp/b) | head -6 | sed 's/^/R | /'; }
-          D=/tmp/ws/databases/sales-core/migrations; rm -rf $D; mkdir -p $D/20261225_001
-          /tmp/tei plan-migration -workspace reference/workspace -database sales_core -provider sqlite -actual /tmp/actual.json -version 20261225_001 > /tmp/plan.json 2>/dev/null
-          /tmp/tei migration-apply -plan /tmp/plan.json -confirm sales_core 2>&1 | grep message | cut -c1-300 | sed 's/^/R migration-apply | /'
-          put() { cp "$1" $D/20261225_001/migration.tei; }
-          hand() { printf 'migration 20261225_001 {\n    database sales_core\n    recovery forward-fix\n\n    schema sql sqlite {\n'; sed 's/^/        /' "$1"; printf '    }\n}\n'; }
-          sed '/^    based-on /d' /tmp/plan.tei > /tmp/v1; hand /tmp/new.sql > /tmp/v2; sed 's/"main"\.//g' /tmp/new.sql > /tmp/short.sql; hand /tmp/short.sql > /tmp/v3
-          cd tools/reference-application-binary
-          n=0; for v in "plan, based-on removed" "desired-schema, by hand" "desired-schema, by hand, without main."; do n=$((n+1)); put /tmp/v$n; rm -rf /tmp/out /tmp/app /tmp/new.db
-            /tmp/gen -workspace /tmp/ws -application order_entry -out /tmp/out -binary /tmp/app > /tmp/log 2>&1; echo "R == $v: generate exit $?"
-            for i in 1 2; do TEI_DSN=/tmp/new.db /tmp/app migrate > /tmp/log 2>&1; echo "R migrate $i exit $? $(head -c 200 /tmp/log | tr '\n' ' ')"; done
-            python3 -c "import sqlite3;c=sqlite3.connect('/tmp/new.db');print('R tables',[r[0] for r in c.execute(\"select name from sqlite_master where type='table' order by 1\")],'history',c.execute('select version from tei_migration_history').fetchall())"; done
+          set -e
+          git checkout -q 3a703323d2ba1f5f72045a17521165c6c7a59fe0; go build -o /tmp/tei ./cmd/tei; git checkout -q 0fe1b772da1a16cfbc24286c94447a0fd1293d63
+          T=./tools/reference-application-binary; go build -o /tmp/gen-pr $T/cmd/tei-application-binary
+          python3 - <<'P'
+          p="tools/reference-application-binary/internal/appgen/model.go"; b=open(p).read()
+          o='''("[^"]+"|[A-Za-z_][A-Za-z0-9_$."]*)'''; assert b.count(o)==1
+          open(p,"w").write(b.replace(o,'''((?:"[^"]+"\\.)*"[^"]+"|[A-Za-z_][A-Za-z0-9_$."]*)'''))
+          P
+          git diff -U0 | grep '^[+-]var' ; go build -o /tmp/gen-fix $T/cmd/tei-application-binary
+          python3 review/checks/sqlite.py
+          go test -count=1 $T/internal/appgen 2>&1 | tail -3
