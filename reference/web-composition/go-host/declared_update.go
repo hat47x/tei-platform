@@ -277,6 +277,10 @@ func validateDeclaredUpdateRequest(
 // detailDigestForm is the published form of a detail-set digest.
 var detailDigestForm = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
+// ErrTargetPermissionUnavailable is what a Command authorizer wraps when it
+// could not determine the permission, as opposed to a denial.
+var ErrTargetPermissionUnavailable = errors.New("the target permission could not be determined")
+
 func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	u := h.Update
 	reply := func(status int, a DeclaredUpdateAnswer) {
