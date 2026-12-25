@@ -1,3 +1,0 @@
-pattern exception_register.exceptions header-detail {
-    relation governance.regulation.exceptions
-}

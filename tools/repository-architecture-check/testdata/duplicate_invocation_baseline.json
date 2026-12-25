@@ -1,6 +1,0 @@
-{
-  "schemaVersion": "tei.duplicate-invocation-baseline/v0",
-  "measuredAt": "2026-12-19",
-  "scope": "同じワークフロー内で、同じパッケージの同じ試験を2つの -run 式が選ぶもの。新しい重複は落ちる。ここから消えたものも落ちる（縮むことだけ許す）。whole-package 実行と選択の重なりはこの baseline の対象外（計測のみ）。実測0件のため空。",
-  "gaps": []
-}
