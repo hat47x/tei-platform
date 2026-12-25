@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -138,6 +139,75 @@ func TestGeneratedScreenReleasesAnAttemptOnlyAfterARefusalAndALookup(t *testing.
 				if want.Cleared {
 					t.Errorf("the open page still sent %s", call)
 				}
+			}
+		})
+	}
+}
+
+// A receipt is bound to the screen's source revision. After a regeneration the
+// kept attempt is neither looked up nor given up, and the screen says why.
+func TestGeneratedScreenExplainsAnAttemptOfAnEarlierGeneration(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	type save struct {
+		Name        string         `json:"name"`
+		Body        map[string]any `json:"body"`
+		Save        any            `json:"save"`
+		Regenerated bool           `json:"regenerated"`
+		Writer      string         `json:"writer"`
+	}
+	lost := map[string]any{"status": 502, "body": map[string]string{"status": "unknown", "code": "HOST_OUTCOME_UNKNOWN"}}
+	conflict := map[string]any{"status": 409, "body": map[string]string{"status": "rejected", "code": "SAVE_EXPECTED_STATE_CONFLICT", "conflict": "row-version"}}
+	versioned := map[string]any{"id": "1", "expectedVersion": "1"}
+	unversioned := map[string]any{"id": "1", "amount": "10", "expected": map[string]string{"amount": "10"}}
+	cases := []struct {
+		save
+		newTab bool
+	}{
+		{save{"lost answer", versioned, lost, true, "w"}, true},
+		{save{"conflict", versioned, conflict, true, "w"}, true},
+		{save{"no version", unversioned, lost, true, "w"}, false},
+		{save{"another writer", versioned, lost, true, "other"}, false},
+	}
+	inputs := make([]save, len(cases))
+	for i := range cases {
+		inputs[i] = cases[i].save
+	}
+	raw, err := json.Marshal(inputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script, input := filepath.Join(dir, "screen.js"), filepath.Join(dir, "cases.json")
+	if err := os.WriteFile(script, []byte(screenOperationResultScriptForTest(t)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(input, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(node, filepath.Join("testdata", "screen_recovery_release.cjs"), script, input).Output()
+	if err != nil {
+		t.Fatalf("run the generated script: %v", err)
+	}
+	var got []struct {
+		KeptAfterLookup bool
+		Calls, Buttons  []string
+		Next            string
+		Submit          bool
+	}
+	if err := json.Unmarshal(out, &got); err != nil || len(got) != len(cases) {
+		t.Fatalf("report: %v\n%s", err, out)
+	}
+	for i, want := range cases {
+		t.Run(want.Name, func(t *testing.T) {
+			g := got[i]
+			if !g.KeptAfterLookup || len(g.Calls) != 0 || len(g.Buttons) != 0 || g.Submit {
+				t.Errorf("got %+v, want the attempt kept, nothing sent and no button", g)
+			}
+			if !strings.Contains(g.Next, "作り直された") || strings.Contains(g.Next, "新しいタブ") != want.newTab {
+				t.Errorf("next step %q, want a new tab suggested=%t", g.Next, want.newTab)
 			}
 		})
 	}
