@@ -1,0 +1,144 @@
+//go:build !tei_order_only && !tei_repair_only
+
+package main
+
+// Review only (not for merge). Drives review03n.mjs: the generated screen in Chrome,
+// the normal Host and PostgreSQL. The script asks this side to move the Host, the
+// database and the answers; nothing in the browser is stubbed.
+
+import (
+	"crypto/ed25519"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"testing"
+	"time"
+
+	webcomposition "tei/reference/web-composition/go-host"
+)
+
+func review03nExpired(t *testing.T, key ed25519.PrivateKey, person string) string {
+	b64 := base64.RawURLEncoding.EncodeToString
+	header, _ := json.Marshal(map[string]any{"alg": "EdDSA", "kid": "k1"})
+	claims, _ := json.Marshal(map[string]any{"iss": normalStartHostIssuer, "sub": person, "aud": normalStartHostClientID,
+		"exp": time.Now().Add(-5 * time.Minute).Unix(), "iat": time.Now().Add(-time.Hour).Unix()})
+	signing := b64(header) + "." + b64(claims)
+	return signing + "." + b64(ed25519.Sign(key, []byte(signing)))
+}
+
+func review03nSwitch(t *testing.T, p *writerProbe, key ed25519.PrivateKey, csrf webcomposition.CSRFIssuer) {
+	t.Helper()
+	person := func(name, token string) map[string]any {
+		issued, err := csrf.Issue(webcomposition.Principal{ProviderID: normalStartHostProvider, Issuer: normalStartHostIssuer, Subject: name, PrincipalID: "principal-" + name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return map[string]any{"headers": map[string]string{normalStartHostHeader: token, "X-CSRF-Token": issued.Token},
+			"cookies": map[string]string{issued.Cookie.Name: issued.Cookie.Value}}
+	}
+	cmd := exec.CommandContext(t.Context(), "node", "testdata/review03n.mjs")
+	cmd.Stderr = os.Stderr
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	send, events := json.NewEncoder(input), json.NewDecoder(output)
+	_ = send.Encode(map[string]any{"url": p.appURL, "route": p.route,
+		"A": person("editor", normalStartToken(t, key, "editor")), "B": person("editor2", normalStartToken(t, key, "editor2")),
+		"expired": person("editor", review03nExpired(t, key, "editor"))})
+	exec := func(statement string) {
+		if _, err := p.selectedDB.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var held *sql.Tx
+	for {
+		var ask struct{ Do, Text string }
+		if err := events.Decode(&ask); err != nil {
+			break
+		}
+		reply := map[string]any{}
+		switch ask.Do {
+		case "say":
+			t.Logf("RESULT %s", ask.Text)
+			continue
+		case "reset":
+			p.drop.Store(false)
+			p.target.Store(p.selectedHost)
+			exec(`delete from public.tei_update_receipts`)
+			exec(`update public.order_lines set unit_price=25, row_version=2 where order_line_id='3'`)
+		case "drop":
+			p.drop.Store(ask.Text == "on")
+		case "denied":
+			p.target.Store(p.deniedHost)
+		case "selected":
+			p.target.Store(p.selectedHost)
+		case "lock":
+			if held, err = p.selectedDB.Begin(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := held.Exec(`select 1 from public.order_lines where order_line_id='3' for update`); err != nil {
+				t.Fatal(err)
+			}
+		case "unlock":
+			if err := held.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+		case "waiting":
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+				var n int
+				if err := p.selectedDB.QueryRow(`select count(*) from pg_stat_activity where wait_event_type='Lock' and datname=current_database()`).Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				if fmt.Sprint(n) == ask.Text {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("%d saves wait, want %s", n, ask.Text)
+				}
+			}
+		case "history":
+			var history string
+			if err := p.selectedDB.QueryRow(`select coalesce(string_agg(prior_price||'->'||price||' v'||version||' xid '||xmin, '; ' order by id), '') from public.writer_audit where id > ($1::text)::bigint`, ask.Text).Scan(&history); err != nil {
+				t.Fatal(err)
+			}
+			reply["commits"] = history
+		case "mark":
+			var id int64
+			if err := p.selectedDB.QueryRow(`select coalesce(max(id), 0) from public.writer_audit`).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			reply["id"] = fmt.Sprint(id)
+		case "sql":
+			exec(ask.Text)
+		case "state":
+			var price, version, receipts string
+			if err := p.selectedDB.QueryRow(`select unit_price::text, row_version::text, (select count(*)::text from public.tei_update_receipts) from public.order_lines where order_line_id='3'`).Scan(&price, &version, &receipts); err != nil {
+				t.Fatal(err)
+			}
+			host := []string{}
+			for len(p.lookupResults) > 0 {
+				host = append(host, <-p.lookupResults)
+			}
+			reply["row"], reply["receipts"], reply["lookups"], reply["saves"] = price+" v"+version, receipts, host, p.attempts.Load()
+		default:
+			t.Fatalf("unknown request %q", ask.Do)
+		}
+		if err := send.Encode(reply); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("browser: %v", err)
+	}
+}
