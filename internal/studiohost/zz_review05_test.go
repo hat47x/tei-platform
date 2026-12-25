@@ -51,6 +51,7 @@ func review05(t *testing.T, null string) {
 	edit("semantic/school/student.tei", "    attribute status type std.code\n", "    attribute status type std.code\n    attribute heldOn type std.date\n    attribute seenAt type std.datetime\n    attribute active type std.boolean\n    attribute weight type std.decimal\n")
 	edit("databases/school-core/persistence/student.tei",
 		"class_id -> class_id storage int64 required", "class_id -> class_id storage int64 "+null,
+		"full_name -> full_name storage varchar required", "full_name -> full_name storage varchar(5) required",
 		"score -> score storage decimal required", "score -> score storage decimal "+null,
 		"status -> status storage varchar required\n", "status -> status storage varchar "+null+"\n"+
 			"    column school.student.held_on -> held_on storage date "+null+"\n"+
@@ -87,7 +88,7 @@ func review05(t *testing.T, null string) {
 	if _, err := db.Exec(`DROP TABLE IF EXISTS public.school_students`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`CREATE TABLE public.school_students (student_id bigint PRIMARY KEY, class_id bigint` + not + `, full_name text NOT NULL, score numeric` + not + `, status text` + not + `, held_on date` + not + `, seen_at timestamptz` + not + `, active boolean` + not + `, weight numeric(12,3)` + not + `)`); err != nil {
+	if _, err := db.Exec(`CREATE TABLE public.school_students (student_id bigint PRIMARY KEY, class_id bigint` + not + `, full_name varchar(5) NOT NULL, score numeric` + not + `, status text` + not + `, held_on date` + not + `, seen_at timestamptz` + not + `, active boolean` + not + `, weight numeric(12,3)` + not + `)`); err != nil {
 		t.Fatal(err)
 	}
 	adapter, err := standardadapter.New(loaded.World, db, standardadapter.PostgresDialect(), "school_core")
@@ -135,17 +136,7 @@ func review05(t *testing.T, null string) {
 		}
 		return "[" + out + "]"
 	}
-	for _, v := range []string{"5", "+5", "-5", "-0", ".5", "5.", " 5 ", "1e3", "1E-2", "1.2345", "1.2355", "0.0004", "999999999.999", "999999999.9996", "1000000000", "1e400", "1e-400", "1_000", "0x10", "0x1p4", "1,000", "\uff15", "NaN", "Infinity", "-", "."} {
-		try("="+v+" pg="+raw("numeric(12,3)", v), "weight", v, false)
-		try("="+v+" pg="+raw("numeric", v), "score", v, false)
-	}
-	for _, v := range []string{"5", "+5", "-0", " 5 ", "1_000", "0x10", "5.0", "\uff15"} {
-		try("="+v+" pg="+raw("bigint", v), "class_id", v, false)
-	}
-	for _, v := range []string{"2026-12-25T09:00:00+15:59", "2026-12-25T09:00:00+16:00", "0001-01-01T00:00:00+09:00", "0001-01-01T09:00:00+09:00", "9999-12-31T23:59:59-09:00", "2026-12-25T09:00:00.1234567Z", "2026-12-25T23:59:60Z", "2026-12-25t09:00:00z"} {
-		try("="+v+" pg="+raw("timestamptz", v), "seen_at", v, false)
-	}
-	for _, v := range []string{"true", "TRUE", " true ", "t", "1", "yes"} {
-		try("="+v+" pg="+raw("boolean", v), "active", v, false)
+	for _, v := range []string{"12345", "123456", "12345  ", "あいうえお", "あいうえおか", "a\x00b"} {
+		try("="+v+" pg="+raw("varchar(5)", v), "full_name", v, false)
 	}
 }
