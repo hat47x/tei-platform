@@ -102,18 +102,17 @@ func copyInputs(inputs map[string]any) map[string]any {
 // are business input refusals before the DML.
 func TestTheDerivedCreateEntranceValidatesBeforeItInvokesTheService(t *testing.T) {
 	root := validationWorkspace(t)
-	valid := map[string]any{"sales.order.order_id": "1", "sales.order.status": "open"}
+	valid := map[string]any{"sales.order.order_id": "1", "sales.order.status": ""}
 	for _, tc := range []struct {
 		name   string
 		inputs map[string]any
 		ok     bool
 		text   string
 	}{
-		{"complete create", valid, true, ""},
+		{"complete create with empty operation-input text on a NOT NULL column", valid, true, ""},
 		{"missing operation-input", map[string]any{"sales.order.order_id": "1"}, false, "status is missing"},
 		{"missing business key", map[string]any{"sales.order.status": "open"}, false, "order_id is missing"},
 		{"empty business key", map[string]any{"sales.order.order_id": "", "sales.order.status": "open"}, false, "required"},
-		{"empty optional value on a non-nullable column", map[string]any{"sales.order.order_id": "1", "sales.order.status": ""}, false, "not nullable"},
 		{"value is not a string", map[string]any{"sales.order.order_id": 7, "sales.order.status": "open"}, false, "not a string"},
 		{"unknown input", map[string]any{"sales.order.order_id": "1", "sales.order.status": "open", "sales.order.unknown": "x"}, false, "not an input"},
 	} {
@@ -210,10 +209,37 @@ func TestCreateValueRequirementComesFromTheAttributeContractAndTheTypeIsChecked(
 	if _, failure := validateDerivedCreateInputs(loaded.World, app, id, badDay); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" {
 		t.Fatalf("a malformed date was not an input refusal: %+v", failure)
 	}
-	emptyRequiredColumn := copyInputs(base)
-	emptyRequiredColumn["sales.order.status"] = ""
-	if _, failure := validateDerivedCreateInputs(loaded.World, app, id, emptyRequiredColumn); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" || !strings.Contains(failure.Message, "not nullable") {
-		t.Fatalf("an empty optional value on a non-nullable column was not an input refusal: %+v", failure)
+	// An empty text is not NULL: it is accepted even in a NOT NULL text column.
+	emptyTextOnRequiredColumn := copyInputs(base)
+	emptyTextOnRequiredColumn["sales.order.status"] = ""
+	if clean, failure := validateDerivedCreateInputs(loaded.World, app, id, emptyTextOnRequiredColumn); failure != nil || clean["sales.order.status"] != "" {
+		t.Fatalf("an empty text on a NOT NULL text column must stay empty: out=%#v failure=%+v", clean, failure)
+	}
+	// A numeric empty on a NOT NULL decimal column is still a contradiction.
+	emptyNumericOnRequiredColumn := copyInputs(base)
+	emptyNumericOnRequiredColumn["sales.order.total"] = ""
+	if _, failure := validateDerivedCreateInputs(loaded.World, app, id, emptyNumericOnRequiredColumn); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" || !strings.Contains(failure.Message, "not nullable") {
+		t.Fatalf("an empty optional number on a non-nullable column was not an input refusal: %+v", failure)
+	}
+	// The bigint column must accept exactly the 64-bit range, not arbitrary digits.
+	for _, overflow := range []string{"9223372036854775808", "-9223372036854775809"} {
+		tooBig := copyInputs(base)
+		tooBig["sales.order.customer_id"] = overflow
+		if _, failure := validateDerivedCreateInputs(loaded.World, app, id, tooBig); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" {
+			t.Fatalf("customer_id %s was not a bigint range refusal: %+v", overflow, failure)
+		}
+	}
+	for _, boundary := range []string{"9223372036854775807", "-9223372036854775808"} {
+		edge := copyInputs(base)
+		edge["sales.order.customer_id"] = boundary
+		if _, failure := validateDerivedCreateInputs(loaded.World, app, id, edge); failure != nil {
+			t.Fatalf("customer_id %s (a valid bigint boundary) was refused: %+v", boundary, failure)
+		}
+	}
+	yearZero := copyInputs(base)
+	yearZero["sales.order.ordered_on"] = "0000-01-01"
+	if _, failure := validateDerivedCreateInputs(loaded.World, app, id, yearZero); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" {
+		t.Fatalf("date year 0 was not an input refusal: %+v", failure)
 	}
 
 	// An attribute declaration (not the business key) makes its empty value a

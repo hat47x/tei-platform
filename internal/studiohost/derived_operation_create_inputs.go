@@ -1,6 +1,7 @@
 package studiohost
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
@@ -104,6 +105,11 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
 				return out, businessRejection("INVALID_COMMAND_INPUT",
 					"input "+key+" is required and its value is empty")
 			}
+			if textStorage {
+				// An empty text is not NULL: it stays empty in a NOT NULL
+				// column too (Owner decision), just like one space does.
+				continue
+			}
 			if storage == "" {
 				return out, businessRejection("INVALID_COMMAND_INPUT",
 					"input "+key+" is empty, and its persisted storage is not declared so it cannot be given NULL")
@@ -116,10 +122,6 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
 			if nullability != persistence.Optional {
 				return out, businessRejection("INVALID_COMMAND_INPUT",
 					"input "+key+" is empty, but its persisted column is not nullable")
-			}
-			if textStorage {
-				// An empty text stays an empty string (Owner decision).
-				continue
 			}
 			// Empty is "no value": the nullable non-text column receives NULL.
 			out[key] = nil
@@ -155,7 +157,7 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
 func createStorageValueRefusal(storage, text string) string {
 	switch persistence.StorageType(storage) {
 	case persistence.StorageInt64:
-		if !isDigitSpelling(text, false) {
+		if _, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64); err != nil {
 			return "the column stores an int64 and expects an integer"
 		}
 	case persistence.StorageDecimal:
@@ -170,9 +172,15 @@ func createStorageValueRefusal(storage, text string) string {
 		if _, err := time.Parse("2006-01-02", text); err != nil {
 			return "the column stores a date and expects YYYY-MM-DD"
 		}
+		if date, _ := time.Parse("2006-01-02", text); date.Year() < 1 {
+			return "the column stores a date and year 0 does not exist in the database"
+		}
 	case persistence.StorageDateTimeTZ:
 		if _, err := time.Parse(time.RFC3339, text); err != nil {
 			return "the column stores a timestamp with time zone and expects RFC3339"
+		}
+		if instant, _ := time.Parse(time.RFC3339, text); instant.Year() < 1 {
+			return "the column stores a timestamp and year 0 does not exist in the database"
 		}
 	}
 	return ""
@@ -242,9 +250,15 @@ func createDateValueRefusal(channel operations.DialogueChannel, name, text strin
 		if _, err := time.Parse("2006-01-02", text); err != nil {
 			return "the date must be YYYY-MM-DD"
 		}
+		if date, _ := time.Parse("2006-01-02", text); date.Year() < 1 {
+			return "the date must have a year the database has"
+		}
 	case "std.datetime":
 		if _, err := time.Parse(time.RFC3339, text); err != nil {
 			return "the datetime must be RFC3339 with an offset"
+		}
+		if instant, _ := time.Parse(time.RFC3339, text); instant.Year() < 1 {
+			return "the datetime must have a year the database has"
 		}
 	case "std.time":
 		if _, err := time.Parse("15:04", text); err != nil {
