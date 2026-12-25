@@ -1,0 +1,199 @@
+name: TEI 専門分野の参照実装の手計算 Expected を名指しで検収する
+
+# 計画(CPM)・Solver・DOE・統計・単位・状態機械の 6 参照実装は、それぞれ
+# 「実装から独立して手で計算した Expected」を持つ。repository-health の
+# go test ./... でも走るが、失敗したときにどの主張が落ちたかを名指ししない。
+# ここでは実装ごとに 1 ログを取り、手計算 Expected の試験名を required として
+# PASS 行を要求する。同名の決定性試験が複数実装にあるため、ログは実装ごとに
+# 分ける（1 つの名前が別パッケージの PASS で満たされるのを避ける）。
+# SKIP と FAIL は成功とみなさない。
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+    paths:
+      - '.github/workflows/tei-reference-domain-toolkits-ci.yml'
+      - 'tools/reference-planning-cpm/**'
+      - 'tools/reference-solver-enumeration/**'
+      - 'tools/reference-doe-full-factorial/**'
+      - 'tools/reference-statistics-sample/**'
+      - 'tools/reference-unit-conversion/**'
+      - 'tools/reference-state-machine/**'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tei-reference-domain-toolkits-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOENV: off
+  GOWORK: off
+  GOFLAGS: ''
+  GOTOOLCHAIN: local
+
+jobs:
+  domain-toolkits:
+    name: 専門分野の参照実装の手計算 Expected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout the exact PR merge HEAD
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: 計画(CPM)の手計算 Expected
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/planning-cpm.log"
+          # BEGIN generated: ci-selection run "^TestBaseFixtureMatchesTheHandComputedSchedule$|^TestCycleIsRejectedAndNamed$|^TestResourceBoundariesSingleTaskAndMilestone$|^TestResourceScenarioAddsTheConstraintInsteadOfCorrectingTheCPM$|^TestTheSameInputComputesTheSameBytes$|^TestTreatingParentsAsPrecedenceTurnsTheBaseFixtureIntoACycle$"
+          go test -count=1 -v -timeout 10m -run '^TestBaseFixtureMatchesTheHandComputedSchedule$|^TestCycleIsRejectedAndNamed$|^TestResourceBoundariesSingleTaskAndMilestone$|^TestResourceScenarioAddsTheConstraintInsteadOfCorrectingTheCPM$|^TestTheSameInputComputesTheSameBytes$|^TestTreatingParentsAsPrecedenceTurnsTheBaseFixtureIntoACycle$' \
+            ./tools/reference-planning-cpm 2>&1 | tee -a "$log"
+          # END generated: ci-selection run "^TestBaseFixtureMatchesTheHandComputedSchedule$|^TestCycleIsRejectedAndNamed$|^TestResourceBoundariesSingleTaskAndMilestone$|^TestResourceScenarioAddsTheConstraintInsteadOfCorrectingTheCPM$|^TestTheSameInputComputesTheSameBytes$|^TestTreatingParentsAsPrecedenceTurnsTheBaseFixtureIntoACycle$"
+          if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
+            echo "a required CPM check skipped or failed:" >&2
+            grep -E -- '^[[:space:]]*--- (SKIP|FAIL):' "$log" >&2
+            exit 1
+          fi
+          required=(
+            'TestBaseFixtureMatchesTheHandComputedSchedule'
+            'TestResourceScenarioAddsTheConstraintInsteadOfCorrectingTheCPM'
+            'TestCycleIsRejectedAndNamed'
+            'TestTreatingParentsAsPrecedenceTurnsTheBaseFixtureIntoACycle'
+            'TestResourceBoundariesSingleTaskAndMilestone'
+            'TestTheSameInputComputesTheSameBytes'
+          )
+          for name in "${required[@]}"; do
+            grep -Fq -- "--- PASS: ${name} (" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
+          done
+
+      - name: Solver の最適解が手計算と一致する
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/solver.log"
+          # BEGIN generated: ci-selection run "^TestContradictoryConstraintsAreInfeasibleNotZero$|^TestOptimalSolutionMatchesTheHandComputation$|^TestSingleVariableProgram$|^TestTheSameInputProducesTheSameBytes$"
+          go test -count=1 -v -timeout 10m -run '^TestContradictoryConstraintsAreInfeasibleNotZero$|^TestOptimalSolutionMatchesTheHandComputation$|^TestSingleVariableProgram$|^TestTheSameInputProducesTheSameBytes$' \
+            ./tools/reference-solver-enumeration 2>&1 | tee -a "$log"
+          # END generated: ci-selection run "^TestContradictoryConstraintsAreInfeasibleNotZero$|^TestOptimalSolutionMatchesTheHandComputation$|^TestSingleVariableProgram$|^TestTheSameInputProducesTheSameBytes$"
+          if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
+            echo "a required solver check skipped or failed:" >&2
+            grep -E -- '^[[:space:]]*--- (SKIP|FAIL):' "$log" >&2
+            exit 1
+          fi
+          required=(
+            'TestOptimalSolutionMatchesTheHandComputation'
+            'TestContradictoryConstraintsAreInfeasibleNotZero'
+            'TestSingleVariableProgram'
+            'TestTheSameInputProducesTheSameBytes'
+          )
+          for name in "${required[@]}"; do
+            grep -Fq -- "--- PASS: ${name} (" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
+          done
+
+      - name: DOE の水準と実施順
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/doe.log"
+          # BEGIN generated: ci-selection run "^TestEveryConditionAppearsOncePerReplicate$|^TestFullFactorialHasFourConditionsAndEightRuns$|^TestRandomizedRunOrderIsDeterministicPerSeed$|^TestTheSameInputProducesTheSameBytes$"
+          go test -count=1 -v -timeout 10m -run '^TestEveryConditionAppearsOncePerReplicate$|^TestFullFactorialHasFourConditionsAndEightRuns$|^TestRandomizedRunOrderIsDeterministicPerSeed$|^TestTheSameInputProducesTheSameBytes$' \
+            ./tools/reference-doe-full-factorial 2>&1 | tee -a "$log"
+          # END generated: ci-selection run "^TestEveryConditionAppearsOncePerReplicate$|^TestFullFactorialHasFourConditionsAndEightRuns$|^TestRandomizedRunOrderIsDeterministicPerSeed$|^TestTheSameInputProducesTheSameBytes$"
+          if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
+            echo "a required DOE check skipped or failed:" >&2
+            grep -E -- '^[[:space:]]*--- (SKIP|FAIL):' "$log" >&2
+            exit 1
+          fi
+          required=(
+            'TestFullFactorialHasFourConditionsAndEightRuns'
+            'TestEveryConditionAppearsOncePerReplicate'
+            'TestRandomizedRunOrderIsDeterministicPerSeed'
+            'TestTheSameInputProducesTheSameBytes'
+          )
+          for name in "${required[@]}"; do
+            grep -Fq -- "--- PASS: ${name} (" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
+          done
+
+      - name: 統計の平均と標準偏差が手計算と一致する
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/statistics.log"
+          # BEGIN generated: ci-selection run "^TestComputeIsDeterministic$|^TestEmptySampleIsRefusedNotZero$|^TestMeanAndStdDevMatchTheHandComputation$|^TestMissingValuesDoNotAffectTheComputation$|^TestNullValuesAreRefusedNotFoldedIntoZero$"
+          go test -count=1 -v -timeout 10m -run '^TestComputeIsDeterministic$|^TestEmptySampleIsRefusedNotZero$|^TestMeanAndStdDevMatchTheHandComputation$|^TestMissingValuesDoNotAffectTheComputation$|^TestNullValuesAreRefusedNotFoldedIntoZero$' \
+            ./tools/reference-statistics-sample 2>&1 | tee -a "$log"
+          # END generated: ci-selection run "^TestComputeIsDeterministic$|^TestEmptySampleIsRefusedNotZero$|^TestMeanAndStdDevMatchTheHandComputation$|^TestMissingValuesDoNotAffectTheComputation$|^TestNullValuesAreRefusedNotFoldedIntoZero$"
+          if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
+            echo "a required statistics check skipped or failed:" >&2
+            grep -E -- '^[[:space:]]*--- (SKIP|FAIL):' "$log" >&2
+            exit 1
+          fi
+          required=(
+            'TestMeanAndStdDevMatchTheHandComputation'
+            'TestNullValuesAreRefusedNotFoldedIntoZero'
+            'TestMissingValuesDoNotAffectTheComputation'
+            'TestEmptySampleIsRefusedNotZero'
+            'TestComputeIsDeterministic'
+          )
+          for name in "${required[@]}"; do
+            grep -Fq -- "--- PASS: ${name} (" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
+          done
+
+      - name: 単位変換の宣言係数と互換性の拒否
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/units.log"
+          # BEGIN generated: ci-selection run "^TestIdentityConversion$|^TestIncompatibleUnitsAreRefused$|^TestKilometreToMetre$|^TestMillimetreToMetre$|^TestNonFiniteValueIsRefused$|^TestReverseDirection$|^TestZeroFactorIsRefused$"
+          go test -count=1 -v -timeout 10m -run '^TestIdentityConversion$|^TestIncompatibleUnitsAreRefused$|^TestKilometreToMetre$|^TestMillimetreToMetre$|^TestNonFiniteValueIsRefused$|^TestReverseDirection$|^TestZeroFactorIsRefused$' \
+            ./tools/reference-unit-conversion 2>&1 | tee -a "$log"
+          # END generated: ci-selection run "^TestIdentityConversion$|^TestIncompatibleUnitsAreRefused$|^TestKilometreToMetre$|^TestMillimetreToMetre$|^TestNonFiniteValueIsRefused$|^TestReverseDirection$|^TestZeroFactorIsRefused$"
+          if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
+            echo "a required unit check skipped or failed:" >&2
+            grep -E -- '^[[:space:]]*--- (SKIP|FAIL):' "$log" >&2
+            exit 1
+          fi
+          required=(
+            'TestMillimetreToMetre'
+            'TestKilometreToMetre'
+            'TestReverseDirection'
+            'TestIdentityConversion'
+            'TestIncompatibleUnitsAreRefused'
+            'TestNonFiniteValueIsRefused'
+            'TestZeroFactorIsRefused'
+          )
+          for name in "${required[@]}"; do
+            grep -Fq -- "--- PASS: ${name} (" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
+          done
+
+      - name: 状態機械の宣言された遷移だけが状態を動かす
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/state-machine.log"
+          # BEGIN generated: ci-selection run "^TestARejectLoopReturnsToDraft$|^TestMixedRefusalsReportEachPosition$|^TestTheDeclaredWalkIsAccepted$|^TestUndeclaredTransitionDoesNotMoveTheState$|^TestUnknownEventIsRefusedNotRouted$"
+          go test -count=1 -v -timeout 10m -run '^TestARejectLoopReturnsToDraft$|^TestMixedRefusalsReportEachPosition$|^TestTheDeclaredWalkIsAccepted$|^TestUndeclaredTransitionDoesNotMoveTheState$|^TestUnknownEventIsRefusedNotRouted$' \
+            ./tools/reference-state-machine 2>&1 | tee -a "$log"
+          # END generated: ci-selection run "^TestARejectLoopReturnsToDraft$|^TestMixedRefusalsReportEachPosition$|^TestTheDeclaredWalkIsAccepted$|^TestUndeclaredTransitionDoesNotMoveTheState$|^TestUnknownEventIsRefusedNotRouted$"
+          if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
+            echo "a required state-machine check skipped or failed:" >&2
+            grep -E -- '^[[:space:]]*--- (SKIP|FAIL):' "$log" >&2
+            exit 1
+          fi
+          required=(
+            'TestTheDeclaredWalkIsAccepted'
+            'TestUndeclaredTransitionDoesNotMoveTheState'
+            'TestUnknownEventIsRefusedNotRouted'
+            'TestARejectLoopReturnsToDraft'
+            'TestMixedRefusalsReportEachPosition'
+          )
+          for name in "${required[@]}"; do
+            grep -Fq -- "--- PASS: ${name} (" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
+          done
