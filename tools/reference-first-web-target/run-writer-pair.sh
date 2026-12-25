@@ -39,7 +39,7 @@ for scenario in forward reverse legacy; do
         history=$(sql "$db" "select prior_price,price,version from public.writer_audit order by id")
         expected=''
         if [[ "$scenario:$side" == forward:a || "$scenario:$side" == reverse:b || "$scenario:$side" == legacy:b ]]; then
-            expected=$'0|25|2\n25|35|3'
+            expected=$'0|25|2\n25|35|3\n35|50|4\n50|55|5\n55|60|6\n60|65|7\n65|70|8\n70|75|9'
         fi
         echo "$db: ${history:-no updates}"
         [[ "$history" == "$expected" ]] || exit 1
