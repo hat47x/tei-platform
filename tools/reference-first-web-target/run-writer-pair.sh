@@ -32,7 +32,11 @@ done
 log=$(mktemp)
 trap 'docker rm -fv "$cid" >/dev/null; rm -f "$log"' EXIT
 go test ./tools/reference-first-web-target -run '^TestGeneratedWriterPair$' -v -count=1 -timeout=12m | tee "$log"
-grep -q '^--- PASS: TestGeneratedWriterPair ' "$log"
+# A skipped subtest leaves the test itself passing.
+if grep -E '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
+    exit 1
+fi
+[[ $(grep -c '^--- PASS: TestGeneratedWriterPair ' "$log") == 1 ]]
 for scenario in forward reverse legacy; do
     for side in a b; do
         db="tei_fixture_${scenario}_$side"

@@ -2,18 +2,20 @@ name: TEI 生成画面の保存と結果照会（二つの実PostgreSQL・実Chr
 
 # 生成した画面から保存し、応答を失った後も保存先だけに照会することを確かめる。
 # TestGeneratedWriterPair は通常の go test では SKIP になる。run-writer-pair.sh が
-# 環境を用意し、PASS の行がなければ失敗にする。
+# 環境を用意し、PASS の行がないときと、下位の試験に SKIP があるときは失敗にする。
 on:
   workflow_dispatch:
   schedule:
-    # 下のpathsにない依存（internal/workspace、cmd/tei など）の変更を、翌日までに確かめる。
+    # 下のpathsにない依存（cmd/tei など）の変更を、翌日までに確かめる。
     - cron: '23 3 * * *'
   pull_request:
     branches: [main]
     paths:
       - 'tools/reference-first-web-target/**'
+      - 'internal/operations/**'
       - 'internal/targetgen/**'
       - 'internal/saveunit/**'
+      - 'internal/workspace/**'
       - 'reference/web-composition/go-host/**'
       - 'go.mod'
       - 'go.sum'
@@ -22,8 +24,10 @@ on:
     branches: [main]
     paths:
       - 'tools/reference-first-web-target/**'
+      - 'internal/operations/**'
       - 'internal/targetgen/**'
       - 'internal/saveunit/**'
+      - 'internal/workspace/**'
       - 'reference/web-composition/go-host/**'
       - 'go.mod'
       - 'go.sum'
