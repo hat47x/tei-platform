@@ -95,7 +95,7 @@ func declaredReceiptOwner(config declaredUpdateStartupConfig, principal webcompo
 	binding, _ := json.Marshal([]any{
 		"declared-update/v1", id, principal, subjectID, config.Session.ClientID, config.ActionID, config.ScopeOrderID,
 		config.Writer, config.WriterSystemID, config.WriterDatabase,
-		revision, config.OperationID, request.Application, request.Pattern, request.Capability, request.Inputs,
+		revision, config.OperationID, request.Application, request.Pattern, request.Capability, request.Inputs, request.DetailDigest,
 	})
 	return fmt.Sprintf("%x", sha256.Sum256(binding))
 }
