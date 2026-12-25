@@ -118,9 +118,10 @@ type webHostWiring struct {
 }
 
 type declaredUpdateWiring struct {
-	closeWriter func()
-	Route       string
-	Handler     http.Handler
+	resultHandler http.Handler
+	closeWriter   func()
+	Route         string
+	Handler       http.Handler
 }
 
 type stringList []string
@@ -356,6 +357,9 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 	}
 	for _, declared := range wiring.declaredUpdates {
 		options = append(options, withDeclaredUpdate(declared.Route, declared.Handler))
+		if declared.resultHandler != nil {
+			options = append(options, withDeclaredUpdate(declared.Route+"/result", declared.resultHandler))
+		}
 	}
 	target, err := newWebTargetServer(projection, readScenario, commandScenario, options...)
 	if err != nil {

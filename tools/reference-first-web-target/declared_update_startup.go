@@ -354,10 +354,11 @@ func buildDeclaredUpdateWiring(
 		Authorizer:   command.ReferenceAuthorizer{},
 		DurableStore: true,
 	}
-	host, err := webcomposition.NewHost(webcomposition.Policy{
+	policy := webcomposition.Policy{
 		Path: update.Route, Method: http.MethodPost, ActionID: config.ActionID,
 		Providers: map[string]string{config.Session.ProviderID: config.Session.Issuer},
-	}, webcomposition.Dependencies{
+	}
+	deps := webcomposition.Dependencies{
 		VerifySession: verifier.VerifySession,
 		VerifyCSRF:    csrfVerifier.VerifyCSRF,
 		Authorize:     authorize,
@@ -383,6 +384,25 @@ func buildDeclaredUpdateWiring(
 					return "", false
 				}
 				return link.SubjectID, true
+			}
+			lookup, valid := declaredAttemptMode(r, update.Route)
+			if !valid {
+				refuseDeclaredUpdate(w, http.StatusConflict, "ATTEMPT_MODE_MISMATCH", "result lookup and save routes cannot be interchanged")
+				return
+			}
+			withAttempt := func(call command.Invoker) (command.Invoker, bool) {
+				if !lookup && len(r.Header.Values("X-Tei-Attempt")) == 0 {
+					return call, true
+				}
+				subjectID, ok := subject()
+				if !ok {
+					return call, false
+				}
+				if config.Writer == "" || (orderScoped && hostEffect == nil) {
+					refuseDeclaredUpdate(w, http.StatusForbidden, "ATTEMPT_UNAVAILABLE", "this Host cannot verify the attempt")
+					return call, false
+				}
+				return bindDeclaredAttempt(w, r, lookup, config, update, revision, subjectID, call, executor)
 			}
 			if !orderScoped {
 				subjectID, ok := subject()
@@ -413,6 +433,10 @@ func buildDeclaredUpdateWiring(
 				}
 				perTarget := invoker
 				perTarget.Authorizer = authorizer
+				perTarget, ok = withAttempt(perTarget)
+				if !ok {
+					return
+				}
 				declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: perTarget, Revision: revision}
 				if update.Transition != nil && len(update.Transition.Requires) != 0 {
 					// The same rules judge this subject, operation and complete key
@@ -464,7 +488,11 @@ func buildDeclaredUpdateWiring(
 					return
 				}
 			}
-			declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: invoker, Revision: revision}
+			bound, ok := withAttempt(invoker)
+			if !ok {
+				return
+			}
+			declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: bound, Revision: revision}
 			if update.Transition != nil && len(update.Transition.Requires) != 0 {
 				guardExpected, refusal := evaluateDeclaredTransitionGuards(r, update, revision, loaded, store, operators, nil, afterGuardRead)
 				if refusal != nil && !refusal.stale {
@@ -477,11 +505,19 @@ func buildDeclaredUpdateWiring(
 			declared.ServeHTTP(w, r)
 		}),
 		Audit: func(webcomposition.AuditRecord) {},
-	})
+	}
+	host, err := webcomposition.NewHost(policy, deps)
 	if err != nil {
 		return nil, err
 	}
 	wired := &declaredUpdateWiring{Route: update.Route, Handler: host, closeWriter: closeWriter}
+	if config.Writer != "" {
+		policy.Path += "/result"
+		wired.resultHandler, err = webcomposition.NewHost(policy, deps)
+		if err != nil {
+			return nil, err
+		}
+	}
 	closeWriter = nil
 	return wired, nil
 }

@@ -78,7 +78,7 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 {{end}}
 {{if .SelectedMissing}}<p class="selected-missing">The selected key is not in this result.</p>{{end}}
 {{if .OperationForms}}<section class="operations"><h2>Operations on the selected row</h2>
-{{range .OperationForms}}<form class="operation" method="post" action="{{.Route}}" data-operation-id="{{.ID}}" data-target-key="{{$.SelectedToken}}" data-body="{{.Body}}" onsubmit="return screenOperationSubmit(event, this)">
+{{range .OperationForms}}<form class="operation" method="post" action="{{.Route}}" data-operation-id="{{.ID}}" data-target-key="{{$.SelectedToken}}" data-body="{{.Body}}"{{if .Recovery}} data-recovery="{{.Recovery}}"{{end}} onsubmit="return screenOperationSubmit(event, this)">
 <h3>{{.ID}}</h3>
 {{range .Mutable}}<label>{{.Name}} <input name="{{.Name}}" value="{{.Value}}"></label>
 {{end}}<button type="submit">Send operation</button>
@@ -360,6 +360,7 @@ function screenOperationAccept(form, id, seq, target, answer, rereadFailed, afte
   if (!stale) { screenOperationState.appliedSeq[target] = seq; }
   screenOperationState.completed[id] = {seq: seq, target: target, view: view, answer: answer};
   screenOperationRender(form, id, view, stale);
+  if (form.hasAttribute("data-recovery")) { screenRecoveryResult(form, view); }
   if (view.category === "confirmed" && !rereadFailed) {
     fetch(window.location.href, {method: "GET", cache: "no-store", credentials: "same-origin"})
       .then(function(response) {
@@ -406,6 +407,8 @@ function screenOperationSubmit(event, form) {
   var body;
   try { body = JSON.parse(form.getAttribute("data-body")); } catch (error) { return false; }
   new FormData(form).forEach(function(value, name) { body[name] = value; });
+  var headers = {"Content-Type": "application/json"};
+  if (form.hasAttribute("data-recovery") && !screenRemember(form, body, headers)) { return false; }
   var button = form.querySelector('button[type="submit"]');
   if (button) { button.disabled = true; }
   var slot = form.querySelector(".operation-answer");
@@ -414,7 +417,7 @@ function screenOperationSubmit(event, form) {
   screenOperationState.pending[id] = {seq: seq, target: target};
   fetch(form.getAttribute("action"), {
     method: "POST",
-    headers: {"Content-Type": "application/json"},
+    headers: headers,
     body: JSON.stringify(body),
     credentials: "same-origin"
   }).then(function(response) {
@@ -430,7 +433,7 @@ function screenOperationSubmit(event, form) {
   });
   return false;
 }
-</script>{{end}}</main>
+` + screenRecoveryScript + `</script>{{end}}</main>
 </body>
 </html>
 `
@@ -490,7 +493,7 @@ func screenOperationFormsFor(row readerRow) []screenOperationForm {
 		if err != nil {
 			continue
 		}
-		out = append(out, screenOperationForm{ID: operation.ID, Route: operation.Route, Body: string(raw), Mutable: controls})
+		out = append(out, screenOperationForm{ID: operation.ID, Route: operation.Route, Recovery: operation.Recovery, Body: string(raw), Mutable: controls})
 	}
 	return out
 }
@@ -558,6 +561,7 @@ type operationScreenField struct {
 type operationScreenSpec struct {
 	id               string
 	route            string
+	recovery         string
 	versioned        bool
 	versionAttribute string
 	key              []operationScreenField
@@ -579,6 +583,9 @@ func operationScreenSpecs(operations []Operation, reader *Reader) []operationScr
 	var out []operationScreenSpec
 	for _, operation := range operations {
 		spec := operationScreenSpec{id: operation.ID, route: operation.Route, versioned: operation.Versioned}
+		if operation.Writer != "" {
+			spec.recovery = operation.Writer + "@" + operation.Revision
+		}
 		usable := true
 		for _, name := range operation.Key {
 			attribute, ok := operation.KeyAttributes[name]
@@ -696,16 +703,16 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("// screenOperationField names one operation input and the displayed Attribute that supplies it.\n")
 	b.WriteString("type screenOperationField struct {\n\tName string\n\tAttribute string\n}\n\n")
 	b.WriteString("// screenOperationSpec is one declared operation whose readable material exists in this screen.\n")
-	b.WriteString("type screenOperationSpec struct {\n\tID string\n\tRoute string\n\tVersioned bool\n\tVersionAttribute string\n\tKey []screenOperationField\n\tMutable []screenOperationField\n}\n\n")
+	b.WriteString("type screenOperationSpec struct {\n\tID string\n\tRoute string\n\tRecovery string\n\tVersioned bool\n\tVersionAttribute string\n\tKey []screenOperationField\n\tMutable []screenOperationField\n}\n\n")
 	b.WriteString("// screenOperationControl is one editable mutable input for the selected row.\n")
 	b.WriteString("type screenOperationControl struct {\n\tName string\n\tValue string\n}\n\n")
 	b.WriteString("// screenOperationForm is the operation submission material for the selected row.\n")
-	b.WriteString("type screenOperationForm struct {\n\tID string\n\tRoute string\n\tBody string\n\tMutable []screenOperationControl\n}\n\n")
+	b.WriteString("type screenOperationForm struct {\n\tID string\n\tRoute string\n\tRecovery string\n\tBody string\n\tMutable []screenOperationControl\n}\n\n")
 	b.WriteString("// screenOperations are the declared operations this screen's reader can materialize from a row.\n")
 	b.WriteString("var screenOperations = []screenOperationSpec{\n")
 	for _, spec := range specs {
-		fmt.Fprintf(b, "\t{ID: %s, Route: %s, Versioned: %t, VersionAttribute: %s, Key: []screenOperationField{",
-			quote(spec.id), quote(spec.route), spec.versioned, quote(spec.versionAttribute))
+		fmt.Fprintf(b, "\t{ID: %s, Route: %s, Recovery: %s, Versioned: %t, VersionAttribute: %s, Key: []screenOperationField{",
+			quote(spec.id), quote(spec.route), quote(spec.recovery), spec.versioned, quote(spec.versionAttribute))
 		for _, field := range spec.key {
 			fmt.Fprintf(b, "{Name: %s, Attribute: %s}, ", quote(field.name), quote(field.attribute))
 		}
