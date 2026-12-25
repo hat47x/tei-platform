@@ -48,7 +48,7 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 	}
 	request := command.Request{
 		Application: core.CanonicalID(update.Application), Pattern: core.CanonicalID(update.Pattern),
-		Capability: core.CanonicalID(update.Capability), Inputs: input.Inputs,
+		Capability: core.CanonicalID(update.Capability), Inputs: input.Inputs, DetailDigest: input.DetailDigest,
 	}
 	principal, ok := webcomposition.PrincipalFromContext(r.Context())
 	if !ok || subjectID == "" || (lookup && call.Authorizer.Authorize(r.Context(), request) != nil) {
@@ -58,6 +58,7 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 	// The owner is an opaque binding for this attempt, not a bearer credential.
 	// Include the complete source revision and the independently verified writer
 	// identity so moving an intact receipt to another database cannot confirm it.
+	// The shown detail digest is part of the original request too.
 	owner := declaredReceiptOwner(config, principal, subjectID, id, revision, request)
 	// Bind the Executor the call already carries: it asks for the permission
 	// again inside the save. Another copy would drop that check.
@@ -102,7 +103,7 @@ func declaredReceiptOwner(config declaredUpdateStartupConfig, principal webcompo
 	binding, _ := json.Marshal([]any{
 		"declared-update/v1", id, principal, subjectID, config.Session.ClientID, config.ActionID, config.ScopeOrderID,
 		config.Writer, config.WriterSystemID, config.WriterDatabase,
-		revision, config.OperationID, request.Application, request.Pattern, request.Capability, request.Inputs,
+		revision, config.OperationID, request.Application, request.Pattern, request.Capability, request.Inputs, request.DetailDigest,
 	})
 	return fmt.Sprintf("%x", sha256.Sum256(binding))
 }

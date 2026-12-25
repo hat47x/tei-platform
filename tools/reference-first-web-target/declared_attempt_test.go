@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"tei/internal/command"
 	"tei/internal/saveunit"
+	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 	webcomposition "tei/reference/web-composition/go-host"
@@ -52,6 +54,11 @@ func TestDeclaredReceiptOwnerBindsOriginalAttempt(t *testing.T) {
 		}
 		req.Inputs[field] = value
 	}
+	req.DetailDigest = "sha256:other"
+	if owner() == original {
+		t.Error("detail digest change ignored")
+	}
+	req.DetailDigest = ""
 	if owner() != original {
 		t.Fatal("same attempt did not reproduce its identity")
 	}
@@ -87,26 +94,18 @@ func TestDeclaredAttemptModeChecksBothPathAndMarker(t *testing.T) {
 	}
 }
 
-// The attempt's receipt and the permission confirmed inside the save belong to
-// one transaction: a refused permission leaves neither the change nor a receipt.
-func TestAnAttemptKeepsThePermissionCheckInsideItsSave(t *testing.T) {
-	db := normalStartDB(t)
-	normalStartLineTables(t, db)
+const attemptReceiptDrop = `drop table if exists public.tei_update_receipts`
+
+// startAttemptHost serves one operation with an explicit writer. post sends one
+// attempt to the save route (path "") or to the lookup route ("/result").
+func startAttemptHost(t *testing.T, db *sql.DB, root, operation, writer string, confirm func(*sql.Tx) error) (workspace.Result, func(attempt, path string, body map[string]any) shelfAnswer) {
+	t.Helper()
 	ddl, err := saveunit.ReceiptTableDDL(declaredReceipts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec := func(statement string) {
-		t.Helper()
-		if _, err := db.Exec(statement); err != nil {
-			t.Fatalf("%s: %v", statement, err)
-		}
-	}
-	const drop = `drop table if exists public.tei_update_receipts`
-	t.Cleanup(func() { _, _ = db.Exec(drop) })
-
-	const writer = "development/sales/sales_core.order_line"
-	root := normalStartWorkspace(t)
+	detailGuardExec(t, db, attemptReceiptDrop, ddl)
+	t.Cleanup(func() { _, _ = db.Exec(attemptReceiptDrop) })
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		t.Fatal(err)
@@ -128,47 +127,69 @@ func TestAnAttemptKeepsThePermissionCheckInsideItsSave(t *testing.T) {
 	if err := db.QueryRow(`select current_database(), system_identifier::text from pg_control_system()`).Scan(&database, &system); err != nil {
 		t.Fatal(err)
 	}
+	config["operationId"] = operation
 	config["writer"], config["writerDatabase"], config["writerSystemId"] = writer, database, system
 	raw, _ = json.Marshal(config)
 	if err := os.WriteFile(configPath, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(readDSNEnv, os.Getenv("TEI_TEST_POSTGRES_DSN"))
-
-	asked := 0
-	var confirm error
-	var inSave func(*sql.Tx) error
 	wiring, err := buildDeclaredUpdateWiring(configPath, "order_entry", loaded, root,
 		legacyFixturePath(t, "users.json"), authzPath, db,
 		func(context.Context, string, string) error { return nil }, nil,
-		func(_ context.Context, tx *sql.Tx, _, _ string) error {
+		func(_ context.Context, tx *sql.Tx, _, _ string) error { return confirm(tx) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(wiring.closeWriter)
+	return loaded, func(attempt, path string, body map[string]any) shelfAnswer {
+		t.Helper()
+		// shelfPost sends no extra headers; the generated application adds these.
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set("X-Tei-Writer", writer)
+			r.Header.Set("X-Tei-Attempt", attempt)
+			if path == "" {
+				wiring.Handler.ServeHTTP(w, r)
+				return
+			}
+			r.Header.Set("X-Tei-Lookup", "1")
+			wiring.resultHandler.ServeHTTP(w, r)
+		}))
+		defer server.Close()
+		body["workspaceRevision"] = sourceindex.ModelRevision(index)
+		return shelfPost(t, server.URL+wiring.Route+path, sessionKey, csrfIssuer, "editor", body)
+	}
+}
+
+func attemptAnswered(t *testing.T, label string, got shelfAnswer, status int, code string) {
+	t.Helper()
+	if got.status != status || got.answer.Code != code {
+		t.Fatalf("%s: status=%d body=%s, want %d %s", label, got.status, got.raw, status, code)
+	}
+}
+
+// The attempt's receipt and the permission confirmed inside the save belong to
+// one transaction: a refused permission leaves neither the change nor a receipt.
+func TestAnAttemptKeepsThePermissionCheckInsideItsSave(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	exec := func(statement string) { t.Helper(); detailGuardExec(t, db, statement) }
+	asked := 0
+	var confirm error
+	var inSave func(*sql.Tx) error
+	_, post := startAttemptHost(t, db, normalStartWorkspace(t), normalStartOperationID, "development/sales/sales_core.order_line",
+		func(tx *sql.Tx) error {
 			asked++
 			if inSave != nil {
 				return inSave(tx)
 			}
 			return confirm
 		})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(wiring.closeWriter)
 	attempt := ""
-	// shelfPost sends no extra headers; the generated application adds these.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Header.Set("X-Tei-Writer", writer)
-		r.Header.Set("X-Tei-Attempt", attempt)
-		if r.URL.Path == wiring.Route {
-			wiring.Handler.ServeHTTP(w, r)
-			return
-		}
-		r.Header.Set("X-Tei-Lookup", "1")
-		wiring.resultHandler.ServeHTTP(w, r)
-	}))
-	t.Cleanup(server.Close)
 	send := func(path, price, expected, version string) shelfAnswer {
-		return shelfPost(t, server.URL+wiring.Route+path, sessionKey, csrfIssuer, "editor", map[string]any{
+		return post(attempt, path, map[string]any{
 			"order_line_id": "3", "unit_price": price, "expected": map[string]string{"unit_price": expected},
-			"expectedVersion": version, "workspaceRevision": sourceindex.ModelRevision(index),
+			"expectedVersion": version,
 		})
 	}
 	receipts := func() (n int) {
@@ -178,8 +199,6 @@ func TestAnAttemptKeepsThePermissionCheckInsideItsSave(t *testing.T) {
 		}
 		return n
 	}
-	exec(drop)
-	exec(ddl)
 	before := normalStartSnapshot(t, db)
 	unchanged := func(label string, want []string, n int) {
 		t.Helper()
@@ -187,24 +206,17 @@ func TestAnAttemptKeepsThePermissionCheckInsideItsSave(t *testing.T) {
 			t.Fatalf("%s: rows=%v receipts=%d, want %v and %d", label, got, receipts(), want, n)
 		}
 	}
-	answers := func(label string, got shelfAnswer, status int, code string) {
-		t.Helper()
-		if got.status != status || got.answer.Code != code {
-			t.Fatalf("%s: status=%d body=%s, want %d %s", label, got.status, got.raw, status, code)
-		}
-	}
-
 	attempt = strings.Repeat("a1", 16)
 	confirm = errHostEffectDenied
-	answers("revoked", send("", "25", "0", "1"), http.StatusForbidden, "COMMAND_UNAUTHORIZED")
+	attemptAnswered(t, "revoked", send("", "25", "0", "1"), http.StatusForbidden, "COMMAND_UNAUTHORIZED")
 	confirm = errors.New("driver text")
-	answers("unreadable permission", send("", "25", "0", "1"), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE")
+	attemptAnswered(t, "unreadable permission", send("", "25", "0", "1"), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE")
 	unchanged("refused permission", before, 0)
 	if asked != 2 {
 		t.Fatalf("the save asked for the permission %d times, want 2", asked)
 	}
 	confirm = nil
-	answers("lookup of a refused attempt", send("/result", "25", "0", "1"), http.StatusConflict, "LOOKUP_NOT_RECORDED")
+	attemptAnswered(t, "lookup of a refused attempt", send("/result", "25", "0", "1"), http.StatusConflict, "LOOKUP_NOT_RECORDED")
 
 	// The permission row is held to the end of the same transaction as the receipt.
 	exec(`drop table if exists public.attempt_grants`)
@@ -219,7 +231,7 @@ func TestAnAttemptKeepsThePermissionCheckInsideItsSave(t *testing.T) {
 		}
 		return tx.QueryRow(`select pg_current_xact_id()::text`).Scan(&saveTx)
 	}
-	answers("allowed", send("", "25", "0", "1"), http.StatusOK, "")
+	attemptAnswered(t, "allowed", send("", "25", "0", "1"), http.StatusOK, "")
 	var receiptTx, lineTx string
 	if err := db.QueryRow(`select r.xmin::text, l.xmin::text from public.tei_update_receipts r, public.order_lines l where l.order_line_id=3`).Scan(&receiptTx, &lineTx); err != nil {
 		t.Fatal(err)
@@ -229,7 +241,7 @@ func TestAnAttemptKeepsThePermissionCheckInsideItsSave(t *testing.T) {
 	}
 	inSave = nil
 	saved := normalStartSnapshot(t, db)
-	answers("lookup", send("/result", "25", "0", "1"), http.StatusOK, "LOOKUP_CONFIRMED")
+	attemptAnswered(t, "lookup", send("/result", "25", "0", "1"), http.StatusOK, "LOOKUP_CONFIRMED")
 
 	// A used attempt identity cannot carry another change.
 	if got := send("", "35", "25", "2"); got.status == http.StatusOK || got.answer.Status == "applied" {
@@ -240,16 +252,120 @@ func TestAnAttemptKeepsThePermissionCheckInsideItsSave(t *testing.T) {
 	// The lookup judges the permission before it reads the receipt, in its own
 	// statements; confirmEffect is asked only by a save.
 	asked, confirm = 0, errHostEffectDenied
-	answers("lookup asks hostEffect only", send("/result", "25", "0", "1"), http.StatusOK, "LOOKUP_CONFIRMED")
+	attemptAnswered(t, "lookup asks hostEffect only", send("/result", "25", "0", "1"), http.StatusOK, "LOOKUP_CONFIRMED")
 	if asked != 0 {
 		t.Fatalf("the lookup asked confirmEffect %d times", asked)
 	}
 
 	confirm = nil
 	attempt = strings.Repeat("b2", 16)
-	exec(drop)
+	exec(attemptReceiptDrop)
 	got := send("", "35", "25", "2")
 	if rows := normalStartSnapshot(t, db); got.status == http.StatusOK || !reflect.DeepEqual(rows, saved) {
 		t.Fatalf("a save without a receipt was kept: %s %v", got.raw, rows)
+	}
+}
+
+// A lookup confirms only the request that was saved: the detail digest the
+// caller was shown is part of it, although it is not one of the inputs.
+func TestAnAttemptIsConfirmedOnlyWithItsOwnDetailDigest(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	root := normalStartWorkspace(t)
+	for path, content := range map[string]string{
+		"semantic/sales/order-status-actions.tei": `namespace sales
+
+capability update_order_status {
+    input order_id sales.order_id
+    input status sales.order_status
+    output sales.order
+    effect update sales.order
+    detailGuard digest
+}
+`,
+		"applications/order-entry/patterns/order-status.tei": `pattern order_entry.order_status record {
+    data sales.order
+    interaction {
+        item sales.order.order_id
+        item sales.order.status
+        command sales.update_order_status {
+            input order_id sales.order.order_id
+            input status sales.order.status
+        }
+    }
+}
+`,
+		"applications/order-entry/patterns/order-status-http.tei": `pattern order_entry.order_status_http command {
+    capability sales.update_order_status
+    interaction {
+        command sales.update_order_status {
+            input order_id sales.order.order_id
+            input status sales.order.status
+            bind http-api {
+                route "/orders/status"
+                method post
+                body json
+            }
+        }
+    }
+}
+`,
+		"applications/order-entry/realizations/update-order-status.tei": "realize sales.update_order_status with custom go\n",
+	} {
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(path)), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	level := ""
+	loaded, post := startAttemptHost(t, db, root, "order_entry.update.sales.order", "development/sales/sales_core.order",
+		func(tx *sql.Tx) error { return tx.QueryRow(`show transaction_isolation`).Scan(&level) })
+	mappings, err := command.PostgresMappingsFromWorld(loaded.World)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := saveunit.NewPostgresStore(db, command.WorldSemantics{World: loaded.World}, mappings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := command.PostgresEffectKey(loaded.World, command.Request{
+		Application: "order_entry", Pattern: "order_entry.order_status_http", Capability: "sales.update_order_status", Inputs: map[string]string{"order_id": "1001"},
+	}, &semantic.DataEffect{Data: "sales.order"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := store.ReadDetailDigest(context.Background(), saveunit.DetailSetRef{
+		Relation: "sales.order.lines", Target: "sales.order_line", Parent: "sales.order", ParentKey: key,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt, other := strings.Repeat("c3", 16), "sha256:"+strings.Repeat("0", 64)
+	body := func(digest string) map[string]any {
+		out := map[string]any{"order_id": "1001", "status": "approved", "expected": map[string]string{"status": "draft"}, "expectedVersion": "1"}
+		if digest != "" {
+			out["detail_digest"] = digest
+		}
+		return out
+	}
+	rows := func() (out string) {
+		t.Helper()
+		if err := db.QueryRow(`select o.status||'|'||o.row_version||'|'||(select count(*) from public.tei_update_receipts) from public.orders o where o.order_id=1001`).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	attemptAnswered(t, "changed detail set", post(attempt, "", body(other)), http.StatusConflict, "SAVE_DETAIL_DIGEST_CONFLICT")
+	if got := rows(); got != "draft|1|0" {
+		t.Fatalf("a refused save left %s", got)
+	}
+	attemptAnswered(t, "save", post(attempt, "", body(digest)), http.StatusOK, "")
+	if got := rows(); got != "approved|2|1" || level != "read committed" {
+		t.Fatalf("saved %s at %q", got, level)
+	}
+	attemptAnswered(t, "lookup with another digest", post(attempt, "/result", body(other)), http.StatusConflict, "LOOKUP_NOT_RECORDED")
+	attemptAnswered(t, "lookup without a digest", post(attempt, "/result", body("")), http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED")
+	attemptAnswered(t, "lookup of the saved request", post(attempt, "/result", body(digest)), http.StatusOK, "LOOKUP_CONFIRMED")
+	if got := rows(); got != "approved|2|1" {
+		t.Fatalf("a lookup changed %s", got)
 	}
 }
