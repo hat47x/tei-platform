@@ -417,6 +417,8 @@ func TestTargetRejectsBadArguments(t *testing.T) {
 		{"detail input without a detail reader", []string{"-workspace", "reference/workspace", "-out", t.TempDir(), "-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres", "-detail-input", "order_id=sales.order.order_id"}},
 		{"malformed detail input", []string{"-workspace", "reference/workspace", "-out", t.TempDir(), "-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres", "-detail-reader", "sales_core/sales_core.order_line/find_by_order_from_day/sql/postgres", "-detail-input", "order_id"}},
 		{"duplicate detail input", []string{"-workspace", "reference/workspace", "-out", t.TempDir(), "-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres", "-detail-reader", "sales_core/sales_core.order_line/find_by_order_from_day/sql/postgres", "-detail-input", "order_id=sales.order.order_id", "-detail-input", "order_id=sales.order.ordered_on"}},
+		{"initial filter pattern without primary reader", []string{"-workspace", "reference/workspace", "-out", t.TempDir(), "-initial-filter-pattern", "order_entry.find_open"}},
+		{"initial filter pattern for C", []string{"-workspace", "reference/workspace", "-out", t.TempDir(), "-target", "c", "-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres", "-initial-filter-pattern", "order_entry.find_open"}},
 	} {
 		t.Run(trial.why, func(t *testing.T) {
 			code, envelope := runTargetFailure(t, trial.args...)

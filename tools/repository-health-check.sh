@@ -27,15 +27,15 @@ set -uo pipefail
 # is what stops a new module from escaping, and drops only the module test runs.
 #
 # --docs-only exists for changes that touch only plan/ and docs/ (issue #7070). Such
-# a change cannot alter Go compilation or behaviour, so running gofmt, go build, go
+# a change does not alter the product's Go behaviour, so running gofmt, go build, go
 # vet and the 60-minute `go test ./...` verifies nothing about it while consuming the
 # heaviest CI lane. What such a change CAN break is the documentation checks, and
-# those live in their own places: the plan/documentation rules are enforced by
-# `go test ./tools/repository-plan-check`, and two more plan checks are the ADR index
-# comparison and the claim-requalification fixture below. --docs-only runs exactly
-# those three, so a docs-only change is still checked for what it can actually
-# break. It does not replace the full run for code changes: the caller decides by
-# paths.
+# tests that read a guide as their input. The plan/documentation rules are enforced
+# by `go test ./tools/repository-plan-check`; two more plan checks are the ADR index
+# comparison and the claim-requalification fixture below. In addition, the first-
+# and second-change guides share a literal shell block, so --docs-only runs that
+# pure document-sync regression too (#8525). It does not replace the full run for
+# code changes: the caller decides by paths.
 
 fast=false
 fix=false
@@ -193,6 +193,13 @@ else
   # the change rather than of the budget.
   run_step "go test ./tools/repository-plan-check" \
     go test -count=1 -timeout 20m ./tools/repository-plan-check
+  # The first- and second-change guides share one literal shell block (apart from
+  # the selected rule). This test reads both documents and catches the drift that
+  # #9322 introduced on main without running the database/browser E2E tests.
+  run_step "first and second change guides keep the same shell block" \
+    go test -count=1 -timeout 5m \
+      -run '^TestSecondChangeRegeneratesWithOnlyThePriceRuleReplaced$' \
+      ./tools/reference-first-web-target
 fi
 # Requalification is a synthetic decision-table fixture, not a live Source/
 # Consumer closure probe. Run it directly so its negative controls cannot

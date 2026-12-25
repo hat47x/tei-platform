@@ -341,6 +341,14 @@ var referenceOperators = map[string]operatorImpl{
 		}
 		return !same, nil
 	},
+	// tei.text.blank decides "the text is empty or holds only U+0020". Other
+	// white space is a character the author wrote, so it is not a blank.
+	"tei.text.blank": func(args []TypedValue) (bool, error) {
+		if len(args) != 1 || args[0].Kind != ValueText {
+			return false, fmt.Errorf("tei.text.blank takes one text")
+		}
+		return strings.Trim(args[0].Text, " ") == "", nil
+	},
 	// tei.text.at-most-length decides "the text holds at most limit
 	// characters", where one character is one Unicode code point (a Go rune):
 	// "25" holds two, an emoji holds one, and the empty text holds zero. The

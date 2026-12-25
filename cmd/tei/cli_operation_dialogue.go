@@ -108,6 +108,7 @@ func renderOperationDialogueText(channel operations.DialogueChannel) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "%s\n", channel.Operation)
 	fmt.Fprintf(&out, "  kind: %s / target: %s / effect: %s\n", channel.Kind, channel.Target, channel.Effect)
+	writeReadPreconditionLines(&out, channel.ReadPreconditions)
 	if len(channel.Slots) > 0 {
 		fmt.Fprintf(&out, "  スロット:\n")
 		for _, slot := range channel.Slots {
@@ -172,4 +173,28 @@ func renderOperationDialogueText(channel operations.DialogueChannel) string {
 		}
 	}
 	return out.String()
+}
+
+// writeReadPreconditionLines prints the displayed-read inputs the channel
+// carries. They are not answer slots: Complete reports that the slots were
+// answered, not that these values were supplied.
+func writeReadPreconditionLines(out *strings.Builder, preconditions []operations.ReadPrecondition) {
+	if len(preconditions) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "  読み取り前提（表示行から供給。Completeはslot回答の終了であり、この供給を意味しない）:\n")
+	for _, precondition := range preconditions {
+		extra := ""
+		if len(precondition.Fields) > 0 {
+			names := make([]string, 0, len(precondition.Fields))
+			for _, name := range precondition.Fields {
+				names = append(names, string(name))
+			}
+			extra = " / " + strings.Join(names, ", ")
+		}
+		if precondition.Attribute != "" {
+			extra += " / " + string(precondition.Attribute)
+		}
+		fmt.Fprintf(out, "    - %s [%s]%s\n", precondition.Name, precondition.Role, extra)
+	}
 }

@@ -20,7 +20,7 @@ import (
 //
 // The generated program takes no opinion on whether a Rule should hold; it
 // prints the Rule's answer.
-func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader *Reader, detailBindings map[string]string) ([]byte, error) {
+func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader *Reader, detailBindings map[string]string, operations []Operation) ([]byte, error) {
 	if len(out.Trace) == 0 {
 		return nil, fmt.Errorf("no traced Rule to call from the application")
 	}
@@ -111,6 +111,15 @@ func readRecord(input io.Reader) (record, error) {
 	b.WriteString("\t// reads back the rules' answers, so a UI can talk to the generated\n")
 	b.WriteString("\t// application without rebuilding it.\n")
 	b.WriteString("\tif len(os.Args) == 2 && os.Args[1] == \"-serve\" {\n")
+	if readerHasInputInitials(reader) {
+		// A screen whose initial value is derived from deployment Settings
+		// reads them once before the listener exists. A missing or malformed
+		// required setting is a startup refusal, not an empty search.
+		b.WriteString("\t\tif err := loadReaderInitialValues(); err != nil {\n")
+		b.WriteString("\t\t\tfmt.Fprintln(os.Stderr, err)\n")
+		b.WriteString("\t\t\tos.Exit(1)\n")
+		b.WriteString("\t\t}\n")
+	}
 	b.WriteString("\t\tserve()\n")
 	b.WriteString("\t\treturn\n")
 	b.WriteString("\t}\n")
@@ -415,11 +424,15 @@ func serve() {
 		if detailReader != nil {
 			detailLink = &screenDetailLink{Reader: detailReader, Bindings: detailBindings}
 		}
-		writeScreenHandler(&b, reader, rules, "/", false, detailLink)
+		if err := writeScreenHandler(&b, reader, rules, "/", false, detailLink, operations); err != nil {
+			return nil, err
+		}
 		writeIdentityHandler(&b, reader)
 		if detailReader != nil {
 			var detail bytes.Buffer
-			writeScreenHandler(&detail, detailReader, nil, "/detail", true, nil)
+			if err := writeScreenHandler(&detail, detailReader, nil, "/detail", true, nil, operations); err != nil {
+				return nil, err
+			}
 			writeIdentityHandler(&detail, detailReader)
 			renamed, err := renameGeneratedIdentifiers(detail.Bytes(), detailIdentifierMap())
 			if err != nil {

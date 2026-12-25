@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 )
 
@@ -22,8 +23,11 @@ type customSubmitPageData struct {
 	ResultNotice       string
 	ResultNoticeAction string
 	SubmitUnavailable  string
-	InputError         string
-	Error              string
+	// RereadHref points at the existing GET-only diagnostic read scenario.
+	// It is not an authorized lookup entry and it does not read a POST result.
+	RereadHref string
+	InputError string
+	Error      string
 }
 
 // customSubmitDiagnosticJSONLimit bounds the indented copy of the Scenario result
@@ -71,7 +75,7 @@ func (s *webTargetServer) handleCustomSubmit(w http.ResponseWriter, r *http.Requ
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		if err := r.ParseForm(); err != nil {
-			s.renderCustomSubmit(w, http.StatusBadRequest, customSubmitPageData{
+			s.redirectCustomSubmit(w, http.StatusBadRequest, customSubmitPageData{
 				Projection: s.projection,
 				InputError: "form input could not be parsed",
 			})
@@ -86,7 +90,7 @@ func (s *webTargetServer) handleCustomSubmit(w http.ResponseWriter, r *http.Requ
 		// body value if a client sent two rows, identities or credentials.
 		for _, field := range []string{"row", "loginId", "credential", "from"} {
 			if len(form[field]) > 1 {
-				s.renderCustomSubmit(w, http.StatusBadRequest, customSubmitPageData{
+				s.redirectCustomSubmit(w, http.StatusBadRequest, customSubmitPageData{
 					Projection: s.projection,
 					InputError: "form field must appear once: " + field,
 				})
@@ -95,7 +99,7 @@ func (s *webTargetServer) handleCustomSubmit(w http.ResponseWriter, r *http.Requ
 		}
 		rawRow := form.Get("row")
 		if rawRow == "" {
-			s.renderCustomSubmit(w, http.StatusBadRequest, customSubmitPageData{
+			s.redirectCustomSubmit(w, http.StatusBadRequest, customSubmitPageData{
 				Projection: s.projection,
 				InputError: "selected row is required",
 			})
@@ -103,7 +107,7 @@ func (s *webTargetServer) handleCustomSubmit(w http.ResponseWriter, r *http.Requ
 		}
 		rowIndex, err := strconv.Atoi(rawRow)
 		if err != nil || rowIndex < 0 {
-			s.renderCustomSubmit(w, http.StatusBadRequest, customSubmitPageData{
+			s.redirectCustomSubmit(w, http.StatusBadRequest, customSubmitPageData{
 				Projection: s.projection,
 				InputError: "row must be a non-negative integer",
 			})
@@ -113,7 +117,7 @@ func (s *webTargetServer) handleCustomSubmit(w http.ResponseWriter, r *http.Requ
 		// fields are input errors, not attempted business authentication.
 		loginID := form.Get("loginId")
 		if loginID == "" {
-			s.renderCustomSubmit(w, http.StatusBadRequest, customSubmitPageData{
+			s.redirectCustomSubmit(w, http.StatusBadRequest, customSubmitPageData{
 				Projection: s.projection,
 				InputError: "login ID is required",
 			})
@@ -121,7 +125,7 @@ func (s *webTargetServer) handleCustomSubmit(w http.ResponseWriter, r *http.Requ
 		}
 		credential := form.Get("credential")
 		if credential == "" {
-			s.renderCustomSubmit(w, http.StatusBadRequest, customSubmitPageData{
+			s.redirectCustomSubmit(w, http.StatusBadRequest, customSubmitPageData{
 				Projection: s.projection,
 				InputError: "credential is required",
 			})
@@ -157,6 +161,9 @@ func (s *webTargetServer) handleCustomSubmit(w http.ResponseWriter, r *http.Requ
 			ResultJSON:        encoded,
 			ResultJSONOmitted: omitted,
 		}
+		if s.readScenario != nil {
+			data.RereadHref = customSubmitRereadHref(rowIndex, from)
+		}
 		if hasNotice {
 			data.ResultNotice = notice.Display + " " + notice.NextAction
 			data.ResultNoticeAction = string(notice.Action)
@@ -174,11 +181,67 @@ func (s *webTargetServer) handleCustomSubmit(w http.ResponseWriter, r *http.Requ
 				data.Error = "command scenario could not complete: " + err.Error()
 			}
 		}
-		s.renderCustomSubmit(w, status, data)
+		s.redirectCustomSubmit(w, status, data)
 	default:
 		w.Header().Set("Allow", http.MethodGet+", "+http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+// customSubmitRereadHref names the existing GET-only diagnostic read slice.
+// It reads the selected row again; it cannot run the command or look up the
+// operation. The reference read endpoint has no authentication gate, so the
+// page says so rather than presenting it as an authorized lookup.
+func customSubmitRereadHref(rowIndex int, from string) string {
+	query := url.Values{}
+	query.Set("row", strconv.Itoa(rowIndex))
+	query.Set("from", from)
+	return "/scenario/read?" + query.Encode()
+}
+
+// validateCustomSubmitPage holds the checks that must pass before a page is
+// either rendered or stored as a GET display receipt. Keeping them here means
+// a malformed read cannot be redirected to and reported as a success later.
+func validateCustomSubmitPage(data customSubmitPageData) error {
+	// The template joins rows to answers by the index of the same read.
+	// Reject malformed projections before sending a success response or any
+	// row content; html/template's index expression cannot check this contract.
+	if data.Result != nil && data.Result.Read != nil {
+		read := data.Result.Read
+		if err := requireReadRowAnswerAlignment(read.OrderLineRows, read.RowAnswers); err != nil {
+			return fmt.Errorf("cannot render row answers: %w", err)
+		}
+		// Alignment alone cannot tell this read from another read of the same
+		// shape. The identity is what the answers are attributed to, so refuse
+		// to render when it is incomplete or does not describe these rows.
+		if err := requireAnswersBelongToRead(read.ReadIdentity, read.RowAnswers, read.RelationAnswers); err != nil {
+			return fmt.Errorf("cannot attribute row answers: %w", err)
+		}
+	}
+	return nil
+}
+
+// redirectCustomSubmit stores the page the POST computed and answers with a
+// 303 to a GET that shows it. The POST response itself carries no result
+// body: a browser reload of the shown page is a GET of the receipt and cannot
+// run the command again.
+func (s *webTargetServer) redirectCustomSubmit(
+	w http.ResponseWriter,
+	status int,
+	data customSubmitPageData,
+) {
+	if err := validateCustomSubmitPage(data); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	token, err := customSubmitReceipts.put(status, data)
+	if err != nil {
+		http.Error(w, "store custom UI result", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Location", customSubmitResultPrefix+token)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusSeeOther)
 }
 
 func (s *webTargetServer) renderCustomSubmit(
@@ -186,22 +249,14 @@ func (s *webTargetServer) renderCustomSubmit(
 	status int,
 	data customSubmitPageData,
 ) {
-	// The template joins rows to answers by the index of the same read.
-	// Reject malformed projections before sending a success response or any
-	// row content; html/template's index expression cannot check this contract.
-	if data.Result != nil && data.Result.Read != nil {
-		read := data.Result.Read
-		if err := requireReadRowAnswerAlignment(read.OrderLineRows, read.RowAnswers); err != nil {
-			http.Error(w, "cannot render row answers: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
-		// Alignment alone cannot tell this read from another read of the same
-		// shape. The identity is what the answers are attributed to, so refuse
-		// to render when it is incomplete or does not describe these rows.
-		if err := requireAnswersBelongToRead(read.ReadIdentity, read.RowAnswers, read.RelationAnswers); err != nil {
-			http.Error(w, "cannot attribute row answers: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
+	// Every page this GET renders is a snapshot of a POST, including the
+	// missing/expired receipt page. A browser or intermediary must not keep it
+	// after the receipt is gone: no-store is set before any validation/error
+	// response can write.
+	w.Header().Set("Cache-Control", "no-store")
+	if err := validateCustomSubmitPage(data); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 	// Complete template rendering before committing the HTTP status or body.
 	// A failed template must not leave a partial page carrying a success status.
@@ -275,6 +330,7 @@ Reference専用UIです。credentialはruntime inputとしてのみ使い、結�
 {{if .SubmitUnavailable}}
 <section class="notice" id="submit-unavailable">
 <p>{{.SubmitUnavailable}}</p>
+<p id="result-get-note">この画面はGETで表示しています。ブラウザの更新や戻る操作で、同じ送信が再実行されることはありません。同じ操作の再送や、認可済みの照会入口は用意していません。</p>
 </section>
 {{else}}
 <section class="card">
@@ -328,6 +384,9 @@ Reference専用UIです。credentialはruntime inputとしてのみ使い、結�
 <h2>操作結果</h2>
 <p>{{.ResultNotice}}</p>
 </section>
+{{end}}
+{{if .RereadHref}}
+<p id="reread-link"><a href="{{.RereadHref}}">Reference診断readをもう一度GETで読む</a>（認可なしの診断用readです。書込みは実行しません。）</p>
 {{end}}
 
 <section class="result-grid">

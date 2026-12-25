@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/driver"
@@ -54,6 +55,9 @@ type Reader struct {
 	// relation: the display position never identifies the entity. It is empty
 	// when the Query's result Data has no usable mapping or key.
 	KeyAttributes []core.CanonicalID
+	// Guard is set on a detail reader when a declared operation must compare the
+	// detail set this reader shows.
+	Guard *DetailGuardRead
 }
 
 // ReaderCoverage is what generation resolved about whether this reader returns
@@ -83,6 +87,9 @@ type ReaderCoverage struct {
 	PhysicalTable  string
 	// DeclaredColumns are the persistence columns the table must hold.
 	DeclaredColumns []string
+	// HeaderParameters names, when Complete, the SQL parameter each header
+	// Attribute fills.
+	HeaderParameters map[core.CanonicalID]string
 }
 
 // ReaderInput is one parameter the SQL takes and the input that fills it.
@@ -94,6 +101,11 @@ type ReaderInput struct {
 	// Nullable says the input may be absent, in which case the parameter is
 	// bound to SQL NULL rather than refused.
 	Nullable bool
+	// Initial optionally names the environment Settings from which the screen
+	// derives the input's initial date. It is (#6070) bound
+	// explicitly from an application browse Filter to this screen; it changes
+	// only the value shown in the unsearched GET form.
+	Initial *application.FilterInitial
 }
 
 // ReaderColumn is one result column and the Attribute it holds.
@@ -364,6 +376,14 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 		return out
 	}
 	out.PhysicalSchema, out.PhysicalTable = schema, table
+	out.HeaderParameters = map[core.CanonicalID]string{}
+	for _, bound := range binding.Inputs {
+		for _, input := range sqlReading.Inputs {
+			if input.Input == bound.Input {
+				out.HeaderParameters[bound.SourceAttribute] = input.Parameter
+			}
+		}
+	}
 	for _, column := range mapping.Columns {
 		if column.Column != "" {
 			out.DeclaredColumns = append(out.DeclaredColumns, column.Column)
