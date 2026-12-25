@@ -7,7 +7,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "0fe1b772da1a16cfbc24286c94447a0fd1293d63", fetch-depth: 0}
+        with: {ref: "4dff905f1c6a526466dab3351d06c49fb68f3bc8", fetch-depth: 0}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
@@ -15,13 +15,10 @@ jobs:
       - shell: bash
         run: |
           set -e
-          git checkout -q 3a703323d2ba1f5f72045a17521165c6c7a59fe0; go build -o /tmp/tei ./cmd/tei; git checkout -q 0fe1b772da1a16cfbc24286c94447a0fd1293d63
-          T=./tools/reference-application-binary; go build -o /tmp/gen-pr $T/cmd/tei-application-binary
-          python3 - <<'P'
-          p="tools/reference-application-binary/internal/appgen/model.go"; b=open(p).read()
-          o='''("[^"]+"|[A-Za-z_][A-Za-z0-9_$."]*)'''; assert b.count(o)==1
-          open(p,"w").write(b.replace(o,'''((?:"[^"]+"\\.)*"[^"]+"|[A-Za-z_][A-Za-z0-9_$."]*)'''))
-          P
-          git diff -U0 | grep '^[+-]var' ; go build -o /tmp/gen-fix $T/cmd/tei-application-binary
+          Q=$(git rev-parse HEAD); T=./tools/reference-application-binary
+          git checkout -q 79fbdae92af34e987f64f9bea8cfff4551cb3853; go build -o /tmp/tei-main ./cmd/tei
+          git fetch -q origin e0bc129313a22e918192d5fd395d150247a71b0e; git checkout -q e0bc129313a22e918192d5fd395d150247a71b0e; go build -o /tmp/tei ./cmd/tei
+          go vet ./internal/database/migration; go test -count=1 -v -run 'TestApplicationSchema' ./internal/database/migration | grep -E '^ *---|^ok|^FAIL|want'
+          go test -count=1 ./internal/database/... ./cmd/tei 2>&1 | grep -vE 'no test files' | tail -20
+          git checkout -q $Q; go build -o /tmp/gen-pr $T/cmd/tei-application-binary
           python3 review/checks/sqlite.py
-          go test -count=1 $T/internal/appgen 2>&1 | tail -3

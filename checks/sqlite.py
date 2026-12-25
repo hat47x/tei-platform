@@ -2,7 +2,8 @@
 import os,re,shutil,sqlite3,subprocess,sys,json
 TOOL="tools/reference-application-binary"; bad=0; n=0
 def sh(*a,**k): return subprocess.run(a,capture_output=True,text=True,**k)
-def tei(*a): return sh("/tmp/tei",*a)
+BIN="/tmp/tei"
+def tei(*a): return sh(BIN,*a)
 FULL="/tmp/ws"; shutil.copytree("reference/workspace",FULL)
 SQL=tei("desired-schema","-workspace",FULL,"-database","sales_core","-provider","sqlite","-format","sql").stdout
 assert SQL.count("CREATE TABLE")==2,SQL
@@ -30,8 +31,7 @@ def differs(p):
     r=tei("plan-migration","-workspace",FULL,"-database","sales_core","-provider","sqlite","-actual","/tmp/a.json","-version","20261225_009")
     if r.returncode: return "plan exit %d %s"%(r.returncode,(r.stderr+r.stdout)[:260])
     j=json.loads(r.stdout); return "statements "+str(sum((x.get("statements") or x.get("Statements") or [] for x in j.get("realizations",[])),[]))[:300]
-print("## control: without the one-line change"); step("new database, SQL as printed",app("pr",SQL),db(),False,'table "main"')
-print("## with the one-line change"); g="fix"; a=app(g,SQL)
+g="pr"; a=app(g,SQL)
 p=db(); step("new database, SQL as printed",a,p,True); step("again",a,p,True,"up to date",True); print("    model against it:",differs(p))
 step("the version was edited after it ran",app(g,SQL.replace('"orders" (','"orders" ("extra" TEXT,',1)),p,False,"different definition")
 OLD="CREATE TABLE orders(id TEXT);INSERT INTO orders VALUES('keep');"
@@ -43,4 +43,15 @@ line=[l for l in SQL.split("\n") if re.match(r'^\s+"\w+" ',l) and "_id" not in l
 print("## a second version"); b=app(g,SQL,'ALTER TABLE orders ADD COLUMN note TEXT;'); p=db(); step("both, new database",b,p,True)
 p=db(); step("first only",a,p,True); sqlite3.connect(p).executescript("ALTER TABLE orders ADD COLUMN note TEXT;"); step("second, after somebody added the column",b,p,False,"duplicate column")
 p=db(); step("first only",a,p,True); sqlite3.connect(p).executescript("ALTER TABLE orders ADD COLUMN by_hand TEXT;"); step("second, after an unrelated change by hand (nothing compares it)",b,p,True)
+print("## the history table in a plan: main, then the fix")
+def plan(label,p,want):
+    global BIN,bad
+    for BIN,w in (("/tmp/tei-main",want[0]),("/tmp/tei",want[1])):
+        got=differs(p); ok=got==w; bad+=not ok; print("ok " if ok else "NG ",label,BIN[5:],"=>",got)
+H='DROP TABLE "main"."tei_migration_history";'; O='DROP TABLE "main"."other";'
+p=db(); step("applied",a,p,True); plan("after migrate",p,("statements "+str([H]),"statements []"))
+c=sqlite3.connect(p); c.execute("CREATE TABLE other(id TEXT)"); c.commit(); c.close(); plan("with an undeclared table",p,("statements "+str([O,H]),"statements "+str([O])))
+q=db(SQL+"CREATE TABLE tei_migration_history(id TEXT, note TEXT);"); plan("a business table of that name",q,("statements "+str([H]),"statements "+str([H])))
+print("## a version planned with based-on"); shutil.rmtree(MIG); os.makedirs(MIG); r=tei("db-introspect","-provider","sqlite","-dsn",db(),"-database","sales_core","-snapshot-out","/tmp/e.json"); r=tei("plan-migration","-workspace",WS,"-database","sales_core","-provider","sqlite","-actual","/tmp/e.json","-version","20261225_001","-write-version"); assert r.returncode==0,r.stderr
+r=sh("/tmp/gen-pr","-workspace",WS,"-application","order_entry","-out","/tmp/outb","-binary","/tmp/appb",cwd=TOOL); ok=r.returncode!=0 and "based-on" in r.stderr+r.stdout; bad+=not ok; print("ok " if ok else "NG ","generator refuses => exit",r.returncode,(r.stderr+r.stdout).strip()[:560])
 print("NG:",bad); sys.exit(bool(bad))
