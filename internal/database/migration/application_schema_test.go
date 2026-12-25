@@ -39,7 +39,7 @@ func TestApplicationSchemaKeepsTheSQLiteHistoryOutOfPlans(t *testing.T) {
 	table := func(schema, name string, columns ...string) physical.Table {
 		out := physical.Table{Schema: schema, Name: name, Kind: physical.TableKindTable}
 		for _, column := range columns {
-			out.Columns = append(out.Columns, physical.Column{Name: column, DataType: "TEXT"})
+			out.Columns = append(out.Columns, physical.Column{Name: column, PhysicalType: "TEXT"})
 		}
 		return out
 	}
