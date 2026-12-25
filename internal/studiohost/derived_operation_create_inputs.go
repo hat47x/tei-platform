@@ -1,7 +1,6 @@
 package studiohost
 
 import (
-	"reflect"
 	"strings"
 
 	"tei/internal/core"
@@ -118,7 +117,7 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
 			return out, inputRejection(key,
 				"input "+key+" is required and its value is empty")
 		}
-		column := createColumn(world, key, storage, columnOf[key])
+		column := operations.InputColumn(world, core.CanonicalID(key), storage, columnOf[key])
 		if column == nil && text == "" {
 			return out, inputRejection(key,
 				"input "+key+" is empty, and the nullability of its persisted column cannot be established")
@@ -155,23 +154,4 @@ func inputRejection(input, message string) *Failure {
 	failure := businessRejection("INVALID_COMMAND_INPUT", message)
 	failure.Input = input
 	return failure
-}
-
-// createColumn finds the persisted column the contract named for this
-// attribute. Matching columns that disagree name none.
-func createColumn(world ir.World, attribute, storage, column string) *persistence.ColumnMapping {
-	var found *persistence.ColumnMapping
-	for i := range world.Persistence {
-		for j := range world.Persistence[i].Columns {
-			candidate := &world.Persistence[i].Columns[j]
-			if string(candidate.Attribute) != attribute || string(candidate.Storage) != storage || column != "" && candidate.Column != column {
-				continue
-			}
-			if found != nil && !reflect.DeepEqual(*found, *candidate) {
-				return nil
-			}
-			found = candidate
-		}
-	}
-	return found
 }

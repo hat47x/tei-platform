@@ -391,7 +391,8 @@ function renderExecutionControls(output, plan) {
     if (field.required) input.required = true;
     // The declared width is a contract of the value, not a widget preference:
     // render it as the input's maxlength so a longer value cannot be typed.
-    if (field.maxLength) input.maxLength = field.maxLength;
+    if (field.typing) holdToPattern(input, new RegExp(field.typing, "u"));
+    else if (field.maxLength) input.maxLength = field.maxLength;
     // An initial value is a SUGGESTION for a new record. It goes into the
     // placeholder, never into input.value: pre-filling the control would submit a
     // value the caller never entered as if it were their input.
@@ -420,7 +421,8 @@ function renderExecutionControls(output, plan) {
     input.name = field.attribute;
     input.setAttribute("data-attribute", field.attribute);
     input.required = true;
-    if (field.maxLength) input.maxLength = field.maxLength;
+    if (field.typing) holdToPattern(input, new RegExp(field.typing, "u"));
+    else if (field.maxLength) input.maxLength = field.maxLength;
     label.appendChild(input);
     form.appendChild(label);
     inputs.push(input);
@@ -524,6 +526,44 @@ function renderExecutionControls(output, plan) {
 
   output.appendChild(form);
   output.appendChild(result);
+}
+
+// holdToPattern keeps text out that the declared type cannot hold, typed or
+// pasted. After one refused key the rest is refused too, and so is saving, until
+// the reader deletes or taps the field: "1.0" in an integer must not become 10.
+// Deleting always works, so an old value that no longer fits can be corrected.
+function holdToPattern(input, pattern) {
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+    input.setCustomValidity("この項目に入らない文字があるため、入力を止めました。Backspaceキーを押すか欄を選び直してから、続けてください。");
+    input.reportValidity();
+  };
+  const release = () => {
+    if (stopped) input.setCustomValidity("");
+    stopped = false;
+  };
+  input.addEventListener("pointerdown", release);
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Backspace" || event.key === "Delete") release();
+  });
+  input.addEventListener("beforeinput", (event) => {
+    if (event.isComposing) return;
+    if (event.data === null || event.inputType === "insertFromPaste") release();
+    if (event.data === null) return;
+    const next = input.value.slice(0, input.selectionStart) + event.data + input.value.slice(input.selectionEnd);
+    if (!stopped && pattern.test(next)) return;
+    event.preventDefault();
+    stop();
+  });
+  // An IME's text cannot be stopped while it is composed.
+  let before = "";
+  input.addEventListener("compositionstart", () => { before = input.value; });
+  input.addEventListener("compositionend", () => {
+    if (!stopped && pattern.test(input.value)) return;
+    input.value = before;
+    stop();
+  });
 }
 
 // runDerivedOperation sends the entered values to the Host and shows what came
