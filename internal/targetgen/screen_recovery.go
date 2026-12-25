@@ -56,8 +56,11 @@ function screenRecoveryResult(form, view, stale) {
     }
     pending = JSON.parse(sessionStorage.getItem(key));
   } catch (error) { return; }
-  if (!pending || pending.source !== form.getAttribute("data-recovery") ||
-      pending.route !== form.getAttribute("action") || !/^[a-f0-9]{32}$/.test(pending.attempt) || !pending.body) { return; }
+  if (pending && pending.source !== form.getAttribute("data-recovery")) {
+    screenRecoveryOtherSource(form, slot, pending);
+    return;
+  }
+  if (!pending || pending.route !== form.getAttribute("action") || !/^[a-f0-9]{32}$/.test(pending.attempt) || !pending.body) { return; }
   // A receipt for a different selected row must not decorate this form.
   var current = JSON.parse(form.getAttribute("data-body"));
   var sameKey = Object.keys(current).every(function(name) {
@@ -124,6 +127,21 @@ function screenRecoveryResult(form, view, stale) {
     });
   };
   screenRecoveryOfferRelease(form, key, pending);
+}
+
+// A receipt is bound to the screen's source revision, so a regenerated screen
+// would be told "not recorded" even for a save that applied. It neither looks
+// up nor gives up; it says why. A new tab is safe to suggest only while the row
+// version and the writer are the same, so at most one of the two saves applies.
+function screenRecoveryOtherSource(form, slot, pending) {
+  var writer = function(source) { return String(source).slice(0, String(source).lastIndexOf("@") + 1); };
+  var guarded = pending.body && pending.body.expectedVersion !== undefined &&
+    JSON.parse(form.getAttribute("data-body")).expectedVersion !== undefined &&
+    pending.route === form.getAttribute("action") && writer(pending.source) === writer(form.getAttribute("data-recovery"));
+  slot.setAttribute("data-source-changed", "true");
+  slot.querySelector(".operation-result-next").textContent = "前の保存の後に画面が作り直されたため、この画面では結果を照会できません。" +
+    (guarded ? "前の保存が反映されたかどうかは分かりません。続けるときは、新しいタブでこの画面を開き、現在の値を確認してからやり直してください。" :
+      "再送せず、保存先の管理者に結果を確認してください。");
 }
 
 // Giving up an attempt sends nothing. It reads the page again, forgets the
