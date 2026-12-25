@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,7 +25,7 @@ const declaredReceipts saveunit.ReceiptTable = "public.tei_update_receipts"
 // bindDeclaredAttempt runs behind the same Host session, CSRF and action as
 // the write. The lookup path never returns a runnable command. In particular,
 // the current price and version are neither evidence nor inputs to a lookup.
-func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, call command.Invoker, executor command.PostgresDataExecutor) (command.Invoker, bool) {
+func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, call command.Invoker) (command.Invoker, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	var stop command.Invoker
 	id, ok := declaredAttemptID(r.Header)
@@ -46,10 +47,18 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 	}
 	request := command.Request{
 		Application: core.CanonicalID(update.Application), Pattern: core.CanonicalID(update.Pattern),
-		Capability: core.CanonicalID(update.Capability), Inputs: input.Inputs,
+		Capability: core.CanonicalID(update.Capability), Inputs: input.Inputs, DetailDigest: input.DetailDigest,
 	}
 	principal, ok := webcomposition.PrincipalFromContext(r.Context())
-	if !ok || subjectID == "" || (lookup && call.Authorizer.Authorize(r.Context(), request) != nil) {
+	var denied error
+	if ok && subjectID != "" && lookup {
+		denied = call.Authorizer.Authorize(r.Context(), request)
+	}
+	if errors.Is(denied, webcomposition.ErrTargetPermissionUnavailable) {
+		refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "the target permission could not be determined")
+		return stop, false
+	}
+	if !ok || subjectID == "" || denied != nil {
 		refuseDeclaredUpdate(w, http.StatusForbidden, "TARGET_PERMISSION_DENIED", "the result cannot be disclosed")
 		return stop, false
 	}
@@ -57,6 +66,13 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 	// Include the complete source revision and the independently verified writer
 	// identity so moving an intact receipt to another database cannot confirm it.
 	owner := declaredReceiptOwner(config, principal, subjectID, id, revision, request)
+	// Bind the Executor the call already carries: it asks for the permission
+	// again inside the save. Another copy would drop that check.
+	executor, ok := call.Executor.(command.PostgresDataExecutor)
+	if !ok || executor.Store == nil {
+		refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "RECEIPT_UNAVAILABLE", "no receipt journal")
+		return stop, false
+	}
 	journal, err := executor.Store.WithReceipts(declaredReceipts)
 	if err != nil {
 		refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "RECEIPT_UNAVAILABLE", "no receipt journal")
@@ -108,7 +124,7 @@ func declaredReceiptOwner(config declaredUpdateStartupConfig, principal webcompo
 	binding, _ := json.Marshal([]any{
 		"declared-update/v1", id, principal, subjectID, config.Session.ClientID, config.ActionID, config.ScopeOrderID,
 		config.Writer, config.WriterSystemID, config.WriterDatabase,
-		revision, config.OperationID, request.Application, request.Pattern, request.Capability, request.Inputs,
+		revision, config.OperationID, request.Application, request.Pattern, request.Capability, request.Inputs, request.DetailDigest,
 	})
 	return fmt.Sprintf("%x", sha256.Sum256(binding))
 }
@@ -212,7 +228,7 @@ func matchesDeclaredMaterial(material []byte, owner string, config declaredUpdat
 	}
 	request := command.Request{
 		Application: core.CanonicalID(update.Application), Pattern: core.CanonicalID(update.Pattern),
-		Capability: core.CanonicalID(update.Capability), Inputs: input.Inputs,
+		Capability: core.CanonicalID(update.Capability), Inputs: input.Inputs, DetailDigest: input.DetailDigest,
 	}
 	return declaredReceiptOwner(config, principal, subjectID, id, revision, request) == owner
 }

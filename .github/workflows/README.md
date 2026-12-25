@@ -1,6 +1,6 @@
 # GitHub Actions のワークフロー
 
-このリポジトリの CI は、ここに置いた 124 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
+このリポジトリの CI は、ここに置いた 125 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
 
 **この表は手で編集しません。** `go run ./tools/repository-workflow-inventory -write` で作り直し、`TestWorkflowReadmeMatchesTheWorkflowFiles` が生成物との一致を検査します。
 
@@ -131,6 +131,7 @@
 | [`tei-windows-go-test-measurement.yml`](tei-windows-go-test-measurement.yml) | TEI Windows go test 実測（手動・自身の変更時のみ） | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-windows-go-test-survey.yml`](tei-windows-go-test-survey.yml) | TEI Windows go test 範囲確認 | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-workspace-source-root-platform.yml`](tei-workspace-source-root-platform.yml) | TEI Workspace Source Root 対象別検証 | `pull_request`, `workflow_dispatch` | はい |
+| [`tei-writer-pair-postgres-ci.yml`](tei-writer-pair-postgres-ci.yml) | TEI 生成画面の保存と結果照会（二つの実PostgreSQL・実Chrome） | `workflow_dispatch`, `schedule`, `pull_request`, `push` | はい |
 | [`tei-xtea-driver-control-python-ci.yml`](tei-xtea-driver-control-python-ci.yml) | TEI X-TEA Driver control Python checks | `pull_request`, `push`, `workflow_dispatch` | はい |
 
 ## 絞り込みの意味

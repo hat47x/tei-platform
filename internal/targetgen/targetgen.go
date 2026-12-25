@@ -1397,6 +1397,17 @@ func Generate(opts Options) (Application, error) {
 			}
 		}
 	}
+	if detailReader != nil {
+		guard, err := resolveDetailGuard(loaded.World, *detailReader, operations)
+		if err != nil {
+			return Application{}, err
+		}
+		if guard != nil {
+			guarded := *detailReader
+			guarded.Guard = guard
+			detailReader = &guarded
+		}
+	}
 	files := make([]record.FileContent, 0, len(out.Files)+1+len(operationFiles))
 	for _, file := range out.Files {
 		files = append(files, record.FileContent{Path: file.Path, Content: file.Content})
@@ -1422,6 +1433,13 @@ func Generate(opts Options) (Application, error) {
 			return Application{}, err
 		}
 		files = append(files, record.FileContent{Path: "detail_reader.go", Content: detailFile})
+		if detailReader.Guard != nil {
+			digestFile, err := detailDigestSource()
+			if err != nil {
+				return Application{}, err
+			}
+			files = append(files, record.FileContent{Path: "detail_digest.go", Content: digestFile})
+		}
 	}
 	files = append(files, operationFiles...)
 	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, DetailReader: detailReader, DetailBindings: detailBindings, Operation: operation, Operations: operations, Warnings: warnings, StandardFunctions: standardFunctions}, nil

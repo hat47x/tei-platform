@@ -127,10 +127,12 @@ try {
       assert.equal(await page.evaluate(id => JSON.stringify(localStorage).includes(id), attempt), false);
     } else {
       assert.equal(result.status(), 502);
-      assert.equal(answer.code, "LOOKUP_UNAVAILABLE");
+      assert.equal(answer.code, ["rebound", "missing", "altered", "scope"].includes(phase) ? "LOOKUP_NOT_RECORDED" : "LOOKUP_UNAVAILABLE");
       await panel.locator('.operation-answer[data-category="outcome-unknown"][data-lookup-failed="true"]').waitFor();
       await checkDurableHint();
       if (!resume) assert.equal(await save.isDisabled(), true);
+      // The answer to the save was lost, so no lookup lets it be given up.
+      assert.equal(await page.locator(".operation-release").count(), 0);
     }
     checkpoint(phase);
   }

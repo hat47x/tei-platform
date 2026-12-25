@@ -32,14 +32,18 @@ done
 log=$(mktemp)
 trap 'docker rm -fv "$cid" >/dev/null; rm -f "$log"' EXIT
 go test ./tools/reference-first-web-target -run '^TestGeneratedWriterPair$' -v -count=1 -timeout=12m | tee "$log"
-grep -q '^--- PASS: TestGeneratedWriterPair ' "$log"
+# A skipped subtest leaves the test itself passing.
+if grep -E '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
+    exit 1
+fi
+[[ $(grep -c '^--- PASS: TestGeneratedWriterPair ' "$log") == 1 ]]
 for scenario in forward reverse legacy; do
     for side in a b; do
         db="tei_fixture_${scenario}_$side"
         history=$(sql "$db" "select prior_price,price,version from public.writer_audit order by id")
         expected=''
         if [[ "$scenario:$side" == forward:a || "$scenario:$side" == reverse:b || "$scenario:$side" == legacy:b ]]; then
-            expected=$'0|25|2\n25|35|3'
+            expected=$'0|25|2\n25|35|3\n35|50|4\n50|55|5\n55|60|6\n60|65|7\n65|70|8\n70|75|9\n75|80|10\n80|95|11'
         fi
         echo "$db: ${history:-no updates}"
         [[ "$history" == "$expected" ]] || exit 1

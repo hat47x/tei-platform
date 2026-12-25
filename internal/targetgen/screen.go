@@ -78,7 +78,7 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 {{end}}
 {{if .SelectedMissing}}<p class="selected-missing">The selected key is not in this result.</p>{{end}}
 {{if .OperationForms}}<section class="operations"><h2>Operations on the selected row</h2>
-{{range .OperationForms}}<form class="operation" method="post" action="{{.Route}}" data-operation-id="{{.ID}}" data-target-key="{{$.SelectedToken}}" data-body="{{.Body}}"{{if .Recovery}} data-recovery="{{.Recovery}}" data-recovery-row="{{$.RecoveryRow}}"{{end}} onsubmit="return screenOperationSubmit(event, this)">
+{{range .OperationForms}}<form class="operation" method="post" action="{{.Route}}" data-operation-id="{{.ID}}" data-target-key="{{$.SelectedToken}}" data-body="{{.Body}}"{{if .Recovery}} data-recovery="{{.Recovery}}" data-recovery-writer="{{.RecoveryWriter}}" data-recovery-row="{{$.RecoveryRow}}"{{end}} onsubmit="return screenOperationSubmit(event, this)">
 <h3>{{.ID}}</h3>
 {{range .Mutable}}<label>{{.Name}} <input name="{{.Name}}" value="{{.Value}}"></label>
 {{end}}<button type="submit">Send operation</button>
@@ -188,6 +188,7 @@ var screenOperationPreWriteCodes = [
   "TARGET_PERMISSION_DENIED", "TARGET_PERMISSION_UNAVAILABLE",
   "COMMAND_NOT_DECLARED", "INVALID_COMMAND_INPUT", "COMMAND_EXECUTOR_UNAVAILABLE",
   "COMMAND_AUTHORIZER_UNAVAILABLE", "COMMAND_UNAUTHORIZED", "COMMAND_TRANSACTION_BEGIN_FAILED",
+  "ENVIRONMENT_PREREQUISITE_MISMATCH",
   "COMMAND_PERIOD_STATE_UNAVAILABLE", "COMMAND_PERIOD_SCOPE_UNKNOWN", "COMMAND_PERIOD_STATE_FAILED",
   "COMMAND_PERIOD_SCOPE_UNAVAILABLE", "COMMAND_PERIOD_CORRECTION_REQUIRED", "COMMAND_PERIOD_CLOSED",
   "COMMAND_DATASOURCE_READ_ONLY"
@@ -360,7 +361,7 @@ function screenOperationAccept(form, id, seq, target, answer, rereadFailed, afte
   if (!stale) { screenOperationState.appliedSeq[target] = seq; }
   screenOperationState.completed[id] = {seq: seq, target: target, view: view, answer: answer};
   screenOperationRender(form, id, view, stale);
-  if (form.hasAttribute("data-recovery")) { screenRecoveryResult(form, view); }
+  if (form.hasAttribute("data-recovery")) { screenRecoveryResult(form, view, stale); }
   if (view.category === "confirmed" && !rereadFailed) {
     fetch(window.location.href, {method: "GET", cache: "no-store", credentials: "same-origin"})
       .then(function(response) {
@@ -493,7 +494,7 @@ func screenOperationFormsFor(row readerRow) []screenOperationForm {
 		if err != nil {
 			continue
 		}
-		out = append(out, screenOperationForm{ID: operation.ID, Route: operation.Route, Recovery: screenRecoveryFor[operation.ID], Body: string(raw), Mutable: controls})
+		out = append(out, screenOperationForm{ID: operation.ID, Route: operation.Route, Recovery: screenRecoveryFor[operation.ID], RecoveryWriter: screenRecoveryWriterFor[operation.ID], Body: string(raw), Mutable: controls})
 	}
 	return out
 }
@@ -581,6 +582,11 @@ func operationScreenSpecs(operations []Operation, reader *Reader) []operationScr
 	}
 	var out []operationScreenSpec
 	for _, operation := range operations {
+		if operation.DetailRelation != "" {
+			// The row this screen selects does not show the detail set the
+			// operation compares; only the guarded header section offers it.
+			continue
+		}
 		spec := operationScreenSpec{id: operation.ID, route: operation.Route, versioned: operation.Versioned}
 		usable := true
 		for _, name := range operation.Key {
@@ -616,13 +622,31 @@ func operationScreenSpecs(operations []Operation, reader *Reader) []operationScr
 	return out
 }
 
+// writeScreenOperations emits one table of operations a page can materialize.
+func writeScreenOperations(b *bytes.Buffer, name string, specs []operationScreenSpec) {
+	fmt.Fprintf(b, "var %s = []screenOperationSpec{\n", name)
+	for _, spec := range specs {
+		fmt.Fprintf(b, "\t{ID: %s, Route: %s, Versioned: %t, VersionAttribute: %s, Key: []screenOperationField{",
+			quote(spec.id), quote(spec.route), spec.versioned, quote(spec.versionAttribute))
+		for _, field := range spec.key {
+			fmt.Fprintf(b, "{Name: %s, Attribute: %s}, ", quote(field.name), quote(field.attribute))
+		}
+		b.WriteString("}, Mutable: []screenOperationField{")
+		for _, field := range spec.mutable {
+			fmt.Fprintf(b, "{Name: %s, Attribute: %s}, ", quote(field.name), quote(field.attribute))
+		}
+		b.WriteString("}},\n")
+	}
+	b.WriteString("}\n\n")
+}
+
 // writeScreenHandler emits the source of the page handler, its data types and
 // the template constant.
 //
 // The page reads through the same openReader/readRows/evaluate the JSON routes
 // use: the answer a person sees on the screen is the answer the command line
 // printed, made by the same function rather than by a second renderer.
-func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPath string, displayAll bool, detailLink *screenDetailLink, operations []Operation) {
+func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPath string, displayAll bool, detailLink *screenDetailLink, operations []Operation) error {
 	// A raw string in the generated file holds the template. The emitter
 	// carries the delimiter separately so the template's own text needs no
 	// escaping.
@@ -695,6 +719,14 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("// evaluate returned, so the screen and the command line cannot disagree.\n")
 	b.WriteString("type screenAnswer struct{ State string }\n\n")
 
+	guard := reader.Guard
+	if guard != nil {
+		// A guarded page carries three more values; every other page is unchanged.
+		text := b.String()
+		b.Reset()
+		b.WriteString(strings.Replace(text, "\tDetailColumn    bool\n",
+			"\tDetailColumn    bool\n\t// Guarded is the header operations that compare the detail rows shown here.\n\tGuardedHeader []screenValue\n\tGuardedKey string\n\tGuardedForms []screenOperationForm\n\tGuardedUnavailable []string\n\tGuardedWhy string\n", 1))
+	}
 	specs := operationScreenSpecs(operations, reader)
 	// The explicit writer is scoped to its operation. Do not attach recovery
 	// metadata to another form sharing the same reader or row.
@@ -702,6 +734,14 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	for _, operation := range operations {
 		if operation.Writer != "" {
 			fmt.Fprintf(b, "\t%s: fmt.Sprintf(\"%%x\", sha256.Sum256([]byte(%s))),\n", quote(operation.ID), quote(operation.ID+"@"+operation.Writer+"@"+operation.Revision))
+		}
+	}
+	b.WriteString("}\n\n")
+	// The source above says nothing about which part of it changed.
+	b.WriteString("var screenRecoveryWriterFor = map[string]string{\n")
+	for _, operation := range operations {
+		if operation.Writer != "" {
+			fmt.Fprintf(b, "\t%s: fmt.Sprintf(\"%%x\", sha256.Sum256([]byte(%s))),\n", quote(operation.ID), quote(operation.Writer))
 		}
 	}
 	b.WriteString("}\n\n")
@@ -729,23 +769,16 @@ func (screenData) RecoverySources() map[string]string {
 	b.WriteString("// screenOperationControl is one editable mutable input for the selected row.\n")
 	b.WriteString("type screenOperationControl struct {\n\tName string\n\tValue string\n}\n\n")
 	b.WriteString("// screenOperationForm is the operation submission material for the selected row.\n")
-	b.WriteString("type screenOperationForm struct {\n\tID string\n\tRoute string\n\tRecovery string\n\tBody string\n\tMutable []screenOperationControl\n}\n\n")
+	b.WriteString("type screenOperationForm struct {\n\tID string\n\tRoute string\n\tRecovery string\n\tRecoveryWriter string\n\tBody string\n\tMutable []screenOperationControl\n}\n\n")
 	b.WriteString("// screenOperations are the declared operations this screen's reader can materialize from a row.\n")
-	b.WriteString("var screenOperations = []screenOperationSpec{\n")
-	for _, spec := range specs {
-		fmt.Fprintf(b, "\t{ID: %s, Route: %s, Versioned: %t, VersionAttribute: %s, Key: []screenOperationField{",
-			quote(spec.id), quote(spec.route), spec.versioned, quote(spec.versionAttribute))
-		for _, field := range spec.key {
-			fmt.Fprintf(b, "{Name: %s, Attribute: %s}, ", quote(field.name), quote(field.attribute))
-		}
-		b.WriteString("}, Mutable: []screenOperationField{")
-		for _, field := range spec.mutable {
-			fmt.Fprintf(b, "{Name: %s, Attribute: %s}, ", quote(field.name), quote(field.attribute))
-		}
-		b.WriteString("}},\n")
-	}
-	b.WriteString("}\n\n")
+	writeScreenOperations(b, "screenOperations", specs)
 	b.WriteString(screenOperationFormSource)
+	if guard != nil {
+		b.WriteString("// screenGuardedOperations are the header operations that compare the detail set shown here.\n")
+		writeScreenOperations(b, "screenGuardedOperations", guard.specs(operations))
+		b.WriteString("var (\n\tscreenGuardedKey = " + quoteAttributes(guard.HeaderKey) + "\n\tscreenGuardedAttributes = " + quoteAttributes(guard.HeaderAttributes) + "\n)\n\n")
+		b.WriteString(guardedFormSource())
+	}
 
 	displayAttributes := screenAttributesFor(rules)
 	if displayAll {
@@ -822,6 +855,12 @@ func (screenData) RecoverySources() map[string]string {
 	templateSource := screenHTML
 	if screenPath != "/" {
 		templateSource = strings.Replace(templateSource, `action="/"`, `action="`+screenPath+`"`, 1)
+	}
+	if guard != nil {
+		var err error
+		if templateSource, err = guardedTemplate(templateSource); err != nil {
+			return err
+		}
 	}
 	b.WriteString("const screenTemplateSource = " + delim + templateSource + delim + "\n\n")
 	b.WriteString("// screenTemplate is the parsed page. It is parsed once at start so a\n")
@@ -1064,6 +1103,9 @@ func (screenData) RecoverySources() map[string]string {
 	b.WriteString("\tif selectedRowFound {\n")
 	b.WriteString("\t\tdata.OperationForms = screenOperationFormsFor(selectedRow)\n")
 	b.WriteString("\t}\n")
+	if guard != nil {
+		b.WriteString(guardedPageSource)
+	}
 	b.WriteString("\tif selectedToken != \"\" && !matchedSelection {\n")
 	b.WriteString("\t\tdata.SelectedMissing = true\n")
 	b.WriteString("\t}\n")
@@ -1086,6 +1128,7 @@ func (screenData) RecoverySources() map[string]string {
 	b.WriteString("\t\thttp.Error(w, err.Error(), http.StatusInternalServerError)\n")
 	b.WriteString("\t}\n")
 	b.WriteString("}\n\n")
+	return nil
 }
 
 // writeIdentityHandler emits the read-only JSON route that returns each row's
