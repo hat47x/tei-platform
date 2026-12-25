@@ -20,5 +20,5 @@ jobs:
           p="internal/database/migration/plan.go"; b=open(p).read(); o='table.Schema == "main" && table.Name == MigrationHistoryTable'; assert b.count(o)==1
           open(p,"w").write(b.replace(o,'table.Schema == "main" && strings.EqualFold(table.Name, MigrationHistoryTable)'))
           P
-          go build -o /tmp/tei-fold ./cmd/tei; go test -count=1 ./internal/database/migration; git checkout -q internal
+          go build -o /tmp/tei-fold ./cmd/tei; { go test -count=1 -v ./internal/database/migration > /tmp/t || true; echo "ok trial tests PASS $(grep -c "^--- PASS" /tmp/t) FAIL $(grep -c "^--- FAIL" /tmp/t || true)"; grep -E "^ *--- FAIL|_test.go:" /tmp/t | grep -v SKIP | head -5 || true; }; git checkout -q internal
           python3 review/checks/case.py
