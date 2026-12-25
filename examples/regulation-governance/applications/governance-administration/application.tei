@@ -1,4 +1,0 @@
-﻿application governance_administration {
-    uses semantic governance
-}
-

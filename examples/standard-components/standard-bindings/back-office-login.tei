@@ -1,9 +1,0 @@
-bind standard-component tei.std.login v1.0.0 {
-    application back_office
-    item principal.subjectId -> auth.subject.subject_id
-    item session.sessionId -> auth.session.session_id
-    item session.subjectId -> auth.session.subject_id
-    item session.startedAt -> auth.session.started_at
-    context database-alias "back_office"
-    context clock "clock.local"
-}

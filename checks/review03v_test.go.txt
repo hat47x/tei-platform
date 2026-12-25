@@ -1,0 +1,167 @@
+//go:build !tei_order_only && !tei_repair_only
+
+package main
+
+// Review only (not for merge). An approval without any input: the generated screen in
+// Chrome, the normal Host and PostgreSQL. Nothing answers in their place. The database
+// is silenced under the Host's own connection, so TIMEOUT is the Host's own answer.
+
+import (
+	"crypto/ed25519"
+	"database/sql"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	webcomposition "tei/reference/web-composition/go-host"
+)
+
+// review03vWorkspace turns the price update into draft -> approved on the same row.
+func review03vWorkspace(t *testing.T, root string, dbs ...*sql.DB) {
+	t.Helper()
+	edit := func(path string, pairs ...string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		for i := 0; i < len(pairs); i += 2 {
+			if strings.Count(text, pairs[i]) != 1 {
+				t.Fatalf("%s does not hold %q exactly once:\n%s", path, pairs[i], text)
+			}
+			text = strings.Replace(text, pairs[i], pairs[i+1], 1)
+		}
+		if err := os.WriteFile(full, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit("semantic/sales/order.tei", "    attribute shippedOn type std.date\n    attribute version type std.integer\n",
+		"    attribute shippedOn type std.date\n    attribute approval type sales.order_status\n    attribute version type std.integer\n")
+	for _, db := range []string{"sales-core", "other-core"} {
+		edit("databases/"+db+"/persistence/order-line.tei", "    column sales.order_line.version -> row_version",
+			"    column sales.order_line.approval -> approval storage varchar required\n    column sales.order_line.version -> row_version")
+		edit("databases/"+db+"/query-realizations/order-line-find-by-order.tei", "        column row_version -> sales.order_line.version\n",
+			"        column approval -> sales.order_line.approval\n        column row_version -> sales.order_line.version\n")
+		edit("databases/"+db+"/query-realizations/order-line-find-by-order.sql", "    row_version\nFROM", "    approval,\n    row_version\nFROM")
+		edit("databases/"+db+"/contracts/order-line.tei", "    write sales.order_line.unit_price\n", "    write sales.order_line.approval\n")
+	}
+	edit("semantic/sales/line-actions.tei", "    input unit_price std.money\n    output sales.order_line\n", "    outcome approved sales.order_line\n")
+	edit("applications/order-entry/patterns/line-update.tei", "        item sales.order_line.unit_price\n", "", "            input unit_price sales.order_line.unit_price\n", "")
+	edit("applications/order-entry/patterns/line-update-http.tei", "    capability sales.update_line\n",
+		"    capability sales.update_line\n    transition sales.order_line.approval from draft -> approved\n", "            input unit_price sales.order_line.unit_price\n", "")
+	for _, db := range dbs {
+		if _, err := db.Exec(`alter table public.order_lines add column approval varchar not null default 'draft'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func review03vApproval(t *testing.T, p *writerProbe, key ed25519.PrivateKey, csrf webcomposition.CSRFIssuer, wire *review03hWire) {
+	t.Helper()
+	person := func(name string) map[string]any {
+		issued, err := csrf.Issue(webcomposition.Principal{ProviderID: normalStartHostProvider, Issuer: normalStartHostIssuer, Subject: name, PrincipalID: "principal-" + name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return map[string]any{"headers": map[string]string{normalStartHostHeader: normalStartToken(t, key, name), "X-CSRF-Token": issued.Token},
+			"cookies": map[string]string{issued.Cookie.Name: issued.Cookie.Value}}
+	}
+	cmd := exec.CommandContext(t.Context(), "node", "testdata/review03v.mjs")
+	cmd.Stderr = os.Stderr
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	send, events := json.NewEncoder(input), json.NewDecoder(output)
+	_ = send.Encode(map[string]any{"url": p.appURL, "route": p.route, "A": person("editor"), "B": person("editor2")})
+	exec := func(statement string) {
+		if _, err := p.selectedDB.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`create table public.review03v_updates (id bigserial primary key, change text)`)
+	exec(`create function public.review03v_audit() returns trigger language plpgsql as $$ begin insert into public.review03v_updates (change) values (old.approval || ' v' || old.row_version || ' -> ' || new.approval || ' v' || new.row_version); return new; end $$`)
+	exec(`create trigger review03v_audit after update on public.order_lines for each row execute function public.review03v_audit()`)
+	exec(`create function public.review03v_refuse() returns trigger language plpgsql as $$ begin raise exception 'refused at COMMIT'; end $$`)
+	gate := make(chan struct{})
+	speak := func() {
+		wire.mu.Lock()
+		quiet := wire.stall != nil
+		wire.stall = nil
+		wire.mu.Unlock()
+		if quiet {
+			close(gate)
+			gate = make(chan struct{})
+		}
+	}
+	for {
+		var ask struct{ Do, Text string }
+		if err := events.Decode(&ask); err != nil {
+			break
+		}
+		reply := map[string]any{}
+		switch ask.Do {
+		case "say":
+			t.Logf("RESULT %s", ask.Text)
+			continue
+		case "reset":
+			speak()
+			p.drop.Store(false)
+			exec(`drop trigger if exists review03v_refuse on public.tei_update_receipts`)
+			exec(`delete from public.tei_update_receipts`)
+			exec(`update public.order_lines set approval='draft', row_version=1 where order_line_id='3'`)
+			exec(`delete from public.review03v_updates`)
+		case "silent":
+			wire.silence(gate)
+		case "speak":
+			speak()
+		case "drop":
+			p.drop.Store(ask.Text == "on")
+		case "refuse commit":
+			if ask.Text == "on" {
+				exec(`create constraint trigger review03v_refuse after insert on public.tei_update_receipts deferrable initially deferred for each row execute function public.review03v_refuse()`)
+			} else {
+				exec(`drop trigger review03v_refuse on public.tei_update_receipts`)
+			}
+		case "sql":
+			exec(ask.Text)
+		case "state":
+			var row, receipts, updates string
+			if err := p.selectedDB.QueryRow(`select approval || ' v' || row_version, (select count(*)::text from public.tei_update_receipts), (select coalesce(string_agg(change, '; ' order by id), 'none') from public.review03v_updates) from public.order_lines where order_line_id='3'`).Scan(&row, &receipts, &updates); err != nil {
+				t.Fatal(err)
+			}
+			host := []string{}
+			for len(p.lookupResults) > 0 {
+				host = append(host, <-p.lookupResults)
+			}
+			reply["row"], reply["receipts"], reply["updates"], reply["lookups"], reply["saves"] = row, receipts, updates, host, p.attempts.Load()
+		default:
+			t.Fatalf("unknown request %q", ask.Do)
+		}
+		if err := send.Encode(reply); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Errorf("browser: %v", err)
+	}
+	var other string
+	if err := p.otherDB.QueryRow(`select string_agg(approval || row_version, ',') from public.order_lines`).Scan(&other); err != nil || other != "draft1,draft1,draft1,draft1,draft1" {
+		t.Errorf("the other database changed: %q %v", other, err)
+	}
+	if err := p.selectedDB.QueryRow(`select string_agg(approval || row_version, ',') from public.order_lines where order_line_id<>'3'`).Scan(&other); err != nil || other != "draft1,draft1,draft1,draft1" {
+		t.Errorf("another line changed: %q %v", other, err)
+	}
+}
