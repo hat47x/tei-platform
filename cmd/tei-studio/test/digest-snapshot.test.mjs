@@ -172,25 +172,35 @@ test("a refused value is reported at its field until the field is edited", async
   assert.equal(validity, "");
 });
 
-test("text the declared type cannot hold is kept out, and deleting is not", async () => {
+test("text the declared type cannot hold is kept out, and the rest of it cannot make another value", async () => {
   const raw = plan();
-  raw.fields[0].typing = "^[\\s\\S]{0,2}$";
+  raw.fields[0].typing = "^[0-9\u{1F600}]{0,2}$";
   const {key} = await saveFormWith(raw);
-  const type = (value, data) => {
-    let stopped = false;
+  let said = "";
+  key.setCustomValidity = (message) => { said = message; };
+  key.reportValidity = () => {};
+  const type = (value, data, inputType = "insertText") => {
+    let refused = false;
     Object.assign(key, {value, selectionStart: value.length, selectionEnd: value.length});
-    key.emit("beforeinput", {data, preventDefault() { stopped = true; }});
-    return stopped;
+    key.emit("beforeinput", {data, inputType, preventDefault() { refused = true; }});
+    return refused;
   };
-  assert.equal(type("1", "2"), false);
-  assert.equal(type("12", "3"), true);
   assert.equal(type("1", "\u{1F600}"), false, "a character, not a UTF-16 unit, is counted");
+  assert.equal(type("1", "."), true);
+  assert.notEqual(said, "", "saving is refused and the reason is shown");
+  assert.equal(type("1", "0"), true, "1.0 does not become 10");
+  assert.equal(type("1", "2", "insertFromPaste"), false, "a paste is judged on its own");
+  assert.equal(said, "");
+  assert.equal(type("", "x"), true);
+  key.emit("keydown", {key: "Backspace"});
+  assert.equal(type("", "5"), false, "an empty field can be released");
   assert.equal(type("12345", null), false, "an old value that no longer fits can be shortened");
   key.value = "12";
   key.emit("compositionstart");
   key.value = "12\u3042";
   key.emit("compositionend");
   assert.equal(key.value, "12");
+  assert.notEqual(said, "");
 });
 
 test("a digest response for an older read is dropped, not written", async () => {
