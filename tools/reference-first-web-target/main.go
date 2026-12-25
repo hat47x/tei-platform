@@ -118,8 +118,9 @@ type webHostWiring struct {
 }
 
 type declaredUpdateWiring struct {
-	Route   string
-	Handler http.Handler
+	closeWriter func()
+	Route       string
+	Handler     http.Handler
 }
 
 type stringList []string
@@ -339,6 +340,9 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 			)
 			if err != nil {
 				return fmt.Errorf("DECLARED_UPDATE_CONFIG_INVALID: %w", err)
+			}
+			if declared.closeWriter != nil {
+				defer declared.closeWriter()
 			}
 			if seenRoutes[declared.Route] {
 				return fmt.Errorf("DECLARED_UPDATE_CONFIG_INVALID: declared update route %s is configured more than once", declared.Route)

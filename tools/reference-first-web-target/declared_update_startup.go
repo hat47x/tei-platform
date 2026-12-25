@@ -42,9 +42,12 @@ import (
 // declared update route of this reference Host. It names the already accepted
 // verifier and authorizer inputs; it does not add an authentication product.
 type declaredUpdateStartupConfig struct {
-	OperationID string `json:"operationId"`
-	ActionID    string `json:"actionId"`
-	Session     struct {
+	Writer         string `json:"writer"`
+	WriterDatabase string `json:"writerDatabase"`
+	WriterSystemID string `json:"writerSystemId"`
+	OperationID    string `json:"operationId"`
+	ActionID       string `json:"actionId"`
+	Session        struct {
 		HeaderName      string `json:"headerName"`
 		ProviderID      string `json:"providerId"`
 		Issuer          string `json:"issuer"`
@@ -197,6 +200,19 @@ func buildDeclaredUpdateWiring(
 	if err != nil {
 		return nil, err
 	}
+	// The revision covers the full source, not a filtered execution view.
+	original := loaded
+	if config.Writer != "" {
+		if config.WriterDatabase == "" || config.WriterSystemID == "" {
+			return nil, errors.New("writer requires writerDatabase and writerSystemId")
+		}
+		loaded.World, err = operations.SelectUpdateWriter(loaded.World, applicationID, core.CanonicalID(config.OperationID), config.Writer)
+		if err != nil {
+			return nil, err
+		}
+	} else if config.WriterDatabase != "" || config.WriterSystemID != "" {
+		return nil, errors.New("database expectations require a writer")
+	}
 	update, err := operations.DeriveDeclaredUpdate(loaded.World, applicationID, core.CanonicalID(config.OperationID))
 	if err != nil {
 		return nil, err
@@ -218,7 +234,7 @@ func buildDeclaredUpdateWiring(
 	if db == nil {
 		return nil, errors.New("declared update needs the Host's PostgreSQL connection (-serve-read-from-db and " + readDSNEnv + ")")
 	}
-	index, err := workspace.BuildSourceIndex(workspaceRoot, loaded)
+	index, err := workspace.BuildSourceIndex(workspaceRoot, original)
 	if err != nil {
 		return nil, fmt.Errorf("index the Workspace for the declared update revision: %w", err)
 	}
@@ -288,6 +304,22 @@ func buildDeclaredUpdateWiring(
 		return nil, fmt.Errorf("compose the existing canonical action authorizer: %w", err)
 	}
 
+	var closeWriter func()
+	if config.Writer != "" {
+		// Only this operation uses the checked pool. Unrelated reads retain their
+		// original database and their original application requirements.
+		writerDB, openErr := openDeclaredWriter(os.Getenv(readDSNEnv), config.WriterDatabase, config.WriterSystemID)
+		if openErr != nil {
+			return nil, openErr
+		}
+		db = writerDB
+		closeWriter = func() { _ = writerDB.Close() }
+		defer func() {
+			if closeWriter != nil {
+				closeWriter()
+			}
+		}()
+	}
 	mappings, err := command.PostgresMappingsFromWorld(loaded.World)
 	if err != nil {
 		return nil, err
@@ -306,6 +338,13 @@ func buildDeclaredUpdateWiring(
 	if err != nil {
 		return nil, fmt.Errorf("bind the verified order scope to the declared update: %w", err)
 	}
+	lineQuery := `select order_id::text from public.order_lines where order_line_id::text = $1`
+	if config.Writer != "" && len(update.Key) == 1 && update.Key[0] == "order_line_id" {
+		lineQuery, err = orderLineScopeQuery(loaded.World)
+		if err != nil {
+			return nil, err
+		}
+	}
 	executor := command.PostgresDataExecutor{
 		World: loaded.World, Store: store, FixedValues: fixed, ScopeValues: scopeValues,
 	}
@@ -323,6 +362,10 @@ func buildDeclaredUpdateWiring(
 		VerifyCSRF:    csrfVerifier.VerifyCSRF,
 		Authorize:     authorize,
 		Invoke: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !matchesDeclaredWriter(r.Header, config.Writer) {
+				refuseDeclaredUpdate(w, http.StatusConflict, "WRITER_MISMATCH", "the generated writer does not match this Host")
+				return
+			}
 			// subject resolves the verified session through the configured links;
 			// nothing in the request body can name a subject.
 			subject := func() (string, bool) {
@@ -397,7 +440,7 @@ func buildDeclaredUpdateWiring(
 				declared.ServeHTTP(w, r)
 				return
 			}
-			if err := requireDeclaredUpdateScope(r, db, config.ScopeOrderID, update.Key); err != nil {
+			if err := requireDeclaredUpdateScope(r, db, config.ScopeOrderID, update.Key, lineQuery); err != nil {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusForbidden)
 				_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{
@@ -438,7 +481,9 @@ func buildDeclaredUpdateWiring(
 	if err != nil {
 		return nil, err
 	}
-	return &declaredUpdateWiring{Route: update.Route, Handler: host}, nil
+	wired := &declaredUpdateWiring{Route: update.Route, Handler: host, closeWriter: closeWriter}
+	closeWriter = nil
+	return wired, nil
 }
 
 const (
@@ -502,7 +547,7 @@ func declaredUpdateScopeValues(world ir.World, update operations.DeclaredUpdate,
 // server-side business context before the existing handler can write. It
 // restores the request body for the handler. A lookup failure or a missing line
 // is a refusal, never a write.
-func requireDeclaredUpdateScope(r *http.Request, db *sql.DB, scopeOrderID string, keyNames []string) error {
+func requireDeclaredUpdateScope(r *http.Request, db *sql.DB, scopeOrderID string, keyNames []string, lineQuery string) error {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16+1))
 	if err != nil {
 		return errors.New("the update request body could not be read")
@@ -533,7 +578,7 @@ func requireDeclaredUpdateScope(r *http.Request, db *sql.DB, scopeOrderID string
 		return errors.New("the update request must state its declared business key")
 	}
 	var orderID string
-	err = db.QueryRow(`select order_id::text from public.order_lines where order_line_id::text = $1`, lineID).Scan(&orderID)
+	err = db.QueryRowContext(r.Context(), lineQuery, lineID).Scan(&orderID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("the requested line is outside the verified business context")

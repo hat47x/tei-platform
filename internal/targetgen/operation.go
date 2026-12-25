@@ -48,10 +48,11 @@ type Operation struct {
 	TransitionFrom string
 	// Revision is the Workspace revision this generation read.
 	Revision string
+	Writer   string
 }
 
 // deriveOperation resolves the operation ID against the Workspace.
-func deriveOperation(root string, loaded workspace.Result, operationID string) (Operation, error) {
+func deriveOperation(root string, loaded workspace.Result, operationID, writer string, reader *Reader) (Operation, error) {
 	var applicationID core.CanonicalID
 	for _, app := range loaded.World.Applications {
 		prefix := string(app.ID) + "."
@@ -62,11 +63,26 @@ func deriveOperation(root string, loaded workspace.Result, operationID string) (
 	if applicationID == "" {
 		return Operation{}, fmt.Errorf("operation %s does not belong to a declared application", operationID)
 	}
-	declared, err := operations.DeriveDeclaredUpdate(loaded.World, applicationID, core.CanonicalID(operationID))
+	world := loaded.World
+	if writer != "" {
+		selected, err := operations.SelectUpdateWriter(world, applicationID, core.CanonicalID(operationID), writer)
+		if err != nil {
+			return Operation{}, err
+		}
+		// Until a cross-database correspondence is declared, a read version from
+		// another database cannot qualify as the precondition for this update.
+		for _, mapping := range selected.Persistence {
+			if reader == nil || reader.Database != mapping.Database {
+				return Operation{}, fmt.Errorf("the reader and explicit writer must use the same database definition")
+			}
+		}
+		world = selected
+	}
+	declared, err := operations.DeriveDeclaredUpdate(world, applicationID, core.CanonicalID(operationID))
 	if err != nil {
 		return Operation{}, err
 	}
-	form, err := operations.BuildOperationForm(loaded.World, applicationID, core.CanonicalID(operationID))
+	form, err := operations.BuildOperationForm(world, applicationID, core.CanonicalID(operationID))
 	if err != nil {
 		return Operation{}, err
 	}
@@ -102,6 +118,7 @@ func deriveOperation(root string, loaded workspace.Result, operationID string) (
 		Versioned:         versioned,
 		VersionAttribute:  versionAttribute,
 		Revision:          sourceindex.ModelRevision(index),
+		Writer:            writer,
 	}
 	attributeByName := make(map[string]core.CanonicalID, len(form.Fields))
 	for _, field := range form.Fields {
@@ -173,6 +190,7 @@ func operationSource(op Operation) []byte {
 		strconv.Quote(transitionInput), strconv.Quote(transitionFrom), strconv.Quote(transitionTo),
 		strconv.Quote(strconv.Quote(transitionTo)), strconv.Quote(op.Revision))
 	fmt.Fprintf(&b, "var (\n\topKey     = %s\n\topMutable = %s\n)\n\n", quoteList(op.Key), quoteList(op.Mutable))
+	fmt.Fprintf(&b, "const opWriter = %s\n\n", strconv.Quote(op.Writer))
 	b.WriteString(operationHandlerSource)
 	return b.Bytes()
 }
@@ -186,7 +204,7 @@ func suffixOperationSource(source, suffix string) []byte {
 	for _, name := range []string{
 		"operationAnswer", "operationHandler", "opTransitionToJSON",
 		"opTransitionInput", "opTransitionFrom", "opTransitionTo",
-		"opOperation", "opVersioned", "opRevision", "opMutable", "opRoute", "opKey", "answer",
+		"opOperation", "opWriter", "opVersioned", "opRevision", "opMutable", "opRoute", "opKey", "answer",
 	} {
 		source = strings.ReplaceAll(source, name, name+suffix)
 	}
@@ -299,7 +317,7 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 	// The caller's credentials travel unchanged; the Host decides who they are.
 	for name, values := range r.Header {
 		switch http.CanonicalHeaderKey(name) {
-		case "Content-Length", "Content-Type", "Host", "Connection":
+		case "Content-Length", "Content-Type", "Host", "Connection", "X-Tei-Writer":
 			continue
 		}
 		for _, value := range values {
@@ -307,6 +325,9 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	forward.Header.Set("Content-Type", "application/json")
+ if opWriter != "" {
+  forward.Header.Set("X-Tei-Writer", opWriter)
+ }
 	unknown := operationAnswer{Status: "unknown", Code: "HOST_OUTCOME_UNKNOWN", Message: "the change may or may not have been applied; read the row before deciding, do not resend"}
 	// One attempt only: a resend after an unknown outcome could apply twice.
 	// Without GetBody the transport cannot replay the POST by itself, which it
