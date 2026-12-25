@@ -47,7 +47,7 @@ func runRenamePlanCommand(inputs renamePlanInputs, out io.Writer) (int, error) {
 		return resultInvalidArgument(out, "rename-plan", "rename-plan requires -subject-kind and -subject-id")
 	}
 	if strings.TrimSpace(inputs.To) == "" {
-		return resultInvalidArgument(out, "rename-plan", "rename-plan requires -to")
+		return resultInvalidArgument(out, "rename-plan", "rename-plan requires -new-name")
 	}
 
 	loaded, err := workspace.Load(inputs.Workspace)
