@@ -188,6 +188,8 @@ func TestVerifyCandidateEvidenceCLI(t *testing.T) {
 		// another value first.
 		{"repeated member", input, contractPath, []string{"-verify-candidate-evidence", write("repeated.json", strings.Replace(evidence, "{", `{"sourceConstruct": "Function",`, 1))}, "not the saved output"},
 		{"repeated member in other case", input, contractPath, []string{"-verify-candidate-evidence", write("case.json", strings.Replace(evidence, "{", `{"SourceConstruct": "Function",`, 1))}, "not the saved output"},
+		{"escaped text", input, contractPath, []string{"-verify-candidate-evidence", write("escaped.json", strings.Replace(evidence, `"Table"`, `"T\u0061ble"`, 1))}, "not the saved output"},
+		{"byte order mark", input, contractPath, []string{"-verify-candidate-evidence", write("bom.json", "\ufeff"+evidence)}, "JSON"},
 		{"not evidence", input, contractPath, []string{"-verify-candidate-evidence", write("other.json", "{}")}, "RMT transcription Evidence"},
 		{"missing file", input, contractPath, []string{"-verify-candidate-evidence", filepath.Join(dir, "absent.json")}, "absent.json"},
 		{"empty path", input, contractPath, []string{"-verify-candidate-evidence", ""}, "-verify-candidate-evidence requires"},
