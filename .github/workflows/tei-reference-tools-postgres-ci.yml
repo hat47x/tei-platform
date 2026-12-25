@@ -14,6 +14,7 @@ on:
       - 'tools/reference-order-web-delivery-member/**'
       - 'tools/reference-browse-read/**'
       - 'tools/internal/postgresdb/**'
+      - 'internal/driver/queryruntime/postgres/**'
       - 'reference/workspace/**'
       - 'examples/data-source-workbench/recent_orders_product_seed.sql'
       - 'go.mod'
