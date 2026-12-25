@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"go/format"
+	"go/scanner"
+	"go/token"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,6 +38,9 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	b.WriteString("\t\"database/sql\"\n")
 	b.WriteString("\t\"fmt\"\n")
 	b.WriteString("\t\"os\"\n")
+	if readerHasInputInitials(&reader) {
+		b.WriteString("\t\"strconv\"\n")
+	}
 	b.WriteString("\t\"strings\"\n")
 	b.WriteString("\t\"time\"\n")
 	b.WriteString("\n")
@@ -84,6 +89,72 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	}
 	b.WriteString("}\n\n")
 
+	if readerHasInputInitials(&reader) {
+		// The screen's initial date comes from two existing environment-owned
+		// Settings. The generated server reads their process-environment
+		// spelling once at startup, before it opens its listener. This is the
+		// minimal generated counterpart of the settingstartup presence/type
+		// check; the Query and its SQL comparison are untouched.
+		b.WriteString("// readerInputInitial is one screen input whose unsearched-form date is\n")
+		b.WriteString("// derived from two environment Settings. A submitted input always wins.\n")
+		b.WriteString("type readerInputInitial struct {\n")
+		b.WriteString("\tParameter            string\n")
+		b.WriteString("\tDateSetting          string\n")
+		b.WriteString("\tDateEnv              string\n")
+		b.WriteString("\tSubtractDaysSetting  string\n")
+		b.WriteString("\tSubtractDaysEnv      string\n")
+		b.WriteString("}\n\n")
+		b.WriteString("// readerInputInitials is the generated screen's explicit setting reference.\n")
+		b.WriteString("var readerInputInitials = []readerInputInitial{\n")
+		for _, input := range reader.Inputs {
+			if input.Initial == nil {
+				continue
+			}
+			fmt.Fprintf(&b, "\t{Parameter: %s, DateSetting: %s, DateEnv: %s, SubtractDaysSetting: %s, SubtractDaysEnv: %s},\n",
+				quote(input.Parameter),
+				quote(input.Initial.DateSetting),
+				quote(settingEnvironmentVariable(input.Initial.DateSetting)),
+				quote(input.Initial.SubtractDaysSetting),
+				quote(settingEnvironmentVariable(input.Initial.SubtractDaysSetting)))
+		}
+		b.WriteString("}\n\n")
+		b.WriteString("// readerInitialValues is filled once by loadReaderInitialValues at server start.\n")
+		b.WriteString("var readerInitialValues = map[string]string{}\n\n")
+		b.WriteString("// loadReaderInitialValues reads the two required deployment settings once and\n")
+		b.WriteString("// derives each initial date. It does not read a clock, a database date, or a\n")
+		b.WriteString("// request. A malformed or missing setting refuses to start the server.\n")
+		b.WriteString("func loadReaderInitialValues() error {\n")
+		b.WriteString("\treaderInitialValues = map[string]string{}\n")
+		b.WriteString("\tfor _, initial := range readerInputInitials {\n")
+		b.WriteString("\t\tdateText, stated := os.LookupEnv(initial.DateEnv)\n")
+		b.WriteString("\t\tif !stated {\n")
+		b.WriteString("\t\t\treturn fmt.Errorf(\"reader %s needs environment setting %s in %s for the initial %s\", readerID, initial.DateSetting, initial.DateEnv, initial.Parameter)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tdate, err := time.Parse(\"2006-01-02\", strings.TrimSpace(dateText))\n")
+		b.WriteString("\t\tif err != nil {\n")
+		b.WriteString("\t\t\treturn fmt.Errorf(\"environment setting %s in %s is not a std.date\", initial.DateSetting, initial.DateEnv)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tdaysText, stated := os.LookupEnv(initial.SubtractDaysEnv)\n")
+		b.WriteString("\t\tif !stated {\n")
+		b.WriteString("\t\t\treturn fmt.Errorf(\"reader %s needs environment setting %s in %s for the initial %s\", readerID, initial.SubtractDaysSetting, initial.SubtractDaysEnv, initial.Parameter)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tdays, err := strconv.ParseInt(strings.TrimSpace(daysText), 10, 64)\n")
+		b.WriteString("\t\tif err != nil {\n")
+		b.WriteString("\t\t\treturn fmt.Errorf(\"environment setting %s in %s is not a std.integer\", initial.SubtractDaysSetting, initial.SubtractDaysEnv)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tif days < 0 || days > 3660000 {\n")
+		b.WriteString("\t\t\treturn fmt.Errorf(\"environment setting %s in %s is outside the supported date offset range\", initial.SubtractDaysSetting, initial.SubtractDaysEnv)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tdate = date.AddDate(0, 0, -int(days))\n")
+		b.WriteString("\t\tif date.Year() < 1 || date.Year() > 9999 {\n")
+		b.WriteString("\t\t\treturn fmt.Errorf(\"environment setting %s in %s moves the initial date outside YYYY-MM-DD\", initial.DateSetting, initial.DateEnv)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\treaderInitialValues[initial.Parameter] = date.Format(\"2006-01-02\")\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn nil\n")
+		b.WriteString("}\n\n")
+	}
+
 	// Columns: result column name and the Attribute it holds.
 	b.WriteString("// readerColumns maps each result column onto the Attribute it holds.\n")
 	b.WriteString("var readerColumns = []readerColumn{\n")
@@ -91,6 +162,12 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	sort.Slice(columns, func(i, j int) bool { return columns[i].Column < columns[j].Column })
 	for _, column := range columns {
 		fmt.Fprintf(&b, "\t{Column: %s, Attribute: %s},\n", quote(column.Column), quote(string(column.Attribute)))
+	}
+	b.WriteString("}\n\n")
+	b.WriteString("// readerKeyAttributes names the declared business identity, not the row position.\n")
+	b.WriteString("var readerKeyAttributes = []string{")
+	for _, key := range reader.KeyAttributes {
+		fmt.Fprintf(&b, "%s,", quote(string(key)))
 	}
 	b.WriteString("}\n\n")
 
@@ -127,8 +204,8 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 		}
 	}
 	b.WriteString("// readerCoverageStatus is the three-valued coverage the generator resolved:\n")
-	b.WriteString("// the same word `tei view` reports. Only a complete read may answer a\n")
-	b.WriteString("// relation-wide rule; a partial read read a part, and an unestablished read\n")
+	b.WriteString("// the same word `tei view` reports. Only a complete read can support an\n")
+	b.WriteString("// answer that requires every row; a partial read covers only a part, and an unestablished read\n")
 	b.WriteString("// established neither a query nor a mapping. The generated program still\n")
 	b.WriteString("// re-checks the physical table in the read transaction before claiming complete.\n")
 	fmt.Fprintf(&b, "const readerCoverageStatus = %s\n\n", quote(coverageStatus))
@@ -259,20 +336,31 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	if err != nil {
 		return readerRead{}, fmt.Errorf("reader %s could not read the result columns: %w", readerID, err)
 	}
-	// The query's result must carry every column the declaration maps. A
-	// query whose shape no longer matches the declaration would put a value
-	// in the wrong Attribute, so it is refused rather than read.
+	// The query's result must carry every column the declaration maps, exactly
+	// once. A query whose shape no longer matches the declaration would put a
+	// value in the wrong Attribute, so it is refused rather than read; a query
+	// that returns a declared column twice is refused for the same reason, because
+	// the read then cannot say which of the two values the declaration means.
 	position := make(map[string]int, len(columns))
+	occurrences := make(map[string]int, len(columns))
 	for i, name := range columns {
 		position[name] = i
+		occurrences[name]++
 	}
 	for _, column := range readerColumns {
-		if _, ok := position[column.Column]; !ok {
+		switch occurrences[column.Column] {
+		case 0:
 			rows.Close()
 			return readerRead{}, fmt.Errorf("reader %s: the query does not return the declared column %q", readerID, column.Column)
+		case 1:
+		default:
+			rows.Close()
+			return readerRead{}, fmt.Errorf("reader %s: the query returns the declared column %q %d times, so the read cannot say which value the declaration means",
+				readerID, column.Column, occurrences[column.Column])
 		}
 	}
 	var out []readerRow
+	seenKeys := make(map[string]struct{})
 	for rows.Next() {
 		cells := make([]any, len(columns))
 		destinations := make([]any, len(columns))
@@ -292,6 +380,25 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 			}
 			text := formatCell(cell)
 			row[column.Attribute] = &text
+		}
+		if len(readerKeyAttributes) != 0 {
+			var key strings.Builder
+			for _, attribute := range readerKeyAttributes {
+				value, present := row[attribute]
+				if !present || value == nil {
+					rows.Close()
+					return readerRead{}, fmt.Errorf("reader %s: result row %d has no value for declared detail key attribute %q", readerID, len(out)+1, attribute)
+				}
+				// Length framing keeps distinct composite keys distinct even
+				// when the values contain separators or empty strings.
+				fmt.Fprintf(&key, "%d:%s", len(*value), *value)
+			}
+			identity := key.String()
+			if _, repeated := seenKeys[identity]; repeated {
+				rows.Close()
+				return readerRead{}, fmt.Errorf("reader %s: result row %d repeats a declared detail key", readerID, len(out)+1)
+			}
+			seenKeys[identity] = struct{}{}
 		}
 		out = append(out, row)
 	}
@@ -400,6 +507,11 @@ func recordOf(row readerRow) record {
 	return out
 }
 `)
+	if reader.Guard != nil {
+		if err := addGuardedHeaderRead(&b, *reader.Guard); err != nil {
+			return nil, err
+		}
+	}
 	return formatSource(&b)
 }
 
@@ -429,6 +541,97 @@ func formatSource(b *bytes.Buffer) ([]byte, error) {
 		return nil, fmt.Errorf("generated reader is not valid Go: %w\n%s", err, b.String())
 	}
 	return formatted, nil
+}
+
+// renameGeneratedIdentifiers renames only Go identifier tokens. The SQL is a
+// string literal and is left byte-for-byte unchanged. A second reader can
+// therefore reuse the same generator with its own namespace instead of a
+// second copy of the reader rules.
+func renameGeneratedIdentifiers(source []byte, names map[string]string) ([]byte, error) {
+	fset := token.NewFileSet()
+	file := fset.AddFile("generated.go", fset.Base(), len(source))
+	var scan scanner.Scanner
+	scan.Init(file, source, nil, scanner.ScanComments)
+	type edit struct {
+		start, end int
+		text       string
+	}
+	var edits []edit
+	for {
+		pos, tok, lit := scan.Scan()
+		if tok == token.EOF {
+			break
+		}
+		if tok != token.IDENT {
+			continue
+		}
+		replacement, ok := names[lit]
+		if !ok {
+			continue
+		}
+		offset := file.Offset(pos)
+		edits = append(edits, edit{start: offset, end: offset + len(lit), text: replacement})
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start > edits[j].start })
+	out := append([]byte(nil), source...)
+	for _, edit := range edits {
+		out = append(out[:edit.start], append([]byte(edit.text), out[edit.end:]...)...)
+	}
+	formatted, err := format.Source(out)
+	if err != nil {
+		return nil, fmt.Errorf("renamed generated Go is invalid: %w\n%s", err, out)
+	}
+	return formatted, nil
+}
+
+// readerIdentifierNames are the top-level names a generated reader file
+// declares. A second reader gets every one of them under its own prefix.
+var readerIdentifierNames = []string{
+	"readerQuery", "readerDSNEnv", "readerID", "readerDatabase", "readerInputs",
+	"readerInputInitial", "readerInputInitials", "readerInitialValues", "loadReaderInitialValues",
+	"readerColumns", "readerKeyAttributes", "readerRules", "readerCoverageStatus",
+	"readerCoverageComplete", "readerCoverageBasis", "readerCoverageReason",
+	"readerPhysicalSchema", "readerPhysicalTable", "readerPhysicalColumns",
+	"readerColumn", "readerRow", "readerRead", "openReader", "readerDatabaseName",
+	"readRows", "readerPhysicalReadQualifies", "formatCell", "recordOf",
+	"readGuardedHeader", "guardedArguments",
+}
+
+// screenIdentifierNames are the top-level names the generated screen and
+// identity files declare. A second screen gets every one of them under its own
+// prefix.
+var screenIdentifierNames = []string{
+	"screenData", "screenInput", "screenValue", "screenRowReason", "screenRelation",
+	"screenRow", "screenAnswer", "screenAttributes", "screenProjectionAttributes", "screenRules",
+	"screenRelationRules", "screenKeyAttributes", "screenTemplateSource",
+	"screenOperationField", "screenOperationSpec", "screenOperationControl", "screenOperationForm",
+	"screenOperations", "screenOperationFormsFor", "screenGuardedOperations", "screenGuardedFormsFor",
+	"screenGuardedKey", "screenGuardedAttributes",
+	"screenTemplate", "screenPage", "identityValue", "identityRow",
+	"identityResult", "identityHandler",
+}
+
+// detailIdentifierMap renames the reader, screen and identity declarations into
+// the detail namespace. Only Go identifiers are renamed; SQL and template text
+// stay unchanged.
+func detailIdentifierMap() map[string]string {
+	names := map[string]string{}
+	for _, list := range [][]string{readerIdentifierNames, screenIdentifierNames} {
+		for _, name := range list {
+			names[name] = "detail" + strings.ToUpper(name[:1]) + name[1:]
+		}
+	}
+	return names
+}
+
+// detailReaderSource emits the second reader file with a detail prefix so its
+// declarations neither collide with nor reuse the primary reader's symbols.
+func detailReaderSource(reader Reader, rules []Rule) ([]byte, error) {
+	source, err := readerSource(reader, rules)
+	if err != nil {
+		return nil, err
+	}
+	return renameGeneratedIdentifiers(source, detailIdentifierMap())
 }
 
 // bindDeclaredSQL rewrites the Workspace's SQL into PostgreSQL's positional

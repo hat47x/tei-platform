@@ -1,4 +1,4 @@
-﻿component tei.std.login v1.0.0 {
+component tei.std.login v1.0.0 {
     plugin tei.auth.standard v1.0.0
     kind login
     item-group principal data auth.principal {
@@ -24,7 +24,6 @@
         intent command
         output session
         capability auth.session.start
-        validation auth.session.started_at_required
         context application
         context clock
     }

@@ -120,7 +120,7 @@ func Build(world ir.World, applicationID, patternID core.CanonicalID) (View, err
 		}
 	}
 	if app == nil {
-		return View{}, fmt.Errorf("application %sが見つかりません", applicationID)
+		return View{}, applicationNotDeclared(world, applicationID)
 	}
 
 	patterns := map[core.CanonicalID]application.Pattern{}
@@ -162,7 +162,7 @@ func Build(world ir.World, applicationID, patternID core.CanonicalID) (View, err
 
 	pattern, ok := patterns[patternID]
 	if !ok {
-		return View{}, fmt.Errorf("application pattern %sが見つかりません", patternID)
+		return View{}, patternNotDeclared(app, patternID)
 	}
 	if pattern.Data == "" {
 		return View{}, fmt.Errorf("application pattern %sはdataを持ちません", patternID)
@@ -349,7 +349,7 @@ func inputKind(typeRef core.CanonicalID) string {
 	case "std.date":
 		return "date"
 	case "std.datetime":
-		return "datetime-local"
+		return "text"
 	case "std.time":
 		return "time"
 	case "std.boolean":

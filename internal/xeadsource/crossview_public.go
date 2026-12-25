@@ -187,7 +187,8 @@ func crossViewPublicationEdgeKind(kind string) bool {
 
 func crossViewPublicationRelation(kind string) bool {
 	switch kind {
-	case "task-action", "action-function-use", "task-function-io-target", "function-table-operation":
+	case "task-action", "action-function-use", "task-function-io-target", "function-table-operation",
+		"source-element":
 		return true
 	default:
 		return false
@@ -209,7 +210,8 @@ func crossViewPublicationUnresolved(code string) bool {
 		"iotable-table-not-found",
 		"iotable-table-ambiguous",
 		"iotable-operation-marker-unsupported",
-		"iotable-operation-missing":
+		"iotable-operation-missing",
+		"source-element-unrecognized":
 		return true
 	default:
 		return false

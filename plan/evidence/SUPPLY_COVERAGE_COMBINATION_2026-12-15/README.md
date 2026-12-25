@@ -43,6 +43,14 @@ worktree `tei-wt-shortage15`、branch `feat/supply-coverage-1215`、base `7e435a
 | 実HTTP連鎖: buyer→第1段→第2段で合計5、不足4を覆う。被覆する引用は `ErrQuotationExceedsShortage` で拒否され、消費側が自分で上限を決めて残0にする | PASS |
 | 上流失敗時は下流へ拒否として伝わり、上流呼出しは1回のみ（別Providerへの無条件切替なし） | PASS |
 
+## 追加の検証（ID scopeと資格情報の非伝播、2026-12-16）
+
+| 検査 | 結果 |
+| --- | --- |
+| `ComposeInquiryKey` が供給者ごとに別の上流キーを綴り（`UP-supplier-2/Q-1` と `UP-supplier-3/Q-1`）、同じ入力で安定 | PASS |
+| 2社の独立供給者へ同じ下流キーで合成（実HTTP・各社別資格情報）: 上流キーが別、合計は同じ、各社が観測したAuthorizationは**自分の**トークンのみ（下流呼出し元のトークンは届かない） | PASS |
+| 公開本文は合計だけで、上流の供給者名もトークンも含まない | PASS |
+
 ## 区別を運ぶ欄
 
 

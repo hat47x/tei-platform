@@ -19,6 +19,7 @@ type importEdge struct {
 	source string
 	file   string // workspace-relative .go source for actionable diagnostics
 	path   string
+	alias  string // explicit import name; empty for a default import
 }
 
 func productionImports(root string) ([]importEdge, error) {
@@ -64,7 +65,11 @@ func productionImportsWithin(root, subtree string) ([]importEdge, error) {
 			if err != nil {
 				return fmt.Errorf("invalid import path in %s: %w", path, err)
 			}
-			edges = append(edges, importEdge{source: source, file: filepath.ToSlash(fileRel), path: value})
+			alias := ""
+			if imported.Name != nil {
+				alias = imported.Name.Name
+			}
+			edges = append(edges, importEdge{source: source, file: filepath.ToSlash(fileRel), path: value, alias: alias})
 		}
 		return nil
 	})

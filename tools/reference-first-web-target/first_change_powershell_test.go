@@ -33,6 +33,7 @@ func TestTheGuideStatesHowToRunItsStepsFromPowerShell(t *testing.T) {
 		"GetTempFileName()",
 		"IsNullOrWhiteSpace($env:TEI_VIEW_PG_DSN)",
 		"IsNullOrWhiteSpace($sql -join '')",
+		"psql -X -d $env:TEI_VIEW_PG_DSN -v ON_ERROR_STOP=1 -1",
 		"Remove-Item -LiteralPath $schema",
 	} {
 		if !strings.Contains(guide, required) {
