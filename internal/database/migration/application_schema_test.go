@@ -1,6 +1,8 @@
 package migration_test
 
 import (
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -45,6 +47,8 @@ func TestApplicationSchemaKeepsTheSQLiteHistoryOutOfPlans(t *testing.T) {
 	}
 	const name = migration.MigrationHistoryTable
 	history := table("main", name, "version", "checksum", "applied_at", "tool")
+	view := history
+	view.Kind = physical.TableKindView
 	for _, tc := range []struct {
 		name            string
 		desired, actual []physical.Table
@@ -54,17 +58,19 @@ func TestApplicationSchemaKeepsTheSQLiteHistoryOutOfPlans(t *testing.T) {
 		{"beside an undeclared table", nil, []physical.Table{history, table("main", "other", "id")}, 1},
 		{"a business table of the same name", nil, []physical.Table{table("main", name, "id", "note")}, 1},
 		{"one more column", nil, []physical.Table{table("main", name, "version", "checksum", "applied_at", "tool", "note")}, 1},
+		{"a view of the same shape", nil, []physical.Table{view}, 1},
 		{"another schema", nil, []physical.Table{table("archive", name, "version", "checksum", "applied_at", "tool")}, 1},
 		{"a declared table of the same shape", []physical.Table{history}, []physical.Table{history}, 0},
 		{"a declared table of the same shape, missing", []physical.Table{history}, nil, 1 + len(history.Columns)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			before := slices.Clone(tc.actual)
 			actual := physical.SchemaSnapshot{Database: "sales", Tables: tc.actual}
 			diff, err := migration.CompareApplicationSchema(physical.SchemaSnapshot{Database: "sales", Tables: tc.desired}, actual, environment.ProviderSQLite)
 			if err != nil || len(diff.Changes) != tc.changes {
 				t.Fatalf("want %d changes: %+v, %v", tc.changes, diff, err)
 			}
-			if len(tc.actual) > 0 && actual.Tables[0].Name != tc.actual[0].Name {
+			if !reflect.DeepEqual(tc.actual, before) {
 				t.Fatal("the measured snapshot must retain the operational table")
 			}
 		})
