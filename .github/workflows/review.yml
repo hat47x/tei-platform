@@ -16,13 +16,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "join scenes", pg: "18", sha: 405396763519cd0e59af3a1169d1851ea33ebd23, overlay: "review03hwire review03h review03i review03l review03m", run: 'go vet ./tools/reference-first-web-target && go test -count=1 -v -run "^TestReview03" ./tools/reference-first-web-target'}
-          - {name: "handoff scenes", pg: "18", sha: 2ef5ae93e4025d4df7a7e9ec7a334f3928e66b05, overlay: "review03hwire review03h", run: 'go test -count=1 -v -run "^TestReview03H" ./tools/reference-first-web-target'}
-          - {name: "handoff host", pg: "18", sha: 2ef5ae93e4025d4df7a7e9ec7a334f3928e66b05, overlay: "", run: 'go test -count=1 -v ./tools/reference-first-web-target'}
-          - {name: "handoff packages", pg: "18", sha: 2ef5ae93e4025d4df7a7e9ec7a334f3928e66b05, overlay: "", run: 'go test -count=1 -v ./internal/operations ./internal/targetgen ./internal/saveunit ./internal/command/... ./internal/workspace ./reference/web-composition/go-host'}
-          - {name: "join host", pg: "18", sha: 405396763519cd0e59af3a1169d1851ea33ebd23, overlay: "", run: 'go test -count=1 -v ./tools/reference-first-web-target'}
-          - {name: "join packages", pg: "18", sha: 405396763519cd0e59af3a1169d1851ea33ebd23, overlay: "", run: 'go test -count=1 -v ./internal/operations ./internal/targetgen ./internal/saveunit ./internal/command/... ./internal/workspace'}
-          - {name: "generated handoff", pg: "18", sha: 2ef5ae93e4025d4df7a7e9ec7a334f3928e66b05, overlay: "", run: 'bash tools/reference-first-web-target/run-writer-pair.sh'}
+          - {name: "join scenes", pg: "18", sha: 405396763519cd0e59af3a1169d1851ea33ebd23, overlay: "review03hwire review03h review03i review03l review03m", run: 'go test -count=1 -v -run "^TestReview03" ./tools/reference-first-web-target'}
+          - {name: "c06 join scenes", pg: "18", sha: a7fe77e6119e461a900a8625e0599bee56d3055e, overlay: "review03hwire review03h review03i review03l review03m", run: 'go vet ./tools/reference-first-web-target && go test -count=1 -v -run "^TestReview03" ./tools/reference-first-web-target'}
+          - {name: "c06 handoff scenes", pg: "18", sha: dc5ea5a2395adfb2f93dc261c1cad0f1c283d1d8, overlay: "review03hwire review03h", run: 'go vet ./tools/reference-first-web-target && go test -count=1 -v -run "^TestReview03H" ./tools/reference-first-web-target'}
+          - {name: "c06 handoff host", pg: "18", sha: dc5ea5a2395adfb2f93dc261c1cad0f1c283d1d8, overlay: "", run: 'go test -count=1 -v ./tools/reference-first-web-target'}
+          - {name: "c06 handoff packages", pg: "18", sha: dc5ea5a2395adfb2f93dc261c1cad0f1c283d1d8, overlay: "", run: 'go test -count=1 -v ./internal/operations ./internal/targetgen ./internal/saveunit ./internal/command/... ./reference/web-composition/go-host'}
+          - {name: "c06 handoff checks", pg: "18", sha: dc5ea5a2395adfb2f93dc261c1cad0f1c283d1d8, overlay: "", run: 'go test -count=1 -v ./tools/repository-plan-check ./tools/reference-declared-mechanism-wiring'}
+          - {name: "generated c06 handoff", pg: "18", sha: dc5ea5a2395adfb2f93dc261c1cad0f1c283d1d8, overlay: "", run: 'bash tools/reference-first-web-target/run-writer-pair.sh'}
     services:
       postgres:
         image: postgres:${{ matrix.pg }}

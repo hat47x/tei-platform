@@ -128,7 +128,7 @@ func TestReview03MReceiptOfATwoPartKey(t *testing.T) {
 	t.Run("one part has permission, the pair does not", func(t *testing.T) {
 		reset(t)
 		id := review03hAttempt(512)
-		review03hWant(t, "save", h.post(t, "editor", id, false, body("A", "A")), 403, "rejected", "TARGET_PERMISSION_DENIED")
+		review03hWant(t, "save", h.post(t, "editor", id, false, body("A", "A")), 403, "rejected", "COMMAND_UNAUTHORIZED")
 		review03hWant(t, "lookup", h.post(t, "editor", id, true, body("A", "A")), 403, "rejected", "TARGET_PERMISSION_DENIED")
 		if changed(t) != "" || h.receipts(t) != "0" {
 			t.Errorf("changed %q", changed(t))
