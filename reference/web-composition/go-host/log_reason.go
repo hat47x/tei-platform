@@ -16,6 +16,10 @@ import (
 	"tei/internal/saveunit"
 )
 
+// ErrTargetPermissionUnavailable is what a Command authorizer wraps when it
+// could not determine the permission, as opposed to a denial.
+var ErrTargetPermissionUnavailable = errors.New("the target permission could not be determined")
+
 // LogReason describes err for a log without any stored or submitted value. A
 // database puts row values into its message and detail, and the errors around it
 // repeat them, so no such text is used: only failure codes, the SQLSTATE, the
