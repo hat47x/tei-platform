@@ -18,19 +18,21 @@ const StandardRecipeSchemaVersion = "tei.operations.standard-recipes/v0"
 
 const (
 	standardRecipeRuleID      = "tei.operations.standard-recipes"
-	standardRecipeRuleVersion = "v8"
+	standardRecipeRuleVersion = "v9"
 )
 
 // standardRecipeRulePolicy is covered by the rule fingerprint. Changing how a
 // composition is read without changing this text or the version must fail
 // review: the fingerprint is what lets a consumer tell that two reports were
 // produced by the same rules.
-const standardRecipeRulePolicy = `standard-recipes/v8
+const standardRecipeRulePolicy = `standard-recipes/v9
 one composition per Data an Application reaches through a database alias and a persistence mapping
 operations: the kinds the operation surface reports with origin derived or overridden for
             that Data, in kind order. A declared-only operation is NOT counted here: it is
             design intent, reported in declarations and gaps, and counting it would make a
-            Data look carried by the standard derivation when only a declaration carries it
+            Data look carried by the standard derivation when only a declaration carries it.
+            A Data whose identity key cannot address a row carries no row operation there
+            (standard-crud/v6), so it is partial at most and nextStep names that key
 replacements: the declaration that replaced a derived operation of this Data
               (origin=overridden), copied from the operation surface. The derived
               operation stays listed: a replacement does not remove it
@@ -883,8 +885,7 @@ func deriveDataCompositions(
 func carriedOperations(operations []Operation) []Operation {
 	carried := make([]Operation, 0, len(operations))
 	for _, operation := range operations {
-		switch operation.Origin {
-		case "derived", "overridden":
+		if operation.Carried() {
 			carried = append(carried, operation)
 		}
 	}
