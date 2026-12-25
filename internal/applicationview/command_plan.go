@@ -2,6 +2,7 @@ package applicationview
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"time"
@@ -319,7 +320,8 @@ func checkCommandValue(typeRef core.CanonicalID, value string, types map[core.Ca
 			return fmt.Errorf("%sは整数ではありません", value)
 		}
 	case "std.decimal", "std.money":
-		if _, err := strconv.ParseFloat(value, 64); err != nil {
+		// ParseFloat also reads NaN and Inf, which PostgreSQL would store as a number.
+		if number, err := strconv.ParseFloat(value, 64); err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
 			return fmt.Errorf("%sは数値ではありません", value)
 		}
 	case "std.boolean":
@@ -327,11 +329,12 @@ func checkCommandValue(typeRef core.CanonicalID, value string, types map[core.Ca
 			return fmt.Errorf("%sはtrue/falseではありません", value)
 		}
 	case "std.date":
-		if _, err := time.Parse("2006-01-02", value); err != nil {
+		// Go has a year 0; PostgreSQL does not.
+		if day, err := time.Parse("2006-01-02", value); err != nil || day.Year() < 1 {
 			return fmt.Errorf("%sはYYYY-MM-DDではありません", value)
 		}
 	case "std.datetime":
-		if _, err := time.Parse(time.RFC3339, value); err != nil {
+		if moment, err := time.Parse(time.RFC3339, value); err != nil || moment.UTC().Year() < 1 {
 			return fmt.Errorf("%sはオフセット付きの日時（RFC3339）ではありません", value)
 		}
 	case "std.time":
