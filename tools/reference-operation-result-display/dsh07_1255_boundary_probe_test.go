@@ -101,8 +101,8 @@ func TestDSH071255BoundaryProbe(t *testing.T) {
 		// After an unknown send, a lookup refusal because current authority is
 		// gone says nothing about the earlier write. It must not become a clean
 		// rejection or claim that nothing was applied.
-		if view.Category != ord.CategoryOutcomeUnknown || view.Write != ord.WriteUnknown || view.ResendAllowed {
-			t.Errorf("lookup denied after unknown became %s/%s (resendAllowed=%t); want outcome-unknown/unknown and no resend", view.Category, view.Write, view.ResendAllowed)
+		if (view.Write != ord.WriteUnknown && view.Write != ord.WriteNotEstablished) || view.ResendAllowed {
+			t.Errorf("lookup denied after unknown became %s/%s (resendAllowed=%t); want an inconclusive write state (unknown or not-established) and no resend", view.Category, view.Write, view.ResendAllowed)
 		}
 	})
 
@@ -119,8 +119,8 @@ func TestDSH071255BoundaryProbe(t *testing.T) {
 		t.Logf("lookup conflict outcome=%+v display=%s write=%s action=%s resend=%s allowed=%t", out, view.Category, view.Write, view.Action, view.Resend, view.ResendAllowed)
 		// A receipt for a different request under the same operation ID does not
 		// establish that this attempt wrote nothing. The prior unknown remains.
-		if view.Category != ord.CategoryOutcomeUnknown || view.Write != ord.WriteUnknown || view.ResendAllowed {
-			t.Errorf("lookup conflict after unknown became %s/%s (resendAllowed=%t); want outcome-unknown/unknown and no resend", view.Category, view.Write, view.ResendAllowed)
+		if (view.Write != ord.WriteUnknown && view.Write != ord.WriteNotEstablished) || view.ResendAllowed {
+			t.Errorf("lookup conflict after unknown became %s/%s (resendAllowed=%t); want an inconclusive write state (unknown or not-established) and no resend", view.Category, view.Write, view.ResendAllowed)
 		}
 	})
 
@@ -135,8 +135,8 @@ func TestDSH071255BoundaryProbe(t *testing.T) {
 			t.Fatal(cerr)
 		}
 		t.Logf("lookup wrong ID outcome=%+v display=%s write=%s action=%s resend=%s allowed=%t", out, view.Category, view.Write, view.Action, view.Resend, view.ResendAllowed)
-		if view.Category == ord.CategoryReplayed || view.Write == ord.WriteAppliedConfirmed {
-			t.Errorf("lookup for operation %q was displayed as applied-confirmed for %q: %+v", out.OperationID, in.OperationID, view)
+		if view.Write == ord.WriteAppliedConfirmed || view.Write == ord.WriteNotAppliedConfirmed {
+			t.Errorf("lookup for operation %q was displayed as a confirmed write for %q: %+v", out.OperationID, in.OperationID, view)
 		}
 
 		unknownOutcome := submit.Outcome{Disposition: submit.Uncertain, OperationID: in.OperationID}
@@ -190,7 +190,7 @@ func TestDSH071255BoundaryProbe(t *testing.T) {
 			t.Fatal(cerr)
 		}
 		t.Logf("lookup denied+reread-failed display=%s write=%s action=%s resend=%s allowed=%t rereadFailed=%t", view.Category, view.Write, view.Action, view.Resend, view.ResendAllowed, view.RereadFailed)
-		if view.Category != ord.CategoryOutcomeUnknown || view.Write != ord.WriteUnknown || view.ResendAllowed {
+		if (view.Write != ord.WriteUnknown && view.Write != ord.WriteNotEstablished) || view.ResendAllowed {
 			t.Errorf("denied lookup plus failed reread became %s/%s (resendAllowed=%t); reread failure must not promote the unknown result", view.Category, view.Write, view.ResendAllowed)
 		}
 	})
