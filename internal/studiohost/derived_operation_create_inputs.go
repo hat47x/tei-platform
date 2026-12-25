@@ -1,9 +1,8 @@
 package studiohost
 
 import (
-	"strconv"
+	"reflect"
 	"strings"
-	"time"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
@@ -97,35 +96,43 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
 				"input "+key+" is not a string value")
 		}
 		storage := storageOf[key]
-		textStorage := storage == string(persistence.StorageVarchar) || storage == string(persistence.StorageText)
-		// A number or date may be spelled with surrounding space; its empty
-		// spelling is no value. Text keeps its spaces exactly as sent.
-		empty := text == "" || (!textStorage && strings.TrimSpace(text) == "")
-		if empty {
-			if field.Required {
-				return out, businessRejection("INVALID_COMMAND_INPUT",
-					"input "+key+" is required and its value is empty")
+		// This entrance has taken TRUE and a number between spaces; the shared
+		// check reads one spelling, so they are brought to it here.
+		switch persistence.StorageType(storage) {
+		case persistence.StorageInt64, persistence.StorageDecimal:
+			text = strings.TrimSpace(text)
+		case persistence.StorageDate, persistence.StorageDateTimeTZ:
+			if strings.TrimSpace(text) == "" {
+				text = ""
 			}
-			if textStorage {
-				// An empty text is not NULL: it stays empty in a NOT NULL
-				// column too (Owner decision), just like one space does.
-				continue
+		case persistence.StorageBoolean:
+			text = strings.ToLower(strings.TrimSpace(text))
+		}
+		var primitive core.CanonicalID
+		for _, slot := range channel.Slots {
+			if slot.Name == string(field.Name) {
+				primitive = core.CanonicalID(slot.Primitive)
 			}
-			if storage == "" {
-				return out, businessRejection("INVALID_COMMAND_INPUT",
-					"input "+key+" is empty, and its persisted storage is not declared so it cannot be given NULL")
-			}
-			nullability, known := createColumnNullability(world, key, storage, columnOf[key])
-			if !known {
-				return out, businessRejection("INVALID_COMMAND_INPUT",
-					"input "+key+" is empty, and the nullability of its persisted column cannot be established")
-			}
-			if nullability != persistence.Optional {
-				return out, businessRejection("INVALID_COMMAND_INPUT",
-					"input "+key+" is empty, but its persisted column is not nullable")
-			}
-			// Empty is "no value": the nullable non-text column receives NULL.
+		}
+		if field.Required && text == "" {
+			return out, businessRejection("INVALID_COMMAND_INPUT",
+				"input "+key+" is required and its value is empty")
+		}
+		column := createColumn(world, key, storage, columnOf[key])
+		if column == nil && text == "" {
+			return out, businessRejection("INVALID_COMMAND_INPUT",
+				"input "+key+" is empty, and the nullability of its persisted column cannot be established")
+		}
+		stored, refusal := operations.CheckInputValue(primitive, column, field.Required, text)
+		if refusal != "" {
+			return out, businessRejection("INVALID_COMMAND_INPUT", "input "+key+" is not a valid value: "+refusal)
+		}
+		if stored == nil {
 			out[key] = nil
+			continue
+		}
+		out[key] = *stored
+		if text == "" {
 			continue
 		}
 		if channelErr != nil {
@@ -140,131 +147,25 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
 			return out, businessRejection("INVALID_COMMAND_INPUT",
 				"input "+key+" is not a valid value: "+binding.Reason)
 		}
-		if refusal := createDateValueRefusal(channel, string(field.Name), text); refusal != "" {
-			return out, businessRejection("INVALID_COMMAND_INPUT", "input "+key+" is not a valid value: "+refusal)
-		}
-		if refusal := createStorageValueRefusal(storage, text); refusal != "" {
-			return out, businessRejection("INVALID_COMMAND_INPUT",
-				"input "+key+" is not a valid value for its persisted storage: "+refusal)
-		}
 	}
 	return out, nil
 }
 
-// createStorageValueRefusal checks the shape the persisted column accepts. A
-// declared semantic identifier may be stored as a bigint (#1127), so the
-// declared type alone is not enough. The check only rejects values that have
-// a value: an empty value was already turned into NULL or kept text.
-func createStorageValueRefusal(storage, text string) string {
-	switch persistence.StorageType(storage) {
-	case persistence.StorageInt64:
-		if _, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64); err != nil {
-			return "the column stores an int64 and expects an integer"
-		}
-	case persistence.StorageDecimal:
-		if !isDigitSpelling(text, true) {
-			return "the column stores a decimal and expects a number"
-		}
-	case persistence.StorageBoolean:
-		if strings.ToLower(strings.TrimSpace(text)) != "true" && strings.ToLower(strings.TrimSpace(text)) != "false" {
-			return "the column stores a boolean and expects true or false"
-		}
-	case persistence.StorageDate:
-		if _, err := time.Parse("2006-01-02", text); err != nil {
-			return "the column stores a date and expects YYYY-MM-DD"
-		}
-		if date, _ := time.Parse("2006-01-02", text); date.Year() < 1 {
-			return "the column stores a date and year 0 does not exist in the database"
-		}
-	case persistence.StorageDateTimeTZ:
-		if _, err := time.Parse(time.RFC3339, text); err != nil {
-			return "the column stores a timestamp with time zone and expects RFC3339"
-		}
-		if instant, _ := time.Parse(time.RFC3339, text); instant.Year() < 1 {
-			return "the column stores a timestamp and year 0 does not exist in the database"
-		}
-	}
-	return ""
-}
-
-// isDigitSpelling is the same numeric grammar the dialogue channel uses for a
-// number: digits with an optional leading sign and, for decimal, one dot.
-func isDigitSpelling(raw string, decimal bool) bool {
-	text := strings.TrimSpace(raw)
-	if text == "" {
-		return false
-	}
-	dotSeen, digitSeen := false, false
-	for index, r := range text {
-		switch {
-		case r >= '0' && r <= '9':
-			digitSeen = true
-		case (r == '-' || r == '+') && index == 0:
-		case r == '.' && !dotSeen && decimal:
-			dotSeen = true
-		default:
-			return false
-		}
-	}
-	return digitSeen
-}
-
-// createColumnNullability reads the nullability of the persisted column the
-// contract named for this attribute. The contract carries Storage and Column
-// but not Nullability; every matching persistence column must agree, otherwise
-// an empty value may not be turned into NULL by guessing.
-func createColumnNullability(world ir.World, attribute, storage, column string) (persistence.Nullability, bool) {
-	var found persistence.Nullability
-	seen := false
-	for _, mapping := range world.Persistence {
-		for _, candidate := range mapping.Columns {
-			if string(candidate.Attribute) != attribute || string(candidate.Storage) != storage {
+// createColumn finds the persisted column the contract named for this
+// attribute. Matching columns that disagree name none.
+func createColumn(world ir.World, attribute, storage, column string) *persistence.ColumnMapping {
+	var found *persistence.ColumnMapping
+	for i := range world.Persistence {
+		for j := range world.Persistence[i].Columns {
+			candidate := &world.Persistence[i].Columns[j]
+			if string(candidate.Attribute) != attribute || string(candidate.Storage) != storage || column != "" && candidate.Column != column {
 				continue
 			}
-			if column != "" && candidate.Column != column {
-				continue
+			if found != nil && !reflect.DeepEqual(*found, *candidate) {
+				return nil
 			}
-			if seen && candidate.Nullability != found {
-				return "", false
-			}
-			found = candidate.Nullability
-			seen = true
+			found = candidate
 		}
 	}
-	return found, seen
-}
-
-// createDateValueRefusal reads the date/time grammar from the same primitive
-// the dialogue channel resolved. The dialogue binding checks numbers and
-// booleans; date, datetime and time need the grammar the application view's
-// command plan uses (a datetime is RFC3339, so it carries an offset).
-func createDateValueRefusal(channel operations.DialogueChannel, name, text string) string {
-	var primitive string
-	for _, slot := range channel.Slots {
-		if slot.Name == name {
-			primitive = slot.Primitive
-			break
-		}
-	}
-	switch primitive {
-	case "std.date":
-		if _, err := time.Parse("2006-01-02", text); err != nil {
-			return "the date must be YYYY-MM-DD"
-		}
-		if date, _ := time.Parse("2006-01-02", text); date.Year() < 1 {
-			return "the date must have a year the database has"
-		}
-	case "std.datetime":
-		if _, err := time.Parse(time.RFC3339, text); err != nil {
-			return "the datetime must be RFC3339 with an offset"
-		}
-		if instant, _ := time.Parse(time.RFC3339, text); instant.Year() < 1 {
-			return "the datetime must have a year the database has"
-		}
-	case "std.time":
-		if _, err := time.Parse("15:04", text); err != nil {
-			return "the time must be HH:MM"
-		}
-	}
-	return ""
+	return found
 }
