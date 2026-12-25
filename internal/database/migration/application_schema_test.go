@@ -69,4 +69,18 @@ func TestApplicationSchemaKeepsTheSQLiteHistoryOutOfPlans(t *testing.T) {
 			}
 		})
 	}
+	for _, declared := range []physical.Table{
+		table("main", name, "id", "note"),
+		table("main", strings.ToUpper(name), "version", "checksum", "applied_at", "tool"),
+	} {
+		desired := physical.SchemaSnapshot{Database: "sales", Tables: []physical.Table{declared}}
+		actual := physical.SchemaSnapshot{Database: "sales", Tables: []physical.Table{history}}
+		if diff, err := migration.CompareApplicationSchema(desired, actual, environment.ProviderSQLite); err == nil || !strings.Contains(err.Error(), "migration history") {
+			t.Fatalf("a declared %s must not turn into a change of the history: %+v, %v", declared.Name, diff, err)
+		}
+		actual.Tables = []physical.Table{declared}
+		if diff, err := migration.CompareApplicationSchema(desired, actual, environment.ProviderSQLite); err != nil || len(diff.Changes) != 0 {
+			t.Fatalf("a declared %s without a history compares as before: %+v, %v", declared.Name, diff, err)
+		}
+	}
 }
