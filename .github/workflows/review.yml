@@ -16,13 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "join build and operations", pg: "18", sha: 18e97dfd4cc46ccc78530c75c048584821a4d027, overlay: "0", run: 'go vet ./internal/... ./reference/... ./tools/reference-first-web-target ./cmd/... && go test -count=1 -v ./internal/operations ./internal/targetgen'}
-          - {name: "join host-normal", pg: "18", sha: 18e97dfd4cc46ccc78530c75c048584821a4d027, overlay: "0", run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction|InputBinding|Compatib" ./tools/reference-first-web-target ./reference/web-composition/go-host'}
-          - {name: "join guard", pg: "18", sha: 18e97dfd4cc46ccc78530c75c048584821a4d027, overlay: "0", run: 'go test -count=1 -v -run "DetailGuard|DetailDigest" ./tools/reference-first-web-target'}
-          - {name: "lookup now", pg: "18", sha: 18e97dfd4cc46ccc78530c75c048584821a4d027, overlay: "1", run: 'go test -count=1 -v -run "^(TestReview03ALookup|TestDSH071255)" ./tools/reference-operation-result-display'}
-          - {name: "lookup candidate", pg: "18", sha: 4ddb92568162085c92a6d30f6f37362e39f7ed3c, overlay: "1", run: 'go test -count=1 -v -run "^(TestReview03ALookup|TestDSH071255)" ./tools/reference-operation-result-display'}
-          - {name: "users now", pg: "18", sha: 18e97dfd4cc46ccc78530c75c048584821a4d027, overlay: "0", run: 'go test -count=1 -v -run "Submit|Lookup|Classify|Display|Outcome|Case|Occurrence|Refus" ./internal/security/effectcommit/... ./reference/model-driven-pattern/verification ./tools/reference-operation-result-display ./tools/reference-first-web-target'}
-          - {name: "users candidate", pg: "18", sha: 4ddb92568162085c92a6d30f6f37362e39f7ed3c, overlay: "0", run: 'go test -count=1 -v -run "Submit|Lookup|Classify|Display|Outcome|Case|Occurrence|Refus" ./internal/security/effectcommit/... ./reference/model-driven-pattern/verification ./tools/reference-operation-result-display ./tools/reference-first-web-target'}
+          - {name: "lookup 9422", pg: "18", sha: 8da7a5ef81d3bcb70068aa60c6770a26e6b0ae31, overlay: "1", run: 'go test -count=1 -v -run "^(TestReview03ALookup|TestDSH071255)" ./tools/reference-operation-result-display'}
+          - {name: "lookup 9422 joined", pg: "18", sha: c499fa3707949da8646f68585ca19322f312b2db, overlay: "1", run: 'go test -count=1 -v -run "^(TestReview03ALookup|TestDSH071255)" ./tools/reference-operation-result-display'}
+          - {name: "users 9422", pg: "18", sha: 8da7a5ef81d3bcb70068aa60c6770a26e6b0ae31, overlay: "0", run: 'go vet ./internal/security/... ./reference/model-driven-pattern/... && go test -count=1 -v -run "Submit|Lookup|Classify|Display|Outcome|Case|Occurrence|Refus" ./internal/security/effectcommit/... ./reference/model-driven-pattern/verification ./tools/reference-operation-result-display ./tools/reference-first-web-target'}
+          - {name: "users 9422 joined", pg: "18", sha: c499fa3707949da8646f68585ca19322f312b2db, overlay: "0", run: 'go vet ./internal/security/... ./reference/model-driven-pattern/... && go test -count=1 -v -run "Submit|Lookup|Classify|Display|Outcome|Case|Occurrence|Refus" ./internal/security/effectcommit/... ./reference/model-driven-pattern/verification ./tools/reference-operation-result-display ./tools/reference-first-web-target'}
     services:
       postgres:
         image: postgres:${{ matrix.pg }}
