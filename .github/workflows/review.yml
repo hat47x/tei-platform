@@ -14,21 +14,21 @@ jobs:
     env: {PGPASSWORD: local_fixture_only}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "ba6cf0bc91bcf91f5b4c3cc0fb6aaa590abbacc1", fetch-depth: 0}
+        with: {ref: "5c4144bc18c7cac717fc92328467157d66d01fb6", fetch-depth: 0}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          set -e; go build -o /tmp/tei ./cmd/tei; git checkout -q 793bbf547789e2d0a15dd9b35389b97da738290a; go build -o /tmp/tei-main ./cmd/tei; git checkout -q ba6cf0bc91bcf91f5b4c3cc0fb6aaa590abbacc1
+          set -e; go build -o /tmp/tei ./cmd/tei; git checkout -q 793bbf547789e2d0a15dd9b35389b97da738290a; go build -o /tmp/tei-main ./cmd/tei; git checkout -q 5c4144bc18c7cac717fc92328467157d66d01fb6
           python3 review/checks/kept.py "$PWD" pr=/tmp/tei main=/tmp/tei-main
   go:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "ba6cf0bc91bcf91f5b4c3cc0fb6aaa590abbacc1"}
+        with: {ref: "5c4144bc18c7cac717fc92328467157d66d01fb6"}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
@@ -40,7 +40,7 @@ jobs:
           python3 - <<'P'
           p="internal/database/migration/plan.go"; b=open(p).read(); o="\t\tcase schemadiff.DropTable:\n\t\t\tkept = append(kept, change.Table)\n\t\t\tcontinue\n"; assert b.count(o)==1; open(p,"w").write(b.replace(o,""))
           P
-          cp internal/database/migration/plan.go /tmp/p; git checkout -q -- internal/database/migration/plan.go; sed -i 's/fk != nil \&\& unmappedTable/false \&\& fk != nil \&\& unmappedTable/' internal/database/migration/plan.go; git diff --quiet && { echo "NG no mutation"; X=1; }
+          cp internal/database/migration/plan.go /tmp/p; git checkout -q -- internal/database/migration/plan.go; sed -i 's/keep || unmappedTable/keep || false \&\& unmappedTable/' internal/database/migration/plan.go; git diff --quiet && { echo "NG no mutation"; X=1; }
           if go test -count=1 -run KeepUnmapped ./internal/database/migration >/dev/null; then echo "NG fk survives"; X=1; else echo "ok unit detects the foreign key"; fi; cp /tmp/p internal/database/migration/plan.go
           if go test -count=1 -run KeepUnmapped ./internal/database/migration >/dev/null; then echo "NG unit survives"; X=1; else echo "ok unit detects the removal"; fi
           if go test -count=1 -run ExtraTable ./cmd/tei >/dev/null; then echo "NG cli survives"; X=1; else echo "ok cli detects the removal"; fi
