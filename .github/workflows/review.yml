@@ -1,0 +1,32 @@
+name: "review 04-9431 (verification only)"
+on:
+  push:
+    branches: ['review/04-9431-20261225']
+permissions:
+  contents: read
+jobs:
+  other-instance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      a:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: synthetic, POSTGRES_DB: tei_fixture }
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+      b:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: synthetic, POSTGRES_DB: tei_fixture }
+        ports: ['5433:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+    env:
+      C04_PG_A: postgres://postgres:synthetic@127.0.0.1:5432/tei_fixture?sslmode=disable
+      C04_PG_B: postgres://postgres:synthetic@127.0.0.1:5433/tei_fixture?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: |
+          set -o pipefail
+          go test ./tools/reference-first-web-target -count=1 -v -timeout 12m -run '^TestC04' | tee out.log
+          ! grep -E -- '--- SKIP' out.log
