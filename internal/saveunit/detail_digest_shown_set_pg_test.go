@@ -497,3 +497,46 @@ func TestShownLinesAndAnAttachUnderAForeignKey(t *testing.T) {
 		})
 	}
 }
+
+// A foreign key covers only a line being attached. Taking a line away or
+// changing its amount locks nothing on the header, so a writer that leaves the
+// header alone is neither waited for nor detected while it is in progress; the
+// save applies to the lines as shown and the writer's change lands after it.
+func TestShownLinesAndAWriterThatLeavesTheHeaderAlone(t *testing.T) {
+	for _, tc := range []struct{ name, change, after string }{
+		{"detach", `UPDATE public.hdr_line SET request_no=NULL WHERE line_no=2`, "1:R1:30.00:a 2:-:70.00:b 3:-:70.00:c 4:R2:40.00:d"},
+		{"delete", `DELETE FROM public.hdr_line WHERE line_no=2`, "1:R1:30.00:a 3:-:70.00:c 4:R2:40.00:d"},
+		{"amount", `UPDATE public.hdr_line SET amount=99 WHERE line_no=2`, "1:R1:30.00:a 2:R1:99.00:b 3:-:70.00:c 4:R2:40.00:d"},
+	} {
+		for _, committed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/committed before the save=%v", tc.name, committed), func(t *testing.T) {
+				db, store, world := headerOnlyFixture(t)
+				mustExec(t, db, `ALTER TABLE public.hdr_line ADD FOREIGN KEY (request_no) REFERENCES public.hdr_request`)
+				digest, err := store.ReadDetailDigest(context.Background(), headerOnlyRef)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writer, err := db.Begin()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer writer.Rollback()
+				mustExec(t, writer, tc.change)
+				if committed {
+					if err := writer.Commit(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				err = approve(ctx, withLock{PostgresStore: store, statement: lockHeader}, store.UnitOfWork(), world, digest)
+				if !committed {
+					if e := writer.Commit(); e != nil {
+						t.Fatal(e)
+					}
+				}
+				check(t, db, err, !committed, tc.after)
+			})
+		}
+	}
+}
