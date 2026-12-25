@@ -2,29 +2,26 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  case:
+  join:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_m}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U tei" --health-interval 3s --health-retries 20
+    env: {TEI_TEST_POSTGRES_DSN: "postgres://tei:tei_integration_only@localhost:5432/tei_m?sslmode=disable"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "54b8d84a29b43cb6063531bc7d8978f3d2fc5505"}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {path: review}
+        with: {ref: "09da106e3b7d1a904dd3976fef5d867b7849d192", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          set -e
-          go build -o /tmp/tei-main ./cmd/tei; go build -o /tmp/gen ./tools/reference-application-binary/cmd/tei-application-binary
-          git fetch -q origin c86c6d4d92b625b90bdacc7226ea2ca124c638a7; git checkout -q c86c6d4d92b625b90bdacc7226ea2ca124c638a7; go vet ./internal/database/migration; go build -o /tmp/tei-fold ./cmd/tei
-          go test -count=1 -v ./internal/database/migration > /tmp/t || { grep -E "FAIL|_test.go" /tmp/t; exit 1; }
-          echo "ok tests PASS $(grep -c "^--- PASS" /tmp/t) FAIL 0"; grep -E "InCapitals|in_capitals|the_history_table" /tmp/t
-          python3 review/checks/case.py
-          try(){ cp internal/database/migration/plan.go /tmp/p; python3 - "$2" "$3" <<'P'
-          import sys
-          p="internal/database/migration/plan.go"; b=open(p).read(); assert b.count(sys.argv[1])==1; open(p,"w").write(b.replace(sys.argv[1],sys.argv[2]))
-          P
-          if go test -count=1 -run TestApplicationSchema ./internal/database/migration >/tmp/o; then echo "NG $1 survives"; X=1; else echo "ok $1 detected"; fi; cp /tmp/p internal/database/migration/plan.go; }
-          try "exact table name" 'strings.EqualFold(table.Name, MigrationHistoryTable)' 'table.Name == MigrationHistoryTable'
-          try "exact column names" 'strings.ToLower(column.Name)' 'column.Name'
-          exit ${X:-0}
+          set -eo pipefail
+          B=c86c6d4d92b625b90bdacc7226ea2ca124c638a7; git fetch -q origin $B; git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit $B
+          echo "ok joined $(git rev-parse HEAD^{tree})"; go vet ./internal/database/migration ./cmd/tei
+          go test -count=1 -v ./internal/database/migration >/tmp/m || { grep -E 'FAIL|_test.go' /tmp/m; exit 1; }
+          echo "ok migration PASS $(grep -c '^--- PASS' /tmp/m) SKIP $(grep -c '^--- SKIP' /tmp/m || true) FAIL $(grep -c '^--- FAIL' /tmp/m || true)"; grep -E '^--- SKIP' /tmp/m || true
+          go test -count=1 -v -run 'DesiredSchema' ./cmd/tei | grep -E '^--- |^ok|^FAIL'
