@@ -1,0 +1,92 @@
+name: TEI 生成画面の保存と結果照会（二つの実PostgreSQL・実Chrome）
+
+# 生成した画面から保存し、応答を失った後も保存先だけに照会することを確かめる。
+# TestGeneratedWriterPair は通常の go test では SKIP になる。run-writer-pair.sh が
+# 環境を用意し、PASS の行がなければ失敗にする。
+on:
+  workflow_dispatch:
+  schedule:
+    # 下のpathsにない依存（internal/workspace、cmd/tei など）の変更を、翌日までに確かめる。
+    - cron: '23 3 * * *'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tools/reference-first-web-target/**'
+      - 'internal/targetgen/**'
+      - 'internal/saveunit/**'
+      - 'reference/web-composition/go-host/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/tei-writer-pair-postgres-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/reference-first-web-target/**'
+      - 'internal/targetgen/**'
+      - 'internal/saveunit/**'
+      - 'reference/web-composition/go-host/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/tei-writer-pair-postgres-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tei-writer-pair-postgres-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  writer-pair:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GOENV: off
+      GOWORK: off
+      GOFLAGS: ''
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+    steps:
+      - name: 信頼する対象コミットを取得
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Goツールチェーンを固定
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: 検証前のソースと対象版を確認
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+          test -z "$(git ls-files -v | awk '/^[a-zS]/ {print}')"
+          command -v google-chrome || command -v google-chrome-stable
+          google-chrome --version || google-chrome-stable --version
+      - name: Browser自動化ライブラリを作業領域外へ固定導入
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/tei-playwright-core" \
+            --no-audit --no-fund --ignore-scripts --no-save --no-package-lock \
+            playwright-core@1.56.1
+          test -s "$RUNNER_TEMP/tei-playwright-core/node_modules/playwright-core/index.mjs"
+      - name: 生成した画面で保存と結果照会を行い、二つのPostgreSQLデータベースを独立に確認
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TEI_PLAYWRIGHT_ROOT="$RUNNER_TEMP/tei-playwright-core"
+          TEI_BROWSER_BINARY="$(command -v google-chrome)"
+          export TEI_BROWSER_BINARY
+          bash tools/reference-first-web-target/run-writer-pair.sh
+      - name: 検証後の対象版と作業領域を確認
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+          test -z "$(git ls-files -v | awk '/^[a-zS]/ {print}')"
