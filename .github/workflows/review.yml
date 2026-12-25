@@ -7,7 +7,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "256050ab53d20e6d50a181089c87873e3db4c47a", fetch-depth: 0}
+        with: {ref: "cc8e455f34c937d5762cfcaf0c084e61d0f5298e", fetch-depth: 0}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
@@ -17,14 +17,14 @@ jobs:
           set -e
           go build -o /tmp/tei-fold ./cmd/tei & a=$!
           go build -o /tmp/gen ./tools/reference-application-binary/cmd/tei-application-binary; wait $a
-          git checkout -q 256050ab53d20e6d50a181089c87873e3db4c47a^; go build -o /tmp/tei-main ./cmd/tei; git checkout -q 256050ab53d20e6d50a181089c87873e3db4c47a
+          git checkout -q cc8e455f34c937d5762cfcaf0c084e61d0f5298e^; go build -o /tmp/tei-prev ./cmd/tei; git checkout -q cc8e455f34c937d5762cfcaf0c084e61d0f5298e^^; go build -o /tmp/tei-main ./cmd/tei; git checkout -q cc8e455f34c937d5762cfcaf0c084e61d0f5298e
           python3 review/checks/case.py
   go:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "256050ab53d20e6d50a181089c87873e3db4c47a", fetch-depth: 0}
+        with: {ref: "cc8e455f34c937d5762cfcaf0c084e61d0f5298e", fetch-depth: 0}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
@@ -43,7 +43,9 @@ jobs:
           try "no version" "$L" '"checksum", "applied_at", "tool"}'; try "no checksum" "$L" '"version", "applied_at", "tool"}'; try "no applied_at" "$L" '"version", "checksum", "tool"}'; try "no tool" "$L" '"version", "checksum", "applied_at"}'
           try "exact columns" 'strings.EqualFold(column.Name, name)' 'column.Name == name'; try "exact table" 'strings.EqualFold(table.Name, MigrationHistoryTable)' 'table.Name == MigrationHistoryTable'
           try "any schema" 'table.Schema == "main" && ' ''; try "views" '(table.Kind == "" || table.Kind == physical.TableKindTable)' 'true'
+          try "changes of the history pass" 'strings.EqualFold(change.Table, "main."+MigrationHistoryTable)' 'false'; try "any change refuses" 'strings.EqualFold(change.Table, "main."+MigrationHistoryTable)' 'true'
+          try "declared shape ignored" '!isSQLiteHistory(desired.Tables[declared]) || ' ''
           cp review/checks/declared_probe_test.go.txt $D/declared_probe_test.go
           echo "## probe head"; go test -count=1 -v -run TestDeclaredProbe ./$D | grep -E '^probe|FAIL|\.go:'
-          git checkout -q 256050ab53d20e6d50a181089c87873e3db4c47a^; echo "## probe main"; go test -count=1 -v -run TestDeclaredProbe ./$D | grep -E '^probe|FAIL|\.go:'
+          git checkout -q cc8e455f34c937d5762cfcaf0c084e61d0f5298e^; echo "## probe main"; go test -count=1 -v -run TestDeclaredProbe ./$D | grep -E '^probe|FAIL|\.go:'
           exit ${X:-0}
