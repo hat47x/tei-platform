@@ -1,0 +1,15 @@
+loaded 1 row set(s)
+rows demo.item count=2 coverage=complete absent=0 unread=0 form=coverage
+ok rows sets=1
+{"rule":"demo.item.qty_at_most","state":"not-satisfied","reason":"counterexample-in-rows","coverage":"complete"}
+{"rule":"demo.item.some_above_cap","state":"satisfied","reason":"witness-in-rows","coverage":"complete"}
+rule demo.item.qty_at_most kind=operator subject=demo.item attribute=demo.item.qty operator=demo.every_at_most implementation=tei.number.every-at-most relation= scope=demo.order.items group-by= compared= if-present=false rows-reason=refutes-on-some-rows
+binding name=value value=demo.item.qty absent-as= if-present=false
+binding name=limit value=demo.item.cap absent-as= if-present=false
+rule demo.item.some_above_cap kind=operator subject=demo.item attribute=demo.item.qty operator=demo.some_above implementation=tei.number.some-above relation= scope=demo.order.items group-by= compared= if-present=false rows-reason=confirms-on-some-rows
+binding name=value value=demo.item.qty absent-as= if-present=false
+binding name=limit value=demo.item.cap absent-as= if-present=false
+ok references
+ok 22 role binding(s)
+ok projectability
+sha256:d536afc29add5686811ddb9272d44599aaba8ba4abf7000fc59ccd0e3c759b11 target=session

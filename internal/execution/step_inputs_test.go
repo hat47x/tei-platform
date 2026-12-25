@@ -152,3 +152,37 @@ func TestTheRequestCarriesOnlyDeclaredInputs(t *testing.T) {
 		t.Fatalf("the request carried an input the capability does not declare: %v", request.Inputs)
 	}
 }
+
+// The Request filter carries the reserved check-input namespace along with the
+// capability's parameters. These names come from the operation contract, not
+// from a pattern declaration, so dropping them would lose the precondition
+// before the Command boundary can move them to Request.ExpectedState/Version.
+func TestTheRequestCarriesReservedCheckInputs(t *testing.T) {
+	world := inputFilterWorld()
+	world.Applications = append(world.Applications, applicationWithInputPatterns())
+	commands := execution.NewPlanCommands(world, "app")
+	request, err := commands.Request("sales.close", map[string]string{
+		"order":                       "O-1",
+		"expectedVersion":             "7",
+		"expected:sales.order.status": "open",
+		"recipient":                   "R-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(request.Inputs) != 3 {
+		t.Fatalf("inputs=%v, want the capability input and the two reserved check inputs", request.Inputs)
+	}
+	if request.Inputs["order"] != "O-1" || request.Inputs["expectedVersion"] != "7" || request.Inputs["expected:sales.order.status"] != "open" {
+		t.Fatalf("inputs=%v, want the values unchanged", request.Inputs)
+	}
+	onlyClose := semantic.RunPlan{ID: "sales.only_close", Operations: []core.CanonicalID{"sales.close"}, Autonomy: "attended"}
+	if undeclared := execution.UndeclaredOperationInputs(world, onlyClose, map[string]string{
+		"expectedVersion": "7", "expected:sales.order.status": "open",
+	}); len(undeclared) != 0 {
+		t.Fatalf("the reserved check inputs were refused as undeclared: %v", undeclared)
+	}
+	if undeclared := execution.UndeclaredOperationInputs(world, onlyClose, map[string]string{"recipient": "R-1"}); len(undeclared) != 1 || undeclared[0] != "recipient" {
+		t.Fatalf("undeclared=%v, want only the ordinary undeclared value recipient", undeclared)
+	}
+}

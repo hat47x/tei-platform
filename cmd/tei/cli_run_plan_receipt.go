@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 
 	"tei/internal/command"
@@ -24,13 +25,9 @@ func runPlanInFlight(journal execution.Journal) execution.RunRecords {
 }
 
 // runPlanLifecycleStore opens the durable command lifecycle a run names, or
-// returns nil when it names none. The same handle is used to read recorded
-// attempts and to write this attempt's receipts, so "the attempt happened" and
-// "the lookup found it" cannot come from different places.
-//
-// A store that cannot be opened is not returned here: the resolver reports the
-// broken state file per operation, where the affected operation is named, and a
-// writer that silently dropped receipts would be worse than none.
+// returns nil for the optional preflight reader if it is absent or unreadable.
+// The execution writer opens the requested store separately and must return
+// errors rather than falling back to execution without receipts.
 func runPlanLifecycleStore(path string) command.StageLifecycle {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -49,10 +46,17 @@ func runPlanLifecycleStore(path string) command.StageLifecycle {
 // for the previous attempt, so a writer and a reader agree about one
 // operation's command identity. An attempt below one writes nothing: a plan
 // that is not starting an attempt has no receipt to record.
-func runPlanReceipt(path string, attempt int, plan semantic.RunPlan, keyValues []string) execution.LifecycleReceipt {
-	store := runPlanLifecycleStore(path)
-	if store == nil || attempt < 1 {
-		return execution.LifecycleReceipt{}
+func runPlanReceipt(path string, attempt int, plan semantic.RunPlan, keyValues []string) (execution.LifecycleReceipt, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return execution.LifecycleReceipt{}, nil
+	}
+	store, err := command.OpenDurableLifecycle(path)
+	if err != nil {
+		return execution.LifecycleReceipt{}, fmt.Errorf("-lifecycle %s: %w", path, err)
+	}
+	if attempt < 1 {
+		return execution.LifecycleReceipt{}, nil
 	}
 	runKey := runlog.RunKey(string(plan.ID), keyValues)
 	return execution.LifecycleReceipt{
@@ -60,5 +64,5 @@ func runPlanReceipt(path string, attempt int, plan semantic.RunPlan, keyValues [
 		CommandID:  execution.ReceiptKeys(runKey, attempt),
 		Owner:      "tei run-plan",
 		Generation: attempt,
-	}
+	}, nil
 }

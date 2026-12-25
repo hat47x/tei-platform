@@ -42,8 +42,8 @@ run-plan sales.monthly_close {
 | --- | --- | --- |
 | `operation` | 必須（複数可） | 順に実行する操作。操作は既存の `capability` か、操作面が導出した標準操作を指す |
 | `key` | 必須 | 実行を業務上同定する入力項目。処理日付、対象月、取引先など。実行の識別子はここから決まる |
-| `concurrency` | 任意 | `singleton`（同じ業務キーで同時に一つ）／`per-key`（キーごとに一つ）。既定は `singleton` |
-| `resume` | 任意 | `checkpoint`（項目の進捗から再開する）／`none`（途中で止まったら次回は最初から。既定）。`none` の場合は出力の冪等を別に要求する |
+| `concurrency` | 任意 | `singleton` は同じ計画の別の未完了 run を、単一 journal の観測から開始前に検査する。`per-key` と省略時は横断検査をしない。どちらも原子的な排他を保証しない |
+| `resume` | 任意 | `checkpoint` は進捗からの再開を許すが、不明な作用の再実行を許さない。`none` または省略では未完了の同じ run key を再開しない |
 | `output` | 任意 | 実行の結果として生成する出力（帳票・確認一覧）。読み取り専用の投影である |
 | `autonomy` | 任意 | `unattended` を宣言する場合だけ書く。宣言が無ければ `attended`（操作面の設計8章） |
 
@@ -137,19 +137,19 @@ go test ./tools/reference-run-plan -count=1
 go test ./tools/reference-month-end-close-correction -count=1
 ```
 
-### 同時実行の意味と既定（2026-12-16 の確定）
+### 同時実行の意味と既定（#9028）
 
-`concurrency` の二つの語と、宣言しない場合を、実装（`internal/execution/concurrency.go`）と具体例で次のように確定した。
+[2026-12-17 の委任判断](https://github.com/hat47x/tei-platform/issues/9028#issuecomment-7802124464)に従い、実装（`internal/execution/concurrency.go`）の検査範囲と Host の排他責務を分ける。
 
-| 宣言 | 意味 | 具体例 | 反例（この語が防ぐこと） |
+| 宣言 | 意味 | 具体例 | 保証しないこと |
 | --- | --- | --- | --- |
-| `singleton` | **計画全体で同時に一つ**。業務キーが違っても、同じ計画の未完了 run が一つでもあれば開始しない | 月次締めを2か月分同時に走らせない | 9月分の締めが未完了のまま10月分を走らせ、同じ出力（`output`）を二つの run が書く |
-| `per-key` | **横断検査をしない**。業務キーが違えば並行してよい | 月次締めの9月分と10月分を並行して走らせる | —（同じキーは同じ run key であり、再開・完了の規則が別に扱う） |
+| `singleton` | **計画単位の開始前検査**。同じ journal に別の未完了 run が見えれば拒否する | 9月分が未完了と記録されていると、10月分を拒否する | 二つの runner がどちらも追記前に検査すると、同じ journal でも両方が開始し得る |
+| `per-key` | **横断検査をしない**。同じキーは同じ run key になるが、キー単位の排他も提供しない | 9月分の未完了記録だけでは10月分を拒否しない | 異なるキーでも書き込み先が重なれば、並行実行が安全とはいえない |
 | 宣言なし | **横断検査をしない**（`per-key` と同じ）。契約は `not-declared` と述べ、実行で何をするかを理由に書く | 既存の計画を変えずに走らせる | 宣言なしを黙って計画全体の排他に読み替えること（所有者のレビューで却下された） |
 
 **既定値を `singleton` にしない理由**：宣言していない計画を黙って計画全体の排他に変えると、既存の計画の並行性が理由の説明なしに失われる。既定値を作るなら宣言の側（構文・検証）で明示し、契約と実行を同時に揃える。いまは「宣言なし＝検査なし」を契約が明示し、`internal/execution/concurrency_divergence_test.go` が性格づけとして固定している。
 
-**回復の手順にしないこと**：未完了の run が他のキーを止めているとき、回復は「別のキーへ振り替える」でも「履歴を消す」でもない。未完了の run を再開して完了させるか、その run の未解決の作用を照会で確定させることである。`singleton` と `resume none` の組は、未完了のまま残った run が回復不能になるため、計画を書くときに避ける（または `resume checkpoint` を宣言する）。
+**回復の手順にしないこと**：未完了の run が他のキーを止めているとき、回復は「別のキーへ振り替える」でも「履歴を消す」でもない。未完了の run を再開して完了させるか、その run の未解決の作用を照会で確定させることである。`singleton` と `resume none`（または `resume` の省略）の組では、未完了 run を `run-plan` で再開できず、別キーも開始前検査で止まり得る。新規計画では正当な回復手順がない限りこの組み合わせを避ける。既存計画を一律に検証で拒否する変更は採用しない。
 
 ### 照会が問う試行（2026-12-16 の修正）
 
@@ -157,7 +157,7 @@ go test ./tools/reference-month-end-close-correction -count=1
 
 Checkpoint の存在は、それ自体では安全な再開の根拠にならない。`resume checkpoint` は再開を許す宣言であり、作用の有無は記録と照会で確かめる。
 
-**注（2026-12-16 実測・#9028）**: `concurrency` の**既定値と `singleton` の意味**は、この文書の記述と実装が一致していない。既定値を埋めるコードは無く（`internal/validation/runplan.go` は省略を許すだけで、loader・構文・意味のいずれも既定を設定しない）、`singleton` は `internal/execution/concurrency.go` で**計画全体で同時に一つ**（業務キーを問わず別の run を競合とみなす）として実装されている。文書の「`singleton`（同じ業務キーで同時に一つ）／`per-key`（キーごとに一つ）」は二つの語の区別が読み取れない。現在の挙動は `internal/execution/concurrency_divergence_test.go` が性格づけとして固定し、どちらへ揃えるかは [#9028](https://github.com/hat47x/tei-platform/issues/9028) で所有者の判断を待つ。判断後にこの表・既定値・試験を一度に揃える。
+排他が必要な構成では、既存 Host・DB・スケジューラが開始判定から業務作用の確定までを適切な範囲で保護する。通常の cron との接続例は [cron-run-plan](../../examples/cron-run-plan/README.md) を参照（事前判定のみ）。
 
 **注（2026-12-13 実測）**: 上の4つのうち `go run ./cmd/tei validate -workspace reference/run-plan/workspace` と `go test ./tools/reference-run-plan -count=1` は**計画時の名前**で、`git log --all -- <path>` が0件——リポジトリの履歴に存在しない。現在の実装で同じ検証をする入口は `go test ./internal/validation -run 'RunPlan' -count=1`と `tei run-plan`（実装状況の「実行計画（意味の宣言）」の行）。設計文書としての記録は残し、実行できる入口をここに併記する。
 
@@ -212,7 +212,7 @@ run-plan monthly_close {
 ```
 
 - `operation` は複数回書ける（宣言順に実行）。`key` も複数回書ける（複数の入力で実行を同定する）。
-- `concurrency`・`resume`・`autonomy` は省略できる（省略時は操作面の既定 `attended`、同時実行は `singleton`、再開は `none`）。
+- `concurrency`・`resume`・`autonomy` は省略できる。省略時は同時実行の横断検査をせず、未完了の同じ run key を再開せず、自律区分は `attended` と同じ停止条件で扱う。
 - 識別子は名前空間に属する（`monthly_close` は `sales.monthly_close` として解決）。
 
 **検証**（`internal/validation/runplan.go`）

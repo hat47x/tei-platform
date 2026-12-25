@@ -97,23 +97,32 @@ func TestAnUnknownSendingAttemptAsksNothing(t *testing.T) {
 	t.Cleanup(server.Close)
 	documentPath, bindingPath := remoteLookupFixture(t, server.URL)
 
-	preflight := runPlanWithSenderAttempt(t, root, runPlanInputs{
-		LookupBindingPath:   bindingPath,
-		LookupDocumentPath:  documentPath,
-		LookupOperation:     "createInquiry",
-		LookupKeyTemplate:   "{attempt}/{operation}",
-		LookupObservedMeans: runPlanObservedBlocked,
-	}, 2, nil)
-
-	step := firstStep(t, preflight)
-	if step["status"] == "ready" {
-		t.Fatalf("step = %v, want a stop when the sending attempt is unknown", step["status"])
-	}
-	if len(asked) != 0 {
-		t.Fatalf("a guess was asked: %v", asked)
-	}
-	detail, _ := step["detail"].(string)
-	if detail == "" {
-		t.Fatalf("the stop does not say why: %v", step)
+	future := 3
+	for _, tc := range []struct {
+		name   string
+		sender *int
+	}{
+		{"missing", nil},
+		{"later than latest recorded attempt", &future},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			preflight := runPlanWithSenderAttempt(t, root, runPlanInputs{
+				LookupBindingPath:   bindingPath,
+				LookupDocumentPath:  documentPath,
+				LookupOperation:     "createInquiry",
+				LookupKeyTemplate:   "{attempt}/{operation}",
+				LookupObservedMeans: runPlanObservedBlocked,
+			}, 2, tc.sender)
+			step := firstStep(t, preflight)
+			if step["status"] != "blocked" {
+				t.Fatalf("step = %v, want blocked without a valid sending attempt", step)
+			}
+			if len(asked) != 0 {
+				t.Fatalf("a guess was asked: %v", asked)
+			}
+			if detail, _ := step["detail"].(string); detail == "" {
+				t.Fatalf("the stop does not say why: %v", step)
+			}
+		})
 	}
 }

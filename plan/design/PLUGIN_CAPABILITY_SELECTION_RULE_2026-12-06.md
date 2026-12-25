@@ -72,7 +72,7 @@ A が `requires capability database-provider postgres` を持ち、B が `requir
 | --- | --- |
 | `plugin-resolve` | `cmd/tei/cli_result.go:390`・`:471` の `ResolveEnvironmentScoped` |
 | `plugin-lock` | `cmd/tei/cli_result.go:446` の `BuildLockScoped` |
-| `plugin-plan` | `internal/operations/plugin_plan.go:718` の `activePluginIDs` が `ResolveEnvironmentScoped` を呼ぶ |
+| `plugin-plan` | `internal/operations/plugin_plan.go:455` の `activePluginIDs` が `ResolveEnvironmentScoped` を呼ぶ |
 | Lock の再発行 | `catalog.ReissueLockScoped`（`internal/plugin/capability_scoped.go`） |
 | `plugin-runtime-plan` | **`internal/plugin/runtime/model.go:114` の `BuildPlan` が `ResolveEnvironmentWithLock` を呼ぶ**（Lock が固定した実装が正であり、再解決しない） |
 

@@ -40,6 +40,7 @@ var implementationEvidence = map[string]string{
 	"tei.day.every-not-after":       "TestTheDayNotAfterImplementationsDecideRealPostgresRows",
 	"tei.day.some-after":            "TestTheDayNotAfterImplementationsDecideRealPostgresRows",
 	"tei.day.some-before":           "TestTheDayNotAfterImplementationsDecideRealPostgresRows",
+	"tei.text.blank":                "TestATextBlankRuleIsAnsweredFromRealPostgresRows",
 	"tei.text.non-empty":            "TestTypedValuePredicatesReadRealPostgres",
 	"tei.text.at-most-length":       "TestATextAtMostLengthRuleIsAnsweredFromRealPostgresRows",
 	"tei.text.every-non-empty":      "TestTypedValuePredicatesReadRealPostgres",

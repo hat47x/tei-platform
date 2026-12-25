@@ -14,8 +14,6 @@ import (
 	"sort"
 	"strings"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
-
 	"tei/internal/application"
 	"tei/internal/applicationview"
 	"tei/internal/command"

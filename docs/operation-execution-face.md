@@ -37,7 +37,7 @@
 | `receipt required` を満たせない実行を止める = 認可の確認 | 止めるのは**宣言の不足**だけ。Host の Grant 確認ではない | 同上 |
 | `eligible: true` = 委譲してよい | **材料**であり決定ではない。行き先を名指さない | 同上 |
 | `lookup-observed` = 業務が完了した | 届いた答えであって業務結果ではない（U15 未決） | `cmd/tei/cli_run_plan_external_lookup.go` と #8996 の試験 |
-| `singleton` = ホスト間の排他 | 一つの journal が見える範囲の規則。**分散ロックではない** | `internal/execution/org_case_singleton_boundary_test.go` |
+| `singleton` = 排他ロック | 単一 journal に見える別の未完了 run を開始前に検査する。**同じ journal でも検査と追記は原子的ではない**。必要な排他は既存 Host・DB・スケジューラが担う | `internal/execution/org_case_singleton_boundary_test.go`、[#9028 の同一 journal の反例](https://github.com/hat47x/tei-platform/issues/9028#issuecomment-7776507026) |
 | 「直前の試行」を照会すればよい | **実際に送出した試行**を問う。照会だけの試行を問うと、送出済みの仕事を未作用と読む | `internal/execution/resolve_receipts_test.go` |
 | 「検査できない」 = 「空いている」 | 誤り。runner は拒否し、preflight は未検査と述べる | 同上・`cmd/tei/cli_run_plan_singleton_test.go` |
 
@@ -69,7 +69,7 @@ README の例（[README駆動BDD](readme-driven-bdd.md)）は、期待を宣言�
 
 | 項目 | 状態 |
 | --- | --- |
-| `concurrency` の既定値と `singleton` の意味が文書と実装で一致しない | [#9028](https://github.com/hat47x/tei-platform/issues/9028) で所有者判断待ち。現在の挙動は `internal/execution/concurrency_divergence_test.go` が性格づけとして固定 |
+| `concurrency` の省略・`per-key` と排他 | 省略と `per-key` は横断検査なし。`singleton` も開始前検査に限る。[#9028 の委任判断](https://github.com/hat47x/tei-platform/issues/9028#issuecomment-7802124464)を参照。実 Host・DB を使った排他の検証はこの文書の範囲外 |
 | 実DBへの `-store-dsn` 実行と receipt の実DB観測 | **未実施**（未検証の試験は足していない） |
 | EKI への実委譲・EKI 結果経路との統一、業務回答本文の扱い | 未決（U13・U15）。[#8826](https://github.com/hat47x/tei-platform/issues/8826)・[#4194](https://github.com/hat47x/tei-platform/issues/4194) |
 | `detailGuard digest` を満たす経路 | run-plan は宣言を名指して拒否する（正しい状態）。充足経路は [#8359](https://github.com/hat47x/tei-platform/issues/8359)・[#8095](https://github.com/hat47x/tei-platform/issues/8095) の進展待ち |

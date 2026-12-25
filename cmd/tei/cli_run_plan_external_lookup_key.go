@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 
 	"tei/internal/core"
@@ -32,20 +33,15 @@ func runPlanLookupKeyFor(inputs runPlanInputs, plan semantic.RunPlan, world ir.W
 	if template == "" {
 		template = "{operation}"
 	}
-	runKey := ""
-	sender := sendingAttemptReader(plan, keyValues, journal)
+	runKey := runlog.RunKey(string(plan.ID), keyValues)
+	needsAttempt := strings.Contains(template, "{attempt}")
+	sender := sendingAttemptReader(runKey, journal)
 	return func(operation core.CanonicalID) string {
 		if !runPlanOperationIsDelegated(world, operation) {
 			return ""
 		}
-		key := strings.ReplaceAll(template, "{operation}", string(operation))
-		if strings.Contains(template, "{runKey}") {
-			if runKey == "" {
-				runKey = runlog.RunKey(string(plan.ID), keyValues)
-			}
-			key = strings.ReplaceAll(key, "{runKey}", runKey)
-		}
-		if strings.Contains(template, "{attempt}") {
+		attemptText := ""
+		if needsAttempt {
 			attempt, ok := sender(operation)
 			if !ok {
 				// Without the sending attempt there is no identity to ask about.
@@ -53,17 +49,16 @@ func runPlanLookupKeyFor(inputs runPlanInputs, plan semantic.RunPlan, world ir.W
 				// not as "not found".
 				return ""
 			}
-			key = strings.ReplaceAll(key, "{attempt}", attemptNumber(attempt))
+			attemptText = strconv.Itoa(attempt)
 		}
-		return key
+		return strings.NewReplacer("{operation}", string(operation), "{runKey}", runKey, "{attempt}", attemptText).Replace(template)
 	}
 }
 
 // sendingAttemptReader returns the attempt that sent one operation, from the
 // last run record. A record written before the field existed cannot say which
 // attempt sent, so it answers false and the caller must report the gap.
-func sendingAttemptReader(plan semantic.RunPlan, keyValues []string, journal execution.Journal) func(core.CanonicalID) (int, bool) {
-	runKey := runlog.RunKey(string(plan.ID), keyValues)
+func sendingAttemptReader(runKey string, journal execution.Journal) func(core.CanonicalID) (int, bool) {
 	return func(operation core.CanonicalID) (int, bool) {
 		if journal == nil {
 			return 0, false
@@ -72,19 +67,9 @@ func sendingAttemptReader(plan semantic.RunPlan, keyValues []string, journal exe
 		if err != nil || !found {
 			return 0, false
 		}
-		if attempt := last.UnresolvedAttempts[string(operation)]; attempt > 0 {
+		if attempt := last.UnresolvedAttempts[string(operation)]; attempt > 0 && attempt <= last.Attempt {
 			return attempt, true
 		}
 		return 0, false
 	}
-}
-
-// attemptNumber formats a positive attempt number for the key template.
-func attemptNumber(value int) string {
-	digits := []byte{}
-	for value > 0 {
-		digits = append([]byte{byte('0' + value%10)}, digits...)
-		value /= 10
-	}
-	return string(digits)
 }

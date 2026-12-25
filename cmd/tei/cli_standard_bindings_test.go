@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -204,7 +205,10 @@ func TestStandardBindingsCommandReadsTheCompositionExample(t *testing.T) {
 				t.Fatalf("approval.decide is missing from the report")
 			}
 			// Eligibility is not a grant: the decide function reads the
-			// existing declarations by name only.
+			// existing declarations by name only. Self-approval is not a
+			// validation here because TEI has no predicate for a subject_ref
+			// mismatch; orgaccess.DecideApproval enforces it and
+			// execution.OrgAccessPreconditions reads that decision.
 			kinds := map[string]core.CanonicalID{}
 			for _, composition := range decide.Composition {
 				kinds[composition.Kind] = composition.ID
@@ -212,9 +216,8 @@ func TestStandardBindingsCommandReadsTheCompositionExample(t *testing.T) {
 					t.Fatalf("approval.decide composition=%+v", composition)
 				}
 			}
-			if kinds["capability"] != "org.approval.decide" ||
-				kinds["pattern"] != "case_workbench.approve" ||
-				kinds["validation"] != "org.approval.actor_not_applicant" {
+			if len(decide.Composition) != 2 || kinds["capability"] != "org.approval.decide" ||
+				kinds["pattern"] != "case_workbench.approve" {
 				t.Fatalf("approval.decide composition names=%+v", kinds)
 			}
 			if decide.Injection != "injected" {
@@ -313,4 +316,79 @@ func TestStandardBindingsCommandResolvesAnOmittedSingleVersion(t *testing.T) {
 			t.Fatalf("unexpected binding result: %+v", app)
 		}
 	}
+}
+
+// Sharing one component across two applications is the point of standard
+// business components: the second application does not re-declare the
+// component's functions or item groups, it binds them. This test pins that
+// sharing by identity, not by status: both applications must bind the SAME
+// component and expose the SAME function IDs and item-group names. A change
+// that quietly gives each application its own copy of the component would keep
+// the status assertions above green while removing the reuse.
+func TestStandardBindingsCommandSharesOneComponentAcrossTwoApplications(t *testing.T) {
+	workspacePath := filepath.Join("..", "..", "examples", "standard-components")
+	var out bytes.Buffer
+	code, err := runStandardBindingsCommand(workspacePath, "", "", "", false, true, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("exit=%d err=%v report=%s", code, err, out.String())
+	}
+	var report standardcomponent.Report
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Applications) != 2 {
+		t.Fatalf("applications=%d, want 2", len(report.Applications))
+	}
+	first := report.Applications[0]
+	for _, app := range report.Applications[1:] {
+		if app.Component != first.Component || app.ComponentVersion != first.ComponentVersion {
+			t.Fatalf("the two applications bind different components: %s@%s and %s@%s",
+				first.Component, first.ComponentVersion, app.Component, app.ComponentVersion)
+		}
+	}
+	// The functions and item groups are the component's, and they are the same
+	// names in both applications.
+	wantFunctions := []string{"auth.current_subject", "auth.login"}
+	wantGroups := []string{"principal", "session", "subject"}
+	for _, app := range report.Applications {
+		var gotFunctions []string
+		for _, function := range app.Functions {
+			gotFunctions = append(gotFunctions, string(function.ID))
+		}
+		var gotGroups []string
+		for _, group := range app.ItemGroups {
+			gotGroups = append(gotGroups, group.Name)
+		}
+		if strings.Join(sortedStrings(gotFunctions), ",") != strings.Join(wantFunctions, ",") {
+			t.Fatalf("%s functions=%v, want %v", app.Application, gotFunctions, wantFunctions)
+		}
+		// The applications may bind a different subset of the component's item
+		// groups: `portal` also binds the `subject` alias, `back_office` does not.
+		// What must hold is that every bound group is one the component declares,
+		// and that the functions (the component's behaviour) are identical.
+		for _, group := range gotGroups {
+			if !standardBindingHoldsGroup(wantGroups, group) {
+				t.Fatalf("%s binds item group %q, which the component does not declare (%v)", app.Application, group, wantGroups)
+			}
+		}
+	}
+}
+
+// sortedStrings sorts a copy by byte order, so the comparison above states its
+// own order instead of depending on how a report happens to be built.
+func sortedStrings(values []string) []string {
+	out := append([]string(nil), values...)
+	sort.Strings(out)
+	return out
+}
+
+// standardBindingHoldsGroup reports whether the component declares target as one
+// of its item-group names.
+func standardBindingHoldsGroup(groups []string, target string) bool {
+	for _, group := range groups {
+		if group == target {
+			return true
+		}
+	}
+	return false
 }

@@ -3,6 +3,7 @@ package execution
 import (
 	"sort"
 
+	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/ir"
 	"tei/internal/semantic"
@@ -36,7 +37,7 @@ func UndeclaredOperationInputs(world ir.World, plan semantic.RunPlan, values map
 	}
 	var undeclared []string
 	for name := range values {
-		if !declared[name] {
+		if !declared[name] && !command.IsCheckInputName(name) {
 			undeclared = append(undeclared, name)
 		}
 	}

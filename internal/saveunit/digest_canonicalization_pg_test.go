@@ -150,7 +150,7 @@ func TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet(t *testing.T) {
 		Relation:  "school.course.enrollments",
 		Target:    "school.enrollment",
 		Parent:    "school.course",
-		ParentKey: "course_id=1",
+		ParentKey: courseKey("1"),
 	}
 	saveunitWrite, err := store.ReadDetailDigest(ctx, ref)
 	if err != nil {
@@ -217,7 +217,7 @@ func canonicalizationFixture(t *testing.T) (*sql.DB, ir.World, *standardadapter.
 		`DROP TABLE IF EXISTS public.canon_enrollments`,
 		`DROP TABLE IF EXISTS public.canon_courses`,
 		`CREATE TABLE public.canon_courses (course_id bigint PRIMARY KEY, course_name text)`,
-		`CREATE TABLE public.canon_enrollments (enrollment_id bigint PRIMARY KEY, course_id bigint NOT NULL, student_id text, status text)`,
+		`CREATE TABLE public.canon_enrollments (enrollment_id bigint PRIMARY KEY, course_id bigint NOT NULL, student_id char(5), status text)`,
 	} {
 		if _, err := db.ExecContext(ctx, ddl); err != nil {
 			t.Fatalf("fixture: %v", err)
@@ -284,7 +284,7 @@ func TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePat
 	statedChild := func(id, student string) saveunit.EntityChange {
 		return saveunit.EntityChange{
 			Data: "school.enrollment", Kind: saveunit.ChangeKindCreate,
-			Key: "enrollment_id=" + id,
+			Key: enrollmentKey(id),
 			Fields: saveunit.PatchSet{
 				"school.enrollment.course_id":  {Value: ptr("1")},
 				"school.enrollment.student_id": {Value: ptr(student)},
@@ -298,7 +298,7 @@ func TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePat
 			Pattern:     "roster.course_roster",
 			World:       irSemanticWorld{world: world},
 			Changes: []saveunit.EntityChange{{
-				Data: "school.course", Kind: saveunit.ChangeKindUpdate, Key: "course_id=1",
+				Data: "school.course", Kind: saveunit.ChangeKindUpdate, Key: courseKey("1"),
 				Fields: saveunit.PatchSet{"school.course.course_name": {Value: ptr("Algebra I")}},
 				Relations: []saveunit.RelationChange{{
 					Relation: "school.course.enrollments", Target: "school.enrollment",
@@ -314,7 +314,7 @@ func TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePat
 		Relation:  "school.course.enrollments",
 		Target:    "school.enrollment",
 		Parent:    "school.course",
-		ParentKey: "course_id=1",
+		ParentKey: courseKey("1"),
 	}
 
 	// 1. Control: the generic store's own digest states cleanly.
@@ -378,4 +378,12 @@ func TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePat
 	if err := db.QueryRowContext(ctx, `select count(*) from public.canon_enrollments where enrollment_id = 24`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("the refused stale-digest save wrote a row: count=%d err=%v", count, err)
 	}
+}
+
+func courseKey(id string) string {
+	return saveunit.EncodeKey(saveunit.KeyValue{Attribute: "school.course.course_id", Value: id})
+}
+
+func enrollmentKey(id string) string {
+	return saveunit.EncodeKey(saveunit.KeyValue{Attribute: "school.enrollment.enrollment_id", Value: id})
 }
