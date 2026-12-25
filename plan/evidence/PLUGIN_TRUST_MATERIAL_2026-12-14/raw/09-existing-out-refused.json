@@ -1,8 +1,0 @@
-{
-  "schemaVersion": "tei.cli.plugin-trust-directory/v0",
-  "ok": false,
-  "error": {
-    "code": "INPUT_LOAD_FAILED",
-    "message": "refusing to write D:\\GIT\\hat47x\\tei-wt-trustmat\\plan\\evidence\\PLUGIN_TRUST_MATERIAL_2026-12-14\\raw\\02-trust-directory.json (remove it first to replace it): open D:\\GIT\\hat47x\\tei-wt-trustmat\\plan\\evidence\\PLUGIN_TRUST_MATERIAL_2026-12-14\\raw\\02-trust-directory.json: The file exists."
-  }
-}

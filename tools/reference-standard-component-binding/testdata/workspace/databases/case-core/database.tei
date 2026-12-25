@@ -1,8 +1,0 @@
-database case_core {
-    kind relational
-    ownership managed-here
-    uses semantic auth
-    uses semantic org
-    uses semantic workflow
-    uses semantic job
-}
