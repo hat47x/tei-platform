@@ -86,6 +86,10 @@ func TestDestinationRuntimeViewRequiresExplicitInputsAndConnection(t *testing.T)
 		{name: "wrong input", args: []string{"-input", "line_number=1"}, code: "INVALID_ARGUMENT"},
 		{name: "missing database connection", args: []string{"-input", "order_id=1001"}, code: "VIEW_EXECUTION_FAILED"},
 		{name: "duplicate input", args: []string{"-input", "order_id=1001", "-input", "order_id=1002"}, code: "INVALID_ARGUMENT"},
+		// A browse read takes a separate path in runViewCommand, so its failure
+		// answer needs its own cases. The last -pattern wins.
+		{name: "browse without input", args: []string{"-pattern", "order_entry.recent_orders"}, code: "INVALID_ARGUMENT"},
+		{name: "browse missing database connection", args: []string{"-pattern", "order_entry.recent_orders", "-input", "from=2026-01-01T00:00:00Z"}, code: "VIEW_EXECUTION_FAILED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer
