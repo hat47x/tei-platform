@@ -350,7 +350,7 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	case err == nil:
 		reply(http.StatusOK, DeclaredUpdateAnswer{Status: "applied"})
 	case command.EffectMayBeUnknown(err):
-		log.Printf("declared update effect unknown: %q", err)
+		log.Printf("declared update effect unknown: %q", LogReason(err))
 		reply(http.StatusBadGateway, DeclaredUpdateAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "the change may have been applied; read the row before deciding, do not resend"})
 	// An Executor that wraps the save may have written before the conflict, and
 	// the Invoker does not report that as a conflict.
@@ -378,10 +378,11 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 			code, status = "COMMAND_FAILED", http.StatusInternalServerError
 		}
 		// A technical failure and a save's own error carry the driver's text: the
-		// connection, a constraint, a trigger's message. That belongs in the log.
+		// connection, a constraint, a trigger's message. The caller is told
+		// nothing of it, and the log gets the codes and names without the values.
 		var save *saveunit.SaveError
 		if code != "TARGET_PERMISSION_UNAVAILABLE" && (errors.As(err, &save) || !failure.IsBusinessRejection(err)) {
-			log.Printf("declared update failed: %q", err)
+			log.Printf("declared update failed: %q", LogReason(err))
 			message = "the request failed; the Host's log has the reason"
 		}
 		reply(status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message})
