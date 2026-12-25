@@ -2,23 +2,23 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  sqlite:
+  mutate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "4dff905f1c6a526466dab3351d06c49fb68f3bc8", fetch-depth: 0}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {path: review}
+        with: {ref: "687ca3174f6a2a33baee6cda85d6dae1d80d4100"}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          set -e
-          Q=$(git rev-parse HEAD); T=./tools/reference-application-binary
-          git checkout -q 79fbdae92af34e987f64f9bea8cfff4551cb3853; go build -o /tmp/tei-main ./cmd/tei
-          git fetch -q origin 98d13692bf174af129387d47f94a24ad31269753; git checkout -q 98d13692bf174af129387d47f94a24ad31269753; go build -o /tmp/tei ./cmd/tei
-          go vet ./internal/database/migration; go test -count=1 -v -run 'TestApplicationSchema' ./internal/database/migration | grep -E '^ *---|^ok|^FAIL|want'
-          go test -count=1 ./internal/database/... 2>&1 | grep -v "no test files"
-          git checkout -q $Q; go build -o /tmp/gen-pr $T/cmd/tei-application-binary
-          python3 review/checks/sqlite.py
+          D=internal/database/migration; go vet ./$D && go test -count=1 ./$D && echo "ok unchanged passes" || { echo "NG unchanged"; exit 1; }
+          try(){ cp $D/plan.go /tmp/p; python3 - "$2" "$3" <<'P'
+          import sys
+          p="internal/database/migration/plan.go"; b=open(p).read(); assert b.count(sys.argv[1])==1; open(p,"w").write(b.replace(sys.argv[1],sys.argv[2]))
+          P
+          go build ./$D || { echo "NG $1 does not build"; exit 1; }
+          if go test -count=1 -run TestApplicationSchema ./$D >/tmp/o; then echo "NG $1 survives"; X=1; else echo "ok $1 detected"; grep -E '^ +--- FAIL' /tmp/o; fi; cp /tmp/p $D/plan.go; }
+          try "no clone" "slices.DeleteFunc(slices.Clone(actual.Tables), isSQLiteHistory)" "slices.DeleteFunc(actual.Tables, isSQLiteHistory)"
+          try "views too" '(table.Kind == "" || table.Kind == physical.TableKindTable) &&' ""
+          exit ${X:-0}
