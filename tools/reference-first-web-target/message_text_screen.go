@@ -17,8 +17,8 @@ import (
 // Every save goes through settingmaint.SaveMessageText: the judgment (the
 // placeholder names must be the design's contract, spanning every language of
 // the message) and the write are one call, so a save that breaks the contract
-// never reaches the store. A save lands unapproved — internal/messageresolve
-// shows it only after a reviewer approves it.
+// never reaches the store. A save lands unapproved — the artifact's own
+// resolver (messageresolve) shows it only after a reviewer approves it.
 //
 // A fixed language column has no form: its text is the design's, and the
 // surface states that instead of pretending the operator can change it.

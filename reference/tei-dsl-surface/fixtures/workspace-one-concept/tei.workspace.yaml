@@ -1,0 +1,11 @@
+workspace: p04_one_concept
+formatVersion: 1
+sources:
+  - semantic
+
+languages:
+  - tei.authoring/v1
+
+implementations:
+  - operator: demo.qty_positive
+    use: tei.number.non-negative

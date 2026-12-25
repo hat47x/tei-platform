@@ -59,8 +59,13 @@ type VerifySummary struct {
 
 // VerifyReport is the answer of one verify run.
 type VerifyReport struct {
-	Kind        string            `json:"kind"`
-	Root        string            `json:"root"`
+	Kind string `json:"kind"`
+	Root string `json:"root"`
+	// Module and Scope are the scan Verify actually judged. verify runs the
+	// declared commands in this root, so the report has to say which repository
+	// and which read scope the conditions were exercised against.
+	Module      string            `json:"module"`
+	Scope       ScanScope         `json:"scope"`
 	Declaration DeclarationRef    `json:"declaration"`
 	Summary     VerifySummary     `json:"summary"`
 	Status      string            `json:"status"`
@@ -99,6 +104,8 @@ func Verify(doc *Document, declarationPath, declarationDigest, root, only string
 	report := VerifyReport{
 		Kind:        VerifyKind,
 		Root:        graph.Root,
+		Module:      graph.Module,
+		Scope:       graph.Scope,
 		Declaration: DeclarationRef{Path: declarationPath, Digest: declarationDigest, Name: doc.Name},
 		Results:     []VerificationRun{},
 	}
