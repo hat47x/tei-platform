@@ -1,0 +1,52 @@
+name: Order chain probe (test only)
+on:
+  push:
+    branches: ['review/01-9437-order-chain-20261225']
+permissions:
+  contents: read
+concurrency:
+  group: evidence-01-odr
+  cancel-in-progress: true
+jobs:
+  chain:
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [main, pr, dated, dated-ny]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false, fetch-depth: 3}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with: {go-version-file: go.mod}
+      - name: Run the documented Docker verifier
+        shell: bash
+        env: {CASE: '${{ matrix.case }}'}
+        run: |
+          D=tools/reference-order-data-realization
+          case $CASE in
+            main) git apply -R zz_pr.patch;;
+            dated*) sed -i 's/"sales.order.ordered_on": nil/"sales.order.ordered_on": "2026-11-05"/; s/"sales.order_line.shipped_on": nil/"sales.order_line.shipped_on": "2026-11-06"/' $D/migrate_steps.go $D/register.go
+              sed -i 's/^    names := /&/; s/^\tresp, err := runSQLite(ctx, req)$/\treq.Queries["zzdays"] = `SELECT DISTINCT ordered_on FROM orders UNION SELECT DISTINCT shipped_on FROM order_lines`\n&\n\tfmt.Fprintln(os.Stderr, "ZZDAYS", label, resp.Results["zzdays"].Rows)/' $D/sqlite.go
+              git diff --stat;;
+          esac
+          [ $CASE != dated-ny ] || export TZ=America/New_York PGTZ=America/New_York
+          python3 tools/verify-order-data-realization.py --allow-dirty --go "$(command -v go)" --out /tmp/odr > /tmp/v.log 2>&1 && R=0 || R=$?
+          tail -c 1500 /tmp/v.log; echo; echo "VERIFY $CASE exit $R"
+          python3 - <<'P'
+          import json,glob
+          for f in glob.glob('/tmp/odr/*.json*'):
+              t=open(f).read()
+              if f.endswith('jsonl'):
+                  for l in t.splitlines():
+                      e=json.loads(l) if l.startswith('{') else {}
+                      o=e.get('Output','')
+                      if 'ZZDAYS' in o or 'chain stopped' in o or 'did not pass' in o or o.startswith('--- '): print('OUT',o.rstrip()[:900])
+              elif 'chain-record' in f:
+                  r=json.loads(t); print('STEPS',[s['step'] for s in r.get('steps') or []],'PASSED',r.get('passed'))
+                  print('FAULTS',{x['id']:x['passed'] for x in r.get('faultInjections') or []}); print('DONE',{x['id']:x['passed'] for x in r.get('completionConditions') or []})
+                  for x in r.get('faultInjections') or []:
+                      if 'SQLite' in x['id']: print('SQLITE',json.dumps(x['observed']['declared'],ensure_ascii=False))
+          P
+          [ $CASE = main ] && { [ $R != 0 ]; exit; }; exit $R
