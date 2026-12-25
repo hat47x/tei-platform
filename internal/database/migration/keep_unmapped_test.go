@@ -69,15 +69,20 @@ func TestKeepUnmappedKeepsTablesAndViews(t *testing.T) {
 	declared := mapped
 	declared.Columns = append([]physical.Column{{Name: "note", PhysicalType: "pg_catalog.text", Nullable: true}}, mapped.Columns...)
 
+	mapped.ForeignKeys = []physical.ForeignKey{
+		{Name: "f_audit", Columns: []string{"id"}, ReferencedSchema: "public", ReferencedTable: "legacy_audit", ReferencedColumns: []string{"id"}},
+		{Name: "f_self", Columns: []string{"id"}, ReferencedSchema: "public", ReferencedTable: "orders", ReferencedColumns: []string{"id"}},
+	}
 	diff, err := schemadiff.Compare(physical.SchemaSnapshot{Tables: []physical.Table{declared}}, physical.SchemaSnapshot{Tables: []physical.Table{mapped, audit, view}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	diff, kept := KeepUnmapped(diff)
-	if want := []string{"public.legacy_audit", "public.legacy_view"}; !reflect.DeepEqual(kept, want) {
+	if want := []string{"public.legacy_audit", "public.legacy_view", "foreign key f_audit on public.orders"}; !reflect.DeepEqual(kept, want) {
 		t.Errorf("kept=%q want %q", kept, want)
 	}
-	if len(diff.Changes) != 1 || diff.Changes[0].Kind != schemadiff.AddColumn {
-		t.Errorf("only the mapped table's change belongs in the plan: %+v", diff.Changes)
+	// The foreign key between mapped tables is one the mapping could state.
+	if len(diff.Changes) != 2 || diff.Changes[0].Kind != schemadiff.AddColumn || diff.Changes[1].Kind != schemadiff.DropForeignKey || diff.Changes[1].ForeignKey.Name != "f_self" {
+		t.Errorf("only the mapped table's changes belong in the plan: %+v", diff.Changes)
 	}
 }
