@@ -9,7 +9,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/messagedecl"
-	"tei/internal/messageresolve"
+	"tei/tools/reference-first-web-target/messageresolve"
 )
 
 // displayTable is one leaf message table whose Japanese column the design

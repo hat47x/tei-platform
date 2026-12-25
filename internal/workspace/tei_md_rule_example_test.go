@@ -83,11 +83,13 @@ func TestTEIMDRuleExampleIsReadBesideTheWorld(t *testing.T) {
 		return RuleExampleCell{Range: r}
 	}
 	want := []RuleExample{{
-		File: teiMDRuleExampleDocument, Data: "stock.item",
+		File:  teiMDRuleExampleDocument,
+		Range: rangeOf(t, doc, "棚の中の品目である。数量が空の品目は、まだ数えていない。\n\n", "<!-- tei: example of stock.item expecting stock.shelf.items.code_unique satisfied -->"),
+		Data:  "stock.item", DataSpan: rangeOf(t, doc, "<!-- tei: example of ", "stock.item"),
 		Items: []RuleExampleItem{
-			{Attribute: "stock.item.code", Symbol: "code"},
+			{Attribute: "stock.item.code", Symbol: "code", Range: rangeOf(t, doc, "<!-- tei: example of stock.item expecting stock.shelf.items.code_unique satisfied -->\n", "code")},
 			// The type is an alias of a number type.
-			{Attribute: "stock.item.quantity", Symbol: "quantity", Numeric: true},
+			{Attribute: "stock.item.quantity", Symbol: "quantity", Numeric: true, Range: rangeOf(t, doc, "code | ", "quantity")},
 		},
 		Rows: [][]RuleExampleCell{
 			{cell("--- |\n| ", "A-1"), cell("| A-1 | ", "4")},
@@ -96,9 +98,9 @@ func TestTEIMDRuleExampleIsReadBesideTheWorld(t *testing.T) {
 			{cell("undecided |\n| ", "C-3"), cell("| C-3 | ", "0")},
 		},
 		Expectations: []RuleExampleExpectation{
-			{Rule: "stock.shelf.items.code_unique", Row: -1, Expect: syntax.RuleExampleSatisfied, Range: rangeOf(t, doc, "code_unique ", "satisfied")},
-			{Rule: "stock.item.quantity_positive", Row: 0, Expect: syntax.RuleExampleSatisfied, Range: rangeOf(t, doc, "| A-1 | 4 | ", "satisfied")},
-			{Rule: "stock.item.quantity_positive", Row: 1, Expect: syntax.RuleExampleUndecided, Range: rangeOf(t, doc, "| B-2 | | ", "undecided")},
+			{Rule: "stock.shelf.items.code_unique", Row: -1, Expect: syntax.RuleExampleSatisfied, RuleRange: rangeOf(t, doc, "expecting ", "stock.shelf.items.code_unique"), Range: rangeOf(t, doc, "code_unique ", "satisfied")},
+			{Rule: "stock.item.quantity_positive", Row: 0, Expect: syntax.RuleExampleSatisfied, RuleRange: rangeOf(t, doc, "| quantity | ", "stock.item.quantity_positive"), Range: rangeOf(t, doc, "| A-1 | 4 | ", "satisfied")},
+			{Rule: "stock.item.quantity_positive", Row: 1, Expect: syntax.RuleExampleUndecided, RuleRange: rangeOf(t, doc, "| quantity | ", "stock.item.quantity_positive"), Range: rangeOf(t, doc, "| B-2 | | ", "undecided")},
 		},
 	}}
 	if !reflect.DeepEqual(loaded.RuleExamples, want) {

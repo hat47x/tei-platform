@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"tei/internal/core"
-	"tei/internal/messageresolve"
+	"tei/tools/reference-first-web-target/messageresolve"
 )
 
 // The message-text route is where the delegated-text reader reaches a display.

@@ -1,0 +1,50 @@
+{
+  "rows.groups.json": {
+    "sales.order_line.total_at_most": {
+      "state": "satisfied",
+      "reason": "rows-hold",
+      "coverage": "complete"
+    },
+    "sales.order_line.count_at_most": {
+      "state": "satisfied",
+      "reason": "rows-hold",
+      "coverage": "complete"
+    }
+  },
+  "rows.groups.over.json": {
+    "sales.order_line.total_at_most": {
+      "state": "not-satisfied",
+      "reason": "counterexample-in-rows",
+      "coverage": "complete"
+    },
+    "sales.order_line.count_at_most": {
+      "state": "satisfied",
+      "reason": "rows-hold",
+      "coverage": "complete"
+    }
+  },
+  "rows.groups.missingkey.json": {
+    "sales.order_line.total_at_most": {
+      "state": "undecided",
+      "reason": "group-key-not-read-at-row-3",
+      "coverage": "partial"
+    },
+    "sales.order_line.count_at_most": {
+      "state": "undecided",
+      "reason": "group-key-not-read-at-row-3",
+      "coverage": "partial"
+    }
+  },
+  "rows.groups.partial.json": {
+    "sales.order_line.total_at_most": {
+      "state": "not-satisfied",
+      "reason": "counterexample-in-rows",
+      "coverage": "partial"
+    },
+    "sales.order_line.count_at_most": {
+      "state": "undecided",
+      "reason": "rows-partially-read",
+      "coverage": "partial"
+    }
+  }
+}

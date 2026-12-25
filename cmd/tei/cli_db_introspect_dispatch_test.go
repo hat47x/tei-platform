@@ -24,6 +24,8 @@ func TestDBIntrospectCLIDispatchAndArgumentRefusals(t *testing.T) {
 		{"missing dsn", []string{"db-introspect", "-provider", "postgres"}, 2, "requires -provider and -dsn"},
 		{"unexpected positional", []string{"db-introspect", "-provider", "sqlite", "-dsn", ":memory:", "extra"}, 2, "accepts no positional arguments"},
 		{"unsupported provider", []string{"db-introspect", "-provider", "invalid", "-dsn", "not-a-database"}, 1, "unsupported database provider"},
+		{"unsupported provider names only registered choices", []string{"db-introspect", "-provider", "invalid", "-dsn", "not-a-database"}, 1, "supported providers: postgres, sqlite"},
+		{"known but not introspectable provider", []string{"db-introspect", "-provider", "oracle", "-dsn", "not-a-database"}, 1, "introspection is not implemented for provider \"oracle\""},
 		{"semantic flag is parsed", []string{"db-introspect", "-provider", "invalid", "-dsn", "not-a-database", "-semantic"}, 1, "unsupported database provider"},
 	}
 	for _, tc := range cases {
