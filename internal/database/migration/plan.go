@@ -34,13 +34,16 @@ func CompareApplicationSchema(desired, actual physical.SchemaSnapshot, provider 
 		return table.Name == MigrationHistoryTable && (table.Schema == "" || table.Schema == "public")
 	}
 	for _, table := range desired.Tables {
-		if isHistory(table) {
-			return schemadiff.Diff{}, fmt.Errorf("public.%s is reserved for migration history", MigrationHistoryTable)
+		if collidesWithHistory(table.QualifiedName()) {
+			return schemadiff.Diff{}, fmt.Errorf("public.%s is reserved for migration history: desired table %q collides with it", MigrationHistoryTable, table.QualifiedName())
 		}
 	}
 	tables := make([]physical.Table, 0, len(actual.Tables))
 	for _, table := range actual.Tables {
 		if !isHistory(table) {
+			if collidesWithHistory(table.QualifiedName()) {
+				return schemadiff.Diff{}, fmt.Errorf("observed table %q cannot be distinguished from the reserved migration history table by schema comparison", table.QualifiedName())
+			}
 			tables = append(tables, table)
 			continue
 		}
@@ -154,6 +157,25 @@ func constraintOrIndex(change schemadiff.Change) (kind, name string, columns []s
 	return "", "", nil
 }
 
+// The diff keys tables by a normalized qualified name, which the SQL
+// renderer uses as its target. A different observed or declared spelling
+// must not become a CREATE or DROP of the real history table.
+func collidesWithHistory(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	return name == MigrationHistoryTable || name == "public."+MigrationHistoryTable
+}
+
+// Stored structured plans and direct callers may bypass schema comparison.
+// Refuse changes to the reserved target before rendering or applying them.
+func validateHistoryChangeTargets(diff schemadiff.Diff) error {
+	for _, change := range diff.Changes {
+		if collidesWithHistory(change.Table) {
+			return fmt.Errorf("table %q is reserved for migration history", change.Table)
+		}
+	}
+	return nil
+}
+
 func Plan(id string, database core.CanonicalID, actualFingerprint string, diff schemadiff.Diff, provider environment.DatabaseProvider) (Definition, error) {
 	return planWithRenderer(id, database, actualFingerprint, diff, provider, func() ([]string, error) {
 		return Render(provider, diff)
@@ -190,6 +212,11 @@ func planWithRenderer(id string, database core.CanonicalID, actualFingerprint st
 	}
 	if diff.Database != string(database) {
 		return Definition{}, fmt.Errorf("migration database %s differs from diff database %s", database, diff.Database)
+	}
+	if provider == environment.ProviderPostgres {
+		if err := validateHistoryChangeTargets(diff); err != nil {
+			return Definition{}, err
+		}
 	}
 	m := Definition{ID: id, Database: database, BasedOnActualFingerprint: actualFingerprint, Recovery: RecoveryForwardFix}
 	for i := range diff.Changes {
