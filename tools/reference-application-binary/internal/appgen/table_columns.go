@@ -25,13 +25,9 @@ type TableColumns struct {
 func tableColumnsCreatedBy(sql string) []TableColumns {
 	var out []TableColumns
 	for _, match := range tableNamePattern.FindAllStringSubmatchIndex(sql, -1) {
-		name := sql[match[2]:match[3]]
-		name = unquoteName(name)
-		if at := strings.LastIndex(name, "."); at >= 0 {
-			name = unquoteName(name[at+1:])
-		}
+		name := unquoteName(sql[match[2]:match[3]])
 		body := parenthesisedBody(sql, match[1])
-		if name == "" || body == "" {
+		if body == "" {
 			continue
 		}
 		columns := columnNamesIn(body)
