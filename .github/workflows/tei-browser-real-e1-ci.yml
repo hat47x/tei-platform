@@ -18,21 +18,7 @@ on:
       - 'go.sum'
       - '.github/workflows/tei-browser-real-e1-ci.yml'
   push:
-    branches: [main]
-    paths:
-      - 'tools/reference-first-web-two-unit-e1/**'
-      - 'tools/reference-first-web-target/**'
-      - 'internal/targetgen/**'
-      - 'internal/saveunit/**'
-      - 'internal/operations/**'
-      - 'internal/command/**'
-      - 'reference/web-composition/go-host/**'
-      - 'reference/workspace/**'
-      - 'reference/legacy-auth/**'
-      - 'go.mod'
-      - 'go.sum'
-      - '.github/workflows/tei-browser-real-e1-ci.yml'
-
+    branches: [claude06/ci-join-next6-20261225]
 permissions:
   contents: read
 
