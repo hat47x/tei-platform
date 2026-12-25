@@ -54,6 +54,43 @@ func TestSemanticOperatorInputAssignmentCodesAreProduced(t *testing.T) {
 		t.Fatalf("baseline world is rejected: %+v", diagnostics)
 	}
 
+	// A World can arrive without the authoring parser. Reject a second
+	// assignment by name, not by value or the position in the signature.
+	const limit = "sales.order_line.limit"
+	for _, tc := range []struct{ first, second string }{
+		{"100", "100"}, {"100", "250"}, {"250", "100"},
+		{limit, "100"}, {"100", limit}, {limit, limit},
+	} {
+		t.Run("duplicate high "+tc.first+" then "+tc.second, func(t *testing.T) {
+			w := valid()
+			rule := &w.Semantics[0].Validations[0]
+			rule.Inputs = []semantic.ValidationInputAssignment{
+				{Name: "high", Value: tc.first},
+				{Name: "low", Value: "0"},
+				{Name: "high", Value: tc.second},
+			}
+			got := Validate(w)
+			if len(got) != 1 || got[0].Severity != Error || got[0].Code != "SEMANTIC_VALIDATION_OPERATOR_INPUT_DOUBLE_BOUND" {
+				t.Fatalf("want only a duplicate input error: %+v", got)
+			}
+			d := got[0]
+			wantMessage := "operator semantic validation " + string(rule.ID) + " assigns operator " + string(rule.Operator) +
+				" input \"high\" at both inputs[0] and inputs[2]; assign it only once"
+			if d.Subject == nil || d.Subject.Kind != "semantic-validation" || d.Subject.ID != string(rule.ID) ||
+				d.Message != wantMessage {
+				t.Fatalf("refusal must locate both assignments in the rule: %+v", d)
+			}
+		})
+	}
+	t.Run("distinct inputs may share one column", func(t *testing.T) {
+		w := valid()
+		rule := &w.Semantics[0].Validations[0]
+		rule.Inputs = []semantic.ValidationInputAssignment{{Name: "high", Value: limit}, {Name: "low", Value: limit}}
+		if got := Validate(w); len(got) != 0 {
+			t.Fatalf("valid bindings rejected: %+v", got)
+		}
+	})
+
 	cases := []struct {
 		name    string
 		mutate  func(w *ir.World)

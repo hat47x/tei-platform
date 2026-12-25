@@ -18,6 +18,20 @@ type Request struct {
 	Pattern     core.CanonicalID  `json:"pattern"`
 	Capability  core.CanonicalID  `json:"capability"`
 	Inputs      map[string]string `json:"inputs,omitempty"`
+	// ExpectedStateは、変更の前提として呼出し側が読んだ属性値である。
+	// キーは属性の完全IDまたは一意な局所名、値は読んだ値で、nilはSQL NULLを
+	// 期待する。変更欄（Inputs・Rows）とは別に持ち、書込みと同じUPDATEまたは
+	// DELETEの条件へ運ぶ。マップがnilなら前提を述べていない。空文字は値でありNULLではない。
+	ExpectedState map[string]*string `json:"expectedState,omitempty"`
+	// ExpectedVersionは、呼出し側が読んだ業務版である。対応する永続化
+	// マッピングが版列を宣言している更新で必須であり、ストアは旧版の比較と
+	// 次版の書込みを同じUPDATE文で行う。nilは「版を述べていない」であり、
+	// 版列を持つDataでは任意一致として扱わず、更新も削除も拒否する。
+	ExpectedVersion *string `json:"expectedVersion,omitempty"`
+	// DetailDigestは、呼出し側が見出しと一緒に読んだ明細の集合の要約値である。
+	// 能力が `detailGuard digest` を宣言しているときに必須で、保存と同じ取引で
+	// 照合する。宣言のない能力に渡すと、黙って捨てずに拒否する。
+	DetailDigest string `json:"detailDigest,omitempty"`
 	// Rowsは、親1件に明細行が付く保存（save_collection）の明細行である。
 	// 一つの map が一行を表し、キーは属性の局所名（"line_no" など）、値は
 	// 文字列の属性値である。予約名 "_kind" は行の操作を表し、create・update・
@@ -227,12 +241,30 @@ func NewUnknownExecutionError(code, message string, cause error) *ExecutionError
 
 // EffectMayBeUnknownは、失敗した呼出しのデータ効果が適用された可能性があるかを
 // 返す。未知のerrorは「適用されていない」と決めつけない。
+//
+// 外側のExecutionErrorがEffectUnknown=falseでも、そのCauseに効果不明を告げる
+// Store失敗が入っていることがある。外側の印だけを読むと、実際には適用された
+// 可能性がある呼出しを確定した拒否として扱ってしまうため、原因を辿って
+// どれか一つでも不明を告げるならtrueにする。
 func EffectMayBeUnknown(err error) bool {
-	var executionError *ExecutionError
-	if !errors.As(err, &executionError) {
+	return errorChainMayHaveUnknownEffect(err, 0)
+}
+
+func errorChainMayHaveUnknownEffect(err error, depth int) bool {
+	if err == nil || depth > 100 {
 		return false
 	}
-	return executionError.EffectUnknown
+	if unknown, ok := err.(interface{ HasEffectUnknown() bool }); ok && unknown.HasEffectUnknown() {
+		return true
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, cause := range joined.Unwrap() {
+			if errorChainMayHaveUnknownEffect(cause, depth+1) {
+				return true
+			}
+		}
+	}
+	return errorChainMayHaveUnknownEffect(errors.Unwrap(err), depth+1)
 }
 
 // effectContractViolationは、Executorが実行された後に宣言から外れた結果を
@@ -283,6 +315,55 @@ func (i Invoker) Invoke(ctx context.Context, request Request) (Result, error) {
 	if err != nil {
 		return Result{}, &ExecutionError{Code: "COMMAND_NOT_DECLARED", Message: err.Error(), Cause: err}
 	}
+	writeInputs, expectedState, expectedVersion, err := extractCheckInputs(plan, request.Inputs)
+	if err != nil {
+		return Result{}, &ExecutionError{Code: "INVALID_COMMAND_INPUT", Message: err.Error(), Cause: err}
+	}
+	// The contract has two spellings for a precondition: the typed Request
+	// fields and the reserved input names. When both name the same field,
+	// verify that they agree; a duplicate of the same value is not an
+	// overwrite, while a mismatch is refused. An explicitly empty state map is
+	// not silently filled from a second source either.
+	if expectedVersion != nil {
+		if request.ExpectedVersion == nil {
+			request.ExpectedVersion = expectedVersion
+		} else if *request.ExpectedVersion != *expectedVersion {
+			return Result{}, &ExecutionError{
+				Code:    "INVALID_COMMAND_INPUT",
+				Message: fmt.Sprintf("the business version is stated both in Request.ExpectedVersion (%q) and as a reserved input name (%q); the mismatch is refused", *request.ExpectedVersion, *expectedVersion),
+			}
+		}
+	}
+	if len(expectedState) > 0 {
+		if request.ExpectedState == nil {
+			request.ExpectedState = expectedState
+		} else {
+			if len(request.ExpectedState) == 0 {
+				return Result{}, &ExecutionError{
+					Code:    "INVALID_COMMAND_INPUT",
+					Message: "expected state is an explicit empty map and also stated as reserved input names; the second source is refused",
+				}
+			}
+			merged := make(map[string]*string, len(request.ExpectedState)+len(expectedState))
+			for attribute, value := range request.ExpectedState {
+				merged[attribute] = value
+			}
+			for attribute, value := range expectedState {
+				if prior, duplicate := merged[attribute]; duplicate {
+					if prior == nil || value == nil || *prior != *value {
+						return Result{}, &ExecutionError{
+							Code:    "INVALID_COMMAND_INPUT",
+							Message: fmt.Sprintf("expected state for %s is stated both in Request.ExpectedState and as a reserved input name with different values; the mismatch is refused", attribute),
+						}
+					}
+					continue
+				}
+				merged[attribute] = value
+			}
+			request.ExpectedState = merged
+		}
+	}
+	request.Inputs = writeInputs
 	if !plan.Ready {
 		message := "command input is not ready"
 		if len(plan.Missing) > 0 {
@@ -430,6 +511,18 @@ func businessDateOf(plan applicationview.CommandPlan, period applicationview.Com
 func (i Invoker) execute(ctx context.Context, request Request, plan applicationview.CommandPlan) (Result, error) {
 	result, err := i.Executor.Execute(ctx, request)
 	if err != nil {
+		// A refusal of the expected-state or business-version input is a
+		// deterministic precondition error, not an uncertain Provider write.
+		// Keep it a non-retryable INVALID_COMMAND_INPUT instead of the
+		// technical, retryable COMMAND_EXECUTION_FAILED wrapper below.
+		var inputErr *expectedInputError
+		if errors.As(err, &inputErr) {
+			return Result{}, &ExecutionError{
+				Code:    "INVALID_COMMAND_INPUT",
+				Message: inputErr.Error(),
+				Cause:   err,
+			}
+		}
 		// A Provider that cannot tell whether its write landed reports an
 		// unknown effect. Preserve that marker across the boundary so the
 		// lifecycle does not record the call as a clean rejection.

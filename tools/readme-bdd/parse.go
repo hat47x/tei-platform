@@ -32,6 +32,7 @@ type fenceBlock struct {
 }
 
 var caseIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+var requiredEnvName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 
 var errNoSection = fmt.Errorf("README駆動BDDの節が無い")
 
@@ -431,6 +432,9 @@ func validateCase(c Case) error {
 	if !c.Expect.hasOutputAssertion() {
 		return fmt.Errorf("終了コードだけの期待は拒否する（出力の期待を一つ以上置く）")
 	}
+	if err := validateRequires(c.Requires); err != nil {
+		return err
+	}
 	for _, a := range c.Expect.StdoutJSONArrayContains {
 		if err := validateJSONArrayContains(a); err != nil {
 			return err
@@ -450,6 +454,32 @@ func validateCase(c Case) error {
 		if s == "" {
 			return fmt.Errorf("stderrContainsに空文字を置かない")
 		}
+	}
+	return nil
+}
+
+// validateRequires refuses a declaration that could not be acted on. A case
+// that declares no environment keeps its former meaning (it runs, or fails),
+// so an empty Requires is valid.
+func validateRequires(r Requires) error {
+	if len(r.Env) == 0 {
+		if r.Reason != "" {
+			return fmt.Errorf("requires.reasonはrequires.envがあるときだけ書く（環境変数を一つも宣言していない）")
+		}
+		return nil
+	}
+	if strings.TrimSpace(r.Reason) == "" {
+		return fmt.Errorf("requires.reasonが空（環境変数を宣言したら、何のための環境かを書く）")
+	}
+	seen := map[string]bool{}
+	for _, name := range r.Env {
+		if !requiredEnvName.MatchString(name) {
+			return fmt.Errorf("requires.envは[A-Z_][A-Z0-9_]*形式の環境変数名だけを受理する")
+		}
+		if seen[name] {
+			return fmt.Errorf("requires.envが重複している: %q", name)
+		}
+		seen[name] = true
 	}
 	return nil
 }

@@ -136,12 +136,15 @@ func statusFor(result Result) int {
 	if result.Failure == nil {
 		return http.StatusOK
 	}
+	if result.Failure.HasEffectUnknown() {
+		return http.StatusBadGateway
+	}
 	switch result.Failure.Code {
 	case "UNAUTHENTICATED":
 		return http.StatusUnauthorized
-	case "FORBIDDEN":
+	case "FORBIDDEN", "COMMAND_UNAUTHORIZED":
 		return http.StatusForbidden
-	case "STALE_REVISION":
+	case "STALE_REVISION", "COMMAND_RESOURCE_CONFLICT":
 		return http.StatusConflict
 	default:
 		return http.StatusBadRequest
@@ -154,6 +157,8 @@ func writeHTTPResult(w http.ResponseWriter, status int, result Result) {
 	_ = json.NewEncoder(w).Encode(result)
 }
 
+const maxHTTPAnswer = 1 << 20
+
 // HTTPAdapter is the client side of the Web transport. It carries a fixture
 // session and CSRF header; the server derives the principal from them.
 type HTTPAdapter struct {
@@ -163,15 +168,16 @@ type HTTPAdapter struct {
 	Client *http.Client
 }
 
-// Execute sends one typed request over HTTP.
+// Execute sends one typed request over HTTP. When the answer is lost it returns
+// the error together with a failure whose effect is unknown.
 func (a HTTPAdapter) Execute(ctx context.Context, request Request) (Result, error) {
 	body, err := json.Marshal(request)
 	if err != nil {
-		return Result{}, err
+		return notSent(err)
 	}
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, a.URL, bytes.NewReader(body))
 	if err != nil {
-		return Result{}, err
+		return notSent(err)
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Authorization", "Bearer "+a.Token)
@@ -182,29 +188,39 @@ func (a HTTPAdapter) Execute(ctx context.Context, request Request) (Result, erro
 	}
 	response, err := client.Do(httpRequest)
 	if err != nil {
-		return Result{}, err
+		return answerLost(err.Error()), err
 	}
 	defer response.Body.Close()
 	var result Result
-	decoder := json.NewDecoder(io.LimitReader(response.Body, 1<<20))
-	if err := decoder.Decode(&result); err != nil {
-		return Result{Failure: failureForStatus(response.StatusCode)}, nil
+	// An answer over the limit is an error, not an answer that ends there. What
+	// was not read whole proves nothing, not even a refusal.
+	answer, err := io.ReadAll(http.MaxBytesReader(nil, response.Body, maxHTTPAnswer))
+	if err != nil {
+		return answerLost(err.Error()), err
 	}
-	if result.Failure == nil && response.StatusCode >= 400 {
-		result.Failure = failureForStatus(response.StatusCode)
+	if json.Unmarshal(answer, &result) != nil {
+		return untypedAnswer(response.StatusCode, answer), nil
+	}
+	// An unknown effect stays unknown under any status. Every other result has to
+	// come with the status the server gives it.
+	unknown := result.Failure != nil && result.Failure.HasEffectUnknown()
+	if !result.answers(request) || !unknown && response.StatusCode != statusFor(result) {
+		return answerLost(fmt.Sprintf("status %d with a result that contradicts it or the request", response.StatusCode)), nil
 	}
 	return result, nil
 }
 
-func failureForStatus(status int) *Failure {
-	switch status {
-	case http.StatusUnauthorized:
-		return &Failure{Code: "UNAUTHENTICATED", Message: "the server rejected the session"}
-	case http.StatusForbidden:
-		return &Failure{Code: "FORBIDDEN", Message: "the server rejected the request"}
-	case http.StatusConflict:
-		return &Failure{Code: "STALE_REVISION", Message: "the server rejected the revision"}
+// untypedAnswer reads a status that came without a typed result. The protected
+// Host answers 401 and 403 in plain text before the operation runs. No other
+// status says whether it ran, and neither does a typed result cut short.
+func untypedAnswer(status int, answer []byte) Result {
+	plain := !bytes.HasPrefix(bytes.TrimSpace(answer), []byte("{"))
+	switch {
+	case plain && status == http.StatusUnauthorized:
+		return Result{Failure: &Failure{Code: "UNAUTHENTICATED", Message: "the server rejected the session"}}
+	case plain && status == http.StatusForbidden:
+		return Result{Failure: &Failure{Code: "FORBIDDEN", Message: "the server rejected the request"}}
 	default:
-		return &Failure{Code: "TRANSPORT_ERROR", Message: fmt.Sprintf("status %d without a typed result", status)}
+		return answerLost(fmt.Sprintf("status %d without a typed result", status))
 	}
 }

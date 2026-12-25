@@ -1,0 +1,33 @@
+﻿namespace sales
+
+data Order {
+    attribute orderedon type std.date
+}
+
+capability sales.close {
+    input order sales.order
+    outcome closed sales.order
+    effect update sales.order
+}
+
+calendar sales.fiscal {
+    fiscal-year starts month 4
+    week starts monday
+}
+
+period sales.month {
+    data sales.order
+    business-date sales.order.orderedon
+    calendar sales.fiscal
+    states open closing closed
+    closed-rejects update
+}
+
+run-plan sales.monthly_close {
+    operation sales.close
+    key sales.order.orderedon
+    concurrency singleton
+    resume checkpoint
+    output sales.order
+    autonomy attended
+}

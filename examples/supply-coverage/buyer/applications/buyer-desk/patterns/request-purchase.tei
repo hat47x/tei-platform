@@ -1,0 +1,13 @@
+pattern buyer_desk.request_purchase command {
+    capability purchase.purchase_request.request
+    interaction {
+        command purchase.purchase_request.request {
+            input request_id purchase.purchase_request.request_id
+            input item_code purchase.purchase_request.item_code
+            input unit purchase.purchase_request.unit
+            input requested_version purchase.purchase_request.requested_version
+            input quantity purchase.purchase_request.quantity
+            input sourced_from purchase.purchase_request.sourced_from
+        }
+    }
+}

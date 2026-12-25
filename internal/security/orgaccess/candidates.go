@@ -52,6 +52,38 @@ type CandidateSet struct {
 // permission. Membership periods are half-open: From is included and To is
 // excluded.
 func ResolveCandidates(data Dataset, c Case, policy ApprovalPolicy, asOf time.Time) (CandidateSet, error) {
+	return resolveCandidates(data, c, policy, asOf, indexAffiliations(data, asOf))
+}
+
+type affiliationIndex struct {
+	known             map[PersonID]bool
+	active            map[PersonID]bool
+	duplicatePerson   bool
+	unknownMembership bool
+}
+
+func indexAffiliations(data Dataset, asOf time.Time) affiliationIndex {
+	index := affiliationIndex{known: map[PersonID]bool{}, active: map[PersonID]bool{}}
+	for _, p := range data.Persons {
+		if index.known[p.ID] {
+			index.duplicatePerson = true
+		}
+		index.known[p.ID] = true
+	}
+	for _, m := range data.Memberships {
+		if !m.Period.ContainsHalfOpen(asOf) {
+			continue
+		}
+		if !index.known[m.PersonID] {
+			index.unknownMembership = true
+			continue
+		}
+		index.active[m.PersonID] = true
+	}
+	return index
+}
+
+func resolveCandidates(data Dataset, c Case, policy ApprovalPolicy, asOf time.Time, affiliations affiliationIndex) (CandidateSet, error) {
 	if asOf.IsZero() {
 		return CandidateSet{}, fmt.Errorf("orgaccess: candidate resolution requires a time")
 	}
@@ -66,26 +98,9 @@ func ResolveCandidates(data Dataset, c Case, policy ApprovalPolicy, asOf time.Ti
 	}
 
 	unknown := map[string]bool{}
-	known := map[PersonID]bool{}
-	duplicatePerson := false
-	for _, p := range data.Persons {
-		if known[p.ID] {
-			duplicatePerson = true
-			continue
-		}
-		known[p.ID] = true
-	}
-
-	activeMembership := map[PersonID]bool{}
-	for _, m := range data.Memberships {
-		if !m.Period.ContainsHalfOpen(asOf) {
-			continue
-		}
-		if !known[m.PersonID] {
-			unknown["membership_person_unknown"] = true
-			continue
-		}
-		activeMembership[m.PersonID] = true
+	known := affiliations.known
+	if affiliations.unknownMembership {
+		unknown["membership_person_unknown"] = true
 	}
 
 	candidates := map[PersonID]map[CandidateBasis]bool{}
@@ -96,7 +111,7 @@ func ResolveCandidates(data Dataset, c Case, policy ApprovalPolicy, asOf time.Ti
 		}
 		// A current affiliation is required. Without it, a stale role,
 		// responsibility or occupancy is not a candidate for this case.
-		if !activeMembership[person] {
+		if !affiliations.active[person] {
 			return
 		}
 		bases := candidates[person]
@@ -175,7 +190,7 @@ func ResolveCandidates(data Dataset, c Case, policy ApprovalPolicy, asOf time.Ti
 		}
 	}
 
-	if duplicatePerson {
+	if affiliations.duplicatePerson {
 		unknown["duplicate_person"] = true
 	}
 	if missingSupervisorUnit {

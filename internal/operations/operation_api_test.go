@@ -199,8 +199,8 @@ func TestOperationAPICarriesTheDerivedUpdateScope(t *testing.T) {
 		t.Fatalf("the derived writable attribute status is not in the request schema: %#v", properties)
 	}
 	required, _ := schemaObject(t, doc, "order_entry.update.sales.orderInput")["required"].([]string)
-	if len(required) != 1 || required[0] != "order_id" {
-		t.Fatalf("request required=%v, want exactly the business key", required)
+	if len(required) != 2 || required[0] != "expected" || required[1] != "order_id" {
+		t.Fatalf("request required=%v, want the read-value precondition and the business key", required)
 	}
 }
 

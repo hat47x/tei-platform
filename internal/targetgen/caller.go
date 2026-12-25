@@ -20,7 +20,7 @@ import (
 //
 // The generated program takes no opinion on whether a Rule should hold; it
 // prints the Rule's answer.
-func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, error) {
+func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader *Reader, detailBindings map[string]string, operations []Operation) ([]byte, error) {
 	if len(out.Trace) == 0 {
 		return nil, fmt.Errorf("no traced Rule to call from the application")
 	}
@@ -66,6 +66,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 		b.WriteString("\t\"math/big\"\n")
 		b.WriteString("\t\"net\"\n")
 		b.WriteString("\t\"net/http\"\n")
+		b.WriteString("\t\"net/url\"\n")
 		b.WriteString("\t\"os\"\n")
 		b.WriteString("\t\"sort\"\n")
 		b.WriteString("\t\"strconv\"\n")
@@ -110,6 +111,15 @@ func readRecord(input io.Reader) (record, error) {
 	b.WriteString("\t// reads back the rules' answers, so a UI can talk to the generated\n")
 	b.WriteString("\t// application without rebuilding it.\n")
 	b.WriteString("\tif len(os.Args) == 2 && os.Args[1] == \"-serve\" {\n")
+	if readerHasInputInitials(reader) {
+		// A screen whose initial value is derived from deployment Settings
+		// reads them once before the listener exists. A missing or malformed
+		// required setting is a startup refusal, not an empty search.
+		b.WriteString("\t\tif err := loadReaderInitialValues(); err != nil {\n")
+		b.WriteString("\t\t\tfmt.Fprintln(os.Stderr, err)\n")
+		b.WriteString("\t\t\tos.Exit(1)\n")
+		b.WriteString("\t\t}\n")
+	}
 	b.WriteString("\t\tserve()\n")
 	b.WriteString("\t\treturn\n")
 	b.WriteString("\t}\n")
@@ -341,6 +351,13 @@ func readRecord(input io.Reader) (record, error) {
 		b.WriteString("\t// / is the page a person opens: the rows the declared SQL returns,\n")
 		b.WriteString("\t// with each generated Rule's answer beside them. It reads through\n")
 		b.WriteString("\t// the same openReader, readRows and evaluate the JSON routes use.\n")
+		b.WriteString("\t// /identity answers the typed key and selected values of each read row.\n")
+		b.WriteString("\tmux.HandleFunc(\"/identity\", identityHandler)\n")
+		if detailReader != nil {
+			b.WriteString("\t// /detail opens the second read-only reader by its own typed inputs.\n")
+			b.WriteString("\tmux.HandleFunc(\"/detail/identity\", detailIdentityHandler)\n")
+			b.WriteString("\tmux.HandleFunc(\"/detail\", detailScreenPage)\n")
+		}
 		b.WriteString("\tmux.HandleFunc(\"/\", screenPage)\n")
 		b.WriteString("}\n\n")
 	} else {
@@ -403,7 +420,26 @@ func serve() {
 		// The page a person opens. It is emitted only when the application
 		// carries a reader: a program that takes a record has no page to show,
 		// and the handler would refer to symbols it does not carry.
-		writeScreenHandler(&b, reader, rules)
+		var detailLink *screenDetailLink
+		if detailReader != nil {
+			detailLink = &screenDetailLink{Reader: detailReader, Bindings: detailBindings}
+		}
+		if err := writeScreenHandler(&b, reader, rules, "/", false, detailLink, operations); err != nil {
+			return nil, err
+		}
+		writeIdentityHandler(&b, reader)
+		if detailReader != nil {
+			var detail bytes.Buffer
+			if err := writeScreenHandler(&detail, detailReader, nil, "/detail", true, nil, operations); err != nil {
+				return nil, err
+			}
+			writeIdentityHandler(&detail, detailReader)
+			renamed, err := renameGeneratedIdentifiers(detail.Bytes(), detailIdentifierMap())
+			if err != nil {
+				return nil, err
+			}
+			b.Write(renamed)
+		}
 	}
 	b.WriteString(`// readPositive reads one attribute and evaluates the generated check.
 // A value the record does not hold, or holds as null, is undecided and keeps

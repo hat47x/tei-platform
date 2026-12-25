@@ -41,6 +41,17 @@ type Record struct {
 	// existed still reads: an absent list means "no step is known to be
 	// unresolved", which is the same thing the old records said.
 	Unresolved []string `json:"unresolved,omitempty"`
+	// UnresolvedAttempts names, for each unresolved operation, the attempt that
+	// left its effect unknown. A lookup must ask that attempt: the latest
+	// attempt is not always the sender, because an attempt may do nothing but
+	// look (and stop again when the lookup cannot tell). Asking the latest
+	// attempt would then find nothing and release a step whose original send
+	// is still unknown.
+	//
+	// It is additive and optional. A record written before this field existed
+	// has no entry; a reader must then fall back to the record's own attempt
+	// and say that it did, rather than pretending the latest attempt sent.
+	UnresolvedAttempts map[string]int `json:"unresolvedAttempts,omitempty"`
 	// PlanRevision is the declaration the attempt ran under, when the caller
 	// recorded one. A resumed attempt must run the same declaration: an
 	// operation added, removed or reordered between attempts makes "continue
