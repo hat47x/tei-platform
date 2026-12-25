@@ -1135,3 +1135,95 @@ func TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling(t *testing.T) {
 		})
 	}
 }
+
+// A save that carries an operation identity keeps the permission check inside
+// its transaction: a permission revoked after hostEffect said yes writes
+// neither the row nor the receipt.
+func TestAnAttemptKeepsThePermissionCheckInsideTheSave(t *testing.T) {
+	db := normalStartDB(t)
+	root := normalStartWorkspace(t)
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", normalStartOperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath, authzPath, sessionKey, csrfIssuer := normalStartCommandConfig(t, root)
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal(raw, &config); err != nil {
+		t.Fatal(err)
+	}
+	var database, system string
+	if err := db.QueryRow(`select current_database(), system_identifier::text from pg_catalog.pg_control_system()`).Scan(&database, &system); err != nil {
+		t.Fatal(err)
+	}
+	const writer = "development/sales/sales_core.order_line"
+	config["writer"], config["writerDatabase"], config["writerSystemId"] = writer, database, system
+	raw, _ = json.Marshal(config)
+	if err := os.WriteFile(configPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ddl, err := saveunit.ReceiptTableDDL(declaredReceipts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.tei_update_receipts`) })
+	var confirm error
+	asked := 0
+	wiring, err := buildDeclaredUpdateWiring(configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db,
+		func(context.Context, string, string) error { return nil }, nil,
+		func(context.Context, *sql.Tx, string, string) error { asked++; return confirm })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(wiring.closeWriter)
+	for i, c := range []struct {
+		name     string
+		confirm  error
+		status   int
+		row      string
+		receipts int
+	}{
+		{"revoked", errHostEffectDenied, http.StatusForbidden, "3|1001|2|C-300|5.00|0.00||v1", 0},
+		{"current", nil, http.StatusOK, "3|1001|2|C-300|5.00|25.00||v2", 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			normalStartLineTables(t, db)
+			for _, q := range []string{`drop table if exists public.tei_update_receipts`, ddl} {
+				if _, err := db.Exec(q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			confirm, asked = c.confirm, 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				r.Header.Set("X-Tei-Writer", writer)
+				r.Header.Set("X-Tei-Attempt", fmt.Sprintf("%032x", i+1))
+				wiring.Handler.ServeHTTP(w, r)
+			}))
+			defer server.Close()
+			got := shelfPost(t, server.URL+update.Route, sessionKey, csrfIssuer, "editor", map[string]any{
+				"order_line_id": "3", "unit_price": "25", "expected": map[string]string{"unit_price": "0"},
+				"expectedVersion": "1", "workspaceRevision": sourceindex.ModelRevision(index),
+			})
+			var receipts int
+			if err := db.QueryRow(`select count(*) from public.tei_update_receipts`).Scan(&receipts); err != nil {
+				t.Fatal(err)
+			}
+			if row := normalStartSnapshot(t, db)[2]; got.status != c.status || row != c.row || receipts != c.receipts || asked != 1 {
+				t.Errorf("status=%d body=%s row=%s receipts=%d asked=%d, want %d %s %d 1", got.status, got.raw, row, receipts, asked, c.status, c.row, c.receipts)
+			}
+		})
+	}
+}
