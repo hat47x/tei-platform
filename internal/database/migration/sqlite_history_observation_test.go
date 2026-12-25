@@ -43,6 +43,7 @@ func TestObservedSQLiteHistoryIsNeverChanged(t *testing.T) {
 		capitals = `CREATE TABLE TEI_MIGRATION_HISTORY (VERSION TEXT PRIMARY KEY, CHECKSUM TEXT NOT NULL, APPLIED_AT TEXT NOT NULL, TOOL TEXT NOT NULL);`
 		extra    = history + `ALTER TABLE tei_migration_history ADD COLUMN note TEXT;`
 		number   = `CREATE TABLE tei_migration_history (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, applied_at TEXT NOT NULL, tool TEXT NOT NULL);`
+		keyless  = `CREATE TABLE tei_migration_history (version TEXT, checksum TEXT NOT NULL, applied_at TEXT NOT NULL, tool TEXT NOT NULL);`
 		indexed  = history + `CREATE INDEX history_tool_idx ON tei_migration_history (tool);`
 		unique   = `CREATE TABLE tei_migration_history (version TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at TEXT NOT NULL, tool TEXT NOT NULL, UNIQUE (tool));`
 		business = `CREATE TABLE tei_migration_history (id INTEGER PRIMARY KEY, note TEXT);`
@@ -59,6 +60,7 @@ func TestObservedSQLiteHistoryIsNeverChanged(t *testing.T) {
 		{"declared one more column", extra, history, true},
 		{"declared one column less", history, extra, true},
 		{"declared another type", number, history, true},
+		{"declared no primary key", keyless, history, true},
 		{"declared an index", indexed, history, true},
 		{"declared no index", history, indexed, true},
 		{"declared a unique constraint", unique, history, true},
