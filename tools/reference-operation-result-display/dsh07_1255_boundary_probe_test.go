@@ -51,7 +51,7 @@ func TestDSH071520ResidualAfter9422(t *testing.T) {
 		if err == nil {
 			t.Fatal("the invalid lookup intent did not return its validate error")
 		}
-		view, cerr := ord.Classify(ord.Evidence{Outcome: &out, Error: err, OperationID: in.OperationID})
+		view, cerr := ord.Classify(ord.Evidence{Outcome: &out, Error: err, OperationID: in.OperationID, FromLookup: true})
 		if cerr != nil {
 			t.Fatal(cerr)
 		}
@@ -63,7 +63,7 @@ func TestDSH071520ResidualAfter9422(t *testing.T) {
 
 	t.Run("direct ErrGrantUnavailable plus failed lookup outcome", func(t *testing.T) {
 		out := submit.Outcome{Disposition: submit.Failed, OperationID: in.OperationID}
-		view, cerr := ord.Classify(ord.Evidence{Outcome: &out, Error: submit.ErrGrantUnavailable, OperationID: in.OperationID})
+		view, cerr := ord.Classify(ord.Evidence{Outcome: &out, Error: submit.ErrGrantUnavailable, OperationID: in.OperationID, FromLookup: true})
 		if cerr != nil {
 			t.Fatal(cerr)
 		}
@@ -95,7 +95,7 @@ func TestDSH071520ResidualAfter9422(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		view, cerr := ord.Classify(ord.Evidence{Outcome: &out})
+		view, cerr := ord.Classify(ord.Evidence{Outcome: &out, OperationID: in.OperationID})
 		if cerr != nil {
 			t.Fatal(cerr)
 		}
