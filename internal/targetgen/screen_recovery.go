@@ -65,6 +65,8 @@ function screenRecoveryResult(form, view, stale) {
       Object.prototype.hasOwnProperty.call(current.expected || {}, name) || pending.body[name] === current[name];
   });
   if (!sameKey) { return; }
+  // A failure the Host could not tell from a finished commit is "unknown", not
+  // "not-established", and stays. Codes this screen does not know are unknown.
   if (view.write === "not-established" && pending.answered !== "not-established") {
     pending.answered = "not-established";
     try { sessionStorage.setItem(key, JSON.stringify(pending)); } catch (error) { return; }

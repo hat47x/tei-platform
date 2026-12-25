@@ -1182,6 +1182,7 @@ func checkWriterRelease(t *testing.T, p *writerProbe) {
 		{"name": "before lookup", "from": "60", "version": "6", "old": "65", "lookup": "LOOKUP_CONFIRMED", "shownVersion": "7"},
 		{"name": "other writer", "from": "65", "version": "7", "old": "75", "lookup": missing, "shown": "70", "shownVersion": "8", "next": "75"},
 		{"name": "database failure", "from": "75", "version": "9", "old": "85", "lookup": missing, "shown": "75", "shownVersion": "9", "next": "80"},
+		{"name": "commit failure", "from": "80", "version": "10", "old": "90", "lookup": missing, "answer": "unknown"},
 	}})
 	events := json.NewDecoder(output)
 	// Each step names the row and the number of committed updates an
@@ -1309,6 +1310,23 @@ func checkWriterRelease(t *testing.T, p *writerProbe) {
 	send("database failure released")
 	at("database failure saved", "80", "10", 9)
 	send("database failure saved")
+
+	// The same record is refused by the COMMIT itself. The Host cannot tell
+	// whether that landed, so the attempt stays and cannot be given up.
+	at("commit failure ready", "80", "10", 9)
+	if _, err := p.selectedDB.Exec(`create function public.refuse_commit() returns trigger language plpgsql as $$ begin raise exception 'refused at commit'; end $$;
+create constraint trigger refuse_commit after insert on public.tei_update_receipts deferrable initially deferred for each row execute function public.refuse_commit()`); err != nil {
+		t.Fatal(err)
+	}
+	send("commit failure ready")
+	at("commit failure refused", "80", "10", 9)
+	if _, err := p.selectedDB.Exec("drop trigger refuse_commit on public.tei_update_receipts; drop function public.refuse_commit()"); err != nil {
+		t.Fatal(err)
+	}
+	send("commit failure refused")
+	at("commit failure looked", "80", "10", 9)
+	looked(absent)
+	send("commit failure looked")
 	_ = input.Close()
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("browser: %v", err)
