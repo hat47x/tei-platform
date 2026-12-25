@@ -293,9 +293,12 @@ func canonicalDay(raw any) (*string, error) {
 //   - a leap second (:60), a year outside 0001..9999, a lowercase t or z,
 //     surrounding whitespace, and Go's own time.Time String() form.
 //
-// The year range is asked of the text only, as canonicalDay does. A time.Time is
-// what a column already holds: refusing it here would not correct the row, it
+// A year before 0001 is refused as text only, as canonicalDay does. A time.Time
+// is what a column already holds: refusing it here would not correct the row, it
 // would only stop every save guarded by the set the row belongs to.
+//
+// shortcut: a stored year after 9999 is refused too, because pgx cannot read one
+// as text and a page would offer a save that always fails; drop it when pgx can.
 func canonicalMoment(raw any) (*string, error) {
 	var instant time.Time
 	switch value := raw.(type) {
@@ -306,7 +309,7 @@ func canonicalMoment(raw any) (*string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if year := parsed.UTC().Year(); year < 1 || year > 9999 {
+		if year := parsed.UTC().Year(); year < 1 {
 			return nil, momentRefusal(fmt.Sprintf("the instant's year %d is outside 0001..9999", year))
 		}
 		instant = parsed
@@ -314,6 +317,9 @@ func canonicalMoment(raw any) (*string, error) {
 		return nil, momentRefusal(fmt.Sprintf("received %T; a moment column takes a time.Time or an RFC3339 text with a zone", raw))
 	}
 	instant = instant.UTC()
+	if year := instant.Year(); year > 9999 {
+		return nil, momentRefusal(fmt.Sprintf("the instant's year %d is outside 0001..9999", year))
+	}
 	// A time.Time may carry a nanosecond the six-digit canonical text cannot
 	// keep. The text arm refuses such a value; the typed arm must not round it
 	// silently. PostgreSQL's timestamptz never produces sub-microsecond digits.
