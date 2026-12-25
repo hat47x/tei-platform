@@ -156,6 +156,22 @@ test("the parent key is the declared business key, not the first input in DOM or
   assert.equal(digest.getAttribute("data-digest-snapshot-key"), "17");
 });
 
+test("a refused value is reported at its field until the field is edited", async () => {
+  const {h, form, key} = await saveForm();
+  const reported = [];
+  let validity = "";
+  key.setCustomValidity = message => { validity = message; };
+  key.reportValidity = () => { reported.push(validity); };
+  key.value = "x";
+  form.emit("submit", {preventDefault() {}});
+  h.calls[1].resolve({ok: false, failure: {code: "INVALID_COMMAND_INPUT", message: "an integer is expected", input: "school.course.course_id"}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reported, ["an integer is expected"]);
+  assert.equal(key.value, "x", "the typed text stays");
+  key.emit("input");
+  assert.equal(validity, "");
+});
+
 test("a digest response for an older read is dropped, not written", async () => {
   const {h, key, digest, refresh} = await saveForm();
   key.value = "17";

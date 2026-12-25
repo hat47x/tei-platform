@@ -3,7 +3,6 @@ package studiohost
 import (
 	"reflect"
 	"strings"
-	"time"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
@@ -88,12 +87,12 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
 		}
 		value, present := inputs[key]
 		if !present {
-			return out, businessRejection("INVALID_COMMAND_INPUT",
+			return out, inputRejection(key,
 				"input "+key+" is missing; the create requires every input of the operation")
 		}
 		text, ok := value.(string)
 		if !ok {
-			return out, businessRejection("INVALID_COMMAND_INPUT",
+			return out, inputRejection(key,
 				"input "+key+" is not a string value")
 		}
 		storage := storageOf[key]
@@ -116,22 +115,17 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
 			}
 		}
 		if field.Required && text == "" {
-			return out, businessRejection("INVALID_COMMAND_INPUT",
+			return out, inputRejection(key,
 				"input "+key+" is required and its value is empty")
 		}
 		column := createColumn(world, key, storage, columnOf[key])
 		if column == nil && text == "" {
-			return out, businessRejection("INVALID_COMMAND_INPUT",
+			return out, inputRejection(key,
 				"input "+key+" is empty, and the nullability of its persisted column cannot be established")
 		}
 		stored, refusal := operations.CheckInputValue(primitive, column, field.Required, text)
-		// shortcut: a moment finer than a microsecond, or outside the UTC years
-		// 1-9999, is stored as before, until the screen reports it at the field.
-		if oldStudioMomentCompat(storage, refusal, text) {
-			stored, refusal = &text, nil
-		}
 		if refusal != nil {
-			return out, businessRejection("INVALID_COMMAND_INPUT", "input "+key+" is not a valid value: "+refusal.Detail)
+			return out, inputRejection(key, "input "+key+" is not a valid value: "+refusal.Detail)
 		}
 		if stored == nil {
 			out[key] = nil
@@ -146,27 +140,21 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
 		}
 		binding, err := operations.BuildDialogueBinding(channel, string(field.Name), text)
 		if err != nil {
-			return out, businessRejection("INVALID_COMMAND_INPUT",
+			return out, inputRejection(key,
 				"input "+key+" cannot be checked: "+err.Error())
 		}
 		if !binding.Accepted {
-			return out, businessRejection("INVALID_COMMAND_INPUT",
+			return out, inputRejection(key,
 				"input "+key+" is not a valid value: "+binding.Reason)
 		}
 	}
 	return out, nil
 }
 
-// oldStudioMomentCompat is the one Studio-only exception: the shared check's
-// "not-a-moment" refusal for a value Go can parse and whose local year is at
-// least 1 keeps the old Studio behaviour. Any other refusal kind is never
-// overridden (C09 8069449992), so a later rule cannot be bypassed by accident.
-func oldStudioMomentCompat(storage string, refusal *operations.InputValueRefusal, text string) bool {
-	if refusal == nil || refusal.Code != operations.InputValueNotAMoment || persistence.StorageType(storage) != persistence.StorageDateTimeTZ {
-		return false
-	}
-	moment, err := time.Parse(time.RFC3339, text)
-	return err == nil && moment.Year() >= 1
+func inputRejection(input, message string) *Failure {
+	failure := businessRejection("INVALID_COMMAND_INPUT", message)
+	failure.Input = input
+	return failure
 }
 
 // createColumn finds the persisted column the contract named for this

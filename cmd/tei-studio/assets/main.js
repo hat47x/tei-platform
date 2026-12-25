@@ -592,6 +592,13 @@ async function runDerivedOperation(output, plan, form) {
     // next: an unknown effect must be looked up, not resent.
     const unknown = ran.effectUnknown ? "（効果は不明：再送せず照会してください）" : "";
     if (result) result.textContent = "実行できず: " + ran.code + " / " + ran.message + unknown;
+    const refused = ran.input && form.querySelector('[data-attribute="' + ran.input + '"]');
+    if (refused) {
+      refused.setCustomValidity(ran.message);
+      refused.reportValidity();
+      // A field left invalid would block the next submit.
+      refused.addEventListener("input", () => refused.setCustomValidity(""), {once: true});
+    }
     return;
   }
   if (result) result.textContent = "結果: " + ran.outcome + "（binding: " + ran.binding + "）";
