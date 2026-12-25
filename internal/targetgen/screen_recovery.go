@@ -120,7 +120,7 @@ function screenRecoveryResult(form, view, stale) {
 function screenRecoveryOfferRelease(form, key, pending) {
   if (!screenRecoveryReleasable(pending) || form.querySelector(".operation-release")) { return; }
   var slot = form.querySelector(".operation-answer");
-  slot.querySelector(".operation-result-next").textContent = "Hostに保存の記録はありません。もう一度照会するか、前の保存を閉じて最新の値からやり直してください。";
+  slot.querySelector(".operation-result-next").textContent = "Hostに保存の記録はまだありません。前の保存は、この後に反映されることもあります。もう一度照会するか、前の保存を閉じ、読み直した値を確認してからやり直してください。";
   var release = document.createElement("button");
   release.type = "button";
   release.className = "operation-release";
