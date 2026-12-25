@@ -17,15 +17,16 @@ import (
 // connection, and cuts the connection once at an armed statement: before the
 // server sees it, or after the server has answered it.
 type review03hWire struct {
-	mu     sync.Mutex
-	log    []string
-	prefix string
-	before bool
-	cuts   int
-	hold   chan struct{} // not nil: hold the connection instead of closing it
-	refuse bool          // close every new connection
-	stall  chan struct{} // not nil: accept a new connection and stay silent
-	conns  []net.Conn
+	mu         sync.Mutex
+	log        []string
+	prefix     string
+	before     bool
+	cuts       int
+	hold       chan struct{} // not nil: hold the connection instead of closing it
+	refuse     bool          // close every new connection
+	stall      chan struct{} // not nil: accept a new connection and stay silent
+	conns      []net.Conn
+	stallAtCut chan struct{} // not nil: from the cut on, new connections stay silent
 }
 
 func (w *review03hWire) arm(prefix string, before bool) {
@@ -51,6 +52,9 @@ func (w *review03hWire) statement(id int, sql string) (cut, before bool) {
 	}
 	w.prefix = ""
 	w.cuts++
+	if w.stallAtCut != nil {
+		w.stall, w.stallAtCut = w.stallAtCut, nil
+	}
 	return true, w.before
 }
 

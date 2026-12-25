@@ -71,8 +71,6 @@ func TestReview03VApprovalWithoutInputs(t *testing.T) {
 	review03vWorkspace(t, root, db)
 	configPath, authzPath, key, csrf := normalStartCommandConfig(t, root)
 	rewriteDeclaredOperation(t, configPath, operation, normalStartHostAction)
-	setShelfScope(t, configPath, "") // one rule per target; an order scope reads the database first and answers 503
-	appendRule(t, authzPath, "ORDER_EDITOR", operation, strings.NewReplacer("shelf_label", "order_line", "label_code", "order_line_id").Replace(shelfResource)+"3")
 
 	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
 	bin := t.TempDir()
@@ -193,8 +191,11 @@ func TestReview03VApprovalWithoutInputs(t *testing.T) {
 			run(`drop trigger if exists review03v_refuse on public.order_lines`)
 			run(`update public.order_lines set approval='draft', row_version=1 where order_line_id='3'`)
 			run(`delete from public.review03v_updates`)
-		case "silent":
-			wire.silence(gate)
+		case "silent": // from the start of the save on: the scope of the order is still read
+			wire.arm("begin", true)
+			wire.mu.Lock()
+			wire.stallAtCut = gate
+			wire.mu.Unlock()
 		case "speak":
 			speak()
 		case "refuse commit":
