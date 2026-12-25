@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -159,6 +160,14 @@ func TestVerifyCandidateEvidenceCLI(t *testing.T) {
 		t.Fatalf("current evidence: code=%d stderr=%s stdout=%s", code, stderr, output)
 	}
 
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, []byte(evidence)); err != nil {
+		t.Fatal(err)
+	}
+	if output, stderr, code := run(input, contractPath, "-verify-candidate-evidence", write("compact.json", compact.String())); code != 0 || output != evidence {
+		t.Fatalf("other white space: code=%d stderr=%s stdout=%s", code, stderr, output)
+	}
+
 	changedContract := strings.Replace(contract, `"extension":"`, `"extension":"changed.`, 1)
 	if changedContract == contract {
 		t.Fatal("the contract fixture has no extension to change")
@@ -175,6 +184,10 @@ func TestVerifyCandidateEvidenceCLI(t *testing.T) {
 		{"changed design Source", write("changed.xead", strings.Replace(design, "xyz", "abc", 1)), contractPath, []string{"-verify-candidate-evidence", saved}, "different source artifact"},
 		{"changed contract", input, write("changed.json", changedContract), []string{"-verify-candidate-evidence", saved}, "different mapping contract"},
 		{"edited evidence", input, contractPath, []string{"-verify-candidate-evidence", write("tampered.json", tampered)}, "fingerprint"},
+		// The JSON decoder keeps the last of two members, so a reader could see
+		// another value first.
+		{"repeated member", input, contractPath, []string{"-verify-candidate-evidence", write("repeated.json", strings.Replace(evidence, "{", `{"sourceConstruct": "Function",`, 1))}, "not the saved output"},
+		{"repeated member in other case", input, contractPath, []string{"-verify-candidate-evidence", write("case.json", strings.Replace(evidence, "{", `{"SourceConstruct": "Function",`, 1))}, "not the saved output"},
 		{"not evidence", input, contractPath, []string{"-verify-candidate-evidence", write("other.json", "{}")}, "RMT transcription Evidence"},
 		{"missing file", input, contractPath, []string{"-verify-candidate-evidence", filepath.Join(dir, "absent.json")}, "absent.json"},
 		{"empty path", input, contractPath, []string{"-verify-candidate-evidence", ""}, "-verify-candidate-evidence requires"},

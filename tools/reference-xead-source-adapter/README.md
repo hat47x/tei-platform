@@ -33,6 +33,6 @@ go run ./tools/reference-xead-source-adapter \
   -verify-candidate-evidence /path/to/saved-evidence.json
 ```
 
-The command prints the evidence again if it still matches. Otherwise it prints only the reason and exits with an error. A match does not say that the evidence supports the change it is attached to.
+Only white space in the saved file may differ from that output. The command prints the evidence again if it still matches. Otherwise it prints only the reason and exits with an error. A match does not say that the evidence supports the change it is attached to.
 
 Observed source values and structural locators can be sensitive. Keep inputs, detailed observations, and generated local evidence outside the public repository. Public receipts omit source values, text, unknown schema names, and structural paths.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -191,6 +192,17 @@ func main() {
 		evidence, err := rmtevidence.Decode(saved)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		// Decode accepts a repeated member and keeps the last one. Then a match
+		// would not be about the text a person reads in the file.
+		var text bytes.Buffer
+		if err := json.Compact(&text, saved); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		if want, err := json.Marshal(evidence); err != nil || !bytes.Equal(text.Bytes(), want) {
+			fmt.Fprintln(os.Stderr, "the evidence file is not the saved output of -candidate-evidence-node: only white space may differ")
 			os.Exit(2)
 		}
 		if err := VerifyTranscriptionCandidateEvidence(format, doc, contractBytes, evidence); err != nil {
