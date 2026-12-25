@@ -2,11 +2,14 @@ package appgen
 
 import (
 	"fmt"
+	"regexp"
+	"strings"
 
 	"tei/internal/core"
 	"tei/internal/database/migration"
 	"tei/internal/environment"
 	"tei/internal/workspace"
+	"tei/tools/reference-application-binary/internal/teiparse"
 )
 
 // refuseUnsupportedMigrations stops the generation when the generated migrate
@@ -14,20 +17,29 @@ import (
 // migrate opens one database, keeps one schema, one data and one verify step,
 // runs them in that order, and reads neither parent nor based-on. A version with
 // no SQLite step is left alone: the generated migrate names and refuses it.
-func refuseUnsupportedMigrations(workspaceRoot, applicationID string) error {
+// carried is what goes into the generated migrate. It comes from another reader
+// than the Source checked here, so the two must say the same.
+func refuseUnsupportedMigrations(workspaceRoot, applicationID string, carried []*teiparse.Migration) error {
 	loaded, err := workspace.Load(workspaceRoot)
 	if err != nil {
 		return err
 	}
 	uses := map[core.CanonicalID]bool{}
 	for _, app := range loaded.World.Applications {
-		if string(app.ID) == applicationID {
+		if strings.EqualFold(string(app.ID), applicationID) {
 			for _, required := range app.Databases {
 				uses[required.TargetDatabase] = true
 			}
 		}
 	}
 	order := map[migration.StepKind]int{migration.StepSchema: 1, migration.StepData: 2, migration.StepVerify: 3}
+	carriedByID := map[string]*teiparse.Migration{}
+	for _, c := range carried {
+		if carriedByID[c.ID] != nil {
+			return fmt.Errorf("migration %s: the generator reads more than one version with this ID under databases/", c.ID)
+		}
+		carriedByID[c.ID] = c
+	}
 	var first *migration.Definition
 	for i, m := range loaded.World.Migrations {
 		sqlite, ordered, last := false, true, 0
@@ -51,15 +63,63 @@ func refuseUnsupportedMigrations(workspaceRoot, applicationID string) error {
 		case len(m.Parents) != 0:
 			return refuse("the generated migrate does not check parent")
 		case m.BasedOnActualFingerprint != "":
-			return refuse("the generated migrate does not check based-on")
+			return refuse("the generated migrate does not check based-on, the state of the database the version was planned against (plan-migration writes it). No TEI command applies a SQLite version with that check, and removing the line only drops the check. For a new, empty database, write a version from the output of `tei desired-schema -provider sqlite -format sql`")
 		case !uses[m.Database]:
 			return refuse(fmt.Sprintf("application %s does not use this database", applicationID))
 		case first != nil && first.Database != m.Database:
 			return refuse(fmt.Sprintf("the generated migrate opens one database, and version %s is for database %s", first.ID, first.Database))
 		}
+		if c := carriedByID[m.ID]; c == nil || !carriesTheDeclaredSteps(c, m) {
+			return refuse("the generator does not read the same steps as TEI does; write each step header as `data sql sqlite {` on its own line, and no SQL line that starts with a word of the declaration such as database or recovery")
+		}
+		delete(carriedByID, m.ID)
 		if first == nil {
 			first = &loaded.World.Migrations[i]
 		}
 	}
+	for _, c := range carried {
+		if carriedByID[c.ID] != nil && (effectiveDialect(c) == string(environment.ProviderSQLite) || mixedDialects(c)) {
+			return fmt.Errorf("migration %s: the generator reads this SQLite version, but TEI does not; keep a version in databases/<database>/migrations/<version>/migration.tei", c.ID)
+		}
+	}
 	return nil
+}
+
+// carriesTheDeclaredSteps compares a version the generated migrate would run
+// with the declared one. The caller has checked there is one step of a kind.
+func carriesTheDeclaredSteps(c *teiparse.Migration, declared migration.Definition) bool {
+	var want teiparse.Migration
+	for _, step := range declared.Steps {
+		if step.SQL == nil {
+			continue
+		}
+		dialect, sql := string(step.SQL.Provider), comparableSQL(step.SQL.Source)
+		switch step.Kind {
+		case migration.StepSchema:
+			want.SchemaDialect, want.SchemaSQL = dialect, sql
+		case migration.StepData:
+			want.DataDialect, want.DataSQL = dialect, sql
+		case migration.StepVerify:
+			want.VerifyDialect, want.VerifySQL, want.VerifyExpectation = dialect, sql, step.Description
+		}
+	}
+	return want == teiparse.Migration{
+		SchemaDialect: c.SchemaDialect, SchemaSQL: comparableSQL(c.SchemaSQL),
+		DataDialect: c.DataDialect, DataSQL: comparableSQL(c.DataSQL),
+		VerifyDialect: c.VerifyDialect, VerifySQL: comparableSQL(c.VerifySQL), VerifyExpectation: c.VerifyExpectation,
+	}
+}
+
+// The generator's reader trims lines and drops blank ones. That changes nothing
+// between SQL tokens, but it does change a quoted text that spans lines.
+var sqlQuotedOrBlank = regexp.MustCompile("'[^']*'|\"[^\"]*\"|`[^`]*`|\\[[^\\]]*\\]|(?:--[^\n]*|(?s:/\\*.*?\\*/)|\\s)+")
+
+// comparableSQL is the SQL with each run of space and comments as one space.
+func comparableSQL(sql string) string {
+	return strings.TrimSpace(sqlQuotedOrBlank.ReplaceAllStringFunc(sql, func(part string) string {
+		if strings.ContainsRune("'\"`[", rune(part[0])) {
+			return part
+		}
+		return " "
+	}))
 }

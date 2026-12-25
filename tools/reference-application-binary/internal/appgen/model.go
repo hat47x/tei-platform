@@ -162,7 +162,7 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	if app == nil {
 		return nil, fmt.Errorf("application %q not found", applicationID)
 	}
-	if err := refuseUnsupportedMigrations(workspaceRoot, applicationID); err != nil {
+	if err := refuseUnsupportedMigrations(workspaceRoot, applicationID, world.Migrations); err != nil {
 		return nil, err
 	}
 
@@ -298,22 +298,15 @@ func expectedRowsOf(declaration string) (count int64, hasExpect, hasViolations b
 	return value, true, false
 }
 
-// tableNamePattern finds a CREATE TABLE's name.
-var tableNamePattern = regexp.MustCompile(`CREATE TABLE(?: IF NOT EXISTS)?\s+("[^"]+"|[A-Za-z_][A-Za-z0-9_$."]*)`)
+// tableNamePattern finds a CREATE TABLE's name, without the schema in front of
+// it: "main"."orders" is the table orders.
+var tableNamePattern = regexp.MustCompile(`CREATE TABLE(?: IF NOT EXISTS)?\s+(?:(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*)*("[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)`)
 
-// tablesCreatedBy lists the tables a schema step creates, keeping the name as
-// written and also its last segment so a schema-qualified name can be compared
-// with a database that ignores the qualification.
+// tablesCreatedBy lists the tables a schema step creates.
 func tablesCreatedBy(sql string) []string {
 	var tables []string
 	for _, match := range tableNamePattern.FindAllStringSubmatch(sql, -1) {
-		name := unquoteName(match[1])
-		if at := strings.LastIndex(name, "."); at >= 0 {
-			name = unquoteName(name[at+1:])
-		}
-		if name != "" {
-			tables = append(tables, name)
-		}
+		tables = append(tables, unquoteName(match[1]))
 	}
 	return tables
 }
