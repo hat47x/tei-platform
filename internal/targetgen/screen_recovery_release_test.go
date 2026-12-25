@@ -28,6 +28,8 @@ func TestGeneratedScreenReleasesAnAttemptOnlyAfterARefusalAndALookup(t *testing.
 		Save   answer            `json:"save"`
 		Lookup *answer           `json:"lookup,omitempty"`
 		Late   bool              `json:"late,omitempty"`
+		// Cleared empties the tab's storage while the page stays open.
+		Cleared bool `json:"cleared,omitempty"`
 	}
 	type report struct {
 		Name                string
@@ -52,6 +54,9 @@ func TestGeneratedScreenReleasesAnAttemptOnlyAfterARefusalAndALookup(t *testing.
 	unauthorized := refused(403, "COMMAND_UNAUTHORIZED", "")
 	unread := refused(503, "TARGET_PERMISSION_UNAVAILABLE", "")
 	failed := refused(400, "COMMAND_EXECUTION_FAILED", "")
+	timedOut := refused(400, "TIMEOUT", "")
+	unrecorded := refused(400, "COMMAND_RECORD_FAILED", "")
+	uncertain := answer{502, map[string]string{"status": "unknown", "code": "COMMAND_EFFECT_UNKNOWN"}}
 	invalid := refused(400, "INVALID_REQUEST", "")
 	lost := answer{502, map[string]string{"status": "unknown", "code": "HOST_OUTCOME_UNKNOWN"}}
 	applied := answer{200, map[string]string{"status": "applied"}}
@@ -75,12 +80,19 @@ func TestGeneratedScreenReleasesAnAttemptOnlyAfterARefusalAndALookup(t *testing.
 		{step{Name: "refused approval of an unchanged row", Body: approve, Save: unauthorized, Lookup: missing}, true, true, true},
 		{step{Name: "permission could not be read", Body: approve, Save: unread, Lookup: missing}, true, true, true},
 		{step{Name: "lost answer, no receipt", Body: edit, Inputs: changed, Save: lost, Lookup: missing}, true, false, true},
-		{step{Name: "failed, no receipt", Body: approve, Save: failed, Lookup: missing}, true, false, true},
+		{step{Name: "failed, no receipt", Body: approve, Save: failed, Lookup: missing}, true, true, true},
+		{step{Name: "failed, first copy wrote", Body: approve, Save: failed, Lookup: confirmed}, true, false, false},
+		{step{Name: "failed, lookup unavailable", Body: approve, Save: failed, Lookup: unavailable}, true, false, true},
+		{step{Name: "timed out before the commit", Body: approve, Save: timedOut, Lookup: missing}, true, true, true},
+		{step{Name: "commit not confirmed", Body: approve, Save: uncertain, Lookup: missing}, true, false, true},
+		{step{Name: "a failure this screen does not know", Body: approve, Save: unrecorded, Lookup: missing}, true, false, true},
+		{step{Name: "failed, no version", Body: unversioned, Save: failed, Lookup: missing}, true, false, true},
 		{step{Name: "refusal of a request that states no row", Body: unstated, Save: unauthorized, Lookup: missing}, true, false, true},
 		{step{Name: "values without a version", Body: unversioned, Inputs: changed, Save: conflict, Lookup: missing}, true, false, true},
 		{step{Name: "kept values without a version", Body: unversioned, Save: conflict, Lookup: missing}, true, false, true},
 		{step{Name: "invalid request", Body: approve, Save: invalid}, false, false, false},
 		{step{Name: "late refusal", Body: approve, Save: unauthorized, Late: true, Lookup: missing}, true, false, true},
+		{step{Name: "storage cleared under an open page", Body: approve, Save: unauthorized, Lookup: confirmed, Cleared: true}, true, false, false},
 		{step{Name: "late confirmation", Body: approve, Save: applied, Late: true}, false, false, false},
 	}
 	steps := make([]step, len(cases))
@@ -122,6 +134,9 @@ func TestGeneratedScreenReleasesAnAttemptOnlyAfterARefusalAndALookup(t *testing.
 			for _, call := range g.Calls {
 				if call == "/op POST" {
 					t.Error("the save was sent again")
+				}
+				if want.Cleared {
+					t.Errorf("the open page still sent %s", call)
 				}
 			}
 		})

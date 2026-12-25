@@ -59,8 +59,10 @@ try {
     const refused = await click(save, input.route);
     const attempt = refused.request().headers()["x-tei-attempt"];
     assert.match(attempt, /^[0-9a-f]{32}$/);
-    assert.equal((await refused.json()).status, "rejected");
-    await form.locator('.operation-answer[data-write="not-established"]').waitFor();
+    const answer = await refused.json();
+    assert.equal(answer.status, c.answer ?? "rejected");
+    if (c.answer) assert.equal(answer.code, "COMMAND_EFFECT_UNKNOWN");
+    await form.locator(`.operation-answer[data-write="${c.answer ?? "not-established"}"]`).waitFor();
     assert.equal(await save.isDisabled(), true);
     assert.equal(await release.count(), 0);
     await step(c.name + " refused");
@@ -75,6 +77,18 @@ try {
       await shows(c.old, c.shownVersion);
       assert.equal(await lookup.count(), 0);
       assert.deepEqual(posts, [input.route, input.route + "/result"]);
+      continue;
+    }
+    if (c.answer) {
+      await form.locator('[data-lookup-failed="true"]').waitFor();
+      for (const reload of [true, false]) {
+        assert.equal(await release.count(), 0);
+        assert.equal(await save.isDisabled(), true);
+        assert.equal(await lookup.count(), 1);
+        if (reload) await page.reload();
+      }
+      assert.deepEqual(posts, [input.route, input.route + "/result"]);
+      await step(c.name + " looked");
       continue;
     }
     await release.waitFor();
