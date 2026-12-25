@@ -19,12 +19,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"tei/internal/command"
-	"tei/internal/saveunit"
 	"testing"
 	"time"
 
+	"tei/internal/command"
+	"tei/internal/database/persistence"
+	"tei/internal/ir"
 	"tei/internal/operations"
+	"tei/internal/saveunit"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 	webcomposition "tei/reference/web-composition/go-host"
@@ -1225,5 +1227,121 @@ func TestAnAttemptKeepsThePermissionCheckInsideTheSave(t *testing.T) {
 				t.Errorf("status=%d body=%s row=%s receipts=%d asked=%d, want %d %s %d 1", got.status, got.raw, row, receipts, asked, c.status, c.row, c.receipts)
 			}
 		})
+	}
+}
+
+// A byte-for-byte journal copy, even under the same login and alias, must
+// never certify a different database or a later use of the same business key.
+func TestDeclaredReceiptOwnerBindsOriginalAttempt(t *testing.T) {
+	cfg := declaredUpdateStartupConfig{
+		Writer: "dev/sales/order_line", WriterDatabase: "sales", WriterSystemID: "42",
+		OperationID: "update_price", ScopeOrderID: "1001", ActionID: "edit",
+	}
+	principal := webcomposition.Principal{Issuer: "test", Subject: "user"}
+	req := command.Request{Application: "order_entry", Pattern: "edit", Capability: "update",
+		Inputs: map[string]string{"line": "3", "price": "35", "expected:price": "25", "expected_version": "2"}}
+	owner := func() string { return declaredReceiptOwner(cfg, principal, "linked", "attempt", "rev1", req) }
+	original := owner()
+	for label, field := range map[string]*string{
+		"database": &cfg.WriterDatabase, "cluster": &cfg.WriterSystemID, "writer": &cfg.Writer,
+		"scope": &cfg.ScopeOrderID, "action": &cfg.ActionID, "operation": &cfg.OperationID,
+		"issuer": &principal.Issuer, "subject": &principal.Subject,
+	} {
+		saved := *field
+		*field += "2"
+		if owner() == original {
+			t.Errorf("%s change ignored", label)
+		}
+		*field = saved
+	}
+	for field, value := range req.Inputs {
+		req.Inputs[field] = value + "1"
+		if owner() == original {
+			t.Errorf("input %s ignored", field)
+		}
+		req.Inputs[field] = value
+	}
+	if owner() != original {
+		t.Fatal("same attempt did not reproduce its identity")
+	}
+	for _, parts := range [][3]string{{"other", "attempt", "rev1"}, {"linked", "next", "rev1"}, {"linked", "attempt", "rev2"}} {
+		if declaredReceiptOwner(cfg, principal, parts[0], parts[1], parts[2], req) == original {
+			t.Errorf("ignored subject, attempt or revision change: %v", parts)
+		}
+	}
+}
+
+func TestDeclaredAttemptModeChecksBothPathAndMarker(t *testing.T) {
+	for _, c := range []struct {
+		path          string
+		markers       []string
+		lookup, valid bool
+	}{
+		{"/change", nil, false, true},
+		{"/change", []string{"1"}, false, false},
+		{"/change", []string{""}, false, false},
+		{"/change/result", nil, true, false},
+		{"/change/result", []string{"1"}, true, true},
+		{"/change/result", []string{"1", "1"}, true, false},
+		{"/change/result", []string{"0"}, true, false},
+		{"/change%2Fresult", []string{"1"}, false, false},
+	} {
+		r := httptest.NewRequest("POST", c.path, nil)
+		for _, value := range c.markers {
+			r.Header.Add("X-Tei-Lookup", value)
+		}
+		if lookup, valid := declaredAttemptMode(r, "/change"); lookup != c.lookup || valid != c.valid {
+			t.Errorf("%+v: lookup=%t valid=%t", c, lookup, valid)
+		}
+	}
+}
+
+func TestDeclaredWriterIsAnExactSingleExpectation(t *testing.T) {
+	const a = "development/sales/sales_core.order_line"
+	const b = "development/other/other_core.order_line"
+	for _, tc := range []struct {
+		want     string
+		values   []string
+		accepted bool
+	}{
+		{"", nil, true}, {"", []string{a}, false}, {a, nil, false}, {a, []string{a}, true},
+		{a, []string{b}, false}, {a, []string{a, b}, false}, {a, []string{a, a}, false},
+		{a, []string{a + "," + b}, false},
+	} {
+		h := make(http.Header)
+		for _, v := range tc.values {
+			h.Add("X-Tei-Writer", v)
+		}
+		if matchesDeclaredWriter(h, tc.want) != tc.accepted {
+			t.Errorf("Host %q, request %q: want match=%t", tc.want, tc.values, tc.accepted)
+		}
+	}
+}
+
+func TestDeclaredWriterScopeUsesMappedNames(t *testing.T) {
+	w := ir.World{Persistence: []persistence.Mapping{{
+		SemanticData: "sales.order_line", Table: "legacy.items",
+		Columns: []persistence.ColumnMapping{{Attribute: "sales.order_line.order_line_id", Column: "item_key"}},
+		RelationStorage: []persistence.RelationStorageMapping{{
+			Relation:   declaredOrderScopeRelation,
+			Components: []persistence.RelationStorageComponentMapping{{SourceAttribute: declaredOrderScopeAttribute, Column: "parent_key"}},
+		}},
+	}}}
+	got, err := orderLineScopeQuery(w)
+	if err != nil || got != `select "parent_key"::text from "legacy"."items" where "item_key"::text = $1` {
+		t.Fatalf("scope query = %q (%v)", got, err)
+	}
+	w.Persistence[0].RelationStorage = nil
+	if _, err := orderLineScopeQuery(w); err == nil {
+		t.Fatal("unmapped scope must never fall back to the reference table")
+	}
+}
+
+func TestDeclaredWriterRejectsIncompletePhysicalIdentity(t *testing.T) {
+	for _, in := range [][3]string{{"", "a", "1"}, {"password=private", "", "1"}, {"password=private", "a", ""}, {"postgres://%zz:private", "a", "1"}} {
+		db, err := openDeclaredWriter(in[0], in[1], in[2])
+		if db != nil || err == nil || !strings.Contains(err.Error(), "WRITER_TARGET_MISMATCH") || strings.Contains(err.Error(), "private") {
+			t.Fatal("expected a refusal without connection fragments")
+		}
 	}
 }
