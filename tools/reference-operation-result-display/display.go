@@ -310,16 +310,30 @@ func fromError(err error) View {
 	}
 	var expectedStateConflict *saveunit.ExpectedStateConflict
 	expectedStateConflictSeen := errors.As(err, &expectedStateConflict)
+	// The Invoker's catch-all is not proof that a nested store refusal came
+	// before its Executor may have written. After the producer distinguishes a
+	// proven conflict (COMMAND_RESOURCE_CONFLICT / COMMAND_BUSINESS_DENIED)
+	// from this wrapper, do not promote a wrapped BusinessRejection back to a
+	// no-write rejection here.
+	catchAll := len(nodes) > 1 && nodes[0].FailureCode() == "COMMAND_EXECUTION_FAILED"
+	wrappedRefusal := false
 	conflict := false
 	rejected := false
-	for _, f := range nodes {
+	for i, f := range nodes {
 		if f.Kind() != failure.BusinessRejection {
+			continue
+		}
+		if catchAll && i > 0 {
+			wrappedRefusal = true
 			continue
 		}
 		rejected = true
 		if expectedStateConflictSeen || isConflictCode(f.FailureCode()) {
 			conflict = true
 		}
+	}
+	if wrappedRefusal && !rejected {
+		return failedResult()
 	}
 	if conflict {
 		return knownConflict()
