@@ -20,21 +20,7 @@ on:
       - 'go.mod'
       - 'go.sum'
   push:
-    branches: [main]
-    paths:
-      - 'internal/security/effectcommit/**'
-      - 'internal/security/legacyauthorization/**'
-      - 'internal/execution/**'
-      - 'internal/screenhtml/**'
-      - 'reference/model-driven-pattern/verification/**'
-      - 'tools/reference-browse-read-dom/screen_command_dom.mjs'
-      - 'reference/model-driven-pattern/workspace/**'
-      - 'tools/reference-studio-digest-dom/**'
-      - 'cmd/tei-studio/assets/**'
-      - '.github/workflows/tei-effect-fence-postgres-ci.yml'
-      - 'go.mod'
-      - 'go.sum'
-
+    branches: [claude06/ci-join-next14-20261225]
 permissions:
   contents: read
 
