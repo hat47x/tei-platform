@@ -23,6 +23,7 @@ jobs:
         run: |
           set -e; go build -o /tmp/tei ./cmd/tei; git checkout -q 793bbf547789e2d0a15dd9b35389b97da738290a; go build -o /tmp/tei-old ./cmd/tei; git checkout -q cf9b7ab55c37e41f4a63db7829da67c7b9337a77; go build -o /tmp/tei-prev ./cmd/tei; git checkout -q 7cf4a51a956486e291ffd5e08c329f9343ef5349; go build -o /tmp/tei-main ./cmd/tei; git checkout -q f02f2606b3643b1febbdf49c221f6bf62f820735; X=0
           python3 review/checks/repl.py "$PWD" pr=/tmp/tei main=/tmp/tei-main || X=1
+          rm -f /tmp/u*.db; for d in $(psql -h 127.0.0.1 -U postgres -Atc "select datname from pg_database where datname ~ '^a[0-9]+$'"); do dropdb -h 127.0.0.1 -U postgres "$d"; done
           python3 review/checks/kept.py "$PWD" pr=/tmp/tei main=/tmp/tei-old prev=/tmp/tei-prev || X=1
           exit $X
   go:
