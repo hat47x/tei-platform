@@ -1,7 +1,0 @@
-{
-  "schema": "tei.reference.query-input-nullability-request/v0",
-  "id": "request-missing-required",
-  "inputs": {
-    "nickname": "n"
-  }
-}
