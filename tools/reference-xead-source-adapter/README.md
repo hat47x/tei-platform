@@ -23,4 +23,16 @@ Mapped evidence says which node was observed, not what the node says. It holds n
 
 The example contract is not comprehensive, does not encode a particular Reference Model, and does not establish semantic acceptance or runtime compatibility. A consumer that needs broader classification must supply and review its own contract.
 
+Saved evidence becomes stale when the source or the contract changes, and accepting a change does not check this. To check it, pass the saved output of `-candidate-evidence-node` with the current source and contract:
+
+```bash
+go run ./tools/reference-xead-source-adapter \
+  -format xead \
+  -input /path/to/local-model.xead \
+  -contract reference/xead-source-transcription-contract.synthetic.json \
+  -verify-candidate-evidence /path/to/saved-evidence.json
+```
+
+The command prints the evidence again if it still matches. Otherwise it prints only the reason and exits with an error. A match does not say that the evidence supports the change it is attached to.
+
 Observed source values and structural locators can be sensitive. Keep inputs, detailed observations, and generated local evidence outside the public repository. Public receipts omit source values, text, unknown schema names, and structural paths.
