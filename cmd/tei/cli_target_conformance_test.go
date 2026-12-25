@@ -45,7 +45,7 @@ func TestTargetConformancePassesForTheGoGenerator(t *testing.T) {
 	if report.Boundary != targetConformanceBoundary || envelope.Result.Boundary != report.Boundary {
 		t.Fatalf("boundaries: result=%q conformance=%q", envelope.Result.Boundary, report.Boundary)
 	}
-	want := []string{"determinism", "formatting", "examples", "incremental", "isolation"}
+	want := []string{"determinism", "formatting", "reproducibility", "examples", "incremental", "isolation"}
 	if len(report.Checks) != len(want) {
 		t.Fatalf("ran %d checks, want %d: %+v", len(report.Checks), len(want), report.Checks)
 	}
@@ -99,7 +99,7 @@ func TestTargetConformanceRechecksTheGoGeneratorPin(t *testing.T) {
 		t.Fatalf("added pin: code=%d error=%v output=%s", code, err, result.String())
 	}
 	report = changed.Result.Conformance
-	if report == nil || report.Pass || len(report.Checks) != 5 || report.Checks[0].Name != "determinism" ||
+	if report == nil || report.Pass || len(report.Checks) != 6 || report.Checks[0].Name != "determinism" ||
 		report.Checks[0].Status != "fail" || report.Checks[0].Detail != "the two generations recorded different inputs" {
 		t.Fatalf("the added pin was not observed: %+v", report)
 	}
@@ -167,7 +167,7 @@ func TestTargetConformanceDoesNotClaimUnrunChecksPassed(t *testing.T) {
 	if report == nil || report.Pass || report.Boundary != targetConformanceFailedBoundary || envelope.Result.Boundary != report.Boundary {
 		t.Fatalf("incomplete conformance report: %+v, boundary=%q", report, envelope.Result.Boundary)
 	}
-	if len(report.Checks) != 5 || report.Checks[2].Name != "examples" || report.Checks[2].Status != "not-run" {
+	if len(report.Checks) != 6 || report.Checks[3].Name != "examples" || report.Checks[3].Status != "not-run" {
 		t.Fatalf("expected the example check to be unrun: %+v", report.Checks)
 	}
 }
@@ -245,8 +245,8 @@ func TestTargetConformanceRefusesAnotherExampleRevision(t *testing.T) {
 		t.Fatalf("code=%d err=%v output=%s", code, err, buf.String())
 	}
 	report := response.Result.Conformance
-	if report == nil || len(report.Checks) != 5 || report.Checks[2].Name != "examples" ||
-		report.Checks[2].Status != "fail" || !strings.Contains(report.Checks[2].Detail, "no example rows were run") {
+	if report == nil || len(report.Checks) != 6 || report.Checks[3].Name != "examples" ||
+		report.Checks[3].Status != "fail" || !strings.Contains(report.Checks[3].Detail, "no example rows were run") {
 		t.Fatalf("the rows of another revision were not refused separately: %+v", report)
 	}
 	after := targetConformancePublishedFiles(t, out)

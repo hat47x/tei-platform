@@ -1,0 +1,9 @@
+{
+  "rows.json": {
+    "sales.order_line.quantity_in_range": {
+      "state": "not-satisfied",
+      "reason": "counterexample-at-row-3",
+      "coverage": "complete"
+    }
+  }
+}

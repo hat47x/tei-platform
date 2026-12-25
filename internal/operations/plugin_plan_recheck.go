@@ -4,22 +4,18 @@ import (
 	"sort"
 )
 
-// A plan's snapshot is the fact set the plan was made from. An applier rechecks
-// it before applying and changes nothing when one field has moved (#2550). This
-// file is that recheck: it compares a recorded snapshot with the facts that hold
-// now and names every field that moved.
-//
-// It never applies, never re-decides and never grants. A movement is a reason
-// applying the plan would be unsafe, not a refusal of the plan: the answer is
-// still a completed observation.
+// A plan snapshot carries the facts from which a read-only preview was derived.
+// This file compares a recorded snapshot with facts reconstructed from current
+// inputs and names fields that moved. It never applies the preview, edits Source,
+// issues a Lock, re-decides, or grants permission.
 
-// PlanSnapshotRecheckSchemaVersion identifies the read-only recheck report.
-const PlanSnapshotRecheckSchemaVersion = "tei.operations.plugin-plan-recheck/v0"
+// PlanSnapshotRecheckSchemaVersion identifies the read-only comparison report.
+// The comparison vocabulary is closed and versioned independently of Plan.
+const PlanSnapshotRecheckSchemaVersion = "tei.operations.plugin-plan-recheck/v1"
 
 // The closed vocabulary of fields a recheck compares. One word per fact, so a
 // caller that learns the words once reads every recheck.
 const (
-	SnapshotFieldSettingsVersion        = "settings-version"
 	SnapshotFieldDeclarationFingerprint = "declaration-fingerprint"
 	SnapshotFieldSourceFingerprint      = "source-fingerprint"
 	// SnapshotFieldSourceProvenance names where the source fingerprint came
@@ -32,15 +28,8 @@ const (
 	// SnapshotFieldTargetLockFingerprint compares the lock an update plan was
 	// made from. Without it a recheck would vouch for a diff built from a
 	// different target lock.
-	SnapshotFieldTargetLockFingerprint   = "target-lock-fingerprint"
-	SnapshotFieldPermission              = "permission"
-	SnapshotFieldIncomingDefinition      = "incoming-definition-fingerprint"
-	SnapshotFieldIncomingArtifactDigest  = "incoming-artifact-digest"
-	SnapshotFieldIncomingTrustSignature  = "incoming-trust-signature"
-	SnapshotFieldIncomingTrustPublisher  = "incoming-trust-publisher"
-	SnapshotFieldIncomingTrustKey        = "incoming-trust-key-fingerprint"
-	SnapshotFieldIncomingTrustKeyBinding = "incoming-trust-key-binding"
-	SnapshotFieldIncomingTrustRevocation = "incoming-trust-revocation-asked"
+	SnapshotFieldTargetLockFingerprint = "target-lock-fingerprint"
+	SnapshotFieldPermission            = "permission"
 )
 
 // snapshotFieldOrder is the order a recheck reports in: the vocabulary's names,
@@ -49,16 +38,8 @@ const (
 var snapshotFieldOrder = func() []string {
 	names := []string{
 		SnapshotFieldDeclarationFingerprint,
-		SnapshotFieldIncomingArtifactDigest,
-		SnapshotFieldIncomingDefinition,
-		SnapshotFieldIncomingTrustKey,
-		SnapshotFieldIncomingTrustKeyBinding,
-		SnapshotFieldIncomingTrustPublisher,
-		SnapshotFieldIncomingTrustRevocation,
-		SnapshotFieldIncomingTrustSignature,
 		SnapshotFieldPermission,
 		SnapshotFieldPluginLockFingerprint,
-		SnapshotFieldSettingsVersion,
 		SnapshotFieldSourceFingerprint,
 		SnapshotFieldSourceProvenance,
 		SnapshotFieldTargetLockFingerprint,
@@ -83,7 +64,7 @@ type SnapshotMovement struct {
 type PlanSnapshotRecheck struct {
 	SchemaVersion string `json:"schemaVersion"`
 	// Matches reports that every compared field is unchanged. It is a statement
-	// about sameness, not about permission to apply.
+	// about sameness, not about an edit or permission to apply.
 	Matches bool `json:"matches"`
 	// Moved is the ordered list of fields that moved. An unchanged field is not
 	// listed: a report of sameness does not repeat every fact.
@@ -101,7 +82,6 @@ var recheckNotEstablished = []string{
 	"permission-grant",
 	"runtime-authority",
 	"consumer-adoption",
-	"install-or-enable",
 }
 
 // snapshotField is one compared fact, before it is ordered or reported.
@@ -111,13 +91,8 @@ type snapshotField struct {
 	current  string
 }
 
-// RecheckPlanSnapshot compares a recorded snapshot with the snapshot the plan
-// would be made from now.
-//
-// The incoming facts are compared only when both sides carry them: the caller
-// that wants them compares rebuilt them by supplying the same inputs, and a
-// caller that supplies no incoming package gets the same refusal the plan itself
-// gives rather than a fabricated "moved".
+// RecheckPlanSnapshot compares the recorded facts with the same plan inputs
+// rebuilt from the current Workspace.
 func RecheckPlanSnapshot(recorded, current PlanSnapshot) PlanSnapshotRecheck {
 	fields := []snapshotField{
 		{SnapshotFieldDeclarationFingerprint, recorded.DeclarationFingerprint, current.DeclarationFingerprint},
@@ -126,18 +101,6 @@ func RecheckPlanSnapshot(recorded, current PlanSnapshot) PlanSnapshotRecheck {
 		{SnapshotFieldPluginLockFingerprint, recorded.PluginLockFingerprint, current.PluginLockFingerprint},
 		{SnapshotFieldTargetLockFingerprint, recorded.TargetLockFingerprint, current.TargetLockFingerprint},
 		{SnapshotFieldPermission, recorded.Permission, current.Permission},
-		{SnapshotFieldSettingsVersion, settingsVersionText(recorded.SettingsVersion), settingsVersionText(current.SettingsVersion)},
-	}
-	if recorded.Incoming != nil && current.Incoming != nil {
-		fields = append(fields,
-			snapshotField{SnapshotFieldIncomingDefinition, recorded.Incoming.DefinitionFingerprint, current.Incoming.DefinitionFingerprint},
-			snapshotField{SnapshotFieldIncomingArtifactDigest, recorded.Incoming.ArtifactDigest, current.Incoming.ArtifactDigest},
-			snapshotField{SnapshotFieldIncomingTrustSignature, recorded.Incoming.Trust.Signature, current.Incoming.Trust.Signature},
-			snapshotField{SnapshotFieldIncomingTrustPublisher, recorded.Incoming.Trust.Publisher, current.Incoming.Trust.Publisher},
-			snapshotField{SnapshotFieldIncomingTrustKey, recorded.Incoming.Trust.PublicKeyFingerprint, current.Incoming.Trust.PublicKeyFingerprint},
-			snapshotField{SnapshotFieldIncomingTrustKeyBinding, recorded.Incoming.Trust.KeyBinding, current.Incoming.Trust.KeyBinding},
-			snapshotField{SnapshotFieldIncomingTrustRevocation, boolText(recorded.Incoming.Trust.RevocationAsked), boolText(current.Incoming.Trust.RevocationAsked)},
-		)
 	}
 	byField := make(map[string]snapshotField, len(fields))
 	for _, field := range fields {
@@ -151,9 +114,7 @@ func RecheckPlanSnapshot(recorded, current PlanSnapshot) PlanSnapshotRecheck {
 		Checked:        []string{},
 		NotEstablished: append([]string(nil), recheckNotEstablished...),
 	}
-	// Walk the vocabulary in its fixed order so the report is deterministic, and
-	// only name fields this recheck actually compared: an incoming field on a
-	// plan without an incoming package was not compared and is not checked.
+	// Walk the vocabulary in its fixed order so the report is deterministic.
 	for _, name := range snapshotFieldOrder {
 		field, ok := byField[name]
 		if !ok {
@@ -168,29 +129,8 @@ func RecheckPlanSnapshot(recorded, current PlanSnapshot) PlanSnapshotRecheck {
 	return out
 }
 
-// settingsVersionText renders the settings version the same way the comparison
-// reads it: absent and empty are the same fact.
-func settingsVersionText(value *string) string {
-	if value == nil {
-		return ""
-	}
-	return *value
-}
-
-// boolText renders an asked-question flag as the report's value. The snapshot
-// vocabulary is words, so a boolean is reported as "true" or "false" rather than
-// introducing a second type into the table.
-func boolText(value bool) string {
-	if value {
-		return "true"
-	}
-	return "false"
-}
-
-// VerifyPlanDigest reports whether a recorded plan carries the digest of its own
-// content. It is the check that the thing being rechecked is a plan as the
-// planner produced it, not that its decisions are right: the snapshot comparison
-// answers that.
+// VerifyPlanDigest reports whether a recorded plan's digest matches its content.
+// It is a record-integrity check, not a judgement on plan decisions or authority.
 func VerifyPlanDigest(plan Plan) bool {
 	if plan.Digest == "" {
 		return false
