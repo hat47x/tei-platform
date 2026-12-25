@@ -1,0 +1,29 @@
+name: check only - repository health of the verification joins
+on:
+  push:
+    branches: [claude06/ci-health-next3-20261225]
+permissions:
+  contents: read
+jobs:
+  health:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        sha: [a7fe77e6119e461a900a8625e0599bee56d3055e, 171b28b5e644e98d5f2a9db979e801e8f6c1966f]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: python3 -B tools/check-public-boundary/check.py --root .
+      - run: python3 tools/ci-workflows-test.py
+        if: ${{ !cancelled() }}
+      - run: TEI_AEL_VERIFY=1 bash tools/repository-health-check.sh
+        if: ${{ !cancelled() }}
