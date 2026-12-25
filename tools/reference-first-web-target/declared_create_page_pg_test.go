@@ -179,53 +179,58 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 	// decided runs after the first permission answer and before the save.
 	decided := func() {}
 	confirmError := error(nil)
-	address := freeLoopbackAddress(t)
 	t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
-	arguments := []string{
-		"-workspace", root, "-application", "order_entry",
-		"-baseline-id", testBaselineID, "-baseline-revision", testBaselineRevision,
-		"-target-revision", testTargetRevision, "-listen", address,
-		"-legacy-users", legacyFixturePath(t, "users.json"),
-		"-legacy-authorization", authzPath,
-		"-serve-read-from-db",
-		"-declared-update-config", configPath,
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() {
-		done <- runCombinedWebTargetWithHost(ctx, webHostWiring{
-			hostEffect: func(_ context.Context, subjectID, resourceID string) error {
-				if resourceID != "sales.shelf_note" {
-					return fmt.Errorf("asked about %s", resourceID)
-				}
-				decided()
-				return nil
-			},
-			confirmEffect: func(ctx context.Context, tx *sql.Tx, subjectID, resourceID string) error {
-				if confirmError != nil {
-					return confirmError
-				}
-				var enabled bool
-				if err := tx.QueryRowContext(ctx, `select enabled from public.note_permission where subject = $1 for update`, subjectID).Scan(&enabled); err != nil {
-					return err
-				}
-				if !enabled || resourceID != "sales.shelf_note" {
-					return errHostEffectDenied
-				}
-				return nil
-			},
-		}, arguments)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-			t.Error("the Host did not stop")
+	start := func(root, authzPath, configPath string) (address string) {
+		t.Helper()
+		address = freeLoopbackAddress(t)
+		arguments := []string{
+			"-workspace", root, "-application", "order_entry",
+			"-baseline-id", testBaselineID, "-baseline-revision", testBaselineRevision,
+			"-target-revision", testTargetRevision, "-listen", address,
+			"-legacy-users", legacyFixturePath(t, "users.json"),
+			"-legacy-authorization", authzPath,
+			"-serve-read-from-db",
+			"-declared-update-config", configPath,
 		}
-	})
-	var stderr bytes.Buffer
-	waitHTTPWithStderr(t, "http://"+address+"/healthz", 25*time.Second, &stderr)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- runCombinedWebTargetWithHost(ctx, webHostWiring{
+				hostEffect: func(_ context.Context, subjectID, resourceID string) error {
+					if resourceID != "sales.shelf_note" {
+						return fmt.Errorf("asked about %s", resourceID)
+					}
+					decided()
+					return nil
+				},
+				confirmEffect: func(ctx context.Context, tx *sql.Tx, subjectID, resourceID string) error {
+					if confirmError != nil {
+						return confirmError
+					}
+					var enabled bool
+					if err := tx.QueryRowContext(ctx, `select enabled from public.note_permission where subject = $1 for update`, subjectID).Scan(&enabled); err != nil {
+						return err
+					}
+					if !enabled || resourceID != "sales.shelf_note" {
+						return errHostEffectDenied
+					}
+					return nil
+				},
+			}, arguments)
+		}()
+		t.Cleanup(func() {
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Error("the Host did not stop")
+			}
+		})
+		var stderr bytes.Buffer
+		waitHTTPWithStderr(t, "http://"+address+"/healthz", 25*time.Second, &stderr)
+		return address
+	}
+	address := start(root, authzPath, configPath)
 	route := "http://" + address + noteRoute
 
 	if raw := string(page(t, route, normalStartToken(t, sessionKey, "editor"))); !strings.Contains(raw, "seen（Asia/Tokyo）</label>") || !strings.Contains(raw, `name="sales.shelf_note.seen" type="datetime-local"`) {
@@ -280,6 +285,33 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 	refused("too long", send(map[string]any{"note_code": "N-1234567"}), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", first+"db")
 	refused("a required item is empty", send(map[string]any{"note_code": "N-2", "urgent": ""}), http.StatusUnprocessableEntity, "INVALID_REQUEST", first+"db")
 	refused("no such day", send(map[string]any{"note_code": "N-2", "due": "2026-02-30"}), http.StatusBadRequest, "INVALID_COMMAND_INPUT", first+"db")
+
+	t.Run("no declared time zone", func(t *testing.T) {
+		root := shelfNoteWorkspace(t, "")
+		appPath := filepath.Join(root, "applications", "order-entry", "application.tei")
+		app, err := os.ReadFile(appPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(appPath, bytes.Replace(app, []byte("    time-zone Asia/Tokyo\n"), nil, 1), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		configPath, authzPath, sessionKey, csrfIssuer := normalStartCommandConfig(t, root)
+		rewriteDeclaredOperation(t, configPath, noteOperation, normalStartHostAction)
+		setShelfScope(t, configPath, "")
+		appendRule(t, authzPath, "ORDER_EDITOR", noteOperation, "sales.shelf_note")
+		route := "http://" + start(root, authzPath, configPath) + noteRoute
+		if raw := string(page(t, route, normalStartToken(t, sessionKey, "editor"))); !strings.Contains(raw, `name="sales.shelf_note.seen" type="text"`) {
+			t.Fatalf("the page offers a date-time without an offset: %s", raw)
+		}
+		send := func(seen string) shelfAnswer {
+			return shelfPost(t, route, sessionKey, csrfIssuer, "editor", map[string]any{"note_code": "Z-1", "urgent": "false", "due": "", "weight": "", "memo": "", "seen": seen})
+		}
+		refused("a date-time without an offset", send("2027-01-31T08:15"), http.StatusBadRequest, "INVALID_COMMAND_INPUT", first+"db")
+		if got, rows := send("2027-01-31T08:15:00-05:00"), first+"db Z-1|f|null|null|[]|2027-01-31 13:15|db"; got.status != http.StatusOK || stored() != rows {
+			t.Fatalf("a stated offset: status=%d body=%s rows=%s", got.status, got.raw, stored())
+		}
+	})
 
 	t.Run("in a browser", func(t *testing.T) {
 		browser := os.Getenv("TEI_VIEW_BROWSER_BINARY")
