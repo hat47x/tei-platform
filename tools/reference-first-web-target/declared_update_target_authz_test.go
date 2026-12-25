@@ -9,7 +9,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +19,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"tei/internal/command"
+	"tei/internal/saveunit"
 	"testing"
 	"time"
 
@@ -154,7 +158,7 @@ func shelfTables(t *testing.T, db *sql.DB) {
 	for _, statement := range []string{
 		`drop table if exists public.shelf_labels`,
 		`create table public.shelf_labels (label_code varchar primary key, status varchar not null, row_version bigint not null, caption varchar)`,
-		`insert into public.shelf_labels values ('SL-1','draft',1,'old'), ('SL-2','draft',1,'old'), ('SL/3','draft',1,'old')`,
+		`insert into public.shelf_labels values ('SL-1','draft',1,'old'), ('SL-2','draft',1,'old'), ('SL/3','draft',1,'old'), ('SL%2F3','draft',1,'old')`,
 	} {
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)
@@ -547,12 +551,32 @@ func TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates(t *testing.
 		t.Fatalf("embedding check saw %q, want %q twice", seen, want)
 	}
 
-	// A "/" in a key value is authorized as written but the Store refuses it.
+	// A row whose key holds "/" is named "escaped/...", with "/" written "%2F".
+	// A rule that spells it "/" grants nothing.
 	hook = func() error { return nil }
-	if got := send("SL/3"); got.status == http.StatusOK || got.answer.Status != "rejected" {
+	shelfRefused(t, "rule with a raw slash", send("SL/3"), http.StatusForbidden, "COMMAND_UNAUTHORIZED")
+	unchanged("rule with a raw slash")
+	// A grant given before keys were encoded names the row whose key is the
+	// literal text "SL%2F3". It must keep that row and must not reach "SL/3".
+	changed := func(step, want string) {
+		t.Helper()
+		var got string
+		if err := db.QueryRow(`select coalesce(string_agg(label_code, ',' order by label_code collate "C"), '') from public.shelf_labels where status <> 'draft' or row_version <> 1`).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s: rows changed=%q err=%v, want %q", step, got, err, want)
+		}
+	}
+	appendRule(t, authzPath, "ORDER_EDITOR", shelfOperation, shelfResource+"SL%2F3")
+	shelfRefused(t, "earlier grant for the literal text", send("SL/3"), http.StatusForbidden, "COMMAND_UNAUTHORIZED")
+	changed("earlier grant, row with a slash", "")
+	if got := send("SL%2F3"); got.status != http.StatusOK {
+		t.Fatalf("earlier grant for its own row: status=%d body=%s", got.status, got.raw)
+	}
+	changed("earlier grant, its own row", "SL%2F3")
+	appendRule(t, authzPath, "ORDER_EDITOR", shelfOperation, "sales.shelf_label/escaped/label_code=SL%2F3")
+	if got := send("SL/3"); got.status != http.StatusOK {
 		t.Fatalf("key with a slash: status=%d body=%s", got.status, got.raw)
 	}
-	unchanged("key with a slash")
+	changed("grant for the row with a slash", "SL%2F3,SL/3")
 
 	// Authorized, then another connection moves the row: the same UPDATE matches
 	// no row and answers with the conflict, not a permission refusal.
@@ -574,6 +598,324 @@ func TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates(t *testing.
 		}
 		if after := shelfSnapshot(t, db); after != moved {
 			t.Fatalf("%s: the refused save wrote: %s, want %s", race.label, after, moved)
+		}
+	}
+}
+
+type failingExecutor struct{ err error }
+
+func (e failingExecutor) Execute(context.Context, command.Request) (command.Result, error) {
+	return command.Result{}, e.err
+}
+
+// One normal Host start asks the same database permission twice: before the save
+// (hostEffect) and inside its transaction (confirmEffect). A revocation between
+// the two is refused for an order line and for a per-target key alike.
+func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
+	db := normalStartDB(t)
+	root := shelfWorkspace(t, shelfShape{statusInput: true})
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision := sourceindex.ModelRevision(index)
+	shelfPath, authzPath, sessionKey, csrfIssuer := shelfConfig(t, root)
+	appendRule(t, authzPath, "ORDER_EDITOR", shelfOperation, shelfResource+"SL-1")
+	raw, err := os.ReadFile(shelfPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linePath := filepath.Join(t.TempDir(), "line.json")
+	if err := os.WriteFile(linePath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const lineOperation = "order_entry.update.sales.order_line"
+	rewriteDeclaredOperation(t, linePath, lineOperation, normalStartHostAction)
+	setShelfScope(t, linePath, "1001")
+	line, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", lineOperation)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	exec := func(q string) {
+		t.Helper()
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.effect_permission`) })
+	const revoke = `update public.effect_permission set enabled = false`
+	ask := func(row *sql.Row) error {
+		var enabled bool
+		switch err := row.Scan(&enabled); {
+		case errors.Is(err, sql.ErrNoRows), err == nil && !enabled:
+			return errHostEffectDenied
+		default:
+			return err
+		}
+	}
+	const question = `select enabled from public.effect_permission where subject = $1 and resource = $2`
+	// between runs after hostEffect said yes. confirming false is a Host whose
+	// check in the transaction decides nothing: the answer before this change.
+	var between func()
+	confirming := true
+	inCheck := "" // runs first in the check, to fail it
+	address := freeLoopbackAddress(t)
+	t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- runCombinedWebTargetWithHost(ctx, webHostWiring{
+			hostEffect: func(ctx context.Context, subjectID, resourceID string) error {
+				if err := ask(db.QueryRowContext(ctx, question, subjectID, resourceID)); err != nil {
+					return err
+				}
+				between()
+				return nil
+			},
+			confirmEffect: func(ctx context.Context, tx *sql.Tx, subjectID, resourceID string) error {
+				if !confirming {
+					return nil
+				}
+				if inCheck == "deadline" {
+					bounded, stop := context.WithTimeout(ctx, 300*time.Millisecond)
+					defer stop()
+					return ask(tx.QueryRowContext(bounded, question+` for update`, subjectID, resourceID))
+				}
+				if inCheck != "" {
+					if _, err := tx.ExecContext(ctx, inCheck); err != nil {
+						return err
+					}
+				}
+				return ask(tx.QueryRowContext(ctx, question+` for update`, subjectID, resourceID))
+			},
+		}, []string{
+			"-workspace", root, "-application", "order_entry",
+			"-baseline-id", testBaselineID, "-baseline-revision", testBaselineRevision,
+			"-target-revision", testTargetRevision, "-listen", address,
+			"-legacy-users", legacyFixturePath(t, "users.json"),
+			"-legacy-authorization", authzPath,
+			"-serve-read-from-db",
+			"-declared-update-config", shelfPath, "-declared-update-config", linePath,
+		})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("the Host did not stop")
+		}
+	})
+	var stderr bytes.Buffer
+	waitHTTPWithStderr(t, "http://"+address+"/healthz", 25*time.Second, &stderr)
+
+	// A route that would save without asking must not start.
+	ignored := webHostWiring{
+		confirmEffect:   func(context.Context, *sql.Tx, string, string) error { return nil },
+		declaredUpdates: []*declaredUpdateWiring{{Route: "/composed", Handler: http.NotFoundHandler()}},
+	}
+	if err := runCombinedWebTargetWithHost(ctx, ignored, []string{
+		"-workspace", root, "-application", "order_entry",
+		"-baseline-id", testBaselineID, "-baseline-revision", testBaselineRevision,
+		"-target-revision", testTargetRevision, "-listen", freeLoopbackAddress(t),
+		"-legacy-users", legacyFixturePath(t, "users.json"), "-legacy-authorization", authzPath,
+		"-serve-read-from-db", "-declared-update-config", shelfPath,
+	}); err == nil || !strings.Contains(err.Error(), "confirmEffect") {
+		t.Fatalf("a composed route beside confirmEffect started: %v", err)
+	}
+
+	// An Executor that is not the standard save may have written before it passes
+	// the check's answer on, so the Host must not say that nothing was written.
+	for name, answer := range map[string]error{
+		"denial":      &command.ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "driver text"},
+		"unavailable": &command.ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "driver text", Cause: webcomposition.ErrTargetPermissionUnavailable},
+		"begin":       &command.ExecutionError{Code: "COMMAND_TRANSACTION_BEGIN_FAILED", Message: "driver text", Cause: webcomposition.ErrTargetPermissionUnavailable},
+		"bare":        fmt.Errorf("driver text: %w", webcomposition.ErrTargetPermissionUnavailable),
+		"conflict":    &saveunit.ExpectedStateConflict{},
+		"digest":      &saveunit.SaveError{Code: "SAVE_DETAIL_DIGEST_CONFLICT", Message: "driver text"},
+		"header gone": &saveunit.SaveError{Code: "SAVE_PG_PARENT_MISSING", Message: "driver text"},
+		"isolation":   fmt.Errorf("driver text: %w", saveunit.ErrIsolationPrerequisite),
+	} {
+		body := `{"order_line_id":"3","unit_price":"25","expected":{"unit_price":"0"},"expectedVersion":"1","workspaceRevision":"` + revision + `"}`
+		recorder := httptest.NewRecorder()
+		webcomposition.DeclaredUpdateHandler{Update: line, Revision: revision, Invoker: command.Invoker{
+			World: loaded.World, Authorizer: command.ReferenceAuthorizer{}, Executor: failingExecutor{answer},
+		}}.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, line.Route, strings.NewReader(body)))
+		if got := recorder.Body.String(); recorder.Code != http.StatusBadRequest || !strings.Contains(got, `"COMMAND_EXECUTION_FAILED"`) || strings.Contains(got, "driver") || strings.Contains(got, "not saved") {
+			t.Errorf("%s from an unproven Executor: status=%d body=%s", name, recorder.Code, got)
+		}
+	}
+
+	for _, path := range []struct {
+		name, route, before, after string
+		body                       map[string]any
+		row                        func() string
+		denied                     string // hostEffect's own refusal code
+	}{
+		{"line", line.Route, "3|1001|2|C-300|5.00|0.00||v1", "3|1001|2|C-300|5.00|25.00||v2",
+			map[string]any{"order_line_id": "3", "unit_price": "25", "expected": map[string]string{"unit_price": "0"}},
+			func() string { return normalStartSnapshot(t, db)[2] }, "TARGET_PERMISSION_DENIED"},
+		{"target", "/shelf-labels/approve", "(SL-1,draft,1,old)", "(SL-1,approved,2,old)",
+			map[string]any{"label_code": "SL-1"},
+			func() string {
+				var row string
+				if err := db.QueryRow(`select shelf_labels::text from public.shelf_labels where label_code = 'SL-1'`).Scan(&row); err != nil {
+					t.Fatal(err)
+				}
+				return row
+			}, "COMMAND_UNAUTHORIZED"},
+	} {
+		path.body["expectedVersion"], path.body["workspaceRevision"] = "1", revision
+		send := func() shelfAnswer {
+			return shelfPost(t, "http://"+address+path.route, sessionKey, csrfIssuer, "editor", path.body)
+		}
+		for _, c := range []struct {
+			name       string
+			confirming bool
+			between    func()
+			status     int
+			code, row  string
+			next       bool // the next request meets hostEffect's own refusal
+		}{
+			{"current", true, func() {}, http.StatusOK, "", path.after, false},
+			{"unconfirmed", false, func() { exec(revoke) }, http.StatusOK, "", path.after, true},
+			{"revoked", true, func() { exec(revoke) }, http.StatusForbidden, "COMMAND_UNAUTHORIZED", path.before, true},
+			{"row deleted", true, func() { exec(`delete from public.effect_permission`) }, http.StatusForbidden, "COMMAND_UNAUTHORIZED", path.before, true},
+			{"unavailable", true, func() { exec(`drop table public.effect_permission`) }, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", path.before, false},
+		} {
+			t.Run(path.name+" "+c.name, func(t *testing.T) {
+				normalStartLineTables(t, db)
+				shelfTables(t, db)
+				exec(`drop table if exists public.effect_permission`)
+				exec(`create table public.effect_permission (subject text, resource text, enabled boolean not null, primary key (subject, resource))`)
+				exec(`insert into public.effect_permission values ('subject-order-editor', 'order/1001', true), ('subject-order-editor', '` + shelfResource + `SL-1', true)`)
+				between, confirming = c.between, c.confirming
+				got := send()
+				if got.status != c.status || got.answer.Code != c.code {
+					t.Errorf("status=%d body=%s, want %d %s", got.status, got.raw, c.status, c.code)
+				}
+				if strings.Contains(got.raw, "effect_permission") {
+					t.Errorf("the check's own error reached the caller: %s", got.raw)
+				}
+				if row := path.row(); row != c.row {
+					t.Errorf("row %s, want %s", row, c.row)
+				}
+				if c.next {
+					shelfRefused(t, "next request", send(), http.StatusForbidden, path.denied)
+				}
+			})
+		}
+		// A database fault is not a refusal, its text stays in the Host's log, and
+		// only a fault at COMMIT leaves the effect unknown.
+		raise := func(code string) string {
+			return `raise exception E'driver text\nforged line' using errcode = '` + code + `';`
+		}
+		const disconnect = `perform pg_terminate_backend(pg_backend_pid());`
+		for _, fault := range []struct {
+			name, where, body string
+			status            int
+			code, answer      string
+		}{
+			{"disconnected in the update", "update", disconnect, http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"serialization failure in the update", "update", raise("40001"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"deadlock in the update", "update", raise("40P01"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"lock timeout in the update", "update", raise("55P03"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"statement timeout in the update", "update", raise("57014"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"constraint in the update", "update", raise("23505"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			{"check in the update", "update", raise("23514"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			{"missing database grant in the update", "update", raise("42501"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"reference restricts", "reference", "", http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			{"disconnected at commit", "commit", disconnect, http.StatusBadGateway, "COMMAND_EFFECT_UNKNOWN", "unknown"},
+			{"serialization failure at commit", "commit", raise("40001"), http.StatusBadGateway, "COMMAND_EFFECT_UNKNOWN", "unknown"},
+			{"disconnected in the check", "check", disconnect, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
+			{"serialization failure in the check", "check", raise("40001"), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
+			{"deadlock in the check", "check", raise("40P01"), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
+			{"lock timeout in the check", "check", raise("55P03"), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
+			{"deadline while the check waits for the row", "deadline", "", http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
+			{"scope unreadable", "scope", "", http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
+		} {
+			if path.name == "target" && fault.where == "scope" {
+				continue // a per-target update reads no order scope
+			}
+			t.Run(path.name+" "+fault.name, func(t *testing.T) {
+				normalStartLineTables(t, db)
+				shelfTables(t, db)
+				exec(`create table if not exists public.effect_permission (subject text, resource text, enabled boolean not null, primary key (subject, resource))`)
+				exec(`delete from public.effect_permission; insert into public.effect_permission values ('subject-order-editor', 'order/1001', true), ('subject-order-editor', '` + shelfResource + `SL-1', true)`)
+				between, confirming = func() {}, true
+				var release *sql.Tx
+				restore := `drop function if exists public.fail_save() cascade`
+				switch fault.where {
+				case "check":
+					inCheck = `do $$ begin ` + fault.body + ` end $$`
+				case "reference":
+					// Real references: 23503, or 23001 from PostgreSQL 18.
+					exec(`alter table public.order_lines add constraint driver_line_key unique (order_line_id, unit_price);
+						create table public.driver_line_ref as select order_line_id, unit_price from public.order_lines;
+						alter table public.driver_line_ref add constraint driver_line_fk foreign key (order_line_id, unit_price) references public.order_lines (order_line_id, unit_price) on update restrict;
+						alter table public.shelf_labels add constraint driver_shelf_key unique (label_code, status);
+						create table public.driver_shelf_ref as select label_code, status from public.shelf_labels;
+						alter table public.driver_shelf_ref add constraint driver_shelf_fk foreign key (label_code, status) references public.shelf_labels (label_code, status) on update restrict`)
+					restore = `drop table public.driver_line_ref, public.driver_shelf_ref`
+				case "deadline":
+					holder, err := db.Begin()
+					if err != nil {
+						t.Fatal(err)
+					}
+					release = holder
+					between = func() {
+						if _, err := holder.Exec(`select 1 from public.effect_permission for update`); err != nil {
+							t.Error(err)
+						}
+					}
+					inCheck = "deadline"
+					restore = `select 1`
+				case "scope":
+					exec(`alter table public.order_lines rename column order_id to driver_text`)
+					restore = `alter table public.order_lines rename column driver_text to order_id`
+				default:
+					trigger, deferred := `create trigger fail_save before update on public.`, ``
+					if fault.where == "commit" {
+						trigger, deferred = `create constraint trigger fail_save after update on public.`, ` deferrable initially deferred`
+					}
+					exec(`create function public.fail_save() returns trigger language plpgsql as $$ begin ` + fault.body + ` return new; end $$`)
+					for _, table := range []string{"order_lines", "shelf_labels"} {
+						exec(trigger + table + deferred + ` for each row execute function public.fail_save()`)
+					}
+				}
+				var logged bytes.Buffer
+				log.SetOutput(&logged)
+				got := send()
+				log.SetOutput(os.Stderr)
+				inCheck, between = "", func() {}
+				if release != nil {
+					_ = release.Rollback()
+				}
+				exec(restore)
+				if got.status != fault.status || got.answer.Code != fault.code || got.answer.Status != fault.answer {
+					t.Errorf("status=%d body=%s, want %d %s %s", got.status, got.raw, fault.status, fault.code, fault.answer)
+				}
+				if strings.Contains(got.raw, "driver") || strings.Contains(got.raw, "SQLSTATE") {
+					t.Errorf("the driver's text reached the caller: %s", got.raw)
+				}
+				if strings.Contains(logged.String(), "\nforged") {
+					t.Errorf("the database's text starts a line of its own in the log: %q", logged.String())
+				}
+				if !strings.Contains(logged.String(), "declared update") {
+					t.Errorf("the Host's log does not hold the reason: %q", logged.String())
+				}
+				if row := path.row(); row != path.before {
+					t.Errorf("row %s, want %s", row, path.before)
+				}
+				if again := send(); again.status != http.StatusOK || path.row() != path.after {
+					t.Errorf("after the fault: status=%d body=%s row=%s", again.status, again.raw, path.row())
+				}
+			})
 		}
 	}
 }
@@ -607,7 +949,7 @@ func TestPerTargetDeclaredUpdateRefusesAnOrderScopeAndUnmappedRequiresAtStart(t 
 		configPath, authzPath, _, _ := shelfConfig(t, root)
 		setShelfScope(t, configPath, scope)
 		_, err = buildDeclaredUpdateWiring(configPath, "order_entry", loaded, root,
-			legacyFixturePath(t, "users.json"), authzPath, db, nil, nil)
+			legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil)
 		return err
 	}
 	if err := start("", "", true); err != nil {
@@ -665,7 +1007,7 @@ func TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogethe
 		appendRule(t, authzPath, "ORDER_EDITOR", shelfOperation, shelfResource+label)
 	}
 	wiring, err := buildDeclaredUpdateWiring(configPath, "order_entry", loaded, root,
-		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil)
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -703,5 +1045,93 @@ func TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogethe
 	}
 	if got := shelfSnapshot(t, db); got != moved {
 		t.Fatalf("a refused transition wrote: %s", got)
+	}
+}
+
+// The label code is stored as int64 here, so "1" and "01" are one row. A rule
+// for that row authorizes it in either spelling, and no other row.
+func TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	root := shelfWorkspace(t, shelfShape{})
+	mapping := filepath.Join(root, "databases", "sales-core", "persistence", "shelf-label.tei")
+	raw, err := os.ReadFile(mapping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const before = "label_code -> label_code storage varchar"
+	if strings.Count(string(raw), before) != 1 {
+		t.Fatalf("the mapping does not hold %q once", before)
+	}
+	if err := os.WriteFile(mapping, []byte(strings.Replace(string(raw), before, "label_code -> label_code storage int64", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.shelf_labels`) })
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision := sourceindex.ModelRevision(index)
+	for _, trial := range []struct {
+		name, grant, key, rows string
+		status                 int
+	}{
+		{"rule 1, key 1", "1", "1", "1:approved:2 10:draft:1", http.StatusOK},
+		{"rule 1, key 01", "1", "01", "1:approved:2 10:draft:1", http.StatusOK},
+		{"rule 1, key 10", "1", "10", "1:draft:1 10:draft:1", http.StatusForbidden},
+		{"rule 1, key 010", "1", "010", "1:draft:1 10:draft:1", http.StatusForbidden},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			for _, statement := range []string{
+				`drop table if exists public.shelf_labels`,
+				`create table public.shelf_labels (label_code bigint primary key, status varchar not null, row_version bigint not null)`,
+				`insert into public.shelf_labels values (1,'draft',1), (10,'draft',1)`,
+			} {
+				if _, err := db.Exec(statement); err != nil {
+					t.Fatal(err)
+				}
+			}
+			configPath, authzPath, sessionKey, csrfIssuer := shelfConfig(t, root)
+			appendRule(t, authzPath, "ORDER_EDITOR", shelfOperation, shelfResource+trial.grant)
+			address := freeLoopbackAddress(t)
+			t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() {
+				done <- runCombinedWebTargetWithHost(ctx, webHostWiring{}, []string{
+					"-workspace", root, "-application", "order_entry",
+					"-baseline-id", testBaselineID, "-baseline-revision", testBaselineRevision,
+					"-target-revision", testTargetRevision, "-listen", address,
+					"-legacy-users", legacyFixturePath(t, "users.json"),
+					"-legacy-authorization", authzPath,
+					"-serve-read-from-db",
+					"-declared-update-config", configPath,
+				})
+			}()
+			defer func() {
+				cancel()
+				select {
+				case <-done:
+				case <-time.After(10 * time.Second):
+					t.Error("the Host did not stop")
+				}
+			}()
+			var stderr bytes.Buffer
+			waitHTTPWithStderr(t, "http://"+address+"/healthz", 25*time.Second, &stderr)
+			got := shelfPost(t, "http://"+address+"/shelf-labels/approve", sessionKey, csrfIssuer, "editor",
+				map[string]any{"label_code": trial.key, "expectedVersion": "1", "workspaceRevision": revision})
+			var rows string
+			if err := db.QueryRow(`select string_agg(label_code || ':' || status || ':' || row_version, ' ' order by label_code) from public.shelf_labels`).Scan(&rows); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("OBS %s: status=%d code=%s rows=%s", trial.name, got.status, got.answer.Code, rows)
+			if got.status != trial.status || rows != trial.rows {
+				t.Errorf("status=%d rows=%q, want %d %q (%s)", got.status, rows, trial.status, trial.rows, got.raw)
+			}
+		})
 	}
 }

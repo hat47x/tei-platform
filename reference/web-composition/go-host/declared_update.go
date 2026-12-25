@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"tei/internal/command"
 	"tei/internal/core"
+	"tei/internal/failure"
 	"tei/internal/operations"
 	"tei/internal/saveunit"
 )
@@ -69,6 +72,9 @@ type DeclaredUpdateHandler struct {
 type DeclaredUpdateInput struct {
 	Inputs          map[string]string
 	ExpectedVersion string
+	// DetailDigest is the digest of the detail set the caller was shown. It is
+	// set only for an operation whose Capability declares detailGuard digest.
+	DetailDigest string
 }
 
 // ValidateDeclaredUpdateRequest performs the request checks that depend only
@@ -112,6 +118,9 @@ func validateDeclaredUpdateRequest(
 	}
 	if update.Versioned {
 		allowed[operations.DeclaredUpdateExpectedVersionField] = true
+	}
+	if update.DetailRelation != "" {
+		allowed[operations.DeclaredUpdateDetailDigestField] = true
 	}
 	for _, name := range update.Key {
 		allowed[name] = true
@@ -254,8 +263,19 @@ func validateDeclaredUpdateRequest(
 		expectedVersion = version
 		inputs["expected_version"] = version
 	}
-	return DeclaredUpdateInput{Inputs: inputs, ExpectedVersion: expectedVersion}, 0, nil
+	var digest string
+	if update.DetailRelation != "" {
+		value, ok := text(operations.DeclaredUpdateDetailDigestField)
+		if !ok || !detailDigestForm.MatchString(value) {
+			return invalid("PRECONDITION_REQUIRED", "this operation compares the detail rows: state the detail_digest that was read together with them")
+		}
+		digest = value
+	}
+	return DeclaredUpdateInput{Inputs: inputs, ExpectedVersion: expectedVersion, DetailDigest: digest}, 0, nil
 }
+
+// detailDigestForm is the published form of a detail-set digest.
+var detailDigestForm = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // ErrTargetPermissionUnavailable is what a Command authorizer wraps when it
 // could not determine the permission, as opposed to a denial.
@@ -322,31 +342,66 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		Capability:    core.CanonicalID(u.Capability),
 		Inputs:        input.Inputs,
 		ExpectedState: guardExpected,
+		DetailDigest:  input.DetailDigest,
 	})
+	code, message, _ := command.ReportedFailure(err)
 	var conflict *saveunit.ExpectedStateConflict
 	switch {
 	case err == nil:
 		reply(http.StatusOK, DeclaredUpdateAnswer{Status: "applied"})
 	case command.EffectMayBeUnknown(err):
+		log.Printf("declared update effect unknown: %q", err)
 		reply(http.StatusBadGateway, DeclaredUpdateAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "the change may have been applied; read the row before deciding, do not resend"})
-	case errors.As(err, &conflict):
+	// An Executor that wraps the save may have written before the conflict, and
+	// the Invoker does not report that as a conflict.
+	case code == "COMMAND_RESOURCE_CONFLICT" && errors.As(err, &conflict):
 		reply(http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: conflict.FailureCode(), Conflict: conflictKind(conflict)})
+	case code == "COMMAND_RESOURCE_CONFLICT" && saveRefusedWith(err, "SAVE_DETAIL_DIGEST_CONFLICT"):
+		reply(http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: "SAVE_DETAIL_DIGEST_CONFLICT", Message: "the detail rows are no longer the ones the caller read"})
+	case code == "COMMAND_RESOURCE_CONFLICT" && saveRefusedWith(err, "SAVE_PG_PARENT_MISSING"):
+		reply(http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: "SAVE_EXPECTED_STATE_CONFLICT", Conflict: ConflictMissing})
+	case code == "COMMAND_TRANSACTION_BEGIN_FAILED" && errors.Is(err, saveunit.ErrIsolationPrerequisite):
+		reply(http.StatusServiceUnavailable, DeclaredUpdateAnswer{Status: "rejected", Code: "ENVIRONMENT_PREREQUISITE_MISMATCH", Message: "default_transaction_isolation"})
 	default:
-		code, message, _ := command.ReportedFailure(err)
 		status := http.StatusBadRequest
 		if code == "COMMAND_UNAUTHORIZED" {
 			// The authorizer's reason names the rule's action and resource, so
 			// it is not repeated to the caller.
 			status, message = http.StatusForbidden, "the subject is not authorized for this target"
-			if errors.Is(err, ErrTargetPermissionUnavailable) {
-				status, code, message = http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "the target permission could not be determined"
-			}
+		}
+		// These two codes come only from before a write: an Executor's own are
+		// reported as COMMAND_EXECUTION_FAILED.
+		if (code == "COMMAND_UNAUTHORIZED" || code == "COMMAND_TRANSACTION_BEGIN_FAILED") && errors.Is(err, ErrTargetPermissionUnavailable) {
+			status, code, message = http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "the target permission could not be determined"
 		}
 		if code == "" {
-			code, message, status = "COMMAND_FAILED", err.Error(), http.StatusInternalServerError
+			code, status = "COMMAND_FAILED", http.StatusInternalServerError
+		}
+		// A technical failure and a save's own error carry the driver's text: the
+		// connection, a constraint, a trigger's message. That belongs in the log.
+		var save *saveunit.SaveError
+		if code != "TARGET_PERMISSION_UNAVAILABLE" && (errors.As(err, &save) || !failure.IsBusinessRejection(err)) {
+			log.Printf("declared update failed: %q", err)
+			message = "the request failed; the Host's log has the reason"
 		}
 		reply(status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message})
 	}
+}
+
+// saveRefusedWith reports whether the save unit refused with code before it
+// wrote. Save errors nest, so every one in the chain is looked at.
+func saveRefusedWith(err error, code string) bool {
+	for err != nil {
+		var refused *saveunit.SaveError
+		if !errors.As(err, &refused) {
+			return false
+		}
+		if refused.Code == code {
+			return true
+		}
+		err = refused.Unwrap()
+	}
+	return false
 }
 
 // RowVersionStale compares two row versions as the UPDATE does, so "01" is 1. A
