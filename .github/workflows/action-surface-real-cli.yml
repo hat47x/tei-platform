@@ -1,6 +1,8 @@
 name: Action Surface actual Go CLI witness
 
 on:
+  push:
+    branches: [claude06/ci-join-surface-20261225]
   pull_request:
     branches: [main]
     paths:
