@@ -1,8 +1,0 @@
-{
-  "schemaVersion": "tei.cli.plugin-trust-directory/v0",
-  "ok": false,
-  "error": {
-    "code": "INVALID_ARGUMENT",
-    "message": "the pair publisher.trustmat=ff3e1bfef404766e50ad299662e2fe8f94d1c91328abc245053f9d77ac43b6cf is already in the trust directory; adding it again would make the caller's intent two ways"
-  }
-}

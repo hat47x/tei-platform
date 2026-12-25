@@ -1,7 +1,0 @@
-{
-  "code": "SAVE_TRANSACTION_COMMIT_FAILED",
-  "message": "commit result unavailable",
-  "kind": "technical_failure",
-  "retryable": "lookup_first",
-  "effectUnknown": true
-}

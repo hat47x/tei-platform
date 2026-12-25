@@ -1,8 +1,0 @@
-workspace: c_overlap
-formatVersion: 1
-sources:
-  - semantic
-languages:
-  - tei.authoring/v1
-limits:
-  overlapMaxRows: 16
