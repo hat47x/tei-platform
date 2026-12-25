@@ -77,50 +77,104 @@ type Item struct {
 
 // ItemGroup is a named group of items. Groups are how a component keeps its
 // items meaningful together: a login group, a assignment group, a payload group.
+// Data optionally names the semantic Data the group describes; when set, every
+// bound item must be an attribute of that Data. Binding to another Data needs a
+// Relation or a Mapping, not a name match.
 type ItemGroup struct {
-	Name    string `json:"name"`
-	Purpose string `json:"purpose,omitempty"`
-	Items   []Item `json:"items"`
+	Name    string           `json:"name"`
+	Purpose string           `json:"purpose,omitempty"`
+	Data    core.CanonicalID `json:"data,omitempty"`
+	Items   []Item           `json:"items"`
 }
 
 // ContextItem is one value a standard component requires at injection time. The
 // component names the value; the application binding says where it comes from.
+// Kind names the class of context the value belongs to; empty means static.
 type ContextItem struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+}
+
+// Context kinds. They classify what a context value locates, so a consumer can
+// tell a request scope from a selection or a time. They do not add a second
+// computation of the value.
+const (
+	ContextStatic      = "static"
+	ContextSemantic    = "semantic"
+	ContextRequest     = "request"
+	ContextSelection   = "selection"
+	ContextOperation   = "operation"
+	ContextTime        = "time"
+	ContextRange       = "range"
+	ContextGranularity = "granularity"
+)
+
+// ContextKinds lists every accepted context kind in declaration order.
+var ContextKinds = []string{
+	ContextStatic, ContextSemantic, ContextRequest, ContextSelection,
+	ContextOperation, ContextTime, ContextRange, ContextGranularity,
+}
+
+func (c ContextItem) EffectiveKind() string {
+	if c.Kind == "" {
+		return ContextStatic
+	}
+	return c.Kind
 }
 
 // Function is a standard function the component injects once its item groups
 // and Context are bound. Input and Output name item groups, not attributes.
+// Capability and Pattern name existing semantic/application declarations this
+// function composes with; Validation names existing semantic validations whose
+// attributes must appear in the bound input or output groups. None of them is
+// executed or accepted here.
 type Function struct {
-	ID      core.CanonicalID `json:"id"`
-	Intent  string           `json:"intent"`
-	Input   string           `json:"input,omitempty"`
-	Output  string           `json:"output,omitempty"`
-	Context []string         `json:"context,omitempty"`
+	ID          core.CanonicalID   `json:"id"`
+	Intent      string             `json:"intent"`
+	Input       string             `json:"input,omitempty"`
+	Output      string             `json:"output,omitempty"`
+	Context     []string           `json:"context,omitempty"`
+	Capability  core.CanonicalID   `json:"capability,omitempty"`
+	Pattern     core.CanonicalID   `json:"pattern,omitempty"`
+	Validations []core.CanonicalID `json:"validations,omitempty"`
+}
+
+// ComponentRequirement names another standard component this component relies
+// on. The required binding must exist for the same Application before the
+// dependent component can be resolved; Optional makes the absence visible but
+// not unresolved.
+type ComponentRequirement struct {
+	Component core.CanonicalID `json:"component"`
+	Version   string           `json:"version,omitempty"`
+	Optional  bool             `json:"optional,omitempty"`
 }
 
 // Component is a plugin-provided standard business part. Plugin and
 // PluginVersion identify the implementation the declaration belongs to; they
 // do not assert that the plugin is selected, installed, or permitted.
 type Component struct {
-	ID            core.CanonicalID `json:"id"`
-	Version       string           `json:"version"`
-	Plugin        core.CanonicalID `json:"plugin"`
-	PluginVersion string           `json:"pluginVersion"`
-	Kind          string           `json:"kind"`
-	ItemGroups    []ItemGroup      `json:"itemGroups"`
-	Context       []ContextItem    `json:"context,omitempty"`
-	Functions     []Function       `json:"functions"`
+	ID            core.CanonicalID       `json:"id"`
+	Version       string                 `json:"version"`
+	Plugin        core.CanonicalID       `json:"plugin"`
+	PluginVersion string                 `json:"pluginVersion"`
+	Kind          string                 `json:"kind"`
+	Requires      []ComponentRequirement `json:"requires,omitempty"`
+	ItemGroups    []ItemGroup            `json:"itemGroups"`
+	Context       []ContextItem          `json:"context,omitempty"`
+	Functions     []Function             `json:"functions"`
 }
 
 // ItemBinding maps one component item to one semantic attribute of the
-// application. The attribute is named by canonical identity, never by a local
-// column name.
+// application, or aliases it to another bound item. Exactly one of Attribute
+// and Of is set. Of is "<group>.<item>" within this component, or
+// "<component>/<group>.<item>" across a required component. An alias uses the
+// same value; it does not copy the attribute into another Data.
 type ItemBinding struct {
 	Group     string           `json:"group"`
 	Item      string           `json:"item"`
-	Attribute core.CanonicalID `json:"attribute"`
+	Attribute core.CanonicalID `json:"attribute,omitempty"`
+	Of        string           `json:"of,omitempty"`
 }
 
 // ContextBinding gives one Context value. Value is opaque to this package: it
@@ -165,44 +219,73 @@ type PluginAssociation struct {
 
 // ApplicationBinding is the resolved view of one Binding.
 type ApplicationBinding struct {
-	Application       core.CanonicalID   `json:"application"`
-	Component         core.CanonicalID   `json:"component"`
-	ComponentVersion  string             `json:"componentVersion"`
-	Plugin            core.CanonicalID   `json:"plugin"`
-	PluginVersion     string             `json:"pluginVersion"`
-	PluginAssociation *PluginAssociation `json:"pluginAssociation,omitempty"`
-	Kind              string             `json:"kind"`
-	UnknownKind       bool               `json:"unknownKind,omitempty"`
-	Status            string             `json:"status"`
-	ItemGroups        []GroupReport      `json:"itemGroups"`
-	Context           []ContextReport    `json:"context"`
-	Functions         []FunctionReport   `json:"functions"`
+	Application       core.CanonicalID             `json:"application"`
+	Component         core.CanonicalID             `json:"component"`
+	ComponentVersion  string                       `json:"componentVersion"`
+	Plugin            core.CanonicalID             `json:"plugin"`
+	PluginVersion     string                       `json:"pluginVersion"`
+	PluginAssociation *PluginAssociation           `json:"pluginAssociation,omitempty"`
+	Kind              string                       `json:"kind"`
+	UnknownKind       bool                         `json:"unknownKind,omitempty"`
+	Status            string                       `json:"status"`
+	Requires          []ComponentRequirementReport `json:"requires"`
+	ItemGroups        []GroupReport                `json:"itemGroups"`
+	Context           []ContextReport              `json:"context"`
+	Functions         []FunctionReport             `json:"functions"`
+}
+
+// ComponentRequirementReport is one required component read beside the
+// bindings of the same Application.
+type ComponentRequirementReport struct {
+	Component core.CanonicalID `json:"component"`
+	Version   string           `json:"version,omitempty"`
+	Optional  bool             `json:"optional,omitempty"`
+	Status    string           `json:"status"`
+	Binding   string           `json:"binding,omitempty"`
+	Detail    string           `json:"detail,omitempty"`
 }
 
 // GroupReport is the resolved view of one ItemGroup.
 type GroupReport struct {
-	Name   string       `json:"name"`
-	Status string       `json:"status"`
-	Items  []ItemReport `json:"items"`
+	Name   string           `json:"name"`
+	Data   core.CanonicalID `json:"data,omitempty"`
+	Status string           `json:"status"`
+	Items  []ItemReport     `json:"items"`
 }
 
 // ItemReport is the resolved view of one Item.
 type ItemReport struct {
-	Name         string           `json:"name"`
-	Required     bool             `json:"required"`
-	Multiplicity Multiplicity     `json:"multiplicity"`
-	Bound        bool             `json:"bound"`
-	Attribute    core.CanonicalID `json:"attribute,omitempty"`
-	Type         core.CanonicalID `json:"type,omitempty"`
-	DeclaredType core.CanonicalID `json:"declaredType,omitempty"`
-	Role         string           `json:"role,omitempty"`
-	Status       string           `json:"status"`
-	Reason       string           `json:"reason,omitempty"`
+	Name           string           `json:"name"`
+	Required       bool             `json:"required"`
+	Multiplicity   Multiplicity     `json:"multiplicity"`
+	Bound          bool             `json:"bound"`
+	Attribute      core.CanonicalID `json:"attribute,omitempty"`
+	Type           core.CanonicalID `json:"type,omitempty"`
+	DeclaredType   core.CanonicalID `json:"declaredType,omitempty"`
+	TypeUnderlying core.CanonicalID `json:"typeUnderlying,omitempty"`
+	Role           string           `json:"role,omitempty"`
+	AliasOf        string           `json:"aliasOf,omitempty"`
+	Status         string           `json:"status"`
+	Reason         string           `json:"reason,omitempty"`
+	// Proposals are completion candidates from the same World. They are not
+	// bound and do not change the status; a reader must choose one explicitly.
+	Proposals []ItemProposal `json:"proposals,omitempty"`
+}
+
+// ItemProposal is one unbound attribute that could fill an item. It is a
+// reading of the World's existing attributes, not an accepted binding.
+type ItemProposal struct {
+	Attribute core.CanonicalID `json:"attribute"`
+	Data      core.CanonicalID `json:"data"`
+	Type      core.CanonicalID `json:"type,omitempty"`
+	Role      string           `json:"role,omitempty"`
+	Reason    string           `json:"reason"`
 }
 
 // ContextReport is the resolved view of one ContextItem.
 type ContextReport struct {
 	Name     string `json:"name"`
+	Kind     string `json:"kind"`
 	Required bool   `json:"required"`
 	Bound    bool   `json:"bound"`
 	Value    string `json:"value,omitempty"`
@@ -211,19 +294,31 @@ type ContextReport struct {
 	Reason   string `json:"reason,omitempty"`
 }
 
+// CompositionReport is one existing declaration a standard function names.
+// Kind is capability, pattern or validation. Status says whether the
+// declaration exists and whether this function's bound items satisfy its
+// attribute references; it is not a call or an acceptance.
+type CompositionReport struct {
+	Kind   string           `json:"kind"`
+	ID     core.CanonicalID `json:"id"`
+	Status string           `json:"status"`
+	Detail string           `json:"detail,omitempty"`
+}
+
 // FunctionReport is one standard function after item and Context binding.
 // Injection is "injected" only when every required input/output item is bound
 // and every required Context value is resolved. Injection is still not a
 // runtime grant or an Effect.
 type FunctionReport struct {
-	ID        core.CanonicalID `json:"id"`
-	Intent    string           `json:"intent"`
-	Injection string           `json:"injection"`
-	Inputs    []BoundItem      `json:"inputs"`
-	Outputs   []BoundItem      `json:"outputs"`
-	Context   []BoundContext   `json:"context"`
-	Status    string           `json:"status"`
-	Reason    string           `json:"reason,omitempty"`
+	ID          core.CanonicalID    `json:"id"`
+	Intent      string              `json:"intent"`
+	Injection   string              `json:"injection"`
+	Inputs      []BoundItem         `json:"inputs"`
+	Outputs     []BoundItem         `json:"outputs"`
+	Context     []BoundContext      `json:"context"`
+	Composition []CompositionReport `json:"composition"`
+	Status      string              `json:"status"`
+	Reason      string              `json:"reason,omitempty"`
 }
 
 // BoundItem is one item of an injected function together with the semantic
@@ -288,6 +383,21 @@ const (
 	DiagFunctionGroupUnresolved    = "STANDARD_BINDING_FUNCTION_GROUP_UNRESOLVED"
 	DiagFunctionContextUnresolved  = "STANDARD_BINDING_FUNCTION_CONTEXT_UNRESOLVED"
 	DiagBindingItemsUnspecified    = "STANDARD_BINDING_ITEMS_UNSPECIFIED"
+	// Alias and composition diagnostics. They name declaration states; none
+	// of them executes the named capability, pattern or validation.
+	DiagBindingAliasUnknown       = "STANDARD_BINDING_ALIAS_UNKNOWN"
+	DiagBindingAliasCycle         = "STANDARD_BINDING_ALIAS_CYCLE"
+	DiagBindingAliasUnresolved    = "STANDARD_BINDING_ALIAS_TARGET_UNRESOLVED"
+	DiagBindingAliasAndAttribute  = "STANDARD_BINDING_ALIAS_AND_ATTRIBUTE"
+	DiagBindingGroupDataMismatch  = "STANDARD_BINDING_GROUP_DATA_MISMATCH"
+	DiagComponentRequiredUnbound  = "STANDARD_BINDING_REQUIRED_COMPONENT_UNBOUND"
+	DiagComponentRequiredVersion  = "STANDARD_BINDING_REQUIRED_COMPONENT_VERSION_MISMATCH"
+	DiagFunctionCapabilityUnknown = "STANDARD_BINDING_CAPABILITY_UNKNOWN"
+	DiagFunctionPatternUnknown    = "STANDARD_BINDING_PATTERN_UNKNOWN"
+	DiagFunctionPatternMismatch   = "STANDARD_BINDING_PATTERN_INTENT_MISMATCH"
+	DiagFunctionValidationUnknown = "STANDARD_BINDING_VALIDATION_UNKNOWN"
+	DiagFunctionValidationUnbound = "STANDARD_BINDING_VALIDATION_ATTRIBUTE_UNBOUND"
+	DiagItemTypeAliasMismatch     = "STANDARD_BINDING_ITEM_TYPE_ALIAS_MISMATCH"
 )
 
 // ValidationError is one problem in a Component or Binding declaration. The
@@ -336,6 +446,35 @@ func validateName(field, value string) error {
 	return nil
 }
 
+// parseAliasRef reads "<group>.<item>" or "<component>/<group>.<item>". A
+// cross-component alias names the other component by canonical ID; the target
+// component must be declared in Requires at resolve time.
+func parseAliasRef(ref string) (component core.CanonicalID, group, item string, cross bool, err error) {
+	rest := ref
+	if slash := strings.IndexByte(ref, '/'); slash >= 0 {
+		if strings.IndexByte(ref[slash+1:], '/') >= 0 {
+			return "", "", "", false, fmt.Errorf("alias names more than one component separator")
+		}
+		id, ok := canonical(ref[:slash])
+		if !ok {
+			return "", "", "", false, fmt.Errorf("alias component %q is not a canonical ID", ref[:slash])
+		}
+		component, rest, cross = id, ref[slash+1:], true
+	}
+	dot := strings.IndexByte(rest, '.')
+	if dot <= 0 || dot == len(rest)-1 {
+		return "", "", "", false, fmt.Errorf("alias must be <group>.<item> or <component>/<group>.<item>")
+	}
+	group, item = rest[:dot], rest[dot+1:]
+	if err := validateName("alias group", group); err != nil {
+		return "", "", "", false, err
+	}
+	if err := validateName("alias item", item); err != nil {
+		return "", "", "", false, err
+	}
+	return component, group, item, cross, nil
+}
+
 // ValidateComponent checks a component on its own, independently of a World.
 // It never checks whether the plugin identity exists or is selected.
 func ValidateComponent(c Component) []ValidationError {
@@ -360,6 +499,24 @@ func ValidateComponent(c Component) []ValidationError {
 	if len(c.ItemGroups) == 0 {
 		add(invalid(DiagComponentInvalid, string(id), "component declares no item group"))
 	}
+	for i, requirement := range c.Requires {
+		subject := fmt.Sprintf("%s/requires[%d]", id, i)
+		if _, ok := canonical(string(requirement.Component)); !ok {
+			add(invalid(DiagComponentInvalid, subject, "required component %q is not a canonical ID", requirement.Component))
+		}
+		if requirement.Version != "" {
+			if _, err := plugin.ParseVersion(requirement.Version); err != nil {
+				add(invalid(DiagComponentInvalid, subject, "required component version %q must be major.minor.patch", requirement.Version))
+			}
+		}
+	}
+	seenRequires := map[core.CanonicalID]bool{}
+	for _, requirement := range c.Requires {
+		if seenRequires[requirement.Component] {
+			add(invalid(DiagComponentInvalid, string(id), "required component %q appears more than once", requirement.Component))
+		}
+		seenRequires[requirement.Component] = true
+	}
 	groups := map[string]ItemGroup{}
 	itemNames := map[string]map[string]bool{}
 	for i, g := range c.ItemGroups {
@@ -371,6 +528,11 @@ func ValidateComponent(c Component) []ValidationError {
 		if _, exists := groups[g.Name]; exists {
 			add(invalid(DiagComponentInvalid, subject, "item group %q appears more than once", g.Name))
 			continue
+		}
+		if g.Data != "" {
+			if _, ok := canonical(string(g.Data)); !ok {
+				add(invalid(DiagComponentInvalid, subject, "item group %q data %q is not a canonical ID", g.Name, g.Data))
+			}
 		}
 		if len(g.Items) == 0 {
 			add(invalid(DiagComponentInvalid, subject, "item group %q declares no item", g.Name))
@@ -412,6 +574,18 @@ func ValidateComponent(c Component) []ValidationError {
 			add(invalid(DiagComponentInvalid, subject, "context %q appears more than once", ctx.Name))
 		}
 		contextNames[ctx.Name] = true
+		if ctx.Kind != "" {
+			known := false
+			for _, kind := range ContextKinds {
+				if ctx.Kind == kind {
+					known = true
+					break
+				}
+			}
+			if !known {
+				add(invalid(DiagComponentInvalid, subject, "context %q kind %q is not one of %s", ctx.Name, ctx.Kind, strings.Join(ContextKinds, "|")))
+			}
+		}
 	}
 	functions := map[string]bool{}
 	for i, f := range c.Functions {
@@ -442,6 +616,26 @@ func ValidateComponent(c Component) []ValidationError {
 			if !contextNames[name] {
 				add(invalid(DiagComponentInvalid, subject, "function %s names context %q which the component does not declare", f.ID, name))
 			}
+		}
+		if f.Capability != "" {
+			if _, ok := canonical(string(f.Capability)); !ok {
+				add(invalid(DiagComponentInvalid, subject, "function %s capability %q is not a canonical ID", f.ID, f.Capability))
+			}
+		}
+		if f.Pattern != "" {
+			if _, ok := canonical(string(f.Pattern)); !ok {
+				add(invalid(DiagComponentInvalid, subject, "function %s pattern %q is not a canonical ID", f.ID, f.Pattern))
+			}
+		}
+		seenValidation := map[core.CanonicalID]bool{}
+		for _, validation := range f.Validations {
+			if _, ok := canonical(string(validation)); !ok {
+				add(invalid(DiagComponentInvalid, subject, "function %s validation %q is not a canonical ID", f.ID, validation))
+			}
+			if seenValidation[validation] {
+				add(invalid(DiagComponentInvalid, subject, "function %s validation %q appears more than once", f.ID, validation))
+			}
+			seenValidation[validation] = true
 		}
 	}
 	return out
@@ -478,9 +672,23 @@ func ValidateBinding(b Binding) []ValidationError {
 			add(invalid(DiagBindingDuplicate, subject, "item %s is bound more than once", key))
 		}
 		seenItems[key] = true
-		if _, ok := canonical(string(item.Attribute)); !ok {
-			add(invalid(DiagUnknownAttribute, subject, "attribute %q is not a canonical ID", item.Attribute))
+		if item.Attribute != "" && item.Of != "" {
+			add(invalid(DiagBindingAliasAndAttribute, subject, "item %s names both attribute and of", key))
+			continue
 		}
+		if item.Attribute != "" {
+			if _, ok := canonical(string(item.Attribute)); !ok {
+				add(invalid(DiagUnknownAttribute, subject, "attribute %q is not a canonical ID", item.Attribute))
+			}
+			continue
+		}
+		if item.Of != "" {
+			if _, _, _, _, err := parseAliasRef(item.Of); err != nil {
+				add(invalid(DiagBindingAliasUnknown, subject, "item %s alias %q: %v", key, item.Of, err))
+			}
+			continue
+		}
+		add(invalid(DiagUnknownAttribute, subject, "item %s names neither attribute nor of", key))
 	}
 	seenContext := map[string]bool{}
 	for i, ctx := range b.Context {

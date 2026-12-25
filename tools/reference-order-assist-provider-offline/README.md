@@ -46,25 +46,98 @@ Person/役割/Datasetへ写す参照Adapterである。**第二の承認Engine�
 - `OrgAccessBinding` は、principal→Person、policy role→組織role、case→HandlingUnitの
   **配備が決めた対応**を必須にする。対応が無い場合は拒否ではなく実行エラーにする。
 - `Case` は現在stageのroleを組織roleへ写し、`DecideApproval`へ渡す。
+- `ApproverBasesByPolicyRole` は任意の拡張で、policy roleごとに候補導出を
+  **責任**（対象HandlingUnitへの有効な`Responsibility`）と**上司**（HandlingUnit内のPosition就任者）へ
+  広げられる。未宣言なら従来どおりrole根拠だけである。この拡張は**候補導出の幅**だけを変え、
+  Grant・実行権限・commit保証を与えない。
 - `Delegations` はoapoの日付（閉区間の業務日）をorgaccessの閉区間へ写す。principalはPersonではないため、
   対応表なしに同一視しない。
-- 職務分掌（`Stage.Exclude`）はstage IDの宣言であり、このAdapterでは**未接続**。現在Grant・Effect・
-  承認実行も未接続である。
+
+`Server.DecideThroughOrgAccessFromDatabase` は、既存`orgaccess/postgres.Loader`から実組織Datasetを読み、
+CaseDatabaseの実ケース/規程/代理・配備mappingと組み合わせて候補導出・承認適格性を**preflight-only**として評価し、
+適格な場合だけ既存`Server.Decide`を呼ぶ。値入力版の`Server.DecideThroughOrgAccess`もあり、合成試験に使う。
+既存`Server.Decide`は別にCase/quote/stage/runtime role・
+delegation/SoDを取引内で検査し、approval_actionとCaseのstage/statusをcommitする。
+orgaccessで不適格なら操作へ到達しない。組織Datasetはoapo transactionと原子的な同一Snapshot
+ではないため、preflight eligibilityはGrant/commit保証ではない。
+
+`TestDecideThroughOrgAccessGatesTheExistingBusinessOperation` は、使い捨てPostgreSQLで
+実org Datasetとcase/policy/delegation表を読み、(1) manager適格→approval_actionが1行増えCaseがS2へ進む、
+(2) self-approval→operation未到達、(3) delegate適格→on_behalf_ofを記録、
+(4) noncandidate→operation未到達、(5) orgaccessはeligibleでもoapo runtime role不一致→
+`ErrNotAuthorized`・承認行は増えないが拒否audit eventは記録、を固定する。さらに、6番目のsubtestは別プロセスの実CLI argvを通し、実DBからCASE-5を読み、approval commit後のCaseを再読込する。7番目は、既存`Server.Decide`が受理後にDB障害で落ちた場合を固定する。commit結果は
+`not-attempted`/`approval-committed`/`refusal-recorded`/`unknown`で区別する。
+
+commit状態の意味を混同しない:
+
+| 状態 | 意味 | 誤って読んではいけないこと |
+| --- | --- | --- |
+| `not-attempted` | preflight（org-access・配備mapping・oapo case読取り）で止まり、既存`Server.Decide`を一度も呼んでいない | 「処理は成功した」「副作用は無い」 |
+| `approval-committed` | `Server.Decide`がnilを返した。承認取引はcommit済み | 外部Effect、通知、Receiptの受領 |
+| `refusal-recorded` | `Server.Decide`の拒否eventがcommitされ、承認行は書かれていない | 「何も起きなかった」（拒否記録は残る）。また一部の拒否は**承認行を書いたうえで取り消す**（下記） |
+| `unknown` | 既存`Server.Decide`を呼んだが、拒否sentinel以外のerrorで終わった。commit可否は不明 | 「失敗したので再送してよい」 |
+
+**`refusal-recorded`の意味**：`Server.Decide`の12の拒否sentinelはすべて、承認行のINSERTより**前**に`refuse`経由で返る（`approval.go`の`refuse(Err...)`呼出しは`recordEvent`と`INSERT INTO oapo.approval_action`より前）。`refuse`は`decision-refused`eventだけをcommitするため、`refusal-recorded`は「この試行は承認行を書いていない」ことを意味する。ただし**承認行が増えないこと**と**以前の承認が有効なままであること**は別で、後者の保証はここではしない。`sendback`は承認行のINSERTと以前の承認の無効化を行う**成功する業務操作**であり、拒否ではない。本Referenceの`DecideThroughOrgAccess`が対象とするのは`approve`だけであり、`not-attempted`/`unknown`のどちらでも**結果照会なしに再送しない**ことを呼出側の条件とする。
+
+実行時の実験は、
+別プロセスで `go run ./cmd/tei-order-assist-offline approve` を起動し、org schema・mapping schema・
+case・actor・digest・as-ofを引数で渡し、DSNは`TEI_ORGACCESS_PG_DSN`環境変数から読む。`-confirm-case`
+が`-case`と完全一致しない要求は拒否する。成功時JSONでもeligibilityはpreflight-only、commitは既存Serverのnil応答後だけ
+`approval-committed`になる。DSNやcredentialをargvに直接置かず、明示された対象caseを確認して実行する。
+
+実行するCLIは次のとおり（DSN credentialは環境変数に置き、argvへ渡さない）。実運用では、承認対象case・digest・actor・配備mappingを確認してから使う。
+
+```sh
+TEI_ORGACCESS_PG_DSN="$APPROVED_ORDER_ASSIST_DSN" \
+  go run ./cmd/tei-order-assist-offline approve \
+  -org-schema <organization-schema> -mapping-schema <deployment-mapping-schema> \
+  -case CASE-1001 -actor principal-17 \
+  -if-match sha256:<quote-digest> \
+  -as-of 2026-12-15T00:00:00Z -confirm-case CASE-1001
+```
+
+`-confirm-case`は`-case`と完全一致必須。成功JSONはeligibilityを`preflight-only`、commitを`approval-committed`として別々に示す。orgaccess拒否は`not-attempted`、runtime拒否は`refusal-recorded`、結果不明は`unknown`。非0終了時は結果JSONとstderrを確認し、`unknown`を盲目的に再送しない。
+
+### 組織の変化とpreflightの限界（独立Expectedで固定）
+
+判定後の**組織の変化**は、この参照実装では保証しない。`TestDecideThroughOrgAccessGatesTheExistingBusinessOperation`の
+8番目のsubtestが、その限界を反例として固定する。
+
+- 直前のDataset snapshotでは`person-01`が候補であり、そのsnapshotを値入力版へ渡すと既存`Server.Decide`が実行されcommitされる（**望ましい挙動ではない**）。
+- 同じ要求をDB読取り版（`DecideThroughOrgAccessFromDatabase`）へ渡すと、組織表の変更を再読取りして`ineligible/not_eligible`になり、`approval_action`は増えない。
+
+この対照は二つを同時に示す。(1) `orgaccess`の所属ゲート自体は正しく機能する。(2) 限界は**snapshotの鮮度**だけであり、呼出側が古い値Datasetを渡すと検出しない。したがって`EligibilityScope="preflight-only"`は飾りではなく、この限界を結果にも明示するための値である。組織変更と業務commitの原子的な統合は**未達**（#1174/#2386のOwner判断）で、値入力版を使う呼出側は自ら現在性を担保する必要がある。
 
 試験 `TestOrgAccessBindingMapsTheExistingApprovalModel` は `testdata/approval-policy-v1.json` と
 合成Datasetで、role承認・代理承認・本人不可・未対応の実行エラーを固定する。
 
+試験 `TestOrgAccessBindingForwardsOptionalApproverBases` は、未宣言の配備がrole根拠のままであること、
+`Responsibility`宣言が責任候補だけを、`Supervisor`宣言が上司候補だけを追加すること、
+両宣言が互いを混同しないことを固定する。期待値は`orgaccess`の規則であり、Adapterが独自に
+適格性を作らないことを示す。
+
 `orgaccess_binding_db.go` の `CaseDatabase` は、既存の `oapo.approval_case` /
 `oapo.credit_step` / `oapo.policy` / `oapo.delegation` を**読み取り専用**で読み、
 配備固定のmapping schema（`person_principal` / `policy_role` / `case_handling_unit`）から
-`OrgAccessBinding` を組み立てる。`oapo`表は作成せず、Ownerの移行手順に任せる。
-
+`OrgAccessBinding` を組み立てる。`policy_role` は `org_role` に加えて
+`include_responsibility` / `include_supervisor`（既定`false`）を持ち、配備が明示した時だけ
+上の候補導出拡張が有効になる。**この2列は必須**である。`loadPolicyRoles` は
+読取りで未定義列が報告され、カタログでも必須列の欠落を確認できた場合に、列名と直し方を返す
+（生のPostgreSQLのメッセージだけにしない）。旧い2列だけの表は、`MappingSQL()` が返す
+`ALTER TABLE ... ADD COLUMN IF NOT EXISTS` を1回適用すれば現在の形になり、元の行は残り、
+basesは未宣言（role根拠のみ）として読める。`MappingSQL()` は冪等で、2回適用しても安全である。
+互換用の第二の読み方は持たない——黙って役だけで動く「旧モード」を特別な状態として作らないため。
+`oapo`表は作成せず、Ownerの移行手順に任せる。
+試験 `TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt` が、
+旧形で作った表で実PostgreSQLを読み、(a) 名前付きエラーの内容、(b) `MappingSQL()` 適用後の
+読取りと元の行の残存、(c) 2回適用の冪等性を検証する。
 試験 `TestCaseDatabaseReadsTheExistingTablesAndMappings` は、使い捨てPostgreSQLに
 最小の`oapo`表とmapping表を作り、caseの`quote_digest`・`tenant`・`amount_minor`・
 `policy_version`・`stage`、policy JSON、delegation行を実際にSELECTする。`binding.Case`→
-`DecideApproval`まで通し、role承認と代理承認（`onBehalfOf`付き）を確認する。
-これは**既存表の最小参照スキーマ**であり、本番の`oapo`制約・Role・履歴の完全性は保証しない。
-`oapo.approval_action`の承認履歴・職務分掌・Effect/Receiptは**NOT RUN**。
+`DecideApproval`まで通し、role承認と代理承認（`onBehalfOf`付き）を確認する。`policy_role`の
+`include_responsibility=true`行が`ApprovalPolicy.IncludeResponsibility`へ実際に届くことも確認する。
+これは**既存表の最小参照スキーマ**であり、本番`oapo`の制約・Role・履歴の完全性は保証しない。
+本番の`Stage.Exclude`による職務分掌・Effect/Receipt・通知は**NOT RUN**。既存の`Server.Decide`が持つ職務分掌の実行時検査は、以下のcommit側の二段目として維持される。
 
 ## 要件ごとの作り
 

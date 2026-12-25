@@ -108,7 +108,7 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		_ = tx.Rollback()
 		return err
 	}
-	if err := checkDeclaredApplyPolicy(ctx, tx, definition, history, offending, policy); err != nil {
+	if err := checkDeclaredApplyPolicy(ctx, tx, definition, declarations, history, offending, policy); err != nil {
 		_ = tx.Rollback()
 		return err
 	}

@@ -180,7 +180,7 @@ func TestRenamePlanForTheKeyAttributeIncludesTheRunPlan(t *testing.T) {
 	params := mustJSON(t, map[string]any{
 		"textDocument": map[string]any{"uri": uri},
 		"position":     map[string]any{"line": line, "character": character + 5},
-		"newName":      "legacy.order.ordered_quantity",
+		"newName":      "orderedQuantity",
 	})
 	result, err := s.rename(params)
 	if err != nil {
@@ -221,7 +221,7 @@ func TestRenamePlanForTheOutputDataIncludesTheRunPlan(t *testing.T) {
 	params := mustJSON(t, map[string]any{
 		"textDocument": map[string]any{"uri": uri},
 		"position":     map[string]any{"line": line, "character": character + 5},
-		"newName":      "legacy.order.moved",
+		"newName":      "Moved",
 	})
 	result, err := s.rename(params)
 	if err != nil {
