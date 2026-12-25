@@ -59,7 +59,7 @@ jobs:
       GOWORK: off
       GOFLAGS: ''
       GOTOOLCHAIN: local
-      TEI_ODR_POSTGRES_DSN: postgres://tei_odr:local_fixture_only@127.0.0.1:5432/tei_odr?sslmode=disable
+      TEI_ODR_DSN: postgres://tei_odr:local_fixture_only@127.0.0.1:5432/tei_odr?sslmode=disable
       TEI_ODR_CONFIRM_ISOLATED: tei_odr
     steps:
       - name: Checkout

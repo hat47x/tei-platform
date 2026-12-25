@@ -16,7 +16,7 @@ import (
 func TestPostgresOrderDataRealizationChain(t *testing.T) {
 	dsn := os.Getenv(DSNEnv)
 	if dsn == "" {
-		t.Skip("requires the dedicated PostgreSQL database (TEI_ODR_POSTGRES_DSN); skip is not a pass")
+		t.Skip("requires the dedicated PostgreSQL database (TEI_ODR_DSN); skip is not a pass")
 	}
 	if os.Getenv(ConfirmEnv) != ConfirmValue {
 		t.Fatalf("%s must be %q to confirm the database is disposable", ConfirmEnv, ConfirmValue)
