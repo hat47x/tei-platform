@@ -98,7 +98,7 @@ print("rec workspace files",src[len(d):],sem[len(d):]); print("rec mapping",repr
 db=pg("CREATE TABLE o(id bigint PRIMARY KEY, legacy bigint UNIQUE, up bigint REFERENCES o(legacy)); INSERT INTO o VALUES(7,1,NULL);"); g=plan2("postgres",d,dsn(db)); ck("self reference to an unmapped column is kept",only_add(g) and "kept foreign key" in g[2],g)
 db=pg("CREATE TABLE o(id bigint PRIMARY KEY, legacy bigint UNIQUE); ALTER TABLE o ADD CONSTRAINT o_fk FOREIGN KEY (id) REFERENCES o(legacy) NOT VALID;"); w=ws(); g=plan2("postgres",w[0],dsn(db)); ck("a foreign key from a mapped column to an unmapped one is kept",only_add(g) and "kept foreign key o_fk on public.o:" in g[2],g); print("rec main =>",plan2("postgres",w[0],dsn(db),b=M)[:2]); plan2("postgres",w[0],dsn(db),"-write-version"); g=run(B,db,w,V(1)); ck("it is still there after apply",g=="applied" and psql(db,"select count(*) from pg_constraint where conname='o_fk'")=="1",g)
 db=pg("CREATE TABLE o(id bigint PRIMARY KEY); CREATE UNIQUE INDEX u ON o(id); CREATE TABLE audit(oid bigint); ALTER TABLE audit ADD FOREIGN KEY (oid) REFERENCES o(id);"); w=ws(); rec("kept table, unmapped unique index beside the key",plan2("postgres",w[0],dsn(db)))
-db=pg("CREATE TABLE o(id bigint NOT NULL); CREATE UNIQUE INDEX u ON o(id); CREATE TABLE audit(oid bigint REFERENCES o(id)); ALTER TABLE o ADD PRIMARY KEY (id);"); w=ws(); rec("kept table references an unmapped unique index: plan",plan2("postgres",w[0],dsn(db),"-write-version")); rec("... apply",run(B,db,w,V(1),"-allow-destructive",V(1))); rec("... index and key left",psql(db,"select (select count(*) from pg_indexes where indexname='u')||'|'||(select count(*) from pg_constraint where contype='f')"))
+db=pg("CREATE TABLE o(id bigint NOT NULL); CREATE UNIQUE INDEX u ON o(id); CREATE TABLE audit(oid bigint REFERENCES o(id)); ALTER TABLE o ADD PRIMARY KEY (id);"); w=ws(); g=plan2("postgres",w[0],dsn(db)); ck("pg: the unique index a kept table references is kept",only_add(g) and "kept index u on public.o" in g[2],g); plan2("postgres",w[0],dsn(db),"-write-version"); g=run(B,db,w,V(1)); ck("pg: applied, index and key left",g=="applied" and psql(db,"select (select count(*) from pg_indexes where indexname='u')||'|'||(select count(*) from pg_constraint where contype='f')")=="1|1",g)
 print("## sqlite")
 def lite(sql):
     global n; n+=1; p=f"/tmp/u{n}.db"; c=sqlite3.connect(p); c.executescript("CREATE TABLE o(id INTEGER NOT NULL, PRIMARY KEY(id)); INSERT INTO o VALUES(7);"+sql); c.close(); return p
@@ -106,5 +106,26 @@ for label,sql,k in (("table",AUD,"main.legacy_audit"),("view","CREATE VIEW v AS 
     p=lite(sql); g=plan2("sqlite",ws()[0],p); ck(label+": plan",only_add(g) and ("kept "+k+":") in g[2],g); print("rec",label+": main","=>",plan2("sqlite",ws()[0],p,b=M)[:2])
     c=sqlite3.connect(p); [c.executescript(s) for s in g[1]]; ck(label+": still there after the plan is run",c.execute("select count(*) from "+k.split(".")[1]).fetchone()[0]==1,c.execute("select name from sqlite_master where type in ('table','view') order by 1").fetchall()); c.close()
 n+=1; p=f"/tmp/u{n}.db"; c=sqlite3.connect(p); c.executescript("CREATE TABLE legacy_audit(id INTEGER PRIMARY KEY); CREATE TABLE o(id INTEGER NOT NULL REFERENCES legacy_audit(id), PRIMARY KEY(id));"); c.close(); g=plan2("sqlite",ws()[0],p); ck("a foreign key of the mapped table to an undeclared one is kept",only_add(g) and "kept foreign key" in g[2],g)
+PREV=os.path.abspath(BIN["prev"])
+OT="CREATE TABLE o(id INTEGER NOT NULL, note TEXT%s, PRIMARY KEY(id)); INSERT INTO o(id,note) VALUES(7,'k');"; AU="CREATE TABLE audit(n TEXT REFERENCES o(note)); INSERT INTO audit VALUES('k');"; UI="CREATE UNIQUE INDEX u ON o(note);"
+def db2(sql):
+    global n; n+=1; p=f"/tmp/u{n}.db"; c=sqlite3.connect(p); c.executescript(sql); c.close(); return p
+def usable(c,t,col):
+    def ins(v):
+        try: c.execute(f"INSERT INTO {t}({col}) VALUES(?)",(v,)); return "ok"
+        except sqlite3.Error as e: return str(e)
+        finally: c.rollback()
+    c.execute("PRAGMA foreign_keys=ON"); return ins("k"),ins("absent"),c.execute("select count(*) from o").fetchone()[0],c.execute(f"select count(*) from {t}").fetchone()[0]
+GOOD=("ok","FOREIGN KEY constraint failed",1,1)
+for label,sql,t,col,brk in (("unique index",OT%""+AU+UI,"audit","n",True),("unique constraint",OT%" UNIQUE"+AU,"audit","n",False),("two columns, other order",OT%""+"CREATE TABLE audit(n TEXT, i INTEGER DEFAULT 7, FOREIGN KEY(i,n) REFERENCES o(id,note)); INSERT INTO audit(n) VALUES('k'); CREATE UNIQUE INDEX u ON o(note,id);","audit","n",True)):
+    for who,b2 in (("before",PREV),("after",B)):
+        p=db2(sql); c=sqlite3.connect(p); a0=usable(c,t,col); c.close(); g=plan2("sqlite",ws()[0],p,b=b2); c=sqlite3.connect(p)
+        if g[0]==0: [c.executescript(s) for s in g[1]]
+        a1=usable(c,t,col); c.close(); lab=f"sqlite, {label} a kept table references, {who} this change"
+        if who=="before": print("rec",lab,"=>",g[:2],a0,a1,g[2][-150:])
+        else: ck(lab,a0==GOOD and a1==GOOD and g[0]==0 and g[1]==[] and "a foreign key that is kept references it" in g[2],(g,a0,a1))
+        if who=="before" and brk: ck("... the counterexample is real","mismatch" in a1[0],a1)
+p=db2("CREATE TABLE o(id INTEGER NOT NULL, note TEXT NOT NULL PRIMARY KEY); INSERT INTO o VALUES(7,'k');"+AU); g=plan2("sqlite",ws()[0],p); ck("sqlite, primary key change under a kept table writes no plan",g[0]!=0,g)
+p=db2(OT%""+UI); g=plan2("sqlite",ws()[0],p); ck("sqlite control: an unreferenced unique index is still dropped",g[0]==0 and len(g[1])==1 and "DROP INDEX" in g[1][0],g)
 p=lite("CREATE TABLE tei_migration_history(version TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at TEXT NOT NULL, tool TEXT NOT NULL);"); g=plan2("sqlite",ws()[0],p); ck("TEI's own history is not listed as kept",only_add(g) and "history" not in g[2],g)
 print("NG:",bad); sys.exit(bool(bad))
