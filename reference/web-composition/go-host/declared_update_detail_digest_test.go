@@ -4,10 +4,13 @@ package webcomposition
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"tei/internal/operations"
+	"tei/internal/saveunit"
 )
 
 func TestADetailDigestIsRequiredExactlyWhenDeclared(t *testing.T) {
@@ -51,5 +54,18 @@ func TestADetailDigestIsRequiredExactlyWhenDeclared(t *testing.T) {
 		if stated := input.DetailDigest != ""; stated != (c.guarded && c.status == 0) {
 			t.Errorf("%s: carried digest %q", c.name, input.DetailDigest)
 		}
+	}
+}
+
+// Save errors nest: the header's absence is reported inside a read failure.
+func TestASaveRefusalIsFoundThroughNestedSaveErrors(t *testing.T) {
+	nested := fmt.Errorf("invoke: %w", &saveunit.SaveError{Code: "SAVE_PG_READ_FAILED", Cause: &saveunit.SaveError{Code: "SAVE_PG_PARENT_MISSING"}})
+	for code, want := range map[string]bool{"SAVE_PG_READ_FAILED": true, "SAVE_PG_PARENT_MISSING": true, "SAVE_DETAIL_DIGEST_CONFLICT": false} {
+		if got := saveRefusedWith(nested, code); got != want {
+			t.Errorf("%s: %v, want %v", code, got, want)
+		}
+	}
+	if saveRefusedWith(nil, "SAVE_PG_READ_FAILED") || saveRefusedWith(errors.New("x"), "SAVE_PG_READ_FAILED") {
+		t.Error("an error without a save code matched")
 	}
 }

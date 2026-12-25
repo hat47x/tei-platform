@@ -361,9 +361,9 @@ func invocationAnswer(err error) (int, DeclaredUpdateAnswer) {
 	// the Invoker does not report that as a conflict.
 	case code == "COMMAND_RESOURCE_CONFLICT" && errors.As(err, &conflict):
 		return http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: conflict.FailureCode(), Conflict: conflictKind(conflict)}
-	case code == "COMMAND_RESOURCE_CONFLICT" && saveunit.RefusedWith(err, "SAVE_DETAIL_DIGEST_CONFLICT"):
+	case code == "COMMAND_RESOURCE_CONFLICT" && saveRefusedWith(err, "SAVE_DETAIL_DIGEST_CONFLICT"):
 		return http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: "SAVE_DETAIL_DIGEST_CONFLICT", Message: "the detail rows are no longer the ones the caller read"}
-	case code == "COMMAND_RESOURCE_CONFLICT" && saveunit.RefusedWith(err, "SAVE_PG_PARENT_MISSING"):
+	case code == "COMMAND_RESOURCE_CONFLICT" && saveRefusedWith(err, "SAVE_PG_PARENT_MISSING"):
 		return http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: "SAVE_EXPECTED_STATE_CONFLICT", Conflict: ConflictMissing}
 	case code == "COMMAND_TRANSACTION_BEGIN_FAILED" && errors.Is(err, saveunit.ErrIsolationPrerequisite):
 		return http.StatusServiceUnavailable, DeclaredUpdateAnswer{Status: "rejected", Code: "ENVIRONMENT_PREREQUISITE_MISMATCH", Message: "default_transaction_isolation"}
@@ -391,6 +391,22 @@ func invocationAnswer(err error) (int, DeclaredUpdateAnswer) {
 		}
 		return status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message}
 	}
+}
+
+// saveRefusedWith reports whether the save unit refused with code before it
+// wrote. Save errors nest, so every one in the chain is looked at.
+func saveRefusedWith(err error, code string) bool {
+	for err != nil {
+		var refused *saveunit.SaveError
+		if !errors.As(err, &refused) {
+			return false
+		}
+		if refused.Code == code {
+			return true
+		}
+		err = refused.Unwrap()
+	}
+	return false
 }
 
 // RowVersionStale compares two row versions as the UPDATE does, so "01" is 1. A

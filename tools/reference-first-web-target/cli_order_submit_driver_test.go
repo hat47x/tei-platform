@@ -33,6 +33,7 @@ import (
 //	3 not-committed "not submitted order N (denied|resource-conflict); <next action>"
 //	4 uncertain    "unconfirmed order N; run lookup-order N"
 //	5 failed       "failed order N; inspect the result with lookup-order N"
+//	5 lookup failed or refused "could not look up order N (denied); whether it was submitted is not known"
 //	6 not-recorded "no record for order N; inspect the order before retrying"
 //	2 usage error  "usage: submit-order <id> | lookup-order <id>"
 const (
@@ -80,6 +81,15 @@ func cliOrderRun(ctx context.Context, caller submit.Caller, args []string, stdou
 		out, err = caller.Execute(ctx, grant, cliIntent(id))
 	} else {
 		out, err = caller.Lookup(ctx, grant, cliIntent(id))
+		if out.Disposition == submit.Failed {
+			// The lookup failed or was refused; an earlier submit may have written.
+			reason := ""
+			if out.Status != "" {
+				reason = fmt.Sprintf(" (%s)", out.Status)
+			}
+			fmt.Fprintf(stdout, "could not look up order %d%s; whether it was submitted is not known\n", id, reason)
+			return cliExitFailed
+		}
 	}
 	if errors.Is(err, submit.ErrIntentRejected) {
 		fmt.Fprintf(stdout, "not submitted order %d (rejected)\n", id)
