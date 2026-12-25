@@ -18,7 +18,7 @@ on:
       - 'plan/**'
       - 'docs/**'
   push:
-    branches: [main]
+    branches: [claude06/ci-join-base-20261225]
     paths-ignore:
       - 'plan/**'
       - 'docs/**'
