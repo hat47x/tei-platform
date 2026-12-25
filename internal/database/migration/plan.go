@@ -23,8 +23,17 @@ func CompareApplicationSchema(desired, actual physical.SchemaSnapshot, provider 
 		})
 		if declared < 0 {
 			actual.Tables = slices.DeleteFunc(slices.Clone(actual.Tables), isSQLiteHistory)
-		} else if !isSQLiteHistory(desired.Tables[declared]) {
-			return schemadiff.Diff{}, fmt.Errorf("main.%s in the database is the migration history of a generated application, and the model declares another table with that name; give the declared table another name", MigrationHistoryTable)
+		} else {
+			diff, err := schemadiff.Compare(desired.Normalize(), actual.Normalize())
+			if err != nil {
+				return schemadiff.Diff{}, err
+			}
+			if !isSQLiteHistory(desired.Tables[declared]) || slices.ContainsFunc(diff.Changes, func(change schemadiff.Change) bool {
+				return strings.EqualFold(change.Table, "main."+MigrationHistoryTable)
+			}) {
+				return schemadiff.Diff{}, fmt.Errorf("main.%s in the database is the migration history of a generated application, and the model declares that table differently; give the declared table another name, or remove it from the model", MigrationHistoryTable)
+			}
+			return diff, nil
 		}
 	}
 	if provider != environment.ProviderPostgres {
