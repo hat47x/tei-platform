@@ -41,27 +41,38 @@ type DialogueChannel struct {
 	// declares no command binding, or when the two names agree, so the common
 	// case stays quiet. A channel that hands a collected value to the CLI reads
 	// this map instead of assuming the names are the same (#6806 follow-up).
-	ParameterNames  map[string]string   `json:"parameterNames,omitempty"`
-	Slots           []DialogueSlot      `json:"slots,omitempty"`
-	Utterances      []DialogueUtterance `json:"utterances,omitempty"`
-	Outcomes        []DialogueOutcome   `json:"outcomes,omitempty"`
-	Projections     []ChannelProjection `json:"projections"`
-	AuthorityLimits []string            `json:"authorityLimits"`
+	ParameterNames map[string]string `json:"parameterNames,omitempty"`
+	Slots          []DialogueSlot    `json:"slots,omitempty"`
+	// FixedInputs are the server-bound values carried from the contract. A
+	// matching slot is read-only and names its FixedValue; a channel must not
+	// ask the caller to choose it.
+	FixedInputs []FixedInput `json:"fixedInputs,omitempty"`
+	// ReadPreconditions are the same displayed-read reservations the form
+	// carries. They name read-version/read-state inputs a channel takes from
+	// the displayed row, not values it invents for the caller to choose.
+	ReadPreconditions []ReadPrecondition  `json:"readPreconditions,omitempty"`
+	Utterances        []DialogueUtterance `json:"utterances,omitempty"`
+	Outcomes          []DialogueOutcome   `json:"outcomes,omitempty"`
+	Projections       []ChannelProjection `json:"projections"`
+	AuthorityLimits   []string            `json:"authorityLimits"`
 }
 
 // DialogueSlot is one value a channel must obtain. Name is the same local name
 // the CLI's -input pairs, the screen's input and the API body use, so the
 // channels ask for the same thing by the same name.
 type DialogueSlot struct {
-	Name     string   `json:"name"`
-	Label    string   `json:"label"`
-	Type     string   `json:"type,omitempty"`
-	Required bool     `json:"required"`
-	ReadOnly bool     `json:"readOnly,omitempty"`
-	Key      bool     `json:"key,omitempty"`
-	Values   []string `json:"values,omitempty"`
-	Role     string   `json:"role,omitempty"`
-	Prompt   string   `json:"prompt"`
+	Name     string `json:"name"`
+	Label    string `json:"label"`
+	Type     string `json:"type,omitempty"`
+	Required bool   `json:"required"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
+	// FixedValue is the declared server-bound value. When set, ReadOnly is true
+	// and the value is not a caller choice.
+	FixedValue string   `json:"fixedValue,omitempty"`
+	Key        bool     `json:"key,omitempty"`
+	Values     []string `json:"values,omitempty"`
+	Role       string   `json:"role,omitempty"`
+	Prompt     string   `json:"prompt"`
 	// Default is the attribute's declared initial value; the channel offers it
 	// before the caller states one. It is absent when the attribute declares none
 	// and when the declaration is an explicit empty value (the state travels in
@@ -170,16 +181,18 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 	}
 	form := formForContract(world, contract)
 	out := DialogueChannel{
-		SchemaVersion:   DialogueChannelSchemaVersion,
-		Effect:          dialogueChannelEffectRO,
-		Operation:       form.Operation,
-		Kind:            form.Kind,
-		Target:          form.Target,
-		Title:           form.Title,
-		Origin:          form.Origin,
-		OverriddenBy:    form.OverriddenBy,
-		Binding:         contract.Binding,
-		AuthorityLimits: append([]string(nil), dialogueChannelAuthorityLimits...),
+		SchemaVersion:     DialogueChannelSchemaVersion,
+		Effect:            dialogueChannelEffectRO,
+		Operation:         form.Operation,
+		Kind:              form.Kind,
+		Target:            form.Target,
+		Title:             form.Title,
+		Origin:            form.Origin,
+		OverriddenBy:      form.OverriddenBy,
+		Binding:           contract.Binding,
+		FixedInputs:       append([]FixedInput(nil), contract.FixedInputs...),
+		ReadPreconditions: append([]ReadPrecondition(nil), form.ReadPreconditions...),
+		AuthorityLimits:   append([]string(nil), dialogueChannelAuthorityLimits...),
 	}
 
 	for _, field := range form.Fields {
@@ -219,8 +232,22 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 	out.Projections = dialogueProjections(out,
 		dialogueViewPatterns(world, applicationID, core.CanonicalID(form.Target)),
 		capabilityHasCommandPattern(world, applicationID, out.Binding),
-		httpBindingForCapability(world, out.Binding))
+		httpBindingForCapability(world, out.Binding, routeBasis(contract.Basis, contract.OverriddenBy)),
+		capabilityRunsTransition(world, out.Binding))
 	return out, nil
+}
+
+// capabilityRunsTransition reports whether a transition of any application runs
+// the capability. The CLI names only the capability, so the store refuses it.
+func capabilityRunsTransition(world ir.World, capability string) bool {
+	for _, app := range world.Applications {
+		for _, pattern := range app.Patterns {
+			if capability != "" && pattern.Transition != nil && string(pattern.Capability) == capability {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // dialogueSlotFor turns one contract field into the slot every channel asks
@@ -231,14 +258,15 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 // free-text value without a second type table.
 func dialogueSlotFor(field FormField, declared map[core.CanonicalID]semantic.Type, kind string) DialogueSlot {
 	slot := DialogueSlot{
-		Name:     string(field.Name),
-		Label:    field.Label,
-		Type:     string(field.Type),
-		Required: field.Required,
-		ReadOnly: field.ReadOnly,
-		Key:      field.Key,
-		Values:   append([]string(nil), field.Values...),
-		Role:     field.Role,
+		Name:       string(field.Name),
+		Label:      field.Label,
+		Type:       string(field.Type),
+		Required:   field.Required,
+		ReadOnly:   field.ReadOnly,
+		FixedValue: field.FixedValue,
+		Key:        field.Key,
+		Values:     append([]string(nil), field.Values...),
+		Role:       field.Role,
 	}
 	// The attribute contract travels with the field; a channel that collected its
 	// own default, limit or rule list would be deriving a second meaning. A
@@ -281,6 +309,8 @@ func dialogueSlotFor(field FormField, declared map[core.CanonicalID]semantic.Typ
 		slot.Prompt = "明細の集合は画面で指定する（" + label + "）"
 	case slot.Role == dialogueChannelDigest:
 		slot.Prompt = "明細ダイジェストは画面で指定する（" + label + "）"
+	case slot.FixedValue != "":
+		slot.Prompt = label + " はサーバーが固定する値 " + slot.FixedValue + "（利用者は選ばない）"
 	case len(slot.Values) > 0:
 		slot.Prompt = label + " を次から選ぶ: " + strings.Join(slot.Values, ", ")
 	default:
@@ -356,7 +386,7 @@ func dialogueUtterance(channel, template string, slots []string) DialogueUtteran
 // binding, which is the route `tei view -command` actually runs. A bound
 // write without one has no receiver on the CLI: the projection reports the
 // gap instead of publishing a command that fails.
-func dialogueProjections(channel DialogueChannel, viewPatterns []string, hasCommandPattern bool, httpBinding *application.InteractionBinding) []ChannelProjection {
+func dialogueProjections(channel DialogueChannel, viewPatterns []string, hasCommandPattern bool, httpBinding *application.InteractionBinding, hasTransition bool) []ChannelProjection {
 	deferred := deferredSlots(channel.Slots)
 
 	gui := ChannelProjection{
@@ -407,6 +437,15 @@ func dialogueProjections(channel DialogueChannel, viewPatterns []string, hasComm
 	default:
 		cli.Support = dialogueChannelUnsupported
 		cli.Reason = "the derived write names no capability, so no channel can execute it yet; the CLI runs capabilities rather than derived operation IDs"
+	}
+	if hasTransition {
+		// A declared transition needs its fixed target, source state and guards
+		// applied together. The capability-level CLI route does not bind those
+		// declarations, so this entry is not advertised for the operation until
+		// the CLI can carry them.
+		cli.Support = dialogueChannelUnsupported
+		cli.Name = channel.Operation
+		cli.Reason = "a declared transition binds a source state, fixed target and guards; the CLI view -command route does not apply those declarations, so this operation is not advertised through the CLI"
 	}
 	httpAPI := ChannelProjection{
 		Channel: dialogueChannelHTTPAPI,

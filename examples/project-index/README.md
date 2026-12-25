@@ -47,7 +47,7 @@ go run ./tools/readme-bdd -readme examples/project-index/README.md
 | I2 | 索引を一枚足した段階（`one-feature`）は `result.mode: indexed` を返し、管理対象2件・所有2件である | §何を比べるかのS1行（2026-12-15実測） |
 | I3 | 親子三枚の段階（`nested`）は読み順 `design` → `customer` → `sales` と、`sales` から `customer.customer` への宣言・観測の一致した参照を返す | §何を比べるかのS2行と§実行の「読み順の3番目」、`semantic/*/index.tei.md`（2026-12-15実測） |
 | I4 | 実在しないフィーチャを `-trace` で名指すと、空の地図ではなく `PROJECT_INDEX_FEATURE_UNKNOWN` で拒否する | §実行の約束と実測（2026-12-15: `ok:false`・`error.code PROJECT_INDEX_FEATURE_UNKNOWN`・標準出力はJSON封筒） |
-
+| I5 | 顧客の定義を変更するとき、`-trace customer` は、営業の能力が顧客を入力として読む箇所をファイルと行で示す | [`input customer customer.customer` の宣言](nested/semantic/sales/capability.tei#L5) |
 ```tei-readme-bdd
 {
   "format": "tei.readme-bdd/v0",
@@ -147,6 +147,37 @@ go run ./tools/readme-bdd -readme examples/project-index/README.md
 ```
 
 `I1`・`I2` は**索引の有無だけ**を変えた二つの独立した作業領域を比べる。同じ作業領域を編集して比べるのではないため、片方の結果から他方を導けない。`I3` の `startHere` は配列全体を列挙して**読み順**まで固定する（順序がこの段階の主張だから）。`I4` は「見つからない対象を空の地図で表さない」失敗条件である。
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "I5-customer-impact-source-location",
+  "constraint": "I5",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./cmd/tei", "project-index", "-workspace", "examples/project-index/nested", "-trace", "customer"],
+  "timeoutSeconds": 300,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {"ok": true},
+    "stdoutJSONArrayContains": [
+      {
+        "path": "result.readers",
+        "match": {
+          "subject": "customer.customer",
+          "feature": "sales",
+          "artifactPath": "semantic/sales/capability.tei",
+          "role": "usage",
+          "hasRange": true,
+          "range": {"start": {"line": 5}}
+        }
+      }
+    ]
+  }
+}
+```
+
+`I5` は Source Index が観測した参照の根拠を確かめる。実行時の利用箇所や、再検証すべき例の全件を示すものではない。
 
 ## この例で確かめないこと
 

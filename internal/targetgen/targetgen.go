@@ -80,6 +80,30 @@ type Options struct {
 	// with. Without it a generation that finds exactly one fitting reader uses
 	// it, and one that finds several is refused rather than guessing.
 	ReaderID string
+	// DetailReaderID names a second declared reader the generated application
+	// can open by key after a list row is selected. It is read-only and carries
+	// no Rules; its screen and identity route live under /detail.
+	DetailReaderID string
+	// DetailInputFromRow binds each detail reader input to an Attribute the
+	// list reader fills. The binding is explicit: the generator does not infer
+	// a detail key from equal input names or from a display position.
+	DetailInputFromRow map[string]string
+	// OperationID names a derived update operation (for example
+	// order_entry.update.sales.order_line) whose declared http-api route the
+	// application serves. The route, key and changeable inputs are derived;
+	// empty means the application only reads.
+	OperationID string
+	// OperationIDs names several derived operations whose declared http-api
+	// routes the same generated application serves. Each operation keeps its
+	// own declared route, key, mutable inputs, fixed values and version. Empty
+	// keeps the single OperationID behaviour unchanged.
+	OperationIDs []string
+	// InitialFilterPattern explicitly binds a browse Application Pattern's
+	// Filter initial values to the primary reader's screen inputs. It is the
+	// explicit screen binding (#6070): a Filter.Parameter matches
+	// ReaderInput.Input, and only Filter.Initial is taken from the pattern.
+	// The reader's Query and its other consumers do not receive the initial.
+	InitialFilterPattern string
 }
 
 // Checkout is what the caller observed about its checkout. It is optional: a
@@ -177,6 +201,16 @@ type Application struct {
 	// caller named one or exactly one fits the selected Rules. A nil pointer
 	// means the application reads a record through its input instead.
 	Reader *Reader
+	// DetailReader is the optional second reader the application exposes under
+	// /detail. It is read-only and answers no Rules of its own.
+	DetailReader *Reader
+	// DetailBindings maps each detail reader input to a list-row Attribute.
+	DetailBindings map[string]string
+	// Operation is the declared update route, when the caller named one.
+	Operation *Operation
+	// Operations are the several declared update routes when the caller named
+	// more than one operation. Operation stays nil in that case.
+	Operations []Operation
 	// Warnings are the Workspace diagnostics the product reports but still reads.
 	// They are carried so a caller can report them; a warning is not a refusal.
 	Warnings []string
@@ -1165,6 +1199,56 @@ func Generate(opts Options) (Application, error) {
 		// only way to read the values its Rules need.
 		reader = &selected
 	}
+	var detailReader *Reader
+	var detailBindings map[string]string
+	if opts.DetailReaderID != "" {
+		if reader == nil {
+			return Application{}, fmt.Errorf("detail reader %s needs a primary reader", opts.DetailReaderID)
+		}
+		selected, err := resources.ReaderByID(opts.DetailReaderID)
+		if err != nil {
+			return Application{}, err
+		}
+		detailReader = &selected
+		detailBindings = map[string]string{}
+		declared := map[string]ReaderInput{}
+		for _, input := range selected.Inputs {
+			declared[input.Parameter] = input
+		}
+		for parameter := range opts.DetailInputFromRow {
+			if _, ok := declared[parameter]; !ok {
+				return Application{}, fmt.Errorf("detail input binding %q is not an input of reader %s", parameter, selected.ID)
+			}
+		}
+		filled := map[string]bool{}
+		for _, column := range reader.Columns {
+			filled[string(column.Attribute)] = true
+		}
+		for _, input := range selected.Inputs {
+			source := opts.DetailInputFromRow[input.Parameter]
+			if source == "" {
+				if input.Nullable {
+					continue
+				}
+				return Application{}, fmt.Errorf("detail reader %s requires input %q; give DetailInputFromRow a list-row Attribute for it",
+					selected.ID, input.Parameter)
+			}
+			if !filled[source] {
+				return Application{}, fmt.Errorf("detail input %q is bound to %q, which the list reader does not fill",
+					input.Parameter, source)
+			}
+			detailBindings[input.Parameter] = source
+		}
+	}
+	// The Filter owns the initial value. A caller that wants the generated list
+	// screen to use it names that Application Pattern explicitly; the reader's
+	// Query SQL realization and every other consumer remain untouched.
+	if err := bindReaderInputInitials(loaded, resources.rootType, reader, opts.InitialFilterPattern); err != nil {
+		return Application{}, err
+	}
+	if err := validateReaderInputInitials(loaded, reader); err != nil {
+		return Application{}, err
+	}
 	// No reader, or more than one: the application reads a record through its
 	// input. Several fitting readers is a choice the caller has to make, not
 	// an error in a generation that never asked for one.
@@ -1186,6 +1270,23 @@ func Generate(opts Options) (Application, error) {
 				"reader %s does not declare a header-detail binding covering %s with a resolved coverage", reader.ID, rule.Relation)}
 		}
 	}
+	// Report that the declaration does not establish full coverage. A partial
+	// read can still carry a decisive witness, but cannot support an answer
+	// that requires every row. Name the reader, rules and qualifier's reason.
+	if reader != nil && reader.Coverage != nil && reader.Coverage.Status != "complete" {
+		var incomplete []string
+		for _, rule := range chosen {
+			if rule.RelationUnique || rule.NoOverlap || rule.RowComparison {
+				incomplete = append(incomplete, rule.ID)
+			}
+		}
+		if len(incomplete) != 0 {
+			sort.Strings(incomplete)
+			warnings = append(warnings, fmt.Sprintf(
+				"reader %s declares a read whose coverage is %q, so the relation rule(s) %s cannot report a relation-wide answer that requires every row: %s",
+				reader.ID, reader.Coverage.Status, strings.Join(incomplete, ", "), reader.Coverage.Reason))
+		}
+	}
 	// The standard business parts the Workspace declares are read through the
 	// one standardcomponent.Resolve the view and the operation surface use; the
 	// reading is about what this generation does with them, not a second
@@ -1194,10 +1295,14 @@ func Generate(opts Options) (Application, error) {
 	for _, rule := range chosen {
 		loweredIDs[core.CanonicalID(rule.ID)] = true
 	}
+	components, bindings, err := workspace.ReadStandardDeclarations(loaded)
+	if err != nil {
+		return Application{}, err
+	}
 	standardFunctions, standardInputs, err := standardComponentReading(standardComponentLoad{
 		world:      loaded.World,
-		components: loaded.StandardComponents,
-		bindings:   loaded.StandardBindings,
+		components: components,
+		bindings:   bindings,
 	}, loweredIDs)
 	if err != nil {
 		return Application{}, err
@@ -1237,11 +1342,64 @@ func Generate(opts Options) (Application, error) {
 	if err != nil {
 		return Application{}, fmt.Errorf("record the inputs of this generation: %w", err)
 	}
-	files := make([]record.FileContent, 0, len(out.Files)+1)
+	var operation *Operation
+	var operations []Operation
+	operationIDs := opts.OperationIDs
+	if len(operationIDs) == 0 && opts.OperationID != "" {
+		operationIDs = []string{opts.OperationID}
+	}
+	var operationFiles []record.FileContent
+	if len(operationIDs) > 0 {
+		seenIDs := map[string]bool{}
+		seenRoutes := map[string]bool{}
+		for _, operationID := range operationIDs {
+			if seenIDs[operationID] {
+				return Application{}, fmt.Errorf("operation %s is requested more than once", operationID)
+			}
+			seenIDs[operationID] = true
+			derived, err := deriveOperation(opts.Root, loaded, operationID)
+			if err != nil {
+				return Application{}, fmt.Errorf("derive operation %s: %w", operationID, err)
+			}
+			if seenRoutes[derived.Route] {
+				return Application{}, fmt.Errorf("operations %v share the declared route %s", operationIDs, derived.Route)
+			}
+			seenRoutes[derived.Route] = true
+			operations = append(operations, derived)
+		}
+		switch len(operations) {
+		case 1:
+			operation = &operations[0]
+			operationFiles = append(operationFiles, record.FileContent{Path: "operation.go", Content: operationSource(operations[0])})
+		default:
+			for i, derived := range operations {
+				name := "operation.go"
+				content := operationSource(derived)
+				if i > 0 {
+					suffix := fmt.Sprintf("_%d", i+1)
+					name = fmt.Sprintf("operation_%d.go", i+1)
+					content = suffixOperationSource(string(content), suffix)
+				}
+				operationFiles = append(operationFiles, record.FileContent{Path: name, Content: content})
+			}
+		}
+	}
+	if detailReader != nil {
+		guard, err := resolveDetailGuard(loaded.World, *detailReader, operations)
+		if err != nil {
+			return Application{}, err
+		}
+		if guard != nil {
+			guarded := *detailReader
+			guarded.Guard = guard
+			detailReader = &guarded
+		}
+	}
+	files := make([]record.FileContent, 0, len(out.Files)+1+len(operationFiles))
 	for _, file := range out.Files {
 		files = append(files, record.FileContent{Path: file.Path, Content: file.Content})
 	}
-	caller, err := callerSource(out, chosen, reader)
+	caller, err := callerSource(out, chosen, reader, detailReader, detailBindings, operations)
 	if err != nil {
 		return Application{}, err
 	}
@@ -1256,7 +1414,22 @@ func Generate(opts Options) (Application, error) {
 		}
 		files = append(files, record.FileContent{Path: "reader.go", Content: readerFile})
 	}
-	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, Warnings: warnings, StandardFunctions: standardFunctions}, nil
+	if detailReader != nil {
+		detailFile, err := detailReaderSource(*detailReader, nil)
+		if err != nil {
+			return Application{}, err
+		}
+		files = append(files, record.FileContent{Path: "detail_reader.go", Content: detailFile})
+		if detailReader.Guard != nil {
+			digestFile, err := detailDigestSource()
+			if err != nil {
+				return Application{}, err
+			}
+			files = append(files, record.FileContent{Path: "detail_digest.go", Content: digestFile})
+		}
+	}
+	files = append(files, operationFiles...)
+	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, DetailReader: detailReader, DetailBindings: detailBindings, Operation: operation, Operations: operations, Warnings: warnings, StandardFunctions: standardFunctions}, nil
 }
 
 // presenceRowBinding resolves one presence row operator: one presence input over

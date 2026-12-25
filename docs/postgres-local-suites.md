@@ -14,6 +14,8 @@
 
 CIのworkflowは service container を使いますが、ローカルでは同じDB名を作れば同じ試験が動きます。**DB名は契約です**（workflowの「実PostgreSQLの試験を実行」ステップ冒頭のコメント）。各スイートは、接続先DB名が期待する名前と一致しない限りDDLを拒否します。
 
+remote-supplyの買い手縦断には、別の空DB `tei_supply_buyer_e2e` を使います。この試験が作るのは`public.supply_coverage_purchase_requests`だけです。DSNは`TEI_SUPPLY_BUYER_PG_DSN`および`TEI_COMMAND_STORE_PG_DSN`、明示確認は`TEI_SUPPLY_BUYER_PG_CONFIRM_ISOLATED=tei_supply_buyer_e2e`です。詳細は[供給回答統合例](../examples/supply-coverage/README.md)を参照してください。
+
 ## 1. 7つの空のデータベースを作る
 
 ```bash
@@ -102,7 +104,7 @@ export TEI_TEST_POSTGRES_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/
 | コマンドのライフサイクル | `TEI_COMMAND_PG_DSN` | `internal/command/lifecyclepg` |
 | 標準CRUD | `TEI_STANDARD_CRUD_PG_DSN` | `internal/driver/standard_crud_pg_roundtrip_test.go` |
 | 汎用保存機構（親子を一取引で保存） | `TEI_SAVEUNIT_PG_DSN` | `internal/saveunit/postgres_pg_test.go` |
-| 宣言効果の実PostgreSQL適用（Command経路・CLI入口） | `TEI_COMMAND_STORE_PG_DSN` | `internal/command/postgres_store_pg_test.go`・`cmd/tei/cli_postgres_store_pg_test.go` |
+| 宣言効果の実PostgreSQL適用（Command経路・CLI入口） | `TEI_COMMAND_STORE_PG_DSN` | `internal/command/postgres_store_pg_test.go`・`internal/command/postgres_store_version_pg_test.go`・`cmd/tei/cli_postgres_store_pg_test.go` |
 | 期待状態の更新 | `TEI_EXPECTED_STATE_PG_DSN` | `tools/reference-expected-state-update` |
 | Webのスコープ | `TEI_WEB_SCOPED_PG_DSN` | `reference/web-api-contract` |
 | 組織軸の as-of | `TEI_ORG_AXIS_PG_DSN` | `internal/operations/org_axis_*` |

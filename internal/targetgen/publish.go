@@ -111,11 +111,15 @@ func (app Application) publication(dir string, opts PublicationOptions) (publish
 		}
 	}
 
-	caller, err := callerSource(app.Emitted, app.Rules, app.Reader)
+	operations := app.Operations
+	if len(operations) == 0 && app.Operation != nil {
+		operations = []Operation{*app.Operation}
+	}
+	caller, err := callerSource(app.Emitted, app.Rules, app.Reader, app.DetailReader, app.DetailBindings, operations)
 	if err != nil {
 		return publish.Generation{}, err
 	}
-	expected := make(map[string][]byte, len(app.Emitted.Files)+2)
+	expected := make(map[string][]byte, len(app.Emitted.Files)+3)
 	expected["app.go"] = caller
 	if app.Reader != nil {
 		// The reader is a second generated file. It is part of the set a
@@ -126,6 +130,37 @@ func (app Application) publication(dir string, opts PublicationOptions) (publish
 			return publish.Generation{}, err
 		}
 		expected["reader.go"] = readerText
+	}
+	if app.DetailReader != nil {
+		detailText, err := detailReaderSource(*app.DetailReader, nil)
+		if err != nil {
+			return publish.Generation{}, err
+		}
+		expected["detail_reader.go"] = detailText
+		if app.DetailReader.Guard != nil {
+			digestText, err := detailDigestSource()
+			if err != nil {
+				return publish.Generation{}, err
+			}
+			expected["detail_digest.go"] = digestText
+		}
+	}
+	switch {
+	case len(app.Operations) > 1:
+		for i, operation := range app.Operations {
+			name := "operation.go"
+			content := operationSource(operation)
+			if i > 0 {
+				suffix := fmt.Sprintf("_%d", i+1)
+				name = fmt.Sprintf("operation_%d.go", i+1)
+				content = suffixOperationSource(string(content), suffix)
+			}
+			expected[name] = content
+		}
+	case len(app.Operations) == 1:
+		expected["operation.go"] = operationSource(app.Operations[0])
+	case app.Operation != nil:
+		expected["operation.go"] = operationSource(*app.Operation)
 	}
 	for _, file := range app.Emitted.Files {
 		if _, exists := expected[file.Path]; exists {

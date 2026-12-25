@@ -34,7 +34,7 @@ Application 側の `Binding` は、どの項目群のどの項目を、どの Se
 - **alias**：同じ値を二つの項目が要求するときは、属性を複製せず `item subject.subjectId of principal.principalId` と書きます。`of <component>/<group>.<item>` は `requires` で宣言した部品の結合項目を指します。解決後の属性は1件で、`aliasOf` が参照元を示します。
 - **型**：要求型と属性型は完全一致が原則です。基底型だけが一致する場合は `STANDARD_BINDING_ITEM_TYPE_ALIAS_MISMATCH` として別名型の差を名指し、自動受理はしません。
 - **部品間接続**：`requires tei.std.login v1.0.0` で別部品を前提にできます。必須の要求が同じApplicationで解決しなければ依存部品も`unresolved`。`optional` は `optional-absent` として残り、解決を止めません。
-- **機能の合成**：`function auth.login { ... capability auth.session.start validation auth.session.started_at_required }`。存在と適合を読むだけで、呼出しもEffectも行いません。
+- **機能の合成**：出荷例の `function auth.login` は `capability auth.session.start` を参照します。検証宣言も機能から参照できますが、いずれも存在と適合を読むだけで、呼出しもEffectも行いません。
 - **Context kind**：`context clock kind time`。値が何を位置づけるかの分類で、解決規則は変わりません。
 
 専用のBinderは増やしません。新しい標準業務領域も、既存のCapability・Pattern・Validation・Query・Operatorへ名前で接続します。

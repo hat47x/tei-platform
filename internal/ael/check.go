@@ -52,8 +52,13 @@ type Summary struct {
 
 // Report is the answer of one check.
 type Report struct {
-	Kind        string         `json:"kind"`
-	Root        string         `json:"root"`
+	Kind string `json:"kind"`
+	Root string `json:"root"`
+	// Module is the Go module the scan read from the checked repository's
+	// go.mod. It is reported because a clean result is only meaningful for the
+	// module that was actually read: the checker no longer refuses a
+	// repository by name, so the report has to say which repository it judged.
+	Module      string         `json:"module"`
 	Declaration DeclarationRef `json:"declaration"`
 	Summary     Summary        `json:"summary"`
 	Scope       ScanScope      `json:"scope"`
@@ -64,8 +69,9 @@ type Report struct {
 // Check compares the declaration with the scanned repository.
 func Check(doc *Document, declarationPath, declarationDigest string, graph *Graph) Report {
 	report := Report{
-		Kind: CheckKind,
-		Root: graph.Root,
+		Kind:   CheckKind,
+		Root:   graph.Root,
+		Module: graph.Module,
 		Declaration: DeclarationRef{
 			Path:   declarationPath,
 			Digest: declarationDigest,
@@ -83,6 +89,10 @@ func Check(doc *Document, declarationPath, declarationDigest string, graph *Grap
 	matches := assignComponents(doc.Components, graph)
 
 	report.Findings = append(report.Findings, checkCoverage(doc.Components, graph, matches)...)
+	// A nested module the declaration owns but does not read is the case where
+	// "clean" would speak for a tree the scan never looked at. Report it next to
+	// coverage, before the rules that only see read packages.
+	report.Findings = append(report.Findings, checkUnreadClaimedTrees(doc, graph)...)
 	report.Findings = append(report.Findings, checkDependencies(doc, graph, matches)...)
 	report.Findings = append(report.Findings, checkConstraints(doc, graph, matches)...)
 	report.Findings = append(report.Findings, checkConventions(doc, graph, matches)...)
@@ -154,6 +164,37 @@ func directoryWithin(dir, declared string) bool {
 		return true
 	}
 	return dir == declared || strings.HasPrefix(dir, declared+"/")
+}
+
+// checkUnreadClaimedTrees reports a separate Go module that sits inside a
+// component's path without being declared in nestedModules. The declaration
+// claims the tree, the scan skips it as another build unit, and a clean result
+// would otherwise be read as covering it. It is a warning because the fix is a
+// declaration decision: opt the tree in, or exclude it from the component.
+// A skipped nested module outside every component path is not reported here; no
+// component claims it, and AEL_PACKAGE_NOT_IN_COMPONENT already covers the
+// packages it would contain if it were read.
+func checkUnreadClaimedTrees(doc *Document, graph *Graph) []Finding {
+	findings := []Finding{}
+	for _, dir := range graph.Scope.NestedModules {
+		for _, component := range doc.Components {
+			if !componentOwnsDirectory(component, dir) {
+				continue
+			}
+			findings = append(findings, Finding{
+				Code:      "AEL_NESTED_MODULE_NOT_SCANNED",
+				Severity:  SeverityWarning,
+				Rule:      "scope",
+				Component: component.ID,
+				File:      dir,
+				Message: fmt.Sprintf(
+					"%s is a separate Go module inside component %q's path; the declaration does not read it (add it to nestedModules, or exclude the tree from the component)",
+					dir, component.ID),
+			})
+			break
+		}
+	}
+	return findings
 }
 
 func checkCoverage(declared []Component, graph *Graph, matches map[string][]string) []Finding {
@@ -274,7 +315,7 @@ func checkDependencies(doc *Document, graph *Graph, matches map[string][]string)
 					// Standard-library imports are the constraint section's
 					// business, not the module policy's.
 				default:
-					module := graph.moduleFor(imported.Path)
+					module := graph.moduleFor(pkg, imported.Path)
 					if module == "" {
 						findings = append(findings, Finding{
 							Code:      "AEL_UNDECLARED_MODULE",
@@ -536,8 +577,20 @@ func symbolUses(file PackageFile, symbol string) []symbolUse {
 	return uses
 }
 
+// isInternalImport reports whether an import names a package of a module this
+// scan read. A declared nested module's own path counts as internal too: its
+// packages were scanned, so a dependency inside it is an architectural edge,
+// not an external module.
 func (g *Graph) isInternalImport(importPath string) bool {
-	return importPath == g.Module || strings.HasPrefix(importPath, g.Module+"/")
+	if importPath == g.Module || strings.HasPrefix(importPath, g.Module+"/") {
+		return true
+	}
+	for _, modulePath := range g.NestedModuleByDir {
+		if importPath == modulePath || strings.HasPrefix(importPath, modulePath+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *Graph) isStandardLibrary(importPath string) bool {
@@ -548,9 +601,13 @@ func (g *Graph) isStandardLibrary(importPath string) bool {
 	return !strings.Contains(first, ".")
 }
 
-func (g *Graph) moduleFor(importPath string) string {
+// moduleFor answers which module a package's external import is declared by. The
+// answer is the importing package's own module: a nested module's dependencies
+// live in its go.mod, not in the root module's.
+func (g *Graph) moduleFor(pkg *Package, importPath string) string {
+	candidates := g.ModuleRequires[pkg.Module]
 	best := ""
-	for _, module := range g.Modules {
+	for _, module := range candidates {
 		if importPath == module || strings.HasPrefix(importPath, module+"/") {
 			if len(module) > len(best) {
 				best = module

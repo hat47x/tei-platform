@@ -100,7 +100,7 @@ func TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown(t *testi
 		OperationID: operationID,
 		World:       world,
 		Changes: []saveunit.EntityChange{{
-			Data: "lost.order", Kind: saveunit.ChangeKindCreate, Key: "order_id=1",
+			Data: "lost.order", Kind: saveunit.ChangeKindCreate, Key: lostKey("1"),
 			Fields: saveunit.PatchSet{"lost.order.status": {Value: statusPointer("open")}},
 		}},
 	}
@@ -142,4 +142,8 @@ func TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown(t *testi
 	if found {
 		t.Fatal("the record was removed but the lookup still found it")
 	}
+}
+
+func lostKey(id string) string {
+	return saveunit.EncodeKey(saveunit.KeyValue{Attribute: "lost.order.order_id", Value: id})
 }

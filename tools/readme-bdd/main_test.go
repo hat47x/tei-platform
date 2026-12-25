@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -435,6 +436,19 @@ func TestDiscoverRequiresAtLeastOneSection(t *testing.T) {
 	}
 }
 
+// minDiscoveredCases is a floor, not a registry. A new README section or case
+// raises the observed count and passes without editing this file. A change that
+// removes cases, for example when a feature is replaced, must lower this
+// number in the same change so that the reduction is explicit in review.
+const minDiscoveredCases = 52
+
+func validateDiscoveredCaseFloor(discovered int) error {
+	if discovered >= minDiscoveredCases {
+		return nil
+	}
+	return fmt.Errorf("discovered %d BDD cases, below the reviewed floor %d: a change that removes cases must lower minDiscoveredCases in the same change", discovered, minDiscoveredCases)
+}
+
 func TestDiscoveredRepositoryReadmesPass(t *testing.T) {
 	root := repoRoot(t)
 	paths, err := discoverReadmes(root)
@@ -451,7 +465,7 @@ func TestDiscoveredRepositoryReadmesPass(t *testing.T) {
 		"examples/first-workspace/README.md":            {"W1-minimal-workspace-validates", "W2-source-location", "W3-world-normalized-meaning"},
 		"ael/README.md":                                 {"A1-repository-clean", "A2-undeclared-package"},
 		"examples/regulation-governance/README.md":      {"G1-exception-in-period-false", "G2-exception-all-true", "G3-regulation-does-not-apply", "G4-unknown-decision-is-refused", "G5-validate-declares-the-gap"},
-		"examples/project-index/README.md":              {"I1-unindexed-is-not-a-failure", "I2-one-index-makes-one-unit", "I3-nested-reading-order-and-reference", "I4-unknown-feature-is-refused"},
+		"examples/project-index/README.md":              {"I1-unindexed-is-not-a-failure", "I2-one-index-makes-one-unit", "I3-nested-reading-order-and-reference", "I4-unknown-feature-is-refused", "I5-customer-impact-source-location"},
 		"tools/repository-workflow-inventory/README.md": {"V1-index-matches-workflows", "V2-index-says-it-is-generated"},
 		"examples/first-plugin/README.md":               {"F1-development-resolves-one-provider", "F2-inventory-keeps-the-unverified-gaps", "F3-inventory-does-not-claim-invocation"},
 		"docs/public-surface.md":                        {"E1-version-envelope", "E1-validate-envelope", "E1-version-refusal-envelope", "E2-commands-discovery", "E3-help-is-success", "E4-unknown-command-is-not-accepted"},
@@ -471,6 +485,14 @@ func TestDiscoveredRepositoryReadmesPass(t *testing.T) {
 			seen[rel] = map[string]bool{}
 			for _, c := range report.Cases {
 				seen[rel][c.CaseID] = true
+				if c.Status == "NOT RUN" && len(c.Requires.Env) > 0 && c.NotRunReason != "" && !c.Executed {
+					for _, id := range required[rel] {
+						if c.CaseID == id {
+							t.Errorf("existing BDD witness cannot be skipped: %s / %s", rel, id)
+						}
+					}
+					continue
+				}
 				if c.Status != "PASS" {
 					t.Errorf("%s %s: %s %v %s", rel, c.CaseID, c.Status, c.Failures, c.Error)
 				}
@@ -486,6 +508,46 @@ func TestDiscoveredRepositoryReadmesPass(t *testing.T) {
 				t.Errorf("existing BDD witness missing: %s / %s", path, id)
 			}
 		}
+	}
+	unlisted := 0
+	for rel, cases := range seen {
+		unlisted += len(cases)
+		if named, ok := required[rel]; ok {
+			unlisted -= len(named)
+		}
+	}
+	discovered := 0
+	for _, cases := range seen {
+		discovered += len(cases)
+	}
+	if err := validateDiscoveredCaseFloor(discovered); err != nil {
+		t.Error(err)
+	}
+	t.Logf("discovered %d BDD cases in %d documents; %d not named by the floor", discovered, len(seen), unlisted)
+}
+
+// The floor must fail on one removed case and pass at or above the count it
+// was reviewed against. This is the removal half of a feature replacement.
+func TestDiscoveredCaseFloorRejectsAReduction(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		discovered int
+		wantFail   bool
+	}{
+		{"one case removed", minDiscoveredCases - 1, true},
+		{"at the floor", minDiscoveredCases, false},
+		{"above the floor", minDiscoveredCases + 1, false},
+		{"no cases at all", 0, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateDiscoveredCaseFloor(tt.discovered)
+			if tt.wantFail != (err != nil) {
+				t.Fatalf("discovered=%d err=%v", tt.discovered, err)
+			}
+			if err != nil && !strings.Contains(err.Error(), "lower minDiscoveredCases") {
+				t.Fatalf("failure does not name the explicit update: %v", err)
+			}
+		})
 	}
 }
 

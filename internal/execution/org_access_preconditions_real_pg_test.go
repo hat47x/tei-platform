@@ -95,9 +95,9 @@ func TestOrgAccessPreconditionsGateARunPlanDecidedFromRealPostgres(t *testing.T)
 		PolicyVersion: "discount-approval/v1",
 	}
 	approvalPolicy := orgaccess.ApprovalPolicy{RequiredRole: "approver"}
-	decide := func(actor orgaccess.PersonID) orgaccess.Decision {
+	decide := func(t *testing.T, snapshot orgaccess.Dataset, actor orgaccess.PersonID) orgaccess.Decision {
 		t.Helper()
-		decision, err := orgaccess.DecideApproval(dataset, nil, orgaccess.ApprovalRequest{
+		decision, err := orgaccess.DecideApproval(snapshot, nil, orgaccess.ApprovalRequest{
 			Case:                approvalCase,
 			Actor:               actor,
 			Action:              "approve",
@@ -117,7 +117,7 @@ func TestOrgAccessPreconditionsGateARunPlanDecidedFromRealPostgres(t *testing.T)
 		Operations: []core.CanonicalID{operation},
 		Autonomy:   "unattended",
 	}
-	run := func(t *testing.T, actor orgaccess.PersonID) (bool, []execution.StepResult, runlog.Status) {
+	run := func(t *testing.T, decision orgaccess.Decision) (bool, []execution.StepResult, runlog.Status) {
 		t.Helper()
 		journal := &orgCaseJournal{}
 		called := false
@@ -125,9 +125,9 @@ func TestOrgAccessPreconditionsGateARunPlanDecidedFromRealPostgres(t *testing.T)
 			called = true
 			return execution.StepResult{Operation: string(op), Status: "resolved"}
 		}
-		// The decision is read once, here, from the real Dataset. The gate
-		// receives the answer, not the organization records.
-		decisions := func(core.CanonicalID) orgaccess.Decision { return decide(actor) }
+		// The caller has already evaluated the Dataset. The gate receives
+		// the answer, not the organization records.
+		decisions := func(core.CanonicalID) orgaccess.Decision { return decision }
 		_, results, err := execution.RunPlan(context.Background(), plan, []string{"CASE-R1"}, journal, step,
 			execution.CombinePreconditions(execution.OrgAccessPreconditions(decisions)))
 		if err != nil {
@@ -137,11 +137,11 @@ func TestOrgAccessPreconditionsGateARunPlanDecidedFromRealPostgres(t *testing.T)
 	}
 
 	// The manager holds a current affiliation and the required role.
-	if decision := decide("person-manager"); decision.Outcome != orgaccess.DecisionEligible || decision.Reason != orgaccess.ReasonRole {
+	if decision := decide(t, dataset, "person-manager"); decision.Outcome != orgaccess.DecisionEligible || decision.Reason != orgaccess.ReasonRole {
 		t.Fatalf("the manager should be eligible from the real records: %+v", decision)
 	}
 	t.Run("an eligible actor decided from PostgreSQL runs the step", func(t *testing.T) {
-		called, results, status := run(t, "person-manager")
+		called, results, status := run(t, decide(t, dataset, "person-manager"))
 		if !called || len(results) != 1 || results[0].Status != "resolved" || status != runlog.Completed {
 			t.Fatalf("the eligible step must run: called=%v results=%+v status=%s", called, results, status)
 		}
@@ -149,12 +149,12 @@ func TestOrgAccessPreconditionsGateARunPlanDecidedFromRealPostgres(t *testing.T)
 
 	// The applicant may not approve their own case, and that is decided from the
 	// same records.
-	if decision := decide("person-applicant"); decision.Outcome != orgaccess.DecisionIneligible ||
+	if decision := decide(t, dataset, "person-applicant"); decision.Outcome != orgaccess.DecisionIneligible ||
 		decision.Reason != orgaccess.ReasonSelfApproval {
 		t.Fatalf("the applicant should be refused by self-approval: %+v", decision)
 	}
 	t.Run("a self-approver decided from PostgreSQL stops the step", func(t *testing.T) {
-		called, results, status := run(t, "person-applicant")
+		called, results, status := run(t, decide(t, dataset, "person-applicant"))
 		if called || len(results) != 1 || results[0].Status != "blocked" || status != runlog.Blocked {
 			t.Fatalf("the self-approval must stop the step: called=%v results=%+v status=%s", called, results, status)
 		}
@@ -162,13 +162,38 @@ func TestOrgAccessPreconditionsGateARunPlanDecidedFromRealPostgres(t *testing.T)
 
 	// The head's affiliation expired, so a stale role is not a candidacy and the
 	// decision cannot be reached.
-	if decision := decide("person-head"); decision.Outcome != orgaccess.DecisionIneligible {
+	if decision := decide(t, dataset, "person-head"); decision.Outcome != orgaccess.DecisionIneligible {
 		t.Fatalf("an expired affiliation must not be a candidacy: %+v", decision)
 	}
 	t.Run("an expired affiliation decided from PostgreSQL stops the step", func(t *testing.T) {
-		called, results, status := run(t, "person-head")
+		called, results, status := run(t, decide(t, dataset, "person-head"))
 		if called || len(results) != 1 || results[0].Status != "blocked" || status != runlog.Blocked {
 			t.Fatalf("the expired affiliation must stop the step: called=%v results=%+v status=%s", called, results, status)
+		}
+	})
+	t.Run("reloading after affiliation ends blocks at the same evaluation time", func(t *testing.T) {
+		frozen := decide(t, dataset, "person-manager")
+		tag, err := pool.Exec(ctx, `UPDATE `+schema+`.membership SET valid_to=$1 WHERE person_id=$2 AND org_unit_id=$3`, asOf, "person-manager", "unit-sales")
+		if err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("end the manager's affiliation: rows=%d err=%v", tag.RowsAffected(), err)
+		}
+		fresh, err := loader.LoadDataset(ctx)
+		if err != nil {
+			t.Fatalf("reload after ending affiliation: %v", err)
+		}
+		current := decide(t, fresh, "person-manager")
+		if current.Outcome != orgaccess.DecisionIneligible || current.Reason != orgaccess.ReasonNotEligible {
+			t.Fatalf("fresh decision at valid_to must refuse the same manager: %+v", current)
+		}
+		called, results, status := run(t, current)
+		if called || len(results) != 1 || results[0].Status != "blocked" || status != runlog.Blocked {
+			t.Fatalf("fresh decision must stop dispatch: called=%v results=%+v status=%s", called, results, status)
+		}
+		// The earlier answer alone has no freshness guarantee. This is a
+		// synthetic dispatch contrast, not evidence of a business write.
+		called, results, status = run(t, frozen)
+		if !called || len(results) != 1 || results[0].Status != "resolved" || status != runlog.Completed {
+			t.Fatalf("frozen decision contrast: called=%v results=%+v status=%s", called, results, status)
 		}
 	})
 }
