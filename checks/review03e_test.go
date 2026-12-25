@@ -109,6 +109,12 @@ func review03eLog(t *testing.T) *review03dLog {
 func TestReview03ASilentDatabaseConnection(t *testing.T) {
 	db := normalStartDB(t)
 	hostLog := review03eLog(t)
+	if limit := os.Getenv("REVIEW_IDLE_LIMIT"); limit != "" {
+		if _, err := db.Exec(`alter database tei_fixture set idle_in_transaction_session_timeout='` + limit + `'`); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = db.Exec(`alter database tei_fixture reset idle_in_transaction_session_timeout`) })
+	}
 	h := review03eStart(t, db)
 	locked := func() bool {
 		tx, err := db.Begin()
@@ -156,6 +162,9 @@ func TestReview03ASilentDatabaseConnection(t *testing.T) {
 				reason = hostLog.take()
 			}
 			ended := time.Since(left).Round(10 * time.Millisecond)
+			if os.Getenv("REVIEW_IDLE_LIMIT") != "" {
+				time.Sleep(1500 * time.Millisecond)
+			}
 			held := locked()
 			saved := shelfSnapshot(t, db) != before
 			h.between, h.confirm = func() {}, func(context.Context, *sql.Tx) error { return nil }
@@ -166,7 +175,7 @@ func TestReview03ASilentDatabaseConnection(t *testing.T) {
 			h.wire.mu.Unlock()
 			t.Logf("RESULT silent/%s: answered within 3s=%v (%d %s) | after the caller left: Host ended in %v, log=%q | row changed=%v row locked=%v | next request within 2s: %d %s",
 				c.name, status != 0, status, strings.TrimSpace(raw), ended, reason, saved, held, next, strings.TrimSpace(nextRaw))
-			if saved != c.saved || held != c.locks {
+			if saved != c.saved || held != (c.locks && os.Getenv("REVIEW_IDLE_LIMIT") == "") {
 				t.Errorf("row changed=%v locked=%v, want %v %v", saved, held, c.saved, c.locks)
 			}
 			if saved && strings.Contains(raw, "rejected") {
@@ -176,7 +185,7 @@ func TestReview03ASilentDatabaseConnection(t *testing.T) {
 			for locked() && time.Now().Before(deadline) {
 				time.Sleep(20 * time.Millisecond)
 			}
-			if locked() {
+			if time.Sleep(200 * time.Millisecond); locked() {
 				t.Error("the row is still locked after the connection ended")
 			}
 		})
@@ -236,6 +245,9 @@ func TestReview03WhatAFailedSaveWritesIntoTheLog(t *testing.T) {
 				line = line || l == forged || strings.HasPrefix(l, forged)
 			}
 			t.Logf("RESULT log/%s: %d %s | value in log=%v, forged line=%v, row detail in log=%v | %q", c.name, status, strings.TrimSpace(raw), strings.Contains(got, "typed-by-the-user"), line, strings.Contains(got, "detail-of-the-row"), got)
+			if line {
+				t.Errorf("the value started a line of its own in the log")
+			}
 			if status != c.status || got == "" {
 				t.Errorf("status %d, want %d; log %q", status, c.status, got)
 			}

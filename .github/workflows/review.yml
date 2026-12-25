@@ -16,12 +16,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "silent and log", pg: "18", sha: ed42d64e802f7dc1f9f5ab7125bfca2381e9ce29, overlay: "1", run: 'go test -count=1 -v -run "^TestReview03(ASilent|WhatAFailedSave)" ./tools/reference-first-web-target'}
-          - {name: "silent without the log line", pg: "18", sha: 5a1e5cd2755a3d88acc6e762e9c7f54c6dea5ee4, overlay: "1", run: 'go test -count=1 -v -run "^TestReview03ASilent" ./tools/reference-first-web-target'}
-          - {name: "wire", pg: "18", sha: ed42d64e802f7dc1f9f5ab7125bfca2381e9ce29, overlay: "1", run: 'go test -count=1 -v -run "^TestReview03TheSaveTransaction" ./tools/reference-first-web-target'}
-          - {name: "host-normal", pg: "18", sha: ed42d64e802f7dc1f9f5ab7125bfca2381e9ce29, overlay: "0", run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction" ./tools/reference-first-web-target'}
-          - {name: "guard", pg: "18", sha: ed42d64e802f7dc1f9f5ab7125bfca2381e9ce29, overlay: "1", run: 'go test -count=1 -v -run "DetailGuard|DetailDigest" ./tools/reference-first-web-target'}
-          - {name: "command", pg: "18", sha: ed42d64e802f7dc1f9f5ab7125bfca2381e9ce29, overlay: "0", run: 'go test -count=1 -v ./internal/command ./internal/saveunit ./internal/detaildigest ./reference/web-composition/go-host ./reference/interface-adapter ./tools/reference-operation-result-display'}
+          - {name: "log", pg: "18", sha: c4f3e4fed34889609db648f700cef56e9d64ca89, overlay: "1", run: 'go test -count=1 -v -run "^TestReview03WhatAFailedSave" ./tools/reference-first-web-target'}
+          - {name: "silent", pg: "18", sha: c4f3e4fed34889609db648f700cef56e9d64ca89, overlay: "1", run: 'go test -count=1 -v -run "^TestReview03ASilent" ./tools/reference-first-web-target'}
+          - {name: "silent with an idle limit", pg: "18", sha: c4f3e4fed34889609db648f700cef56e9d64ca89, overlay: "1", run: 'REVIEW_IDLE_LIMIT=1s go test -count=1 -v -run "^TestReview03ASilent" ./tools/reference-first-web-target'}
+          - {name: "wire", pg: "18", sha: c4f3e4fed34889609db648f700cef56e9d64ca89, overlay: "1", run: 'go test -count=1 -v -run "^TestReview03TheSaveTransaction" ./tools/reference-first-web-target'}
+          - {name: "host-normal", pg: "18", sha: c4f3e4fed34889609db648f700cef56e9d64ca89, overlay: "0", run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction" ./tools/reference-first-web-target ./reference/web-composition/go-host'}
+          - {name: "guard", pg: "18", sha: c4f3e4fed34889609db648f700cef56e9d64ca89, overlay: "1", run: 'go test -count=1 -v -run "DetailGuard|DetailDigest" ./tools/reference-first-web-target'}
+          - {name: "fix alone", pg: "16", sha: f3886b9b5d029eb8ded591defa2925f69b19dfa3, overlay: "0", run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction" ./tools/reference-first-web-target ./reference/web-composition/go-host'}
+          - {name: "fix alone", pg: "18", sha: f3886b9b5d029eb8ded591defa2925f69b19dfa3, overlay: "0", run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction" ./tools/reference-first-web-target ./reference/web-composition/go-host'}
+          - {name: "test without the fix", pg: "16", sha: a9f82ea0b877d6c548d770df1901f3b310c115a5, overlay: "0", run: 'go test -count=1 -v -run "NormalHost|PerTarget|DeclaredUpdate|NormalStart|InItsOwnTransaction" ./tools/reference-first-web-target ./reference/web-composition/go-host'}
     services:
       postgres:
         image: postgres:${{ matrix.pg }}
