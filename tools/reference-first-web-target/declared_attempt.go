@@ -90,6 +90,7 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 			}
 			executor.Store, err = journal.ForResumableAttempt(r.Context(), id, owner, 1, material)
 			if err != nil {
+				log.Printf("declared update could not keep its request for resumption: %q", webcomposition.LogReason(err))
 				refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "RECEIPT_UNAVAILABLE", "this journal does not support resumption")
 				return stop, false
 			}
@@ -206,6 +207,7 @@ func restoreDeclaredAttempt(w http.ResponseWriter, r *http.Request, config decla
 	owner, material, err := journal.ResumeRequest(r.Context(), id, 1<<16)
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
+		log.Printf("declared update lookup could not read its request: %q", webcomposition.LogReason(err))
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "unknown", Code: "LOOKUP_UNAVAILABLE"})
 		return false
