@@ -8,14 +8,14 @@ from verify_cli import CheckError, inspect_observation
 HEAD = "a" * 40
 OPS = [
     "ledger.list.sales.note", "ledger.list.sales.order",
-    "ledger.read.sales.order", "ledger.create.sales.order",
-    "ledger.update.sales.order",
+    "ledger.read.sales.order",
 ]
 GAPS = [
     ("sales.note", "create", "missing-semantics"),
     ("sales.note", "read", "missing-semantics"),
+    ("sales.order", "create", "conflict"),
     ("sales.order", "list", "conflict"),
-    ("sales.order", "retire", "missing-input"),
+    ("sales.order", "update", "conflict"),
 ]
 
 
@@ -47,10 +47,7 @@ def sample():
         "rule": {"id": "tei.operation-surface/standard-crud",
                  "version": "v1", "fingerprint": "sha256:rule"},
         "authorityLimits": ["not a runtime authorization"],
-        "operations": [{"id": op,
-                        "binding": ("sales.order.register" if "create" in op
-                                    else "sales.order.cancel" if "update" in op
-                                    else "")} for op in OPS],
+        "operations": [{"id": op} for op in OPS],
         "gaps": [{"target": target, "kind": kind, "reason": reason,
                   "detail": "expected synthetic gap"} for target, kind, reason in GAPS],
         "conflicts": [],
@@ -76,8 +73,8 @@ class VerifyCLIContractTests(unittest.TestCase):
 
     def test_reference_fixture_passes_without_grant(self):
         result = self.run_check(sample())
-        self.assertEqual(result["operationCount"], 5)
-        self.assertEqual(result["gapCount"], 4)
+        self.assertEqual(result["operationCount"], 3)
+        self.assertEqual(result["gapCount"], 5)
         self.assertEqual(result["actualHostAuthority"], "NOT_RUN")
         self.assertEqual(result["consumerArtifactDelivery"], "NOT_RUN")
 
@@ -101,7 +98,7 @@ class VerifyCLIContractTests(unittest.TestCase):
         case[3]["gaps"].pop()
         self.rejects(case)
 
-    def test_write_binding_changed_rejected(self):
+    def test_write_binding_on_a_read_rejected(self):
         case = sample()
         case[3]["operations"][-1]["binding"] = "unrelated.capability"
         self.rejects(case)
