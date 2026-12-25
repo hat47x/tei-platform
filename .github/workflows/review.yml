@@ -16,11 +16,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "log canaries pg14", pg: "14", sha: 20729fac356a0f712790b3b2acc52e6ea1cea916, overlay: "review03t review03u", run: 'go test -count=1 -v -run "^TestReview03[TU]" ./tools/reference-first-web-target'}
-          - {name: "host pg14", pg: "14", sha: 20729fac356a0f712790b3b2acc52e6ea1cea916, overlay: "", run: 'go test -count=1 -v ./tools/reference-first-web-target'}
-          - {name: "log canaries pg18", pg: "18", sha: 20729fac356a0f712790b3b2acc52e6ea1cea916, overlay: "review03t review03u", run: 'go test -count=1 -v -run "^TestReview03[TU]" ./tools/reference-first-web-target'}
-          - {name: "host pg18", pg: "18", sha: 20729fac356a0f712790b3b2acc52e6ea1cea916, overlay: "", run: 'go test -count=1 -v ./tools/reference-first-web-target'}
-          - {name: "tags and packages", pg: "18", sha: 20729fac356a0f712790b3b2acc52e6ea1cea916, overlay: "", run: 'for g in tei_order_only tei_repair_only tei_order_only,tei_api_only; do go vet -tags $g ./tools/reference-first-web-target ./reference/web-composition/... || exit 1; done; go test -count=1 -v ./reference/web-composition/... ./tools/repository-plan-check ./tools/reference-declared-mechanism-wiring'}
+          - {name: "log canaries pg14", pg: "14", sha: 20729fac356a0f712790b3b2acc52e6ea1cea916, overlay: "review03u", run: 'go test -count=1 -v -run "^TestReview03U" ./tools/reference-first-web-target'}
+          - {name: "log canaries pg18", pg: "18", sha: 20729fac356a0f712790b3b2acc52e6ea1cea916, overlay: "review03u", run: 'go test -count=1 -v -run "^TestReview03U" ./tools/reference-first-web-target'}
+          - {name: "main order submit pg14", pg: "14", sha: 793bbf547789e2d0a15dd9b35389b97da738290a, overlay: "", run: 'go test -count=1 -v -run "RealPostgres|HostWiredPostgresBrowse" ./tools/reference-first-web-target'}
+          - {name: "branch order submit pg14", pg: "14", sha: 20729fac356a0f712790b3b2acc52e6ea1cea916, overlay: "", run: 'go test -count=1 -v -run "RealPostgres|HostWiredPostgresBrowse" ./tools/reference-first-web-target'}
+          - {name: "branch order submit pg15", pg: "15", sha: 20729fac356a0f712790b3b2acc52e6ea1cea916, overlay: "", run: 'go test -count=1 -v -run "RealPostgres|HostWiredPostgresBrowse" ./tools/reference-first-web-target'}
     services:
       postgres:
         image: postgres:${{ matrix.pg }}

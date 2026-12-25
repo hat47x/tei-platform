@@ -67,6 +67,16 @@ func TestReview03URealFaultsInTheLog(t *testing.T) {
 		}
 		return
 	}
+	exec(`drop table if exists public.review03u_held`)
+	exec(`create table public.review03u_held (id int)`)
+	held, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := held.Exec(`lock table public.review03u_held in access exclusive mode`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = held.Rollback(); _, _ = db.Exec(`drop table public.review03u_held`) })
 	start := before()
 	logState := regexp.MustCompile(`SQLSTATE ([0-9A-Z]{5}|not listed)`)
 	for _, c := range []struct {
@@ -91,7 +101,8 @@ func TestReview03URealFaultsInTheLog(t *testing.T) {
 		{"invalid regular expression", `perform 'a' ~ '(';`, "2201B", false, 0},
 		{"stack of triggers", `update public.shelf_labels set row_version = row_version where label_code = new.label_code;`, "54001 27000", false, 0},
 		{"read only", `perform set_config('transaction_read_only', 'on', true); insert into public.review03u values (2, 1, 'a');`, "25006", false, 0},
-		{"statement timeout", `perform set_config('statement_timeout', '100', true); execute 'select pg_sleep(1)';`, "", false, 0},
+		{"cancelled statement", `perform pg_cancel_backend(pg_backend_pid()); perform pg_sleep(1);`, "57014", false, 0},
+		{"lock timeout", `perform set_config('lock_timeout', '100', true); lock table public.review03u_held in share mode;`, "55P03", false, 0},
 		{"transaction timeout", `perform set_config('transaction_timeout', '200ms', true); perform pg_sleep(2);`, "25P04", false, 170000},
 		{"value as the code, update", `raise exception 'x' using errcode = 'ACME7';`, "", false, 0},
 		{"value as the code, COMMIT", `raise exception 'x' using errcode = 'ACME7';`, "", true, 0},
@@ -118,6 +129,10 @@ func TestReview03URealFaultsInTheLog(t *testing.T) {
 		}
 		leak := strings.Contains(text, "ACME") || strings.Contains(text, "10023") || strings.Contains(got.raw, "ACME") || strings.Contains(got.raw, "10023")
 		row := before()
+		if row != start {
+			exec(`drop function public.review03u() cascade`)
+			exec(`update public.shelf_labels set status='draft', row_version=1 where label_code='SL-1'`)
+		}
 		t.Logf("RESULT %s | postgres %s | shown %s | %d %s | leak=%v lines=%d | version %s->%s | %s", c.name, c.want, shown, got.status, got.answer.Code, leak, strings.Count(text, "\n")+1, start, row, text)
 		if got.status < 400 || leak || row != start {
 			t.Errorf("%s: want a refusal, no value and no change: %s", c.name, got.raw)
