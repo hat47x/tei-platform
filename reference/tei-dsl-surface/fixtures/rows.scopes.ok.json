@@ -1,0 +1,21 @@
+{
+  "sales.order_line": {
+    "coverage": "complete",
+    "rows": [
+      {
+        "sales.order_line.quantity": 3,
+        "sales.order_line.limit": 10,
+        "sales.order_line.note": "ok",
+        "sales.order_line.pair_key": "a",
+        "sales.order_line.pair_value": "a"
+      },
+      {
+        "sales.order_line.quantity": 7,
+        "sales.order_line.limit": 10,
+        "sales.order_line.note": "x",
+        "sales.order_line.pair_key": "z",
+        "sales.order_line.pair_value": "z"
+      }
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "code": "COMMAND_BUSINESS_DENIED",
+  "message": "condition not met",
+  "kind": "business_rejection",
+  "retryable": "not_retryable",
+  "effectUnknown": false
+}

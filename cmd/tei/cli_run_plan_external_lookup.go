@@ -11,7 +11,7 @@ import (
 	"tei/internal/externalcall"
 	"tei/internal/ir"
 	"tei/internal/operations"
-	"tei/internal/runlog"
+
 	"tei/internal/semantic"
 )
 
@@ -29,12 +29,17 @@ import (
 // stay blocked and the answer says a lookup is needed. This function invents no
 // third rule; it only decides which existing resolver is asked about which
 // operation.
-func runPlanResolve(world ir.World, plan semantic.RunPlan, inputs runPlanInputs, keyValues []string) execution.StepResolver {
-	lifecycle := runPlanResolver(inputs.LifecyclePath)
-	external := runPlanExternalResolver(world, plan, inputs, keyValues)
+func runPlanResolve(world ir.World, plan semantic.RunPlan, inputs runPlanInputs, keyValues []string, journal execution.Journal) execution.StepResolver {
+	// Sampled steps are answered by the external lookup; every other operation is
+	// answered from the run's durable receipts, which the preflight and the
+	// runner build from the same store and key (ResolveFromReceipts). Returning
+	// nil when no external lookup applies therefore leaves the lifecycle lookup
+	// to them instead of installing a second, operation-name-only mapping.
+	lifecycle := runPlanResolver(inputs, plan, keyValues, journal)
+	external := runPlanExternalResolver(world, plan, inputs, keyValues, journal)
 	switch {
 	case external == nil:
-		return lifecycle
+		return nil
 	case lifecycle == nil:
 		return external
 	default:
@@ -51,44 +56,44 @@ func runPlanResolve(world ir.World, plan semantic.RunPlan, inputs runPlanInputs,
 // supplied a binding and a published document. A partial configuration is an
 // error at construction time, reported through the resolver so the preflight's
 // per-operation detail names the cause.
-func runPlanExternalResolver(world ir.World, _ semantic.RunPlan, inputs runPlanInputs, keyValues []string) execution.StepResolver {
+func runPlanExternalResolver(world ir.World, plan semantic.RunPlan, inputs runPlanInputs, keyValues []string, journal execution.Journal) execution.StepResolver {
 	if strings.TrimSpace(inputs.LookupBindingPath) == "" && strings.TrimSpace(inputs.LookupDocumentPath) == "" {
 		return nil
 	}
 	if strings.TrimSpace(inputs.LookupBindingPath) == "" {
-		return failingExternalLookup("run-plan: -lookup-binding is required when -lookup-document is set")
+		return failingRunPlanLookup("run-plan: -lookup-binding is required when -lookup-document is set")
 	}
 	if strings.TrimSpace(inputs.LookupDocumentPath) == "" {
-		return failingExternalLookup("run-plan: -lookup-document is required when -lookup-binding is set")
+		return failingRunPlanLookup("run-plan: -lookup-document is required when -lookup-binding is set")
 	}
 	bindingBody, err := os.ReadFile(inputs.LookupBindingPath)
 	if err != nil {
-		return failingExternalLookup(fmt.Sprintf("run-plan: read -lookup-binding: %v", err))
+		return failingRunPlanLookup(fmt.Sprintf("run-plan: read -lookup-binding: %v", err))
 	}
 	binding, err := externalcall.ReadBinding(bindingBody)
 	if err != nil {
-		return failingExternalLookup(fmt.Sprintf("run-plan: -lookup-binding: %v", err))
+		return failingRunPlanLookup(fmt.Sprintf("run-plan: -lookup-binding: %v", err))
 	}
 	documentBody, err := os.ReadFile(inputs.LookupDocumentPath)
 	if err != nil {
-		return failingExternalLookup(fmt.Sprintf("run-plan: read -lookup-document: %v", err))
+		return failingRunPlanLookup(fmt.Sprintf("run-plan: read -lookup-document: %v", err))
 	}
 	contract, err := operations.ReadExternalContract(documentBody)
 	if err != nil {
-		return failingExternalLookup(fmt.Sprintf("run-plan: -lookup-document: %v", err))
+		return failingRunPlanLookup(fmt.Sprintf("run-plan: -lookup-document: %v", err))
 	}
 	if binding.Lookup == nil {
-		return failingExternalLookup("run-plan: -lookup-binding declares no lookup request; a plan lookup needs one")
+		return failingRunPlanLookup("run-plan: -lookup-binding declares no lookup request; a plan lookup needs one")
 	}
 	selector, err := runPlanLookupSelector(contract, inputs.LookupOperation)
 	if err != nil {
-		return failingExternalLookup(err.Error())
+		return failingRunPlanLookup(err.Error())
 	}
 	secret := ""
 	if binding.Credential != nil && binding.Credential.Scheme != "none" {
 		secret = os.Getenv(binding.Credential.Env)
 	}
-	keyFor := runPlanLookupKeyFor(inputs, world, keyValues)
+	keyFor := runPlanLookupKeyFor(inputs, plan, world, keyValues, journal)
 	lookup := externalLookup{binding: binding, contract: contract, selector: selector, secret: secret}
 	decide := runPlanObservedDecision(inputs.LookupObservedMeans)
 	return execution.ResolveFromExternalLookup(lookup, keyFor, decide)
@@ -144,27 +149,6 @@ func runPlanLookupSelector(contract operations.ExternalContract, requested strin
 // about: asking the external boundary about a step that ran here would answer
 // "not found" for work that was never sent to it, and that answer would release
 // a step on the strength of a question that was never about it.
-func runPlanLookupKeyFor(inputs runPlanInputs, world ir.World, keyValues []string) execution.ExternalLookupKeyFor {
-	template := strings.TrimSpace(inputs.LookupKeyTemplate)
-	if template == "" {
-		template = "{operation}"
-	}
-	runKey := ""
-	return func(operation core.CanonicalID) string {
-		if !runPlanOperationIsDelegated(world, operation) {
-			return ""
-		}
-		key := strings.ReplaceAll(template, "{operation}", string(operation))
-		if strings.Contains(key, "{runKey}") {
-			if runKey == "" {
-				runKey = runlog.RunKey(inputs.Plan, keyValues)
-			}
-			key = strings.ReplaceAll(key, "{runKey}", runKey)
-		}
-		return key
-	}
-}
-
 // externalLookup is the execution.ExternalLookup seam over the merged external
 // call boundary. It performs one bounded result inquiry per operation and maps
 // the boundary's outcome word as it is, without reading the answer body's
@@ -207,9 +191,9 @@ func (l externalLookup) Lookup(ctx context.Context, key string) (execution.Exter
 	return answer, nil
 }
 
-// failingExternalLookup returns a resolver that reports one cause instead of
+// failingRunPlanLookup returns a resolver that reports one cause instead of
 // answering. Every unresolved operation then blocks with that cause named.
-func failingExternalLookup(reason string) execution.StepResolver {
+func failingRunPlanLookup(reason string) execution.StepResolver {
 	return func(context.Context, core.CanonicalID) (execution.Resolution, error) {
 		return "", fmt.Errorf("%s", reason)
 	}

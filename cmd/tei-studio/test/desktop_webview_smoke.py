@@ -169,7 +169,7 @@ def query_listening_sockets(port: int) -> list[dict[str, Any]]:
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=15,
+        timeout=PROCESS_ENUM_TIMEOUT_SECONDS,
     )
     decoded = json.loads(result.stdout.strip() or "[]")
     if decoded is None:

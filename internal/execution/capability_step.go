@@ -371,5 +371,21 @@ func RunPlanThroughCommands(req PlanRunRequest) (runlog.Decision, []StepResult, 
 	// order, so a run cannot be stopped by one mechanism and started by
 	// another: combineStops keeps the caller's reason first.
 	preconditions := combineStops(req.Preconditions, RequirementStops(req.World, req.Plan, req.Supplied))
-	return RunPlanWithBreakpoints(context.Background(), req.Plan, req.KeyValues, req.Journal, step.StepFunc(), preconditions, req.Resolve, req.Binding, req.Breakpoints)
+	// When the caller supplied no resolver of its own, the receipts this run
+	// writes are also the answers a later lookup reads, so the resolver is built
+	// from the same store and the same key against the attempt that sent.
+	resolve := req.Resolve
+	if resolve == nil && req.Receipt.Configured() {
+		var last runlog.Record
+		found := false
+		if req.Journal != nil {
+			record, ok, err := req.Journal.Last(runKey)
+			if err != nil {
+				return runlog.Decision{}, nil, err
+			}
+			last, found = record, ok
+		}
+		resolve = ResolveFromReceipts(req.Receipt.Store, runKey, last, found)
+	}
+	return RunPlanWithBreakpoints(context.Background(), req.Plan, req.KeyValues, req.Journal, step.StepFunc(), preconditions, resolve, req.Binding, req.Breakpoints)
 }

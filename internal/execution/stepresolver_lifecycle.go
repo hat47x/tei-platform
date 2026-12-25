@@ -43,9 +43,8 @@ type CommandIDFor func(operation core.CanonicalID) string
 //   - `dispatched` or `unknown`: the outcome cannot be told. The answer is
 //     an error, and the run blocks with the resolver's own words (#6962 C4).
 //
-// A command the lifecycle has never seen is `not-applied`: nothing was sent,
-// so there is no effect to duplicate. That is the one case where the resolver
-// may let the step run again.
+// A missing record is unknown: the absence of a receipt in the supplied
+// lifecycle does not prove that the command was not sent.
 //
 // A missing command identity is an error rather than an answer. Without it
 // there is nothing to look up, and answering "not applied" would release a
@@ -61,9 +60,7 @@ func ResolveFromLifecycle(lookup LifecycleLookup, commandIDFor CommandIDFor) Ste
 		}
 		attempt, found := lookup.Attempt(commandID)
 		if !found {
-			// The lifecycle has no record of this command, so nothing was sent
-			// under it. There is no effect to duplicate.
-			return ResolutionNotApplied, nil
+			return "", fmt.Errorf("no lifecycle receipt for command %s; the effect is still unknown", commandID)
 		}
 		switch attempt.Stage {
 		case command.StageObserved:

@@ -16,11 +16,6 @@ import (
 	"strings"
 )
 
-// modulePath is the Go module the repository declares. AEL only understands the
-// repository it is declared for; a module line that names another module is
-// refused by the scanner rather than accepted silently.
-const modulePath = "tei"
-
 // skippedDirectoryNames are directories that never belong to the architecture:
 // version-control metadata, dependency caches and local scratch. The declaration
 // may exclude more; it may not include these.
@@ -42,13 +37,20 @@ var skippedDirectoryNames = map[string]bool{
 // imports each file declares. It holds facts only; the declaration decides what
 // the facts should have been.
 type Graph struct {
-	Root         string
-	Module       string
-	Modules      []string
-	Packages     []*Package
-	ByDir        map[string]*Package
-	ByImportPath map[string]*Package
-	Scope        ScanScope
+	Root    string
+	Module  string
+	Modules []string
+	// ModuleRequires is each read module's own go.mod require set. External
+	// imports are declared by the module that contains the importing package,
+	// not by the root module alone.
+	ModuleRequires map[string][]string
+	// NestedModuleByDir maps a directory that declares its own go.mod, and that
+	// the declaration opted into reading, to that module's path.
+	NestedModuleByDir map[string]string
+	Packages          []*Package
+	ByDir             map[string]*Package
+	ByImportPath      map[string]*Package
+	Scope             ScanScope
 }
 
 // Scope records what the scan read and what it deliberately did not read, so a
@@ -58,6 +60,7 @@ type ScanScope struct {
 	Roots                []string `json:"roots"`
 	Excluded             []string `json:"excluded,omitempty"`
 	NestedModules        []string `json:"nestedModules,omitempty"`
+	ReadNestedModules    []string `json:"readNestedModules,omitempty"`
 	ExcludedDirectories  int      `json:"excludedDirectories"`
 	Packages             int      `json:"packages"`
 	Files                int      `json:"files"`
@@ -66,8 +69,11 @@ type ScanScope struct {
 
 // Package is one Go package directory.
 type Package struct {
-	ImportPath    string
-	Dir           string
+	ImportPath string
+	Dir        string
+	// Module is the Go module this package belongs to: the root module, or a
+	// nested module the declaration opted into reading.
+	Module        string
 	Files         []PackageFile
 	HasPackageDoc bool
 	TestFunctions []string
@@ -95,6 +101,14 @@ type ImportRef struct {
 // finds. A file it cannot parse, a go.mod it cannot read and a module line it
 // does not understand are errors: a check that skipped an unreadable file would
 // call a repository clean by not looking at it.
+//
+// The module path is read from the scanned repository's go.mod rather than from
+// a module name compiled into this checker. AEL runs against the repository it
+// is pointed at — TEI itself, a Plugin module, or a customer's own code — so the
+// module path is graph evidence. A declaration that pins Document.Module is
+// checked against it; a declaration that does not stays generic. Naming one
+// repository's module in the checker itself would make AEL applicable to exactly
+// that repository.
 func Scan(root string, doc *Document) (*Graph, error) {
 	absolute, err := filepath.Abs(root)
 	if err != nil {
@@ -104,8 +118,9 @@ func Scan(root string, doc *Document) (*Graph, error) {
 	if err != nil {
 		return nil, err
 	}
-	if module != modulePath {
-		return nil, fmt.Errorf("ael: go.mod declares module %q; this check implements %q", module, modulePath)
+	if doc.Module != "" && doc.Module != module {
+		return nil, fmt.Errorf("ael: declaration %q was written for module %q; the checked go.mod declares %q",
+			doc.Name, doc.Module, module)
 	}
 
 	roots := make([]string, 0, len(doc.Roots))
@@ -124,16 +139,25 @@ func Scan(root string, doc *Document) (*Graph, error) {
 	if len(roots) == 0 {
 		roots = []string{"."}
 	}
+	nested, err := readDeclaredNestedModules(absolute, roots, doc)
+	if err != nil {
+		return nil, err
+	}
 	graph := &Graph{
-		Root:         absolute,
-		Module:       module,
-		Modules:      modules,
-		ByDir:        map[string]*Package{},
-		ByImportPath: map[string]*Package{},
+		Root:              absolute,
+		Module:            module,
+		Modules:           modules,
+		ModuleRequires:    map[string][]string{module: modules},
+		NestedModuleByDir: nested.dirs,
+		ByDir:             map[string]*Package{},
+		ByImportPath:      map[string]*Package{},
 		Scope: ScanScope{
 			Roots:    append([]string(nil), roots...),
 			Excluded: append([]string(nil), doc.Excludes...),
 		},
+	}
+	for modulePath, requires := range nested.requires {
+		graph.ModuleRequires[modulePath] = requires
 	}
 	for _, scanRoot := range roots {
 		if err := graph.scanRoot(scanRoot, doc.Excludes); err != nil {
@@ -148,7 +172,91 @@ func Scan(root string, doc *Document) (*Graph, error) {
 		graph.Scope.Files += len(pkg.Files)
 	}
 	sort.Strings(graph.Scope.NestedModules)
+	sort.Strings(graph.Scope.ReadNestedModules)
 	return graph, nil
+}
+
+// declaredNested is the set of nested modules the declaration opted into, keyed
+// by directory, with each module's own require set.
+type declaredNested struct {
+	dirs     map[string]string
+	requires map[string][]string
+}
+
+// readDeclaredNestedModules validates the directories the declaration opts into
+// reading. A declared entry must be a plain relative directory inside one scan
+// root, must not be excluded or skipped, must carry its own go.mod, and must not
+// nest inside another declared entry. Reading a tree that is not a module, or
+// silently ignoring a misspelled path, would make the declaration claim a scope
+// the scan cannot honour.
+func readDeclaredNestedModules(root string, roots []string, doc *Document) (declaredNested, error) {
+	out := declaredNested{dirs: map[string]string{}, requires: map[string][]string{}}
+	for _, declared := range doc.NestedModules {
+		dir, err := safeRelativePath(declared)
+		if err != nil {
+			return declaredNested{}, fmt.Errorf("ael: nestedModules entry %q: %w", declared, err)
+		}
+		if dir == "." {
+			return declaredNested{}, fmt.Errorf("ael: nestedModules entry %q is the root module itself", declared)
+		}
+		if skippedDirectoryNames[path.Base(dir)] {
+			return declaredNested{}, fmt.Errorf("ael: nestedModules entry %q is a directory the scan never reads", declared)
+		}
+		if excludedDir(dir, doc.Excludes) {
+			return declaredNested{}, fmt.Errorf("ael: nestedModules entry %q is excluded by the declaration", declared)
+		}
+		inside := false
+		for _, scanRoot := range roots {
+			if directoryWithin(dir, scanRoot) {
+				inside = true
+				break
+			}
+		}
+		if !inside {
+			return declaredNested{}, fmt.Errorf("ael: nestedModules entry %q is outside the scan roots", declared)
+		}
+		if _, exists := out.dirs[dir]; exists {
+			return declaredNested{}, fmt.Errorf("ael: nestedModules entry %q is declared twice", declared)
+		}
+		for previous := range out.dirs {
+			if directoryWithin(dir, previous) || directoryWithin(previous, dir) {
+				return declaredNested{}, fmt.Errorf("ael: nestedModules entries %q and %q nest", previous, dir)
+			}
+		}
+		absolute := filepath.Join(root, filepath.FromSlash(dir))
+		if _, err := os.Stat(filepath.Join(absolute, "go.mod")); err != nil {
+			return declaredNested{}, fmt.Errorf("ael: nestedModules entry %q has no go.mod: %w", declared, err)
+		}
+		modulePath, requires, err := readGoMod(absolute)
+		if err != nil {
+			return declaredNested{}, fmt.Errorf("ael: nestedModules entry %q: %w", declared, err)
+		}
+		if modulePath == "" {
+			return declaredNested{}, fmt.Errorf("ael: nestedModules entry %q declares no module", declared)
+		}
+		out.dirs[dir] = modulePath
+		out.requires[modulePath] = requires
+	}
+	return out, nil
+}
+
+// unquoteGoModPath accepts the two spellings go.mod allows for a module path: a
+// bare token, or a double-quoted string. The scanned value is compared with the
+// declaration's pinned module, so keeping the quotes would turn a legitimate
+// quoted module line into a false mismatch and, in the generic mode, would make
+// every internal import look external.
+func unquoteGoModPath(token string) (string, error) {
+	if !strings.HasPrefix(token, `"`) {
+		return token, nil
+	}
+	value, err := strconv.Unquote(token)
+	if err != nil {
+		return "", fmt.Errorf("invalid quoted module path %q: %w", token, err)
+	}
+	if value == "" {
+		return "", fmt.Errorf("module path is empty")
+	}
+	return value, nil
 }
 
 // readGoMod reads the module line and the require block. Indirect modules count
@@ -174,7 +282,11 @@ func readGoMod(root string) (string, []string, error) {
 			continue
 		}
 		if match := moduleLine.FindStringSubmatch(line); match != nil {
-			module = match[1]
+			unquoted, err := unquoteGoModPath(match[1])
+			if err != nil {
+				return "", nil, fmt.Errorf("ael: read the module line: %w", err)
+			}
+			module = unquoted
 			continue
 		}
 		if strings.HasPrefix(line, "require (") {
@@ -187,12 +299,20 @@ func readGoMod(root string) (string, []string, error) {
 				continue
 			}
 			if match := blockLine.FindStringSubmatch(line); match != nil {
-				modules = append(modules, match[1])
+				required, err := unquoteGoModPath(match[1])
+				if err != nil {
+					return "", nil, fmt.Errorf("ael: read a require line: %w", err)
+				}
+				modules = append(modules, required)
 			}
 			continue
 		}
 		if match := requireLine.FindStringSubmatch(line); match != nil {
-			modules = append(modules, match[1])
+			required, err := unquoteGoModPath(match[1])
+			if err != nil {
+				return "", nil, fmt.Errorf("ael: read a require line: %w", err)
+			}
+			modules = append(modules, required)
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -234,7 +354,27 @@ func (g *Graph) scanRoot(scanRoot string, excludes []string) error {
 			}
 		}
 	}
-	repositories := []string{}
+	type scanTarget struct {
+		dir        string
+		module     string
+		moduleRoot string
+	}
+	repositories := []scanTarget{}
+	targetFor := func(relative string) scanTarget {
+		// The nearest declared nested module containing this directory decides
+		// the module whose path prefixes its packages; otherwise the root module
+		// does.
+		best := ""
+		for dir := range g.NestedModuleByDir {
+			if directoryWithin(relative, dir) && len(dir) > len(best) {
+				best = dir
+			}
+		}
+		if best == "" {
+			return scanTarget{dir: relative, module: g.Module, moduleRoot: "."}
+		}
+		return scanTarget{dir: relative, module: g.NestedModuleByDir[best], moduleRoot: best}
+	}
 	err := filepath.WalkDir(absolute, func(current string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -248,7 +388,7 @@ func (g *Graph) scanRoot(scanRoot string, excludes []string) error {
 		}
 		relative = filepath.ToSlash(relative)
 		if relative == "." {
-			repositories = append(repositories, relative)
+			repositories = append(repositories, targetFor(relative))
 			return nil
 		}
 		if skippedDirectoryNames[path.Base(relative)] {
@@ -258,22 +398,29 @@ func (g *Graph) scanRoot(scanRoot string, excludes []string) error {
 			g.Scope.ExcludedDirectories++
 			return filepath.SkipDir
 		}
-		// A directory with its own go.mod is another module: its packages are
-		// built by that module, not by the module this declaration describes.
+		// A directory with its own go.mod is another module. The declaration may
+		// opt that tree in by naming it; without the entry its packages are built
+		// by that module, not by this one, so the walk skips and reports it.
+		if _, declared := g.NestedModuleByDir[relative]; declared {
+			g.Scope.ReadNestedModules = append(g.Scope.ReadNestedModules, relative)
+			// The module's root directory can hold a package of its own.
+			repositories = append(repositories, targetFor(relative))
+			return nil
+		}
 		if _, err := os.Stat(filepath.Join(current, "go.mod")); err == nil {
 			g.Scope.NestedModules = append(g.Scope.NestedModules, relative)
 			return filepath.SkipDir
 		} else if !os.IsNotExist(err) {
 			return fmt.Errorf("ael: inspect module boundary %q: %w", relative, err)
 		}
-		repositories = append(repositories, relative)
+		repositories = append(repositories, targetFor(relative))
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("ael: walk %s: %w", scanRoot, err)
 	}
-	for _, dir := range repositories {
-		if err := g.scanPackage(dir); err != nil {
+	for _, target := range repositories {
+		if err := g.scanPackage(target.dir, target.module, target.moduleRoot); err != nil {
 			return err
 		}
 	}
@@ -302,7 +449,7 @@ func excludedDir(relative string, excludes []string) bool {
 	return false
 }
 
-func (g *Graph) scanPackage(dir string) error {
+func (g *Graph) scanPackage(dir, modulePath, moduleRoot string) error {
 	entries, err := os.ReadDir(filepath.Join(g.Root, filepath.FromSlash(dir)))
 	if err != nil {
 		return fmt.Errorf("ael: read %s: %w", dir, err)
@@ -374,13 +521,18 @@ func (g *Graph) scanPackage(dir string) error {
 	}
 	sort.Slice(files, func(left, right int) bool { return files[left].Name < files[right].Name })
 
-	importPath := g.Module
-	if dir != "." {
-		importPath = g.Module + "/" + dir
+	importPath := modulePath
+	if dir != moduleRoot {
+		if moduleRoot == "." {
+			importPath = modulePath + "/" + dir
+		} else {
+			importPath = modulePath + "/" + strings.TrimPrefix(dir, moduleRoot+"/")
+		}
 	}
 	pkg := &Package{
 		ImportPath:    importPath,
 		Dir:           dir,
+		Module:        modulePath,
 		Files:         files,
 		HasPackageDoc: hasDoc,
 		TestFunctions: testFunctions,

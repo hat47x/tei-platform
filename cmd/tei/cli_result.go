@@ -236,6 +236,14 @@ func resultSchemaVersion(command string) string {
 		return decideResponseSchemaVersion
 	case "decisions":
 		return decisionsResponseSchemaVersion
+	case "plugin-plan":
+		// #7155 PR2 changes the plan and flag/action surface together; the
+		// outer CLI envelope version is independent from the inner Plan record.
+		return "tei.cli.plugin-plan/v1"
+	case "plugin-plan-recheck":
+		// The result's checked-word/input contract changed independently from
+		// the Plan DTO, so its envelope carries its own version.
+		return "tei.cli.plugin-plan-recheck/v1"
 	}
 	return "tei.cli." + command + "/v0"
 }

@@ -268,17 +268,12 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 	out.Attempt = decision.Attempt
 	out.FenceEpoch = decision.FenceEpoch
 	out.Evidence = runEvidenceFor(out, req.Journal != nil, req.LifecycleStore != nil)
-	// The resolver asks about the attempt before this one: that is the attempt
-	// whose outcome is unknown. An attempt number below one means nothing has
-	// been sent yet, and the lifecycle then answers not-applied by having no
-	// record, which is correct and not a fabricated answer.
+	// The resolver asks about the attempt that actually sent each unresolved
+	// step, which the record carries. The latest attempt is not always the
+	// sender: an attempt may only look and stop again.
 	resolve := req.Resolve
 	if resolve == nil && req.LifecycleStore != nil {
-		lookupAttempt := decision.Attempt - 1
-		if lookupAttempt < 0 {
-			lookupAttempt = 0
-		}
-		resolve = ResolveFromLifecycle(req.LifecycleStore, ReceiptKeys(out.RunKey, lookupAttempt))
+		resolve = ResolveFromReceipts(req.LifecycleStore, out.RunKey, last, found)
 	}
 	out.Decision = decision.Reason
 
