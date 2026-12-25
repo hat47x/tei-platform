@@ -1,8 +1,0 @@
-{
-  "schema": "tei.reference.query-input-nullability-request/v0",
-  "id": "request-unknown-input",
-  "inputs": {
-    "customer_id": "C-001",
-    "unexpected": "x"
-  }
-}
