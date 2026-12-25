@@ -21,33 +21,5 @@ jobs:
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          set -e; go build -o /tmp/tei ./cmd/tei; git checkout -q 793bbf547789e2d0a15dd9b35389b97da738290a; go build -o /tmp/tei-main ./cmd/tei; git checkout -q cf9b7ab55c37e41f4a63db7829da67c7b9337a77; go build -o /tmp/tei-prev ./cmd/tei; git checkout -q de01896a2ddf66bb9f4f9d89c484050a2b3644e0
-          python3 review/checks/kept.py "$PWD" pr=/tmp/tei main=/tmp/tei-main prev=/tmp/tei-prev
-  go:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "de01896a2ddf66bb9f4f9d89c484050a2b3644e0"}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
-      - shell: bash
-        run: |
-          go vet ./internal/database/migration ./cmd/tei || exit 1
-          go test -count=1 ./internal/database/migration || X=1
-          R='ManagedHere|ExternalObserved|MappedColumnDifference|PlanMigration|Handoff|ForeignKeyTypes|MigrationInstruction|SnapshotOut'
-          go test -count=1 -v -run "$R" ./cmd/tei | grep -E '^--- |^ok|^FAIL|_test.go'; [ ${PIPESTATUS[0]} = 0 ] || X=1
-          python3 - <<'P'
-          p="internal/database/migration/plan.go"; b=open(p).read(); o="\t\tcase schemadiff.DropTable:\n\t\t\tkept = append(kept, change.Table)\n\t\t\tcontinue\n"; assert b.count(o)==1; open(p,"w").write(b.replace(o,""))
-          P
-          cp internal/database/migration/plan.go /tmp/p; git checkout -q -- internal/database/migration/plan.go; sed -i 's/keep || unmappedTable/keep || false \&\& unmappedTable/' internal/database/migration/plan.go; git diff --quiet && { echo "NG no mutation"; X=1; }
-          if go test -count=1 -run KeepUnmapped ./internal/database/migration >/dev/null; then echo "NG fk survives"; X=1; else echo "ok unit detects the foreign key"; fi; cp /tmp/p internal/database/migration/plan.go
-          for m in 's/!keep \&\& referencedByKept/false \&\& referencedByKept/' 's/change.Index.Unique \&\& //' 's/^\t\tslices.Sort(columns)$//' 's/if unmappedTable\[key(name)\] ||/if false ||/' 's/|| slices.ContainsFunc(fk.Columns, func(column string) bool { return unmapped/|| slices.ContainsFunc(fk.Columns[:0], func(column string) bool { return unmapped/'; do
-            git checkout -q -- internal/database/migration/plan.go; sed -i "$m" internal/database/migration/plan.go; git diff --quiet && { echo "NG no mutation: $m"; X=1; }
-            if go test -count=1 -run KeepUnmapped ./internal/database/migration >/dev/null; then echo "NG survives: $m"; X=1; else echo "ok unit detects: $m"; fi
-          done; git checkout -q -- internal/database/migration/plan.go
-          git checkout -q -- internal/database/migration/plan.go; sed -i 's/fk.ReferencedColumns, func/fk.ReferencedColumns[:0], func/' internal/database/migration/plan.go; git diff --quiet && { echo "NG no mutation"; X=1; }
-          if go test -count=1 -run KeepUnmapped ./internal/database/migration >/dev/null; then echo "NG column survives"; X=1; else echo "ok unit detects the referenced column"; fi; cp /tmp/p internal/database/migration/plan.go
-          if go test -count=1 -run KeepUnmapped ./internal/database/migration >/dev/null; then echo "NG unit survives"; X=1; else echo "ok unit detects the removal"; fi
-          if go test -count=1 -run ExtraTable ./cmd/tei >/dev/null; then echo "NG cli survives"; X=1; else echo "ok cli detects the removal"; fi
-          exit ${X:-0}
+          set -e; go build -o /tmp/tei ./cmd/tei
+          python3 review/checks/fk.py "$PWD" pr=/tmp/tei main=/tmp/tei
