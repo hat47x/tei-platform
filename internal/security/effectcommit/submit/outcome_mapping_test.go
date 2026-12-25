@@ -111,9 +111,9 @@ func TestDispositionsCoverBothEntries(t *testing.T) {
 			t.Fatalf("entry vocabulary names %s, which is not a disposition", disposition)
 		}
 	}
-	// Lookup does not write, so it cannot report Committed or Uncertain.
+	// Lookup does not write, so it cannot report Committed, NotCommitted or Uncertain.
 	for _, disposition := range submit.LookupDispositions {
-		if disposition == submit.Committed || disposition == submit.Uncertain {
+		if disposition == submit.Committed || disposition == submit.NotCommitted || disposition == submit.Uncertain {
 			t.Fatalf("lookup vocabulary includes %s", disposition)
 		}
 	}

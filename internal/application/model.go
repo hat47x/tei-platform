@@ -157,12 +157,16 @@ type CommandInputBinding struct {
 // PatternにはApplication上の意図だけを保持する。
 // Semantic定義、Query本文、Capability契約、物理パス、Target固有の表現は既存の層に残し、ここではidentityで参照する。
 type Pattern struct {
-	ID            core.CanonicalID         `json:"id"`
-	Kind          PatternKind              `json:"kind"`
-	Data          core.CanonicalID         `json:"data,omitempty"`
-	Relation      core.CanonicalID         `json:"relation,omitempty"`
-	Query         core.CanonicalID         `json:"query,omitempty"`
-	Capability    core.CanonicalID         `json:"capability,omitempty"`
+	ID         core.CanonicalID `json:"id"`
+	Kind       PatternKind      `json:"kind"`
+	Data       core.CanonicalID `json:"data,omitempty"`
+	Relation   core.CanonicalID `json:"relation,omitempty"`
+	Query      core.CanonicalID `json:"query,omitempty"`
+	Capability core.CanonicalID `json:"capability,omitempty"`
+	// Transition is the declared state movement for an explicit named action.
+	// It belongs to the command Pattern because the operation id is the Pattern
+	// id. The declaration does not use outcome names as state values.
+	Transition    *Transition              `json:"transition,omitempty"`
 	Datasource    core.LocalName           `json:"datasource,omitempty"`
 	ContractQuery *ContractQueryInvocation `json:"contractQuery,omitempty"`
 	Interaction   *Interaction             `json:"interaction,omitempty"`
@@ -173,6 +177,25 @@ type Pattern struct {
 	PageBreak     *PageBreak               `json:"pageBreak,omitempty"`
 	Layout        *Layout                  `json:"layout,omitempty"`
 	PrintTemplate string                   `json:"printTemplate,omitempty"`
+}
+
+// Transition declares the state movement of one command action:
+//
+//	transition sales.order.status from F -> T requires sales.order.unpaid
+//
+// Attribute is the state-holding attribute on the command's update target.
+// From and To are the declared source and fixed target values. Requires names
+// the existing rule contract the save boundary must also satisfy; absence of
+// Requires means that no additional condition was declared, not that a
+// condition was inferred from an Outcome name. From/To are not the caller's
+// Command expected-state assertion: that assertion is an input the caller
+// supplies to detect a stale read, while this transition is a fixed operation
+// requirement the save boundary must check.
+type Transition struct {
+	Attribute core.CanonicalID   `json:"attribute"`
+	From      string             `json:"from"`
+	To        string             `json:"to"`
+	Requires  []core.CanonicalID `json:"requires,omitempty"`
 }
 
 // Layoutは、対話の項目の並びを宣言する。画面座標ではなく、意味の順序だけを持つ。
@@ -203,6 +226,24 @@ type Filter struct {
 	Attribute core.CanonicalID `json:"attribute"`
 	Operators []string         `json:"operators,omitempty"`
 	Parameter string           `json:"parameter,omitempty"`
+	// Initial is the screen-input initial value owned by this filter.
+	//
+	// It is an optional reference to two environment Settings and changes
+	// only the value a generated GET form shows before the first search.
+	// Query comparison (where), optionality (where optional), and the value a
+	// submitted input carries stay with the Query and the explicit request.
+	Initial *FilterInitial `json:"initial,omitempty"`
+}
+
+// FilterInitial is a date input initial derived from two environment-owned
+// Settings: DateSetting minus SubtractDaysSetting days.
+//
+// The rule is a fixed count of calendar days (#6070), not "the same day last
+// year": 365 days before 2025-02-28 is 2024-02-29. It is not an expression
+// language and does not carry a Query comparison.
+type FilterInitial struct {
+	DateSetting         string `json:"dateSetting"`
+	SubtractDaysSetting string `json:"subtractDaysSetting"`
 }
 
 // Aggregateは、header-detailの明細に対する集計の宣言である。

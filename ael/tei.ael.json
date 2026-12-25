@@ -1,7 +1,9 @@
 {
   "version": "tei.ael/v0",
   "name": "tei-platform",
-  "roots": ["cmd", "core", "internal", "plugins", "tools"],
+  "module": "tei",
+  "roots": ["."],
+  "nestedModules": ["cmd/tei-studio", "tools/reference-plugin-registry"],
   "components": [
     {
       "id": "cli",
@@ -29,6 +31,12 @@
       "paths": ["internal/ael"]
     },
     {
+      "id": "reference",
+      "layer": "reference",
+      "description": "reference implementations, research probes, evidence generators, example programs and reproducers; development-side code that uses the product and the tooling it exercises",
+      "paths": ["reference", "research", "examples", "plan", "spikes", "templates", "tmp_repro"]
+    },
+    {
       "id": "plugin",
       "layer": "plugin",
       "description": "the plugin packages the binary can load",
@@ -45,8 +53,8 @@
     "layers": [
       {
         "id": "entry",
-        "description": "the binary; it may compose the product and the reference tools it ships",
-        "mayDependOn": ["core", "domain", "plugin", "tooling"]
+        "description": "the binary; it may compose the product, the reference tools it ships and the workspace templates tei init writes",
+        "mayDependOn": ["core", "domain", "plugin", "tooling", "reference"]
       },
       {
         "id": "domain",
@@ -65,8 +73,20 @@
       },
       {
         "id": "tooling",
-        "description": "development tools may use the product and plugins; nothing in the product may use them",
-        "mayDependOn": ["core", "domain", "plugin"]
+        "description": "development tools may use the product and the plugins; nothing in the product may use them; the reference tree is development-side too, so tooling and reference may import each other",
+        "mayDependOn": ["core", "domain", "plugin", "reference"]
+      },
+      {
+        "id": "reference",
+        "description": "reference implementations, research, examples and evidence generators; development-side code that uses the product and the tooling it exercises",
+        "mayDependOn": ["core", "domain", "plugin", "tooling"]
+      }
+    ],
+    "allowedEdges": [
+      {
+        "from": "domain",
+        "to": "reference",
+        "reason": "a product package's test may read a reference implementation as a witness; the shipped library does not. Measured: internal/workspace/tei_md_selected_source_pressure_test.go reads tei/reference/tei-md-graph-reader."
       }
     ]
   },
@@ -86,12 +106,34 @@
   ],
   "constraints": [
     {
+      "id": "domain-must-not-import-reference-in-non-test-files",
+      "kind": "forbidden-import",
+      "scope": {"components": ["domain"]},
+      "import": "tei/reference",
+      "importPrefix": true,
+      "includeTests": false,
+      "includeGenerated": true,
+      "includeMainPackages": true,
+      "reason": "the reference reader is a test witness, not a dependency of production domain code"
+    },
+    {
+      "id": "domain-must-not-import-examples-in-non-test-files",
+      "kind": "forbidden-import",
+      "scope": {"components": ["domain"]},
+      "import": "tei/examples",
+      "importPrefix": true,
+      "includeTests": false,
+      "includeGenerated": true,
+      "includeMainPackages": true,
+      "reason": "the examples tree is a development witness like the reference tree; the component-level domain->reference edge above does not make it a production dependency. This keeps AEL's answer identical to tools/repository-architecture-check, which forbids internal sources from importing examples"
+    },
+    {
       "id": "product-does-not-depend-on-development-tools",
       "kind": "forbidden-import",
       "scope": {"components": ["core", "domain", "plugin"]},
       "import": "tei/tools",
       "importPrefix": true,
-      "reason": "reference implementations and repository checks are development tools, not product dependencies"
+      "reason": "reference implementations and repository checks are development tools, not product dependencies. This restates the layer ban on purpose: a widened layer alone would reopen the tools to product code, so one edit must disagree with a second statement. The overlap reports a single forbidden import twice (AEL_FORBIDDEN_DEPENDENCY and AEL_FORBIDDEN_IMPORT); that is one violation, not two. internal/ael/overlapping_rules_test.go pins that each rule still catches the import alone"
     },
     {
       "id": "core-exits-by-returning",
@@ -130,6 +172,13 @@
       "package": "tei/internal/ael",
       "test": "TestCheckReportsForbiddenDependency",
       "reason": "the checker's own refusal is fixed by an independent Expected, not by reading the code"
+    },
+    {
+      "id": "checker-covers-the-whole-tree",
+      "kind": "test-presence",
+      "package": "tei/internal/ael",
+      "test": "TestScanCoversTheWholeTreeWhenRootsNameTheRepositoryRoot",
+      "reason": "the coverage guarantee is the rule that keeps an unowned tree from being read as clean; it is fixed by its own Expected"
     },
     {
       "id": "cli-ael-check-reports-a-violation",

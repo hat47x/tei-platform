@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
+	"tei/internal/core"
 	"tei/internal/standardcomponent"
 )
 
@@ -20,7 +22,7 @@ func standardBindingFixturePaths(t *testing.T) (workspacePath, componentsPath, b
 func TestStandardBindingsCommandResolvesTheReferenceFixture(t *testing.T) {
 	workspacePath, componentsPath, bindingsPath := standardBindingFixturePaths(t)
 	var out bytes.Buffer
-	code, err := runStandardBindingsCommand(workspacePath, componentsPath, bindingsPath, true, &out)
+	code, err := runStandardBindingsCommand(workspacePath, componentsPath, bindingsPath, "", false, true, &out)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -51,7 +53,7 @@ func TestStandardBindingsCommandResolvesTheReferenceFixture(t *testing.T) {
 func TestStandardBindingsCommandReadsWorkspaceDeclarationsByDefault(t *testing.T) {
 	workspacePath := filepath.Join("..", "..", "internal", "workspace", "testdata", "standard-binding-workspace")
 	var out bytes.Buffer
-	code, err := runStandardBindingsCommand(workspacePath, "", "", true, &out)
+	code, err := runStandardBindingsCommand(workspacePath, "", "", "", false, true, &out)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -88,7 +90,7 @@ func TestStandardBindingsCommandReturnsUnresolvedForAnUnboundRequiredItem(t *tes
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	code, err := runStandardBindingsCommand(workspacePath, componentsPath, path, false, &out)
+	code, err := runStandardBindingsCommand(workspacePath, componentsPath, path, "", false, false, &out)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -107,7 +109,7 @@ func TestStandardBindingsCommandReturnsUnresolvedForAnUnboundRequiredItem(t *tes
 func TestStandardBindingsCommandReadsTheIndividualizationExample(t *testing.T) {
 	workspacePath := filepath.Join("..", "..", "examples", "standard-components")
 	var out bytes.Buffer
-	code, err := runStandardBindingsCommand(workspacePath, "", "", true, &out)
+	code, err := runStandardBindingsCommand(workspacePath, "", "", "", false, true, &out)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -133,15 +135,145 @@ func TestStandardBindingsCommandReadsTheIndividualizationExample(t *testing.T) {
 	}
 }
 
+func TestStandardBindingsCommandReadsTheCompositionExample(t *testing.T) {
+	workspacePath := filepath.Join("..", "..", "examples", "standard-component-composition")
+	var out bytes.Buffer
+	code, err := runStandardBindingsCommand(workspacePath, "", "", "", false, true, &out)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("exit=%d, want 0; report=%s", code, out.String())
+	}
+	var report standardcomponent.Report
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Diagnostics) != 0 {
+		t.Fatalf("diagnostics=%+v", report.Diagnostics)
+	}
+	if len(report.Applications) != 3 {
+		t.Fatalf("applications=%d, want login, organization and approval", len(report.Applications))
+	}
+	for _, app := range report.Applications {
+		switch app.Component {
+		case "tei.std.login":
+			if app.Status != standardcomponent.StatusResolved {
+				t.Fatalf("login status=%s", app.Status)
+			}
+		case "tei.std.organization":
+			if app.Status != standardcomponent.StatusPartial {
+				t.Fatalf("organization status=%s, want partial for the unbound optional validTo", app.Status)
+			}
+			if len(app.Requires) != 1 || app.Requires[0].Status != standardcomponent.StatusResolved ||
+				app.Requires[0].Binding != "case_workbench->tei.std.login@1.0.0" {
+				t.Fatalf("organization requires=%+v", app.Requires)
+			}
+		case "tei.std.approval":
+			// The approval component is a new standard business area expressed
+			// only through the existing item-group/Data, requires, capability,
+			// pattern and validation declarations. It must resolve without
+			// widening the meaning of any of them.
+			if app.Status != standardcomponent.StatusResolved {
+				t.Fatalf("approval status=%s, want resolved", app.Status)
+			}
+			if len(app.Requires) != 2 {
+				t.Fatalf("approval requires=%+v, want organization and login", app.Requires)
+			}
+			for _, required := range app.Requires {
+				switch required.Component {
+				case "tei.std.organization", "tei.std.login":
+				default:
+					t.Fatalf("approval requires unexpected component %q", required.Component)
+				}
+				if required.Status != standardcomponent.StatusResolved {
+					t.Fatalf("approval requirement %q status=%s", required.Component, required.Status)
+				}
+			}
+			for _, group := range app.ItemGroups {
+				if group.Status != standardcomponent.StatusResolved {
+					t.Fatalf("approval item-group %q status=%s", group.Name, group.Status)
+				}
+			}
+			var decide *standardcomponent.FunctionReport
+			for i := range app.Functions {
+				if app.Functions[i].ID == "approval.decide" {
+					decide = &app.Functions[i]
+				}
+			}
+			if decide == nil {
+				t.Fatalf("approval.decide is missing from the report")
+			}
+			// Eligibility is not a grant: the decide function reads the
+			// existing declarations by name only. Self-approval is not a
+			// validation here because TEI has no predicate for a subject_ref
+			// mismatch; orgaccess.DecideApproval enforces it and
+			// execution.OrgAccessPreconditions reads that decision.
+			kinds := map[string]core.CanonicalID{}
+			for _, composition := range decide.Composition {
+				kinds[composition.Kind] = composition.ID
+				if composition.Status != "declared" {
+					t.Fatalf("approval.decide composition=%+v", composition)
+				}
+			}
+			if len(decide.Composition) != 2 || kinds["capability"] != "org.approval.decide" ||
+				kinds["pattern"] != "case_workbench.approve" {
+				t.Fatalf("approval.decide composition names=%+v", kinds)
+			}
+			if decide.Injection != "injected" {
+				t.Fatalf("approval.decide injection=%q", decide.Injection)
+			}
+		default:
+			t.Fatalf("unexpected component %s", app.Component)
+		}
+		for _, fn := range app.Functions {
+			if fn.Injection != "injected" {
+				t.Fatalf("%s/%s not injected: %+v", app.Component, fn.ID, fn)
+			}
+			if len(fn.Composition) == 0 {
+				t.Fatalf("%s/%s names no composition", app.Component, fn.ID)
+			}
+			for _, composition := range fn.Composition {
+				if composition.Status != "declared" {
+					t.Fatalf("%s/%s composition=%+v", app.Component, fn.ID, composition)
+				}
+			}
+		}
+	}
+	// The optional validTo is unbound and carries candidates that are not
+	// bindings.
+	var org *standardcomponent.ApplicationBinding
+	for i := range report.Applications {
+		if report.Applications[i].Component == "tei.std.organization" {
+			org = &report.Applications[i]
+			break
+		}
+	}
+	if org == nil {
+		t.Fatalf("organization application is missing from the report")
+	}
+	proposals := 0
+	for _, group := range org.ItemGroups {
+		for _, item := range group.Items {
+			if !item.Bound && len(item.Proposals) > 0 {
+				proposals++
+			}
+		}
+	}
+	if proposals != 1 {
+		t.Fatalf("proposals on unbound items=%d, want the optional validTo only", proposals)
+	}
+}
+
 func TestStandardBindingsCommandRequiresAWorkspace(t *testing.T) {
-	if _, err := runStandardBindingsCommand("", "", "", true, &bytes.Buffer{}); err == nil {
+	if _, err := runStandardBindingsCommand("", "", "", "", false, true, &bytes.Buffer{}); err == nil {
 		t.Fatal("missing workspace must be refused")
 	}
 }
 
 func TestStandardBindingsCommandRequiresBothJsonFilesOrNeither(t *testing.T) {
 	workspacePath, componentsPath, _ := standardBindingFixturePaths(t)
-	if _, err := runStandardBindingsCommand(workspacePath, componentsPath, "", true, &bytes.Buffer{}); err == nil {
+	if _, err := runStandardBindingsCommand(workspacePath, componentsPath, "", "", false, true, &bytes.Buffer{}); err == nil {
 		t.Fatal("one JSON file must be refused")
 	}
 }
@@ -168,7 +300,7 @@ func TestStandardBindingsCommandResolvesAnOmittedSingleVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	code, err := runStandardBindingsCommand(workspacePath, componentsPath, path, true, &out)
+	code, err := runStandardBindingsCommand(workspacePath, componentsPath, path, "", false, true, &out)
 	if err != nil || code != 0 {
 		t.Fatalf("exit=%d err=%v report=%s", code, err, out.String())
 	}
@@ -184,4 +316,79 @@ func TestStandardBindingsCommandResolvesAnOmittedSingleVersion(t *testing.T) {
 			t.Fatalf("unexpected binding result: %+v", app)
 		}
 	}
+}
+
+// Sharing one component across two applications is the point of standard
+// business components: the second application does not re-declare the
+// component's functions or item groups, it binds them. This test pins that
+// sharing by identity, not by status: both applications must bind the SAME
+// component and expose the SAME function IDs and item-group names. A change
+// that quietly gives each application its own copy of the component would keep
+// the status assertions above green while removing the reuse.
+func TestStandardBindingsCommandSharesOneComponentAcrossTwoApplications(t *testing.T) {
+	workspacePath := filepath.Join("..", "..", "examples", "standard-components")
+	var out bytes.Buffer
+	code, err := runStandardBindingsCommand(workspacePath, "", "", "", false, true, &out)
+	if err != nil || code != 0 {
+		t.Fatalf("exit=%d err=%v report=%s", code, err, out.String())
+	}
+	var report standardcomponent.Report
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Applications) != 2 {
+		t.Fatalf("applications=%d, want 2", len(report.Applications))
+	}
+	first := report.Applications[0]
+	for _, app := range report.Applications[1:] {
+		if app.Component != first.Component || app.ComponentVersion != first.ComponentVersion {
+			t.Fatalf("the two applications bind different components: %s@%s and %s@%s",
+				first.Component, first.ComponentVersion, app.Component, app.ComponentVersion)
+		}
+	}
+	// The functions and item groups are the component's, and they are the same
+	// names in both applications.
+	wantFunctions := []string{"auth.current_subject", "auth.login"}
+	wantGroups := []string{"principal", "session", "subject"}
+	for _, app := range report.Applications {
+		var gotFunctions []string
+		for _, function := range app.Functions {
+			gotFunctions = append(gotFunctions, string(function.ID))
+		}
+		var gotGroups []string
+		for _, group := range app.ItemGroups {
+			gotGroups = append(gotGroups, group.Name)
+		}
+		if strings.Join(sortedStrings(gotFunctions), ",") != strings.Join(wantFunctions, ",") {
+			t.Fatalf("%s functions=%v, want %v", app.Application, gotFunctions, wantFunctions)
+		}
+		// The applications may bind a different subset of the component's item
+		// groups: `portal` also binds the `subject` alias, `back_office` does not.
+		// What must hold is that every bound group is one the component declares,
+		// and that the functions (the component's behaviour) are identical.
+		for _, group := range gotGroups {
+			if !standardBindingHoldsGroup(wantGroups, group) {
+				t.Fatalf("%s binds item group %q, which the component does not declare (%v)", app.Application, group, wantGroups)
+			}
+		}
+	}
+}
+
+// sortedStrings sorts a copy by byte order, so the comparison above states its
+// own order instead of depending on how a report happens to be built.
+func sortedStrings(values []string) []string {
+	out := append([]string(nil), values...)
+	sort.Strings(out)
+	return out
+}
+
+// standardBindingHoldsGroup reports whether the component declares target as one
+// of its item-group names.
+func standardBindingHoldsGroup(groups []string, target string) bool {
+	for _, group := range groups {
+		if group == target {
+			return true
+		}
+	}
+	return false
 }

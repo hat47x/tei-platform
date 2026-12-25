@@ -330,6 +330,7 @@ func ownFlagSetHelpCommands() map[string]bool {
 		"model":                                  true, // model * subcommands parse their own FlagSets
 		"okf-bundle":                             true, // catalogued
 		"operations-timeline":                    true, // operationsTimelineFlagSet
+		"relation-query":                         true, // runRelationQueryCommand uses its own FlagSet
 		"recipes":                                true, // catalogued
 		"scenario":                               true, // scenario's own FlagSet per action
 		"self-build":                             true, // selfBuildHelpFlags

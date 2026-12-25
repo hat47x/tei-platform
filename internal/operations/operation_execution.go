@@ -5,6 +5,7 @@ import (
 
 	"tei/internal/businesscalendar"
 	"tei/internal/core"
+	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/semantic"
 )
@@ -20,14 +21,58 @@ const OperationExecutionSchemaVersion = "tei.operations.operation-execution/v0"
 // several. Each plan is reported separately: a contract must not silently pick
 // one plan when two declarations place the operation differently.
 type OperationExecution struct {
-	SchemaVersion   string                    `json:"schemaVersion"`
-	Plans           []ExecutionPlanContract   `json:"plans"`
+	SchemaVersion string                  `json:"schemaVersion"`
+	Plans         []ExecutionPlanContract `json:"plans"`
+	// Class is the closed execution class this operation falls into, derived
+	// from its kind and its declarations. It is a projection of facts stated
+	// elsewhere in the contract, so a scheduler or a delegation target can
+	// read one word instead of re-deriving the classification.
+	Class           string                    `json:"class"`
+	ClassBasis      string                    `json:"classBasis"`
 	Effect          ExecutionEffectContract   `json:"effect"`
 	Retry           ExecutionRetryContract    `json:"retry"`
 	Resources       ExecutionResourceContract `json:"resources"`
 	Evidence        ExecutionEvidenceContract `json:"evidence"`
 	Delegation      ExecutionDelegation       `json:"delegation"`
 	AuthorityLimits []string                  `json:"authorityLimits"`
+}
+
+// Execution classes. The set is closed so a caller can branch on it exhaustively;
+// a class this projection cannot decide is never guessed.
+const (
+	// ExecutionClassPureComputation is an operation with no declared data
+	// effect: it answers from its inputs. That is the shape a deliberately
+	// side-effect-free job, such as the ETL slice, has.
+	ExecutionClassPureComputation = "pure-computation"
+	// ExecutionClassBusinessEffect is an operation whose capability declares a
+	// data effect that lands in a database the application owns.
+	ExecutionClassBusinessEffect = "business-effect"
+	// ExecutionClassExternalCall is an operation whose work is handed to a
+	// declared external endpoint. Admission there is not an execution result.
+	ExecutionClassExternalCall = "external-call"
+)
+
+// executionClassFor derives the class from the capability's declared effect and
+// the declared remote binding. External execution and a declared data effect
+// are reported together when both are declared: an operation that writes
+// through a remote endpoint is both, and picking one would hide the other.
+//
+// A list or read operation is not classed here: it names no capability
+// (operation.Binding is empty), so it has no execution face at all, and its
+// kind already says it reads. Inventing a class for it would be a second word
+// for the same fact.
+func executionClassFor(effect ExecutionEffectContract, delegation ExecutionDelegation) (string, string) {
+	if effect.Mode == "declared" && delegation.Mode == "declared" {
+		return ExecutionClassBusinessEffect + "+" + ExecutionClassExternalCall,
+			"the capability declares a data effect and its command pattern declares a remote binding; the work both writes and is handed to an external endpoint"
+	}
+	if effect.Mode == "declared" {
+		return ExecutionClassBusinessEffect, "the capability declares a data effect"
+	}
+	if delegation.Mode == "declared" {
+		return ExecutionClassExternalCall, "the capability's command pattern declares a remote binding; it declares no data effect"
+	}
+	return ExecutionClassPureComputation, "the capability declares neither a data effect nor a remote binding, so the operation answers from its inputs"
 }
 
 // ExecutionPlanContract is one run-plan that contains this operation's
@@ -41,9 +86,12 @@ type ExecutionPlanContract struct {
 	RepeatedCapabilities []string             `json:"repeatedCapabilities,omitempty"`
 	StepIdentityReason   string               `json:"stepIdentityReason,omitempty"`
 	Key                  []string             `json:"key,omitempty"`
-	Resume               string               `json:"resume,omitempty"`
-	Concurrency          string               `json:"concurrency,omitempty"`
-	Autonomy             string               `json:"autonomy,omitempty"`
+	Resume               string               `json:"resume"`
+	ResumeReason         string               `json:"resumeReason"`
+	Concurrency          string               `json:"concurrency"`
+	ConcurrencyReason    string               `json:"concurrencyReason"`
+	Autonomy             string               `json:"autonomy"`
+	AutonomyReason       string               `json:"autonomyReason"`
 	Outputs              []string             `json:"outputs,omitempty"`
 	PeriodKeys           []ExecutionPeriodKey `json:"periodKeys,omitempty"`
 	Period               string               `json:"period,omitempty"`
@@ -76,11 +124,27 @@ type ExecutionEffectContract struct {
 	UnknownPolicyBasis string `json:"unknownPolicyBasis"`
 }
 
-// ExecutionRetryContract is the retry face. The operation contract has no
-// declaration of attempts or backoff, so it reports the gap instead of
-// inventing a policy.
+// ExecutionRetryContract is the retry face, split into the two decisions that
+// belong to different owners.
+//
+// The per-failure class is already decided by the command boundary, which
+// classifies every failure into the shared vocabulary in internal/failure
+// (retryable, not_retryable, lookup_first, the last when an effect may have
+// landed). The number of attempts and any backoff are declared nowhere: a
+// scheduler, a host or an operator supplies them. Calling the whole question
+// "not-derived" would hide the half that is already answered, and calling it
+// declared would claim a policy no declaration states.
 type ExecutionRetryContract struct {
-	Policy      string `json:"policy"`
+	// Policy names who decides. "boundary-classified" means the class comes
+	// from the execution boundary's failure classification; there is no
+	// operation-level retry policy to read.
+	Policy string `json:"policy"`
+	// Vocabulary lists the closed set of classes the boundary can answer.
+	// They are the shared failure vocabulary, not a new one.
+	Vocabulary []string `json:"vocabulary"`
+	// Attempts states where the attempt budget lives: it is not declared for
+	// this operation, so the scheduler or host supplies it.
+	Attempts    string `json:"attempts"`
 	MaxAttempts int    `json:"maxAttempts,omitempty"`
 	Reason      string `json:"reason"`
 }
@@ -105,16 +169,40 @@ type ExecutionEvidenceContract struct {
 }
 
 // ExecutionDelegation is where an execution may be handed to another
-// execution environment. TEI has no declaration for that here, and an
-// admission is not an execution.
+// execution environment. It is derived from the same declaration the
+// operation-api projection reads: a capability's command pattern that declares
+// `bind http-api` names a remote realization, so the fact is stated once and
+// copied here rather than declared twice.
+//
+// A remote binding is still not an execution: an admission is not an
+// execution result, and the contract says so in its reason.
 type ExecutionDelegation struct {
-	ExternalExecution string `json:"externalExecution"`
-	Reason            string `json:"reason"`
+	// Mode is "not-derived" when no declaration names an external execution
+	// environment, and "declared" when a command pattern binds one.
+	Mode string `json:"mode"`
+	// Entry names the binding entry (http-api) when one is declared. It is the
+	// declaration's own word, not a transport derived from the operation kind.
+	Entry string `json:"entry,omitempty"`
+	// Route and Method are the declared endpoint. They are copied from the
+	// binding, which the operation-api projection also reads, so the two
+	// cannot disagree.
+	Route  string `json:"route,omitempty"`
+	Method string `json:"method,omitempty"`
+	// SecretRef is the name of the environment secret that carries the
+	// credential. It is a name, never the value.
+	SecretRef string `json:"secretRef,omitempty"`
+	Reason    string `json:"reason"`
 }
 
-// operationExecutionFor derives the execution face of one operation. It
-// returns nil when the operation is not bound to a capability that any
-// run-plan names: absence means "no declared plan", not "no execution".
+// operationExecutionFor derives the execution face of one operation.
+//
+// The face is present when the operation has something to say about execution:
+// a run-plan names its capability, its command pattern declares an external
+// execution environment, or the capability declares a receipt or a detail
+// guard. Otherwise it is absent, and absence means "no execution declaration
+// belongs to this operation", not "no execution happens". Plans is empty when
+// only the non-plan facts apply, which states "no declared plan" instead of
+// hiding the other facts with it.
 func operationExecutionFor(world ir.World, operation Operation) *OperationExecution {
 	if operation.Binding == "" {
 		return nil
@@ -138,28 +226,36 @@ func operationExecutionFor(world ir.World, operation Operation) *OperationExecut
 			plans = append(plans, executionPlanContract(world, plan, positions))
 		}
 	}
-	if len(plans) == 0 {
-		return nil
-	}
 	sort.Slice(plans, func(i, j int) bool { return plans[i].Plan < plans[j].Plan })
 	effect := executionEffectContract(capability)
+	delegation := executionDelegationFor(world, operation.Binding, routeBasis(operation.Basis, operation.OverriddenBy))
+	if len(plans) == 0 && delegation.Mode != "declared" &&
+		capability.Receipt != semantic.ReceiptRequired && capability.DetailGuard != semantic.DetailGuardDigest {
+		return nil
+	}
+	if plans == nil {
+		plans = []ExecutionPlanContract{}
+	}
+	class, classBasis := executionClassFor(effect, delegation)
 	return &OperationExecution{
 		SchemaVersion: OperationExecutionSchemaVersion,
 		Plans:         plans,
+		Class:         class,
+		ClassBasis:    classBasis,
 		Effect:        effect,
 		Retry: ExecutionRetryContract{
-			Policy: "not-derived",
-			Reason: "no declaration states a retry count, backoff or retryable class for this operation; a caller must not infer one from the run-plan",
+			Policy:      "boundary-classified",
+			Vocabulary:  retryVocabulary(),
+			Attempts:    "not-declared",
+			MaxAttempts: 0,
+			Reason:      "the class of a failure is decided by the command boundary, which classifies it into the shared failure vocabulary (retryable, not_retryable, lookup_first when an effect may have landed); the number of attempts and any backoff are declared nowhere, so a scheduler or host supplies them",
 		},
 		Resources: ExecutionResourceContract{
 			Derived: false,
 			Reason:  "no declaration states CPU, memory, wall time, disk or transfer limits for this operation; a scheduler or host supplies them",
 		},
-		Evidence: executionEvidenceFor(capability),
-		Delegation: ExecutionDelegation{
-			ExternalExecution: "not-derived",
-			Reason:            "no declaration names an external execution environment for this operation; an admission from such an environment would still not be an execution result",
-		},
+		Evidence:   executionEvidenceFor(capability),
+		Delegation: delegation,
 		AuthorityLimits: []string{
 			"execution-contract-is-not-execution-authority",
 			"plan-membership-does-not-grant-scheduling-or-resource-reservation",
@@ -167,6 +263,41 @@ func operationExecutionFor(world ir.World, operation Operation) *OperationExecut
 			"unknown-effect-uses-the-shared-lookup-first-policy",
 			"retry-resource-and-receipt-fields-do-not-prove-execution",
 		},
+	}
+}
+
+// retryVocabulary returns the closed set of failure classes the command
+// boundary can answer, in the order the shared vocabulary declares them. The
+// values are the ones internal/failure defines; this function only names them
+// for a reader of the contract, so the contract cannot drift into a second
+// vocabulary.
+func retryVocabulary() []string {
+	return []string{
+		string(failure.Retryable),
+		string(failure.NotRetryable),
+		string(failure.LookupFirst),
+	}
+}
+
+// executionDelegationFor reports whether the operation's command pattern
+// declares an external execution environment. It reuses the binding lookup the
+// operation-api projection already performs, so a route and method here and in
+// the OpenAPI projection are the same values from the same declaration.
+func executionDelegationFor(world ir.World, bindingID, basis string) ExecutionDelegation {
+	binding := httpBindingForCapability(world, bindingID, basis)
+	if binding == nil {
+		return ExecutionDelegation{
+			Mode:   "not-derived",
+			Reason: "no declaration names an external execution environment for this operation; an admission from such an environment would still not be an execution result",
+		}
+	}
+	return ExecutionDelegation{
+		Mode:      "declared",
+		Entry:     binding.Entry,
+		Route:     binding.Route,
+		Method:    binding.Method,
+		SecretRef: binding.SecretRef,
+		Reason:    "the command pattern of this capability declares this binding; it names where the work is handed to, not that the work ran, and an admission from it is still not an execution result",
 	}
 }
 
@@ -189,16 +320,19 @@ func executionEvidenceFor(capability semantic.Capability) ExecutionEvidenceContr
 
 func executionPlanContract(world ir.World, plan semantic.RunPlan, positions []int) ExecutionPlanContract {
 	out := ExecutionPlanContract{
-		Plan:          string(plan.ID),
-		Positions:     append([]int(nil), positions...),
-		Operations:    canonicalStrings(plan.Operations),
-		Key:           canonicalStrings(plan.Key),
-		Resume:        plan.Resume,
-		Concurrency:   plan.Concurrency,
-		Autonomy:      plan.Autonomy,
-		Outputs:       canonicalStrings(plan.Outputs),
-		DueTime:       "not-derived",
-		DueTimeReason: "the run-plan declares which run a business date identifies, not when it starts; a scheduler or operator supplies the due time",
+		Plan:              string(plan.ID),
+		Positions:         append([]int(nil), positions...),
+		Operations:        canonicalStrings(plan.Operations),
+		Key:               canonicalStrings(plan.Key),
+		Resume:            resumeValue(plan.Resume),
+		ResumeReason:      resumeReason(plan.Resume),
+		Concurrency:       concurrencyValue(plan.Concurrency),
+		ConcurrencyReason: concurrencyReason(plan.Concurrency),
+		Autonomy:          autonomyValue(plan.Autonomy),
+		AutonomyReason:    autonomyReason(plan.Autonomy),
+		Outputs:           canonicalStrings(plan.Outputs),
+		DueTime:           "not-derived",
+		DueTimeReason:     "the run-plan declares which run a business date identifies, not when it starts; a scheduler or operator supplies the due time",
 	}
 	// A single occurrence has one position and preceding sequence. With
 	// multiple occurrences the singular fields would silently choose a step.

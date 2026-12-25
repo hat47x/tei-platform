@@ -32,6 +32,7 @@
 | [`reference-epistemic-knowledge/`](../reference-epistemic-knowledge/) | 文脈ごとの知識状態と根拠の確認 |
 | [`reference-evaluation-context/`](../reference-evaluation-context/) | 評価文脈の明示入力・時計固定・決定的再評価を合成Fixtureで検査する読取り専用の参照（#1720） |
 | [`reference-expected-state-update/`](../reference-expected-state-update/) | 期待状態の比較で同時更新を検出し、競合を業務結果として拒否する参照。冪等キー、権限・検証の区別、digest比較、観測件数を含む（#2483） |
+| [`reference-operation-result-display/`](../reference-operation-result-display/) | 既存の操作結果型から、既知の競合・結果不明・確定＋再読失敗を表示・次操作・再送可否へ写す表示側の参照。操作IDと認可済み照会入口が揃う場合だけ照会を案内し、同一キーの逆順完了応答で古い表示を上書きしない（#9280） |
 | [`reference-exploratory-prototyping/`](../reference-exploratory-prototyping/) | 探索的試作の反復記録と部分採用を、仮説の昇格なしに確認する参照 |
 | [`reference-external-coordination/`](../reference-external-coordination/) | 外部担当との引継ぎ・協調境界の確認 |
 | [`reference-format-version-migration/`](../reference-format-version-migration/) | 定義形式の版と変換規則を一か所に置き、読取り手ごとの旧形式対応をなくす参照 |

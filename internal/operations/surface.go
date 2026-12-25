@@ -11,6 +11,7 @@ import (
 	"tei/internal/ir"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
+	"tei/internal/standardcomponent"
 	"tei/internal/workspace"
 )
 
@@ -19,21 +20,25 @@ const (
 	OperationSurfaceSchemaVersion = "tei.operations.operation-surface/v0"
 
 	operationSurfaceRuleID      = "tei.operation-surface/standard-crud"
-	operationSurfaceRuleVersion = "v3"
+	operationSurfaceRuleVersion = "v5"
 )
 
 // operationSurfaceRulePolicy is the derivation policy text covered by the rule
 // fingerprint. Changing a derivation rule without changing this text, or the
 // version, must fail review: the fingerprint is what lets a consumer tell that
 // two surfaces were produced by the same rules.
-const operationSurfaceRulePolicy = `standard-crud/v3
+const operationSurfaceRulePolicy = `standard-crud/v5
 list: requires a readable datasource alias and a persistence mapping
-read: requires a candidate key on the semantic data, else a persistence primary key
+identity: the only candidate key on the semantic data; with none, the persistence
+          primary key; with several, the one that is the persistence primary key as a
+          set. Otherwise the identity is ambiguous: no order picks one, and only list
+          is derived
+read: requires the identity
 autonomy: list and read are unattended because they have no effect
 conflicts carry the application whose declarations competed; with no application filter
           two applications can report the same target, kind and detail and still be
           told apart
-declared-pattern-priority/v1:
+declared-pattern-priority/v2:
 ` + declaredPatternPolicy
 
 // OperationSurface is a read-only, target-neutral derivation over the accepted
@@ -72,6 +77,18 @@ type Operation struct {
 	Inputs        []string `json:"inputs,omitempty"`
 	Preconditions []string `json:"preconditions,omitempty"`
 	Effects       []string `json:"effects,omitempty"`
+	// Transition is the declared source/target state movement and the
+	// operation-specific business rules that go with it. It is present only
+	// when the action declares it; a named action without it is not given a
+	// standard operation contract (the caller sees the missing-input gap).
+	Transition *application.Transition `json:"transition,omitempty"`
+	// TransitionGuards is the existing direct-read projection of each
+	// Transition.Requires rule. TransitionGuardReads is the sorted union of
+	// the stored attributes those rules read; it is the set whose values must
+	// also be bound into the same save condition before a pre-save validation
+	// verdict can still be relied on.
+	TransitionGuards     []semantic.RuleDirectReads `json:"transitionGuards,omitempty"`
+	TransitionGuardReads []core.CanonicalID         `json:"transitionGuardReads,omitempty"`
 	// Concurrency names how an update detects a concurrent change. The PoC
 	// hypothesis is expected-state comparison; a version attribute would be a
 	// second, declared method (see plan/workstreams/POC_HYPOTHESES_2026-11.md).
@@ -118,6 +135,10 @@ type SurfaceSummary struct {
 	// Overridden counts operations a declared Pattern replaced. The replaced
 	// operation keeps its entry but is no longer "derived".
 	Overridden int `json:"overridden"`
+	// Injected counts the operations an application gains from a standard
+	// business component. They are derived from the component's bindings, not
+	// from the application's own persistence mappings.
+	Injected   int `json:"injected"`
 	Unattended int `json:"unattended"`
 	Gaps       int `json:"gaps"`
 	Conflicts  int `json:"conflicts"`
@@ -127,6 +148,15 @@ type SurfaceSummary struct {
 // It uses the existing loader, Source Index and fingerprint helpers, so the
 // surface is bound to the same normalized World as the other read-only
 // commands. It performs no write and records no acceptance.
+// SurfaceWorkspace reads a workspace root and derives its operation surface,
+// including the operations the workspace's standard business components inject.
+// It uses the existing loader, Source Index and fingerprint helpers, so the
+// surface is bound to the same normalized World as the other read-only
+// commands. It performs no write and records no acceptance.
+//
+// A workspace that declares no standard components gets the same surface this
+// function always produced: the projection adds nothing when there is nothing
+// to add.
 func SurfaceWorkspace(root, applicationFilter string) (OperationSurface, error) {
 	loaded, err := workspace.Load(root)
 	if err != nil {
@@ -140,7 +170,11 @@ func SurfaceWorkspace(root, applicationFilter string) (OperationSurface, error) 
 	if err != nil {
 		return OperationSurface{}, err
 	}
-	out := DeriveOperationSurface(loaded.World, applicationFilter)
+	components, bindings, err := workspace.ReadStandardDeclarations(loaded)
+	if err != nil {
+		return OperationSurface{}, &ValidationFailure{Stage: StageLoad, Err: err}
+	}
+	out := DeriveOperationSurfaceWithStandardComponents(loaded.World, applicationFilter, components, bindings)
 	out.WorldFingerprint = worldFP
 	out.ModelRevision = sourceindex.ModelRevision(idx)
 	return out, nil
@@ -149,7 +183,25 @@ func SurfaceWorkspace(root, applicationFilter string) (OperationSurface, error) 
 // DeriveOperationSurface derives the standard operations of every application
 // from the accepted meaning. The result is deterministic: inputs are sorted and
 // no map iteration order or file enumeration order reaches the output.
+//
+// It derives only the standard CRUD and declared-Pattern operations. A
+// workspace that also declares standard business components uses
+// DeriveOperationSurfaceWithStandardComponents so the injected functions
+// appear beside the derived ones.
 func DeriveOperationSurface(world ir.World, applicationFilter string) OperationSurface {
+	return DeriveOperationSurfaceWithStandardComponents(world, applicationFilter, nil, nil)
+}
+
+// DeriveOperationSurfaceWithStandardComponents derives the same surface as
+// DeriveOperationSurface and adds the operations an application gains from
+// standard business components. The two sets are kept apart by Origin, so a
+// reader can tell a derived CRUD operation from an injected standard function.
+func DeriveOperationSurfaceWithStandardComponents(
+	world ir.World,
+	applicationFilter string,
+	components []standardcomponent.Component,
+	bindings []standardcomponent.Binding,
+) OperationSurface {
 	out := OperationSurface{
 		SchemaVersion: OperationSurfaceSchemaVersion,
 		Effect:        "read-only",
@@ -169,6 +221,7 @@ func DeriveOperationSurface(world ir.World, applicationFilter string) OperationS
 			"autonomy-class-does-not-grant-runtime-authority",
 			"declared-pattern-links-are-readings-not-execution-authority",
 			"declared-pattern-effects-are-not-read-from-interaction-hooks",
+			"standard-component-operations-are-injected-declarations-not-runtime-grants",
 		},
 	}
 
@@ -187,6 +240,10 @@ func DeriveOperationSurface(world ir.World, applicationFilter string) OperationS
 		ops = append(ops, collectionOps...)
 		appGaps = append(appGaps, collectionGaps...)
 		ops, appGaps, appConflicts := applyDeclaredPatternLinks(world, app, index, ops, appGaps)
+		standardOps, standardGaps, standardConflicts := DeriveStandardComponentOperations(world, components, bindings, string(app.ID))
+		ops = append(ops, standardOps...)
+		appGaps = append(appGaps, standardGaps...)
+		appConflicts = append(appConflicts, standardConflicts...)
 		out.Operations = append(out.Operations, ops...)
 		gaps = append(gaps, appGaps...)
 		conflicts = append(conflicts, appConflicts...)
@@ -205,7 +262,9 @@ func DeriveOperationSurface(world ir.World, applicationFilter string) OperationS
 // once per surface so the derivation stays a pure function of the World.
 type surfaceIndex struct {
 	data         map[core.CanonicalID]semantic.Data
+	types        map[core.CanonicalID]semantic.Type
 	validations  map[core.CanonicalID]semantic.Validation
+	operators    map[core.CanonicalID]semantic.Operator
 	updateIntent map[core.CanonicalID]bool
 	// binding maps "<effect kind>\x00<data>" to the capability that declares it.
 	binding map[string]string
@@ -221,7 +280,9 @@ type surfaceIndex struct {
 func newSurfaceIndex(world ir.World) surfaceIndex {
 	index := surfaceIndex{
 		data:         semanticDataIndex(world),
+		types:        semantic.TypeIndex(world.Semantics),
 		validations:  map[core.CanonicalID]semantic.Validation{},
+		operators:    map[core.CanonicalID]semantic.Operator{},
 		updateIntent: map[core.CanonicalID]bool{},
 		binding:      map[string]string{},
 		periods:      map[core.CanonicalID]semantic.Period{},
@@ -232,6 +293,11 @@ func newSurfaceIndex(world ir.World) surfaceIndex {
 		for _, validation := range namespace.Validations {
 			if _, exists := index.validations[validation.ID]; !exists {
 				index.validations[validation.ID] = validation
+			}
+		}
+		for _, operator := range namespace.Operators {
+			if _, exists := index.operators[operator.ID]; !exists {
+				index.operators[operator.ID] = operator
 			}
 		}
 		for _, period := range namespace.Periods {
@@ -308,7 +374,7 @@ func deriveApplicationOperations(
 			}
 			target := string(mapping.SemanticData)
 			basis := mappingBasis(mapping)
-			key := surfaceKey(element, mapping)
+			key, keyGap := surfaceKey(element, mapping)
 			readable := alias.Access != database.AccessWrite
 			writable := alias.Access != database.AccessRead
 
@@ -329,12 +395,7 @@ func deriveApplicationOperations(
 					Basis:    basis,
 				})
 				if len(key) == 0 {
-					gaps = append(gaps, SurfaceGap{
-						Target: target,
-						Kind:   "read",
-						Reason: "missing-semantics",
-						Detail: "no candidate key or persistence primary key is declared",
-					})
+					gaps = append(gaps, keyGap.gap(target, "read", "no candidate key or persistence primary key is declared"))
 				} else {
 					emitOperation(&ops, seen, Operation{
 						ID:       operationID(app.ID, "read", mapping.SemanticData),
@@ -352,12 +413,7 @@ func deriveApplicationOperations(
 				continue
 			}
 			if len(key) == 0 {
-				gaps = append(gaps, SurfaceGap{
-					Target: target,
-					Kind:   "create",
-					Reason: "missing-semantics",
-					Detail: "create requires an identifying key",
-				})
+				gaps = append(gaps, keyGap.gap(target, "create", "create requires an identifying key"))
 				continue
 			}
 
@@ -503,20 +559,30 @@ func persistenceForDatabase(mappings []persistence.Mapping, databaseID core.Cano
 }
 
 // surfaceKey returns the attributes that identify one record, read from the one
-// key-selection function the contract also reads (recordKeyIDs). A candidate key,
-// which is an authored business identity, is preferred over the persistence
-// primary key, which is a physical decision. The caller records which one was
-// used through the operation basis.
-func surfaceKey(element semantic.Data, mapping persistence.Mapping) []string {
-	ids := recordKeyIDs(element, mapping)
-	if len(ids) == 0 {
-		return nil
+// key-selection function every layer reads (RecordKey). With no usable key it
+// also says why, so the gap can name the reason.
+func surfaceKey(element semantic.Data, mapping persistence.Mapping) ([]string, surfaceKeyGap) {
+	ids, err := RecordKey(element, mapping)
+	if err != nil {
+		return nil, surfaceKeyGap{ambiguous: err.Error()}
 	}
-	out := make([]string, 0, len(ids))
+	var out []string
 	for _, attribute := range ids {
 		out = append(out, string(attribute))
 	}
-	return out
+	return out, surfaceKeyGap{}
+}
+
+// ambiguousKeyReason is the gap reason for a Data whose key cannot be chosen.
+const ambiguousKeyReason = "ambiguous-identity-key"
+
+type surfaceKeyGap struct{ ambiguous string }
+
+func (g surfaceKeyGap) gap(target, kind, missing string) SurfaceGap {
+	if g.ambiguous != "" {
+		return SurfaceGap{Target: target, Kind: kind, Reason: ambiguousKeyReason, Detail: g.ambiguous}
+	}
+	return SurfaceGap{Target: target, Kind: kind, Reason: "missing-semantics", Detail: missing}
 }
 
 func operationID(applicationID core.CanonicalID, kind string, target core.CanonicalID) string {
@@ -557,8 +623,10 @@ func operationKindRank(kind string) int {
 		return 3
 	case "retire":
 		return 4
-	default:
+	case standardFunctionKind:
 		return 5
+	default:
+		return 6
 	}
 }
 
@@ -603,6 +671,8 @@ func summarize(surface OperationSurface) SurfaceSummary {
 			summary.Derived++
 		case "declared":
 			summary.Declared++
+		case OriginStandardComponent:
+			summary.Injected++
 		case "overridden":
 			summary.Overridden++
 		}

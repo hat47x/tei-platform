@@ -1,4 +1,6 @@
-# Publisher署名と install・enable を、実バイト列で通す（2026-12-09）
+# Publisher署名と当時の install・enable proposalを、実バイト列で観測した（2026-12-09）
+
+> Historical CLI evidence: captured before #7155 Plan v1 removed plugin-plan `install`/Incoming. The `raw/` JSON remains untouched and records that former version; it is not an expected response for current CLI.
 
 - 対象: [docs/plugins.md](../../../docs/plugins.md) の「能力による依存」「導入と有効化を計画する」と、設計 [PLUGIN_SIGNATURE_VERIFY_2026-12-08.md](../../design/PLUGIN_SIGNATURE_VERIFY_2026-12-08.md)・[PLUGIN_INSTALL_ENABLE_PLAN_2026-12-09.md](../../design/PLUGIN_INSTALL_ENABLE_PLAN_2026-12-09.md) が定める経路
 - 位置づけ: **実CLIの観測**。合成試験ではなく、実材料化したSB-1バイト列を実CLIに渡した結果である
@@ -7,7 +9,7 @@
 
 ## 何を確かめたか
 
-**Publisherが署名したパッケージを、呼び手が検証し、導入・有効化を計画できる**ことを、実材料化したSB-1パッケージと実CLIで通した。署名の作成は証跡観測用の小さな補助プログラム（[evidencegen](evidencegen/main.go)）が `plugin.MaterializePluginPackage` と `plugin.SignPluginPackage` を呼んで行い、**製品CLIには手書きのJSONを渡していない**。
+この記録は、当時の実装でPublisher署名とPluginPlan install/enable proposalがどう返ったかを、材料化SB-1 packageとCLIで観測したものです。**Package bytesは製品CLIに手書きJSONとして渡していません**。これは現在のPlan v1の動作保証ではありません。
 
 ## 観測した結果
 
@@ -31,5 +33,5 @@
 
 ## 確立したこと・残すこと
 
-- 確立した: 署名の作成・検査・拒否の観測（決定論・改竄拒否）、install・enable の計画観測（Additional・Gained・確認Required・重複宣言の拒否）。**いずれも実材料化したバイト列と実CLIである**
-- 残す: 実PostgreSQL・実Providerでの往復、**計画の適用**（別の資格ある操作）、実行時の起動。`notEstablished[]` の語彙（`publisher-key-binding`・`revocation`・`trust-directory`・`install-or-enable`）は変わらず列挙される
+- この時点で観測した: 署名の作成・検査・拒否と、当時実装されていたinstall/enable proposalの応答（Additional・Gained・confirmation・重複宣言の拒否）。**dated evidenceであり、Plan v1 action/DTO契約ではない**。
+- 実PostgreSQL・実Providerでの外部package受入れ・実行時起動などは、この記録では確かめていない。

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -409,6 +410,279 @@ func TestBrowsePatternReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 			if report.OK || report.Error.Code != "INVALID_ARGUMENT" {
 				t.Fatalf("args=%v: error code=%q, want INVALID_ARGUMENT", args, report.Error.Code)
 			}
+		}
+	})
+
+	// A read-only list and detail slice
+	// are read through the existing Query and Reader contracts, without a
+	// generated application and without writing anything. The fixture is a
+	// provisional shape, not owner acceptance: A is inside the search date,
+	// B is the day before it, C is closed rather than open, and D is a
+	// separate ordering control added only for the sorted reread.
+	//
+	// The expectations are hand-written from those facts. The Query owns the
+	// date comparison and the order; the display position is not a key, and a
+	// row the projection does not read is reported as not-fetched rather than
+	// as an empty value. No version attribute exists in the reference Data, so
+	// this read does not invent one; that missing typed version is reported as
+	// a gap for the later handover instead of being replaced by the position.
+	t.Run("a provisional order list keeps the date boundary, order, zero and key", func(t *testing.T) {
+		searchWorkspace := t.TempDir()
+		copyTreeForDestination(t, workspace, searchWorkspace)
+		queryDir := filepath.Join(searchWorkspace, "applications", "order-entry", "queries")
+		if err := os.WriteFile(filepath.Join(queryDir, "filtered_orders.tei"), []byte(`query order_entry.filtered_orders {
+    input from std.date
+    datasource sales
+    sql postgres file "filtered_orders.sql"
+    result {
+        column order_id -> sales.order.order_id
+        column customer_id -> sales.order.customer_id
+        column ordered_at -> sales.order.ordered_at
+        column status -> sales.order.status
+        column total_amount -> sales.order.total
+    }
+}
+`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(queryDir, "filtered_orders.sql"), []byte(`SELECT
+    o.order_id,
+    o.customer_id,
+    o.ordered_at,
+    o.status,
+    o.total_amount
+FROM public.orders AS o
+WHERE o.ordered_on >= :from
+  AND o.status = 'open'
+ORDER BY o.ordered_on DESC, o.order_id ASC
+`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(searchWorkspace, "applications", "order-entry", "patterns", "filtered-orders.tei"), []byte(`pattern order_entry.filtered_orders browse {
+    data sales.order
+    query order_entry.filtered_orders
+}
+`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", searchWorkspace); validated.code != 0 {
+			t.Fatalf("the provisional order Workspace did not validate: %s%s", validated.stdout, validated.stderr)
+		}
+
+		if _, err := db.Exec(`delete from public.order_lines; delete from public.orders`); err != nil {
+			t.Fatalf("cannot replace the fixture rows: %v", err)
+		}
+		if _, err := db.Exec(`insert into public.orders
+			(order_id, customer_id, ordered_at, status, total_amount, ordered_on) values
+			(2001, 11, '2031-03-15T09:00:00Z', 'open', 12500.00, '2031-03-15'),
+			(2002, 12, '2031-03-14T23:59:59Z', 'open', 8300.00, '2031-03-14'),
+			(2003, 13, '2031-04-20T00:00:00Z', 'closed', 6200.00, '2031-04-20')`); err != nil {
+			t.Fatalf("cannot seed the provisional orders: %v", err)
+		}
+		if _, err := db.Exec(`insert into public.order_lines
+			(order_line_id, order_id, line_number, item_code, quantity, unit_price, shipped_on) values
+			(71, 2001, 1, 'A-100', 1, 140, '2031-03-15'),
+			(72, 2001, 2, 'B-200', 1, 270, '2031-03-15'),
+			(81, 2002, 1, 'B-200', 1, 260, '2031-03-14'),
+			(91, 2003, 1, 'C-300', 1, 330, '2031-04-20')`); err != nil {
+			t.Fatalf("cannot seed the provisional order lines: %v", err)
+		}
+
+		type searchReport struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				KeyAttributes []string `json:"keyAttributes"`
+				Coverage      string   `json:"coverage"`
+				RowsRead      int      `json:"rowsRead"`
+				Rows          []struct {
+					Key    string `json:"key"`
+					Fields map[string]struct {
+						State string `json:"state"`
+						Value any    `json:"value"`
+					} `json:"fields"`
+				} `json:"rows"`
+			} `json:"result"`
+		}
+		search := func(day string) searchReport {
+			t.Helper()
+			got := runCLIProcessWithStreams(t, binary,
+				"view", "-workspace", searchWorkspace,
+				"-application", "order_entry",
+				"-pattern", "order_entry.filtered_orders",
+				"-environment", "development",
+				"-input", "from="+day,
+				"-format", "json",
+			)
+			if got.code != 0 {
+				t.Fatalf("order search for %s failed: code=%d stdout=%s stderr=%s",
+					day, got.code, got.stdout, got.stderr)
+			}
+			var report searchReport
+			if err := json.Unmarshal([]byte(got.stdout), &report); err != nil {
+				t.Fatalf("invalid search JSON for %s: %v (%s)", day, err, got.stdout)
+			}
+			return report
+		}
+
+		// The boundary day is inclusive for the Query: A is listed, B is not,
+		// and C is excluded because the Query filters open orders itself.
+		listed := search("2031-03-15")
+		if !listed.OK || len(listed.Result.Rows) != 1 || listed.Result.Rows[0].Key != "2001" {
+			t.Fatalf("from 2031-03-15 listed %+v, expected only A keyed 2001", listed)
+		}
+		if !reflect.DeepEqual(listed.Result.KeyAttributes, []string{"sales.order.order_id"}) {
+			t.Fatalf("keyAttributes=%v, want the typed order key", listed.Result.KeyAttributes)
+		}
+		if listed.Result.Coverage != "partial" {
+			t.Fatalf("coverage=%q, want partial for a filtered list", listed.Result.Coverage)
+		}
+		rowA := listed.Result.Rows[0]
+		if state := rowA.Fields["sales.order.external_id"].State; state != "not-fetched" {
+			t.Fatalf("A external_id state=%q, want not-fetched (the Query selects no such column)", state)
+		}
+		if _, invented := rowA.Fields["sales.order.version"]; invented {
+			t.Fatal("the projection invented a version attribute the Query and Data do not declare")
+		}
+		if rowA.Key == "1" {
+			t.Fatal("the row key is the display position, not the typed business key")
+		}
+
+		// An explicit search after the boundary is a successful empty result,
+		// not a missing read: the same Query answered, with zero rows.
+		empty := search("2031-03-16")
+		if !empty.OK || empty.Result.RowsRead != 0 || len(empty.Result.Rows) != 0 {
+			t.Fatalf("from 2031-03-16 must answer zero rows successfully: %+v", empty)
+		}
+		if empty.Result.Coverage != "partial" {
+			t.Fatalf("empty coverage=%q, want partial (a search is not the whole relation)", empty.Result.Coverage)
+		}
+
+		// A second row on the same boundary day is ordered after A by the
+		// Query's tiebreak (order_id ascending). Rereading keeps A's key and
+		// only extends the list; the display position cannot replace the key.
+		if _, err := db.Exec(`insert into public.orders
+			(order_id, customer_id, ordered_at, status, total_amount, ordered_on) values
+			(2004, 14, '2031-03-15T08:00:00Z', 'open', 100.00, '2031-03-15')`); err != nil {
+			t.Fatalf("cannot add the same-day control row: %v", err)
+		}
+		withD := search("2031-03-15")
+		if len(withD.Result.Rows) != 2 ||
+			withD.Result.Rows[0].Key != "2001" || withD.Result.Rows[1].Key != "2004" {
+			t.Fatalf("same-day order keys=%v, want [2001 2004] from ORDER BY ordered_on DESC, order_id ASC",
+				func() []string {
+					keys := make([]string, 0, len(withD.Result.Rows))
+					for _, row := range withD.Result.Rows {
+						keys = append(keys, row.Key)
+					}
+					return keys
+				}())
+		}
+
+		// Opening A by its typed key reads its own detail only. The two lines
+		// are 71 (140) and 72 (270), so the tax-exclusive total is 410.
+		detail := runCLIProcessWithStreams(t, binary,
+			"view", "-workspace", searchWorkspace,
+			"-application", "order_entry",
+			"-pattern", "order_entry.order_lines_from_day",
+			"-environment", "development",
+			"-input", "order_id=2001",
+			"-input", "ordered_on=2031-03-15",
+			"-format", "json",
+		)
+		if detail.code != 0 {
+			t.Fatalf("detail read failed: code=%d stdout=%s stderr=%s", detail.code, detail.stdout, detail.stderr)
+		}
+		var detailReport struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				Rows []struct {
+					Key    string `json:"key"`
+					Fields map[string]struct {
+						State string `json:"state"`
+						Value any    `json:"value"`
+					} `json:"fields"`
+				} `json:"rows"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(detail.stdout), &detailReport); err != nil {
+			t.Fatalf("invalid detail JSON: %v (%s)", err, detail.stdout)
+		}
+		if !detailReport.OK || len(detailReport.Result.Rows) != 2 {
+			t.Fatalf("A detail read rows=%+v, want lines 71 and 72", detailReport)
+		}
+		total := 0.0
+		for i, wantKey := range []string{"71", "72"} {
+			row := detailReport.Result.Rows[i]
+			if row.Key != wantKey {
+				t.Fatalf("detail row %d key=%q, want %q", i, row.Key, wantKey)
+			}
+			quantity, _ := row.Fields["sales.order_line.quantity"].Value.(string)
+			unitPrice, _ := row.Fields["sales.order_line.unit_price"].Value.(string)
+			q, qerr := strconv.ParseFloat(quantity, 64)
+			u, uerr := strconv.ParseFloat(unitPrice, 64)
+			if qerr != nil || uerr != nil {
+				t.Fatalf("detail row %s values quantity=%q unit_price=%q", row.Key, quantity, unitPrice)
+			}
+			total += q * u
+		}
+		if total != 410 {
+			t.Fatalf("A tax-exclusive total=%v, want 410", total)
+		}
+
+		// Opening A read it; it did not change A, its lines, or the other
+		// orders. The counts and values come from the seed, not from the CLI.
+		var status, totalAmount string
+		var orders, lines int64
+		if err := db.QueryRow(`select status, total_amount::text from public.orders where order_id = 2001`).
+			Scan(&status, &totalAmount); err != nil {
+			t.Fatalf("cannot reread A after opening it: %v", err)
+		}
+		if status != "open" || totalAmount != "12500.00" {
+			t.Fatalf("opening A changed it: status=%q total=%q", status, totalAmount)
+		}
+		if err := db.QueryRow(`select count(*) from public.orders`).Scan(&orders); err != nil {
+			t.Fatalf("cannot count orders after reading: %v", err)
+		}
+		if err := db.QueryRow(`select count(*) from public.order_lines`).Scan(&lines); err != nil {
+			t.Fatalf("cannot count order lines after reading: %v", err)
+		}
+		if orders != 4 || lines != 4 {
+			t.Fatalf("opening a row changed the fixture: orders=%d lines=%d, want 4 and 4", orders, lines)
+		}
+
+		// A fetch failure is not an empty successful search: removing the table
+		// makes the same explicit search fail and leaves no successful result.
+		for _, table := range []string{"public.order_lines", "public.orders"} {
+			if _, err := db.Exec("drop table if exists " + table + " cascade"); err != nil {
+				t.Fatalf("cannot remove %s for the failure control: %v", table, err)
+			}
+		}
+		failed := runCLIProcessWithStreams(t, binary,
+			"view", "-workspace", searchWorkspace,
+			"-application", "order_entry",
+			"-pattern", "order_entry.filtered_orders",
+			"-environment", "development",
+			"-input", "from=2031-03-15",
+			"-format", "json",
+		)
+		var failure struct {
+			OK     bool `json:"ok"`
+			Result *struct {
+				RowsRead int `json:"rowsRead"`
+			} `json:"result"`
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(failed.stdout), &failure); err != nil {
+			t.Fatalf("invalid failure JSON: %v (%s)", err, failed.stdout)
+		}
+		if failed.code == 0 || failure.OK || failure.Error.Code != "VIEW_EXECUTION_FAILED" {
+			t.Fatalf("a missing table must fail as a fetch failure, not succeed with zero rows: code=%d %s",
+				failed.code, failed.stdout)
+		}
+		if failure.Result != nil {
+			t.Fatalf("a failed read carried a successful result: %s", failed.stdout)
 		}
 	})
 }

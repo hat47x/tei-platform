@@ -78,7 +78,7 @@ func TestRequestRowsSaveThroughTheGenericSaveUnitStore(t *testing.T) {
 		Pattern:     "roster.course_roster",
 		World:       semanticWorldOf(world),
 		Changes: []saveunit.EntityChange{{
-			Data: "school.course", Kind: saveunit.ChangeKindUpdate, Key: "course_id=1",
+			Data: "school.course", Kind: saveunit.ChangeKindUpdate, Key: courseKey("1"),
 			Fields:    saveunit.PatchSet{"school.course.course_name": {Value: stringPtr("Algebra I")}},
 			Relations: []saveunit.RelationChange{{Relation: "school.course.enrollments", Target: "school.enrollment", Kind: saveunit.ChangeKindUpdate, Children: children}},
 		}},
@@ -111,7 +111,7 @@ func TestRequestRowsSaveThroughTheGenericSaveUnitStore(t *testing.T) {
 		Pattern:     "roster.course_roster",
 		World:       semanticWorldOf(world),
 		Changes: []saveunit.EntityChange{{
-			Data: "school.course", Kind: saveunit.ChangeKindUpdate, Key: "course_id=1",
+			Data: "school.course", Kind: saveunit.ChangeKindUpdate, Key: courseKey("1"),
 			// The parent's own column keeps its value; only the detail set changes.
 			Fields:    saveunit.PatchSet{"school.course.course_name": {Value: stringPtr("Algebra I")}},
 			Relations: []saveunit.RelationChange{{Relation: "school.course.enrollments", Target: "school.enrollment", Kind: saveunit.ChangeKindUpdate, Children: children}},
@@ -154,7 +154,7 @@ func TestRequestRowsSaveThroughTheGenericSaveUnitStore(t *testing.T) {
 		Relation:  "school.course.enrollments",
 		Target:    "school.enrollment",
 		Parent:    "school.course",
-		ParentKey: "course_id=1",
+		ParentKey: courseKey("1"),
 	}
 	digest, err := store.ReadDetailDigest(ctx, ref)
 	if err != nil {
@@ -174,7 +174,7 @@ func TestRequestRowsSaveThroughTheGenericSaveUnitStore(t *testing.T) {
 			Pattern:     "roster.course_roster",
 			World:       semanticWorldOf(world),
 			Changes: []saveunit.EntityChange{{
-				Data: "school.course", Kind: saveunit.ChangeKindUpdate, Key: "course_id=1",
+				Data: "school.course", Kind: saveunit.ChangeKindUpdate, Key: courseKey("1"),
 				Fields: saveunit.PatchSet{"school.course.course_name": {Value: stringPtr("Algebra I")}},
 				Relations: []saveunit.RelationChange{{
 					Relation: "school.course.enrollments", Target: "school.enrollment",

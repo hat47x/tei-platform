@@ -12,7 +12,7 @@ import (
 	"os"
 
 	"tei/internal/messagedecl"
-	"tei/internal/messageresolve"
+	"tei/tools/reference-first-web-target/messageresolve"
 )
 
 // This server type intentionally contains no html/template imports, template
