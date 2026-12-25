@@ -68,18 +68,22 @@ func TestKeepUnmappedKeepsTablesAndViews(t *testing.T) {
 	view.Name, view.Kind = "legacy_view", physical.TableKindView
 	declared := mapped
 	declared.Columns = append([]physical.Column{{Name: "note", PhysicalType: "pg_catalog.text", Nullable: true}}, mapped.Columns...)
+	parent := physical.Table{Schema: "public", Name: "parents", Columns: mapped.Columns}
+	observedParent := parent
+	observedParent.Columns = append([]physical.Column{{Name: "legacy", PhysicalType: "pg_catalog.int8", Nullable: true}}, mapped.Columns...)
 
 	mapped.ForeignKeys = []physical.ForeignKey{
 		{Name: "f_audit", Columns: []string{"id"}, ReferencedSchema: "public", ReferencedTable: "legacy_audit", ReferencedColumns: []string{"id"}},
 		{Name: "f_no_schema", Columns: []string{"id"}, ReferencedTable: "legacy_audit", ReferencedColumns: []string{"id"}},
+		{Name: "f_column", Columns: []string{"id"}, ReferencedSchema: "public", ReferencedTable: "parents", ReferencedColumns: []string{"legacy"}},
 		{Name: "f_self", Columns: []string{"id"}, ReferencedSchema: "public", ReferencedTable: "orders", ReferencedColumns: []string{"id"}},
 	}
-	diff, err := schemadiff.Compare(physical.SchemaSnapshot{Tables: []physical.Table{declared}}, physical.SchemaSnapshot{Tables: []physical.Table{mapped, audit, view}})
+	diff, err := schemadiff.Compare(physical.SchemaSnapshot{Tables: []physical.Table{declared, parent}}, physical.SchemaSnapshot{Tables: []physical.Table{mapped, audit, view, observedParent}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	diff, kept := KeepUnmapped(diff)
-	if want := []string{"public.legacy_audit", "public.legacy_view", "foreign key f_no_schema on public.orders", "foreign key f_audit on public.orders"}; !reflect.DeepEqual(kept, want) {
+	if want := []string{"public.legacy_audit", "public.legacy_view", "foreign key f_no_schema on public.orders", "foreign key f_audit on public.orders", "foreign key f_column on public.orders", "public.parents.legacy"}; !reflect.DeepEqual(kept, want) {
 		t.Errorf("kept=%q want %q", kept, want)
 	}
 	// The foreign key between mapped tables is one the mapping could state.
