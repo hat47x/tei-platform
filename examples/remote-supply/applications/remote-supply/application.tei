@@ -1,8 +1,0 @@
-application remote_supply {
-    uses semantic supply
-
-    database supply {
-        target supply_core
-        access read-write
-    }
-}
