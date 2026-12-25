@@ -8,7 +8,11 @@ import "regexp"
 
 // dsnNamePattern is the shape of a PostgreSQL DSN variable name. Both spellings
 // are in use: TEI_..._PG_DSN and TEI_..._POSTGRES_DSN.
-const dsnNamePattern = `TEI[A-Za-z0-9_]*_(?:PG|POSTGRES)_DSN|POSTGRES_DSN`
+// The names after them are published in tool READMEs and do not have that shape,
+// so they are listed one by one. TEI_ORHC_ADMIN_DSN is left out on purpose: its
+// workflow runs the tests through a Python script, which this scan cannot read.
+const dsnNamePattern = `TEI[A-Za-z0-9_]*_(?:PG|POSTGRES)_DSN|POSTGRES_DSN` +
+	`|TEI_MECC_DSN|TEI_OMO_DSN|TEI_OWDM_ADMIN_DSN|TEI_OAPO_ADMIN_DSN|TEI_BROWSE_READ_PG_ACQ_DSN`
 
 // dsnEnvRe finds the DSN variables a workflow names: job env, step env and
 // `export` lines all carry the name.
