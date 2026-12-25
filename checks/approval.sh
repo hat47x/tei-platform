@@ -8,6 +8,7 @@ import sys; f=sys.argv[1]; s=open(f).read()
 def one(o,n):
     global s
     assert s.count(o)==1,(o,s.count(o)); s=s.replace(o,n)
+one('normalStartOperationID  = "order_entry.update.sales.order_line"','normalStartOperationID  = "order_entry.line_update_http"')
 one('[]string{"forward", "reverse", "legacy"}','[]string{"forward"}')
 one('	root := dualWriterWorkspace(t, legacy)\n','	root := dualWriterWorkspace(t, legacy)\n	review03vWorkspace(t, root, selectedDB, otherDB)\n')
 one('		cfg["writer"] = writer\n','		cfg["writer"] = writer\n		cfg["links"] = map[string]string{"editor": "subject-order-editor", "editor2": "subject-order-editor"}\n')
