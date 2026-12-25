@@ -35,8 +35,11 @@ func refuseUnsupportedMigrations(workspaceRoot, applicationID string, carried []
 	order := map[migration.StepKind]int{migration.StepSchema: 1, migration.StepData: 2, migration.StepVerify: 3}
 	carriedByID := map[string]*teiparse.Migration{}
 	for _, c := range carried {
+		if effectiveDialect(c) != string(environment.ProviderSQLite) && !mixedDialects(c) {
+			continue
+		}
 		if carriedByID[c.ID] != nil {
-			return fmt.Errorf("migration %s: the generator reads more than one version with this ID under databases/", c.ID)
+			return fmt.Errorf("migration %s: the generator reads more than one SQLite version with this ID under databases/", c.ID)
 		}
 		carriedByID[c.ID] = c
 	}
@@ -78,8 +81,8 @@ func refuseUnsupportedMigrations(workspaceRoot, applicationID string, carried []
 		}
 	}
 	for _, c := range carried {
-		if carriedByID[c.ID] != nil && (effectiveDialect(c) == string(environment.ProviderSQLite) || mixedDialects(c)) {
-			return fmt.Errorf("migration %s: the generator reads this SQLite version, but TEI does not; keep a version in databases/<database>/migrations/<version>/migration.tei", c.ID)
+		if carriedByID[c.ID] != nil {
+			return fmt.Errorf("migration %s: the generator reads this SQLite version, but TEI does not; keep a version in databases/<database>/migrations/<version>/migration.tei and write its dialect as sqlite, in lower case", c.ID)
 		}
 	}
 	return nil
