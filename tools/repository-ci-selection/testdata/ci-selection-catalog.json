@@ -603,7 +603,7 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$",
+      "pattern": "^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$",
       "tests": [
         "TestABlankPaddedColumnIsReadWithoutItsPadding",
         "TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute",
@@ -614,6 +614,8 @@
         "TestPostgresSaveUnitAgainstIsolatedPostgres",
         "TestTheDetailDigestRefusesAParentThatDoesNotExist",
         "TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize",
+        "TestTheExactTextCastIsWhatTheCanonicalFormTakes",
+        "TestTheGenericStoreDigestsADateAndJSONDetailAttribute",
         "TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage",
         "TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet"
       ],
@@ -656,9 +658,10 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$",
+      "pattern": "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$",
       "tests": [
         "TestABlankPaddedDetailKeyFindsItsStoredRow",
+        "TestAMomentDigestsTheSameAcrossProvidersAndSessions",
         "TestConcurrentDigestSavesIncludeAnEmptyReplacement",
         "TestConcurrentDigestSavesOnDifferentParentsBothApply",
         "TestConcurrentDigestSavesSerializeOnTheParentRow",
@@ -1872,6 +1875,7 @@
       "TestAMissingPersistenceMappingIsRefusedBeforeTheCoverageIsQualified",
       "TestAMissingSQLRealizationStopsTheReadAtExecution",
       "TestAMissingStorageDeclarationIsUnestablished",
+      "TestAMomentDigestsTheSameAcrossProvidersAndSessions",
       "TestANoOverlapRuleIsDecidedFromRealPostgresRows",
       "TestANoOverlapRuleIsDecidedFromRealPostgresRows/the_second_period_starts_after_the_first_ends",
       "TestANoOverlapRuleIsDecidedFromRealPostgresRows/the_second_period_starts_the_day_after_the_first_ends",
@@ -2263,6 +2267,7 @@
       "TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry",
       "TestTheDetailDigestRefusesAParentThatDoesNotExist",
       "TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize",
+      "TestTheExactTextCastIsWhatTheCanonicalFormTakes",
       "TestTheFixedCandidateFixtureAnswersRealPostgresRows",
       "TestTheGeneratedAppFromAnOlderWorkspaceIsRefusedByTheHost",
       "TestTheGeneratedAppSavesTheDeclaredLineThroughTheHostSession",
@@ -2285,6 +2290,7 @@
       "TestTheGeneratedIdentityKeyAndVersionDriveTheExistingCommandPrecondition",
       "TestTheGeneratedSaveRouteNeedsAHostAndNeverResends",
       "TestTheGeneratedScreenNamesEachRowByItsKey",
+      "TestTheGenericStoreDigestsADateAndJSONDetailAttribute",
       "TestTheListScreenShowsItsSettingsDerivedDefaultAndKeepsExplicitFrom",
       "TestTheMigrationRoleFromObservationToAppliedDeclaration",
       "TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget",

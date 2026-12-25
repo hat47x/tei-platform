@@ -30,6 +30,7 @@ func TestFillOfKeepsTheValueOrSaysWhyNot(t *testing.T) {
 		"known option":       {item: Item{Input: "text", Values: []string{"a", "b"}}, value: "b", want: Fill{Value: "b"}},
 		"unknown option":     {item: Item{Input: "text", Values: []string{"a", "b"}}, value: "c", refused: true},
 		"time with a zone":   {item: Item{Input: "datetime-local"}, value: day, refused: true},
+		"moment as text":     {item: Item{Input: "text"}, value: day, refused: true},
 		"text for a boolean": {item: Item{Input: "checkbox"}, value: "yes", refused: true},
 		"bytes":              {item: Item{Input: "text"}, value: []byte("a"), refused: true},
 	} {

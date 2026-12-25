@@ -73,7 +73,7 @@ func FillOf(item Item, value any, source string) Fill {
 		return fill
 	case time.Time:
 		if item.Input != "date" {
-			return refused // a datetime input cannot hold the offset
+			return refused // a time.Time does not say whether its column kept a zone
 		}
 		fill.Value = v.Format(time.DateOnly)
 	case []byte:
