@@ -2,21 +2,23 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  join8925:
+  case:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: bbc2b48f189fcdcb3287b25e012240adddb8823d, fetch-depth: 0}
+        with: {ref: "e982d60220a346bd5cc0b1c05a7389b3202c3da9"}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {path: review}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          set -eo pipefail
-          A=2a6935c88895966766baf1134f130ee0b79d3ec6; B=687ca3174f6a2a33baee6cda85d6dae1d80d4100; git fetch -q origin $A $B
-          echo "ok trees $(git merge-tree --write-tree $A $B) $(git merge-tree --write-tree $B $A)"
-          for h in $A $B; do git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit $h; done
-          echo "ok joined $(git rev-parse HEAD^{tree})"; gofmt -l internal/database cmd/tei; go vet ./internal/database/migration ./cmd/tei
-          go test -count=1 -v ./internal/database/migration >/tmp/m || { grep -E 'FAIL|\.go:' /tmp/m; exit 1; }
-          echo "ok migration PASS $(grep -c '^--- PASS' /tmp/m) SKIP $(grep -c '^--- SKIP' /tmp/m || true) FAIL $(grep -c '^--- FAIL' /tmp/m || true)"; grep -E '^--- .*(History|ApplicationSchema|Reserved)' /tmp/m
-          go test -count=1 -v -run 'DesiredSchema' ./cmd/tei | grep -E '^--- |^ok|^FAIL'
+          set -e
+          go build -o /tmp/tei-main ./cmd/tei; go build -o /tmp/gen ./tools/reference-application-binary/cmd/tei-application-binary
+          python3 - <<'P'
+          p="internal/database/migration/plan.go"; b=open(p).read(); o='table.Schema == "main" && table.Name == MigrationHistoryTable'; assert b.count(o)==1
+          open(p,"w").write(b.replace(o,'table.Schema == "main" && strings.EqualFold(table.Name, MigrationHistoryTable)'))
+          P
+          go build -o /tmp/tei-fold ./cmd/tei; go test -count=1 ./internal/database/migration; git checkout -q internal
+          python3 review/checks/case.py
