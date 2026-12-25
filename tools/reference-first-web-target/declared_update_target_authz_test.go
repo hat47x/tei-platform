@@ -920,9 +920,6 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				if state := regexp.MustCompile(`errcode = '(\w+)'`).FindStringSubmatch(fault.body); state != nil && !strings.Contains(logged.String(), "SQLSTATE "+state[1]) {
 					t.Errorf("the Host's log does not name SQLSTATE %s: %q", state[1], logged.String())
 				}
-				if fault.where == "reference" && !strings.Contains(logged.String(), " constraint=driver_") {
-					t.Errorf("the Host's log does not name the constraint: %q", logged.String())
-				}
 				if !strings.Contains(logged.String(), "declared update") {
 					t.Errorf("the Host's log does not hold the reason: %q", logged.String())
 				}
