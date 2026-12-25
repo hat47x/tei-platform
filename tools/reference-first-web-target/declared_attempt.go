@@ -48,7 +48,7 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 	}
 	request := command.Request{
 		Application: core.CanonicalID(update.Application), Pattern: core.CanonicalID(update.Pattern),
-		Capability: core.CanonicalID(update.Capability), Inputs: input.Inputs,
+		Capability: core.CanonicalID(update.Capability), Inputs: input.Inputs, DetailDigest: input.DetailDigest,
 	}
 	principal, ok := webcomposition.PrincipalFromContext(r.Context())
 	if !ok || subjectID == "" || (lookup && call.Authorizer.Authorize(r.Context(), request) != nil) {
