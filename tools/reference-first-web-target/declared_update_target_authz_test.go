@@ -843,6 +843,7 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 			{"statement timeout in the update", "update", raise("57014"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"constraint in the update", "update", raise("23505"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
 			{"check in the update", "update", raise("23514"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			{"code taken from a value in the update", "update", raise("ACME1"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			// PostgreSQL itself checks this constraint, whose names are values.
 			{"table named after a value in the update", "update", `create temporary table "driver text" (n integer constraint "driver text" check (n > 0)) on commit drop; insert into "driver text" values (0);`, http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
 			{"missing database grant in the update", "update", raise("42501"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
@@ -920,10 +921,10 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				if strings.Contains(got.raw, "driver") || strings.Contains(got.raw, "SQLSTATE") {
 					t.Errorf("the driver's text reached the caller: %s", got.raw)
 				}
-				if strings.Contains(logged.String(), "driver text") || strings.Contains(logged.String(), "forged") || strings.Contains(logged.String(), "Key (") {
+				if strings.Contains(logged.String(), "driver text") || strings.Contains(logged.String(), "forged") || strings.Contains(logged.String(), "Key (") || strings.Contains(logged.String(), "ACME1") {
 					t.Errorf("the database's text reached the Host's log: %q", logged.String())
 				}
-				if state := regexp.MustCompile(`errcode = '(\w+)'`).FindStringSubmatch(fault.body); state != nil && !strings.Contains(logged.String(), "SQLSTATE "+state[1]) {
+				if state := regexp.MustCompile(`errcode = '(\w+)'`).FindStringSubmatch(fault.body); state != nil && !strings.Contains(logged.String(), "SQLSTATE "+strings.Replace(state[1], "ACME1", "not listed", 1)) {
 					t.Errorf("the Host's log does not name SQLSTATE %s: %q", state[1], logged.String())
 				}
 				if fault.where == "reference" && (!strings.Contains(logged.String(), "SQLSTATE 23") || strings.Contains(logged.String(), "driver_")) {
