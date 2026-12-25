@@ -16,8 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "resume host pg14", pg: "14", sha: 7b85e8f8fc752119e0a941ceff4f93d9c5761c9f, overlay: "review03h review03hwire review03w", run: 'go test -count=1 -v -run "^TestReview03W" ./tools/reference-first-web-target'}
-          - {name: "resume host pg18", pg: "18", sha: 7b85e8f8fc752119e0a941ceff4f93d9c5761c9f, overlay: "review03h review03hwire review03w", run: 'go test -count=1 -v -run "^TestReview03W" ./tools/reference-first-web-target'}
+          - {name: "union host pg14", pg: "14", sha: 1c22001578d938e3a0f005e610b33633e5eca2f7, overlay: "review03h review03hwire review03w", run: 'go test -count=1 -v -run "^TestReview03W" ./tools/reference-first-web-target'}
+          - {name: "union host pg18", pg: "18", sha: 1c22001578d938e3a0f005e610b33633e5eca2f7, overlay: "review03h review03hwire review03w", run: 'go test -count=1 -v -run "^TestReview03W" ./tools/reference-first-web-target'}
+          - {name: "generated tabs union", pg: "18", sha: 1c22001578d938e3a0f005e610b33633e5eca2f7, overlay: "", run: 'bash ../review/checks/switch.sh as-is'}
     services:
       postgres:
         image: postgres:${{ matrix.pg }}
