@@ -202,7 +202,7 @@ Workspaceがモデル要素を1つも宣言していない場合、`validate`は
 
 `-namespace`には意味名前空間のIDだけを指定します。存在しないID、およびapplicationやqueryのIDを渡した場合は、空の成功ではなく`NAMESPACE_NOT_FOUND`（終了コード1）を返します。`namespaceMatched`と`namespaceMatchKind`は、要求がどの種類のSubjectに一致したかを示します。宣言はあるが要素を持たない名前空間は、`namespaceMatched=true`かつ`entries`が名前空間自身だけになります。
 
-`model catalog`の応答には`validation`（`ok`・`errorCount`・`warningCount`）が入ります（2026-11-09から）。これは、読み込んだ定義の静的な診断と読込みルートの指摘の要約です。`validation.ok:true`でも、例表の照合結果は分かりません。静的な検証にエラーがあっても、一覧を読み出せればコマンド自体は外側の`ok:true`・終了コード0を返します（#3674）。診断の詳細や例表の不一致は`tei validate -workspace <作業領域> -json`で確認してください。定義の意味検証にエラーがあると`validate`も例表を照合しません。例の診断がなくても合格とは読まず、定義を直してから再実行してください。
+`model catalog`の応答には`validation`（`ok`・`errorCount`・`warningCount`）が入ります（2026-11-09から）。これは、読み込んだ定義の静的な診断と読込みルートの指摘の要約です。`validation.ok:true`でも、例表の照合結果は分かりません。静的な検証にエラーがあっても、一覧を読み出せればコマンド自体は外側の`ok:true`・終了コード0を返します（#3674）。診断の詳細や例表の不一致は`tei validate -workspace <作業領域> -json`で確認してください。読み込んだ定義の意味検証にエラーがある場合だけ、`validate`は例表を照合しません。終了コード1だけでは、例表を照合していないとは言えません。例の診断がなくても合格とは読まず、定義を直してから再実行してください。
 
 `model catalog`の`modelRevision`は、管理対象Sourceのファイルpathと生バイトの組をsha256で並べた値です。**読み込んだWorldの内容の版ではありません。** 管理対象Sourceが1件も無いWorkspaceでは、空入力のSHA-256（`sha256:e3b0c442…b855`）になります。標準意味型（`std`）の`entries`は`modelRevision`の計算に入らないため、`entries`が0件でなくてもこの値になり得ます。空かどうかを判別するには、`modelRevision`ではなく`declarationCounts.total`を使ってください。`modelRevision`は「管理対象Sourceを1バイトも読まなかった」ことの証拠であり、モデルの同一性・受理・整合性の証拠ではありません。
 
@@ -227,7 +227,7 @@ go run ./cmd/tei model catalog -workspace reference/workspace -namespace sales
 
 `coverage.notDerived`に挙がる関係（業務イベントの流れ、状態遷移、Queryのデータ依存、実装・試験との対応）は、まだ導出していません。`incoming`が空でも「その種類の関係が無い」とは読まないでください。読み込んだモデルに対象が見つからなければ`SUBJECT_NOT_FOUND`、重複宣言された要素は`SUBJECT_AMBIGUOUS`（どちらも終了コード1）で返し、どちらかの宣言を選んで位置を答えることはしません。`worldFingerprint`・`sourceIndexFingerprint`・`modelRevision`は`model catalog`と同じ読込みから出るため、図表とこの結果が同じ版かを照合できます。MCPの参照adapterでは`tei_model_locate`が同じ結果を返します。設計上の位置づけは[三要素Method §19.8](../plan/design/THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md)を参照してください。
 
-`SUBJECT_NOT_FOUND` は、元ファイルから宣言が消えた証明ではありません。宣言があるはずなら、`tei validate -workspace <作業領域> -json` の `sourceRootFindings` を確認してください。終了コード0でも、読み込まれない配置やファイル名が警告に出ることがあります。構文エラーで作業領域を読めない場合、`model locate` と `inspect` は `WORKSPACE_LOAD_FAILED`（終了コード2）を返します。
+`SUBJECT_NOT_FOUND` は、元ファイルから宣言が消えた証明ではありません。宣言があるはずなら、`tei validate -workspace <作業領域> -json` の `sourceRootFindings` を確認してください。終了コード0でも、読み込まれない配置やファイル名が警告に出ることがあります。構文エラーなどで作業領域を読み込めない場合、`model locate` と `inspect` は `WORKSPACE_LOAD_FAILED`（終了コード2）を返します。
 
 ```bash
 go run ./cmd/tei model locate -workspace reference/workspace -subject-kind semantic-data -subject-id sales.order
