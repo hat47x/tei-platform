@@ -26,6 +26,7 @@ import (
 const (
 	noteOperation = "order_entry.create.sales.shelf_note"
 	noteRoute     = "/shelf-notes"
+	omitted       = "(the item is not sent)"
 )
 
 // shelfNoteWorkspace adds one public synthetic Data whose create the application
@@ -148,10 +149,25 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 			t.Fatalf("%s: %v", statement, err)
 		}
 	}
-	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.shelf_notes, public.note_permission`) })
+	t.Cleanup(func() {
+		_, _ = db.Exec(`drop table if exists public.shelf_notes, public.note_permission; drop sequence if exists public.shelf_note_inserts; drop function if exists public.count_shelf_note_insert()`)
+	})
 	run(`drop table if exists public.shelf_notes, public.note_permission`)
 	run(`create table public.shelf_notes (note_code varchar(6) primary key, urgent boolean not null, due date default '2000-01-01', weight numeric(6,2) default 9, memo varchar, seen timestamptz default now(), written_by varchar default 'db')`)
 	run(`create table public.note_permission (subject varchar primary key, enabled boolean not null)`)
+	// A sequence keeps its count through a rollback, so it tells a refusal before the
+	// insert from an insert that was undone.
+	run(`drop sequence if exists public.shelf_note_inserts`)
+	run(`create sequence public.shelf_note_inserts`)
+	run(`create or replace function public.count_shelf_note_insert() returns trigger language plpgsql as $$ begin perform nextval('public.shelf_note_inserts'); return null; end $$`)
+	run(`create trigger count_insert before insert on public.shelf_notes for each statement execute function public.count_shelf_note_insert()`)
+	inserts := func() (count int) {
+		t.Helper()
+		if err := db.QueryRow(`select case when is_called then last_value else 0 end from public.shelf_note_inserts`).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
 	run(`insert into public.note_permission values ('subject-order-editor', true)`)
 	stored := func() string {
 		t.Helper()
@@ -248,7 +264,9 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 	send := func(change map[string]any) shelfAnswer {
 		body := map[string]any{"note_code": "N-1", "urgent": "true", "due": "", "weight": "", "memo": "", "seen": ""}
 		for name, value := range change {
-			body[name] = value
+			if body[name] = value; value == omitted {
+				delete(body, name)
+			}
 		}
 		return shelfPost(t, route, sessionKey, csrfIssuer, "editor", body)
 	}
@@ -283,8 +301,39 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 	}
 	refused("the same number again", send(map[string]any{"memo": "other"}), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", first+"db")
 	refused("too long", send(map[string]any{"note_code": "N-1234567"}), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", first+"db")
-	refused("a required item is empty", send(map[string]any{"note_code": "N-2", "urgent": ""}), http.StatusUnprocessableEntity, "INVALID_REQUEST", first+"db")
-	refused("no such day", send(map[string]any{"note_code": "N-2", "due": "2026-02-30"}), http.StatusBadRequest, "INVALID_COMMAND_INPUT", first+"db")
+	// PostgreSQL refuses the value that is too long while it plans the insert.
+	attempted := inserts()
+	if attempted != 2 {
+		t.Fatalf("the insert counter reads %d after one save and one duplicate", attempted)
+	}
+	for _, tc := range []struct {
+		name, item string
+		value      any
+		status     int
+		code       string
+	}{
+		{"a required item is empty", "urgent", "", http.StatusUnprocessableEntity, "INVALID_REQUEST"},
+		{"the key is empty", "note_code", "", http.StatusUnprocessableEntity, "KEY_INCOMPLETE"},
+		{"a required item is missing", "urgent", omitted, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
+		{"the key is missing", "note_code", omitted, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
+		{"an optional item is missing", "due", omitted, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
+		{"null", "due", nil, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
+		{"a JSON boolean", "urgent", false, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
+		{"an item the create does not take", "written_by", "x", http.StatusUnprocessableEntity, "INVALID_REQUEST"},
+		{"another spelling of yes", "urgent", "t", http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
+		{"no such day", "due", "2026-02-30", http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
+		{"not a number", "weight", "1,5", http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
+		// Tokyo kept summer time in 1948.
+		{"a time the declared zone skips", "seen", "1948-05-02T00:30", http.StatusUnprocessableEntity, "INVALID_COMMAND_INPUT"},
+		{"a time the declared zone repeats", "seen", "1948-09-12T00:30", http.StatusUnprocessableEntity, "INVALID_COMMAND_INPUT"},
+	} {
+		got := send(map[string]any{"note_code": "N-2", tc.item: tc.value})
+		refused(tc.name, got, tc.status, tc.code, first+"db")
+		if now := inserts(); now != attempted {
+			t.Fatalf("%s reached the insert (%d, want %d)", tc.name, now, attempted)
+		}
+		t.Logf("%s: %s=%v -> %d %s", tc.name, tc.item, tc.value, got.status, strings.TrimSpace(got.raw))
+	}
 
 	t.Run("no declared time zone", func(t *testing.T) {
 		root := shelfNoteWorkspace(t, "")
