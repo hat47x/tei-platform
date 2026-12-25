@@ -71,6 +71,8 @@ func TestReview03VApprovalWithoutInputs(t *testing.T) {
 	review03vWorkspace(t, root, db)
 	configPath, authzPath, key, csrf := normalStartCommandConfig(t, root)
 	rewriteDeclaredOperation(t, configPath, operation, normalStartHostAction)
+	setShelfScope(t, configPath, "") // one rule per target; an order scope reads the database first and answers 503
+	appendRule(t, authzPath, "ORDER_EDITOR", operation, strings.NewReplacer("shelf_label", "order_line", "label_code", "order_line_id").Replace(shelfResource)+"3")
 
 	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
 	bin := t.TempDir()

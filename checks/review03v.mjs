@@ -68,7 +68,7 @@ await scene("2 TIMEOUT", async s => {
   await s.as("A"); const t = await s.open(); await ask("silent"); const saved = await t.save(); s.say("approve while the database is silent", saved);
   same(saved, { http: 400, code: "TIMEOUT" }); same(await s.state(), untouched);
   same(await noLookup(s, t, "screen"), { save: false }); await ask("speak"); await t.reload(); await noLookup(s, t, "after the reload");
-  if ((await t.look()).save) s.say("approve again", await t.save()); s.say("db", await s.state());
+  const again = await t.save(); s.say("approve again", again); same(again, { http: 200 }); same(await s.state(), approvedOnce);
 });
 await scene("3 COMMIT refused, result unknown", async s => {
   await s.as("A"); const t = await s.open(); await ask("refuse commit"); const saved = await t.save(); s.say("approve", saved); same(saved, { http: 502 });
