@@ -94,6 +94,7 @@ func TestTheGeneratedScreenShowsTheOperationResultWithoutRePostingInARealBrowser
 		First         map[string]any
 		RereadFailure map[string]any
 		Unknown       map[string]any
+		UnknownReload map[string]any
 		OutOfOrder    map[string]any
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {

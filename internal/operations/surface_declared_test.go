@@ -451,8 +451,8 @@ func TestSurfaceRuleVersionNamesTheDeclaredPatternPriority(t *testing.T) {
 	surface := DeriveOperationSurface(withPatterns(surfaceTestWorld(database.AccessReadWrite, true),
 		application.Pattern{ID: "order_entry.recent_orders", Kind: application.PatternBrowse, Data: "sales.order"},
 	), "order_entry")
-	if surface.Rule.Version != "v4" {
-		t.Fatalf("rule version = %q, want v4", surface.Rule.Version)
+	if surface.Rule.Version != "v6" {
+		t.Fatalf("rule version = %q, want v6", surface.Rule.Version)
 	}
 	if surface.Rule.Fingerprint == "" {
 		t.Fatalf("the rule fingerprint must cover the policy text: %+v", surface.Rule)

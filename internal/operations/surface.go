@@ -1,6 +1,7 @@
 package operations
 
 import (
+	"errors"
 	"sort"
 	"strings"
 
@@ -20,16 +21,23 @@ const (
 	OperationSurfaceSchemaVersion = "tei.operations.operation-surface/v0"
 
 	operationSurfaceRuleID      = "tei.operation-surface/standard-crud"
-	operationSurfaceRuleVersion = "v4"
+	operationSurfaceRuleVersion = "v6"
 )
 
 // operationSurfaceRulePolicy is the derivation policy text covered by the rule
 // fingerprint. Changing a derivation rule without changing this text, or the
 // version, must fail review: the fingerprint is what lets a consumer tell that
 // two surfaces were produced by the same rules.
-const operationSurfaceRulePolicy = `standard-crud/v4
+const operationSurfaceRulePolicy = `standard-crud/v6
 list: requires a readable datasource alias and a persistence mapping
-read: requires a candidate key on the semantic data, else a persistence primary key
+identity: the only candidate key on the semantic data; with none, the persistence
+          primary key; with several, the one that is the persistence primary key as a
+          set. Otherwise the identity is ambiguous: no order picks one, and only list
+          is derived. An identity attribute the semantic data does not declare with a
+          type, or the persistence mapping does not store, leaves only list as well:
+          no operation can address a row by it, and the operation contract refuses on
+          this same condition
+read: requires the identity
 autonomy: list and read are unattended because they have no effect
 conflicts carry the application whose declarations competed; with no application filter
           two applications can report the same target, kind and detail and still be
@@ -101,6 +109,14 @@ type Operation struct {
 	PeriodRejects []string `json:"periodRejects,omitempty"`
 	Autonomy      string   `json:"autonomy"`
 	Basis         string   `json:"basis"`
+}
+
+// Carried reports whether the standard derivation carries this operation. A
+// declared-only operation is design intent, and an origin outside this closed
+// set is not read as permission. The contract and the recipe composition both
+// read this one answer (#8563, #8608).
+func (o Operation) Carried() bool {
+	return o.Origin == "derived" || o.Origin == "overridden"
 }
 
 // SurfaceGap records why a standard operation could not be derived.
@@ -370,7 +386,7 @@ func deriveApplicationOperations(
 			}
 			target := string(mapping.SemanticData)
 			basis := mappingBasis(mapping)
-			key := surfaceKey(element, mapping)
+			key, keyGap := surfaceKey(element, mapping)
 			readable := alias.Access != database.AccessWrite
 			writable := alias.Access != database.AccessRead
 
@@ -391,12 +407,7 @@ func deriveApplicationOperations(
 					Basis:    basis,
 				})
 				if len(key) == 0 {
-					gaps = append(gaps, SurfaceGap{
-						Target: target,
-						Kind:   "read",
-						Reason: "missing-semantics",
-						Detail: "no candidate key or persistence primary key is declared",
-					})
+					gaps = append(gaps, keyGap.gap(target, "read", "no candidate key or persistence primary key is declared"))
 				} else {
 					emitOperation(&ops, seen, Operation{
 						ID:       operationID(app.ID, "read", mapping.SemanticData),
@@ -414,12 +425,7 @@ func deriveApplicationOperations(
 				continue
 			}
 			if len(key) == 0 {
-				gaps = append(gaps, SurfaceGap{
-					Target: target,
-					Kind:   "create",
-					Reason: "missing-semantics",
-					Detail: "create requires an identifying key",
-				})
+				gaps = append(gaps, keyGap.gap(target, "create", "create requires an identifying key"))
 				continue
 			}
 
@@ -564,21 +570,38 @@ func persistenceForDatabase(mappings []persistence.Mapping, databaseID core.Cano
 	return out
 }
 
-// surfaceKey returns the attributes that identify one record, read from the one
-// key-selection function the contract also reads (recordKeyIDs). A candidate key,
-// which is an authored business identity, is preferred over the persistence
-// primary key, which is a physical decision. The caller records which one was
-// used through the operation basis.
-func surfaceKey(element semantic.Data, mapping persistence.Mapping) []string {
-	ids := recordKeyIDs(element, mapping)
-	if len(ids) == 0 {
-		return nil
+// surfaceKey returns the attributes that identify one record, read from the
+// condition the operation contract reads (addressableKey). With no usable key it
+// also says why, so the gap can name the reason.
+func surfaceKey(element semantic.Data, mapping persistence.Mapping) ([]string, surfaceKeyGap) {
+	ids, err := addressableKey(element, mapping)
+	if errors.Is(err, ErrAmbiguousRecordKey) {
+		return nil, surfaceKeyGap{reason: ambiguousKeyReason, detail: err.Error()}
 	}
-	out := make([]string, 0, len(ids))
+	if err != nil {
+		return nil, surfaceKeyGap{reason: unresolvedKeyReason, detail: err.Error()}
+	}
+	var out []string
 	for _, attribute := range ids {
 		out = append(out, string(attribute))
 	}
-	return out
+	return out, surfaceKeyGap{}
+}
+
+// ambiguousKeyReason is the gap reason for a Data whose key cannot be chosen.
+const ambiguousKeyReason = "ambiguous-identity-key"
+
+// unresolvedKeyReason is the gap reason for a Data whose chosen key names an
+// attribute no operation can address a row by.
+const unresolvedKeyReason = "unresolved-identity-key"
+
+type surfaceKeyGap struct{ reason, detail string }
+
+func (g surfaceKeyGap) gap(target, kind, missing string) SurfaceGap {
+	if g.reason != "" {
+		return SurfaceGap{Target: target, Kind: kind, Reason: g.reason, Detail: g.detail}
+	}
+	return SurfaceGap{Target: target, Kind: kind, Reason: "missing-semantics", Detail: missing}
 }
 
 func operationID(applicationID core.CanonicalID, kind string, target core.CanonicalID) string {

@@ -6,6 +6,27 @@
 - 前提: ビルド済みの`./tei`（[TEIを動かす](getting-started.md)）、既存DBの読み取り用接続先、DBの名前を自分で確認できること。
 - **コマンドを実行する場所**: この文書のコマンドは、`./tei` をビルドした**リポジトリのルート**で実行します。`go run ./cmd/tei …` を使う場合も同じです。作業領域（`./adopted`）をリポジトリの外に作っても、`go run` をその外のディレクトリで実行すると `go.mod file not found` で失敗し、`tei`自身の診断ではありません。
 
+## 0. 誰がこのDBの表を変更するかを先に決める
+
+作業領域の `database` 宣言の `ownership` で、DBの構造を変更する責任者を選びます。
+
+```tei
+database sales_core {
+    kind relational
+    ownership external-observed
+    uses semantic sales
+}
+```
+
+| `ownership` | 選ぶ場面 | 写像に書いていない列・表の扱い |
+| --- | --- | --- |
+| `external-observed` | 旧システムなど、TEIの外でDBの構造を管理している。**既存DBはここから始める** | 事実として報告するだけ。`plan-migration`・`database-reconcile` は拒否され、移行の版を置くと `validate` がエラーにする |
+| `managed-here` | このDBの構造をTEIの宣言で管理する | `plan-migration` は写像に無い列と、その列に付いた一意制約・外部キー・索引を消さず、残したものを標準エラーに出す。式や条件が読む列は観測に出ないので、写像に無い列がある表では、式索引と条件つき索引もすべて残す。写像では書けない列の既定値も残す。消すときは、版に `DROP` を自分で書く。`database-reconcile` は差分として `drop-column` を返す |
+
+- この手順の `db-introspect`・`adoption-plan`・`validate` は、どちらでも同じように使えます。ただし `-aspect overview` は、`external-observed` のDBを `unmanaged` として合計から除きます。
+- `managed-here` へ切り替えるのは、残す列と制約をすべて写像に書き、`adoption-plan` の `unmappedInMapping` が空になってからです。写像に無い外部キー・一意制約・索引と、列の既定値は `unmappedInMapping` に出ません。切り替えた直後に `database-reconcile` の差分を読み、意図しない `drop-*` と `alter-column` が無いことを確かめます。
+- 破壊的な文は `-allow-destructive <版ID>` で名指したときだけ実行されます。名指しは「消してよい」という指示です。写像の書き漏らしかどうかは検査しません。
+
 ## 1. 既存DBを観測する
 
 ```bash

@@ -44,7 +44,10 @@ type Operation struct {
 	VersionAttribute core.CanonicalID
 	// FixedInputs are the server-bound inputs (the declared transition). They
 	// are never accepted from the caller; the generated route supplies them.
-	FixedInputs    []operations.FixedInput
+	FixedInputs []operations.FixedInput
+	// DetailRelation is the detail set whose digest the request must state;
+	// empty when the operation declares no detailGuard.
+	DetailRelation core.CanonicalID
 	TransitionFrom string
 	// Revision is the Workspace revision this generation read.
 	Revision string
@@ -70,6 +73,25 @@ func deriveOperation(root string, loaded workspace.Result, operationID string) (
 	if err != nil {
 		return Operation{}, err
 	}
+	readState := map[string]bool{}
+	versioned := false
+	var versionAttribute core.CanonicalID
+	for _, precondition := range form.ReadPreconditions {
+		switch precondition.Role {
+		case "read-state":
+			for _, name := range precondition.Fields {
+				readState[string(name)] = true
+			}
+		case "read-version":
+			if precondition.Required && precondition.Name == operations.DeclaredUpdateExpectedVersionField {
+				versioned = true
+				versionAttribute = precondition.Attribute
+			}
+		}
+	}
+	if versioned != declared.Versioned {
+		return Operation{}, fmt.Errorf("operation %s: form and declared update disagree about whether it is versioned", operationID)
+	}
 	index, err := workspace.BuildSourceIndex(root, loaded)
 	if err != nil {
 		return Operation{}, fmt.Errorf("index the Workspace: %w", err)
@@ -80,7 +102,9 @@ func deriveOperation(root string, loaded workspace.Result, operationID string) (
 		Key:               append([]string(nil), declared.Key...),
 		KeyAttributes:     make(map[string]core.CanonicalID),
 		MutableAttributes: make(map[string]core.CanonicalID, len(declared.Mutable)),
-		Versioned:         declared.Versioned,
+		Versioned:         versioned,
+		VersionAttribute:  versionAttribute,
+		DetailRelation:    declared.DetailRelation,
 		Revision:          sourceindex.ModelRevision(index),
 	}
 	attributeByName := make(map[string]core.CanonicalID, len(form.Fields))
@@ -93,18 +117,20 @@ func deriveOperation(root string, loaded workspace.Result, operationID string) (
 		}
 	}
 	for name := range declared.Mutable {
+		if !readState[name] {
+			return Operation{}, fmt.Errorf("operation %s: declared mutable input %s is not in the form's read-state fields", operationID, name)
+		}
 		op.Mutable = append(op.Mutable, name)
 		op.MutableAttributes[name] = core.CanonicalID(declared.Mutable[name])
 	}
-	sort.Strings(op.Mutable)
-	if declared.Versioned {
-		target := core.CanonicalID(form.Target)
-		for _, mapping := range loaded.World.Persistence {
-			if mapping.SemanticData == target && mapping.VersionAttribute != "" {
-				op.VersionAttribute = mapping.VersionAttribute
-				break
-			}
+	for name := range readState {
+		if _, ok := declared.Mutable[name]; !ok {
+			return Operation{}, fmt.Errorf("operation %s: form read-state field %s is not a declared mutable input", operationID, name)
 		}
+	}
+	sort.Strings(op.Mutable)
+	if versioned && versionAttribute == "" {
+		return Operation{}, fmt.Errorf("operation %s: form says read-version without a version attribute", operationID)
 	}
 	if declared.Transition != nil {
 		if declared.Transition.Attribute == "" || declared.Transition.From == "" || declared.Transition.To == "" {
@@ -151,7 +177,11 @@ func operationSource(op Operation) []byte {
 		strconv.Quote(transitionInput), strconv.Quote(transitionFrom), strconv.Quote(transitionTo),
 		strconv.Quote(strconv.Quote(transitionTo)), strconv.Quote(op.Revision))
 	fmt.Fprintf(&b, "var (\n\topKey     = %s\n\topMutable = %s\n)\n\n", quoteList(op.Key), quoteList(op.Mutable))
-	b.WriteString(operationHandlerSource)
+	handler := operationHandlerSource
+	if op.DetailRelation != "" {
+		handler = guardedOperationHandlerSource
+	}
+	b.WriteString(handler)
 	return b.Bytes()
 }
 
@@ -319,7 +349,10 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case parsed && host200.Status == "applied" && response.StatusCode == http.StatusOK:
 		answer(w, http.StatusOK, host200)
-	case parsed && host200.Status == "rejected" && response.StatusCode >= 400 && response.StatusCode < 500:
+	// A 5xx does not say that nothing was written, except this one refusal: the
+	// Host answers it before the change, when the database's isolation differs.
+	case parsed && host200.Status == "rejected" && response.StatusCode >= 400 &&
+		(response.StatusCode < 500 || response.StatusCode == http.StatusServiceUnavailable && host200.Code == "ENVIRONMENT_PREREQUISITE_MISMATCH" && host200.Conflict == ""):
 		answer(w, response.StatusCode, host200)
 	case parsed && host200.Status == "unknown":
 		answer(w, http.StatusBadGateway, host200)

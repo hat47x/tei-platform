@@ -1,6 +1,7 @@
 package operations
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -67,8 +68,9 @@ type OperationContract struct {
 	AttributeContract *AttributeContract `json:"attributeContract,omitempty"`
 	// DetailSet is the multi-level part of a save_collection operation. It names
 	// the rows the operation replaces and carries the rules that govern them, and
-	// it states plainly when the detail-set guard was not derived. It is absent
-	// for every operation that saves one Data.
+	// it states plainly when the detail-set guard was not derived. An update that
+	// saves only the header carries it when its capability declares detailGuard:
+	// the rows are then compared, not replaced. Every other operation has none.
 	DetailSet *DetailSetContract `json:"detailSet,omitempty"`
 	// Concurrency names how a concurrent change is detected; empty means the
 	// contract derived no method, which is a gap rather than "last write wins".
@@ -172,19 +174,31 @@ const contractAuthorityLimit = "contract-is-not-execution-authority"
 // BuildOperationContract derives the contract for one operation of one
 // application from a loaded World. An unknown operation is an error: a consumer
 // must not receive an empty contract that reads like "nothing to declare".
-func BuildOperationContract(world ir.World, applicationID, operationID core.CanonicalID) (OperationContract, error) {
+func BuildOperationContract(world ir.World, applicationID, requested core.CanonicalID) (OperationContract, error) {
 	surface := DeriveOperationSurface(world, string(applicationID))
 	for i := range surface.Operations {
-		if surface.Operations[i].ID == string(operationID) {
+		if surface.Operations[i].ID == string(requested) {
 			return contractForOperation(world, applicationID, surface.Operations[i])
 		}
 	}
 	// An operation belongs to the application the caller selected. Do not
 	// search other applications: that would return a valid-looking contract for
 	// a different selection and could misbind a generated form or navigation.
+	//
+	// The gap that stopped the derivation is part of the answer. The surface
+	// states one gap for create and update, which need the same key.
+	why := ""
+	for _, gap := range surface.Gaps {
+		target := core.CanonicalID(gap.Target)
+		if requested == core.CanonicalID(operationID(applicationID, gap.Kind, target)) ||
+			gap.Kind == "create" && requested == core.CanonicalID(operationID(applicationID, "update", target)) {
+			why = fmt.Sprintf(" (%s: %s)", gap.Reason, gap.Detail)
+			break
+		}
+	}
 	return OperationContract{}, &ValidationFailure{
 		Stage: StageLoad,
-		Err:   fmt.Errorf("operation %s is not derived for application %s", operationID, applicationID),
+		Err:   fmt.Errorf("operation %s is not derived for application %s%s", requested, applicationID, why),
 	}
 }
 
@@ -232,9 +246,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	// is a different contract. Reading a standard contract for it would make a
 	// design intention look like a derived, typed I/O that this package read
 	// from the World.
-	switch operation.Origin {
-	case "derived", "overridden":
-	default:
+	if !operation.Carried() {
 		return OperationContract{}, &ValidationFailure{
 			Stage: StageLoad,
 			Err: fmt.Errorf(
@@ -265,7 +277,10 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	// The contract refuses a read whose inputs do not identify the record, so a
 	// consumer never receives a read that cannot select one row (#8563).
 	if operation.Kind == "read" {
-		keyIDs := recordKeyIDs(data, mapping)
+		keyIDs, err := addressableKey(data, mapping)
+		if err != nil {
+			return OperationContract{}, &ValidationFailure{Stage: StageLoad, Err: fmt.Errorf("operation %s: %w", operation.ID, err)}
+		}
 		if len(keyIDs) == 0 {
 			return OperationContract{}, &ValidationFailure{
 				Stage: StageLoad,
@@ -286,7 +301,14 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		}
 	}
 
+	versionAttribute := operationVersionAttribute(world, core.CanonicalID(operation.Target))
 	for _, attributeID := range operation.Inputs {
+		if operation.Kind == "create" && core.CanonicalID(attributeID) == versionAttribute {
+			// The first business version is owned by the store (it starts at 1).
+			// A create input for it would ask a caller for a value the save can
+			// never accept; update keeps expectedVersion as a read precondition.
+			continue
+		}
 		// An input can be an attribute or the detail set of a many relation. A
 		// detail set is named by the relation, carries no column of its own, and
 		// its type is the target Data: saying that here keeps a consumer from
@@ -327,7 +349,13 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		}
 		out.Outputs = append(out.Outputs, field)
 	}
-	for _, attributeID := range recordKeyIDs(data, mapping) {
+	keyIDs, err := addressableKey(data, mapping)
+	// A list names no row, so an unusable key only leaves its contract without
+	// a business key; every operation that addresses a row is refused.
+	if err != nil && operation.Kind != "list" {
+		return OperationContract{}, &ValidationFailure{Stage: StageLoad, Err: fmt.Errorf("operation %s: %w", operation.ID, err)}
+	}
+	for _, attributeID := range keyIDs {
 		field, err := fieldFromMapping(data, mapping, attributeID, true, true)
 		if err != nil {
 			return OperationContract{}, &ValidationFailure{
@@ -344,6 +372,24 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	}
 	if operation.Kind == "update" {
 		out.UpdateScope = updateScopeFor(world, applicationID, data, mapping)
+	}
+	if operation.Kind == "update" {
+		if capability, ok := capabilityFor(world, core.CanonicalID(operation.Binding)); ok && capability.DetailGuard == semantic.DetailGuardDigest {
+			relation, err := semantic.GuardedDetailRelation(data)
+			if err != nil {
+				return OperationContract{}, &ValidationFailure{Stage: StageLoad, Err: fmt.Errorf("operation %s: %w", operation.ID, err)}
+			}
+			out.DetailSet = detailSetFor(world, data, []string{string(relation.ID)}, operation.Binding)
+		}
+		if name := reservedUpdateInputName(out); name != "" {
+			return OperationContract{}, &ValidationFailure{
+				Stage: StageLoad,
+				Err: fmt.Errorf(
+					"operation %s has an input named %s, which is reserved for the declared update request (expected, expectedVersion, workspaceRevision, detail_digest); rename the attribute",
+					operation.ID, name,
+				),
+			}
+		}
 	}
 	if operation.Transition != nil {
 		writable := false
@@ -599,20 +645,60 @@ func capabilityFor(world ir.World, capabilityID core.CanonicalID) (semantic.Capa
 	return semantic.Capability{}, false
 }
 
-// recordKeyIDs is the ONE place the identifying key of a record is chosen: the
-// first candidate key by ID (an authored business identity), else the
-// persistence primary key (a physical decision). The surface and the contract
-// both read it, so the two cannot disagree about which attributes identify a
-// row. A list requires no key; a read requires every identifying input, which is
-// exactly what this function returns (#8563).
-func recordKeyIDs(data semantic.Data, mapping persistence.Mapping) []core.CanonicalID {
-	keys := append([]semantic.CandidateKey(nil), data.CandidateKeys...)
-	sort.Slice(keys, func(i, j int) bool { return keys[i].ID < keys[j].ID })
-	if len(keys) > 0 && len(keys[0].Attributes) > 0 {
-		return append([]core.CanonicalID(nil), keys[0].Attributes...)
+// RecordKey is the ONE place the identifying key of a record is chosen: the
+// only candidate key (an authored business identity), else, with none declared,
+// the persistence primary key (a physical decision). The surface, the contract,
+// the store and the adapter all read it, so no layer chooses again. No
+// declaration names one of several candidate keys as the identity, and neither
+// ID order nor declaration order is a reason to pick one, so several are
+// ambiguous (#8563, #2611).
+func RecordKey(data semantic.Data, mapping persistence.Mapping) ([]core.CanonicalID, error) {
+	if len(data.CandidateKeys) > 1 {
+		// The physical primary key is itself a declaration of the identity. When
+		// it is one of several candidates (a schema import emits the primary key
+		// and every UNIQUE), it is the identity; no candidate is chosen by order.
+		var primary []core.CanonicalID
+		for _, key := range data.CandidateKeys {
+			if sameAttributes(key.Attributes, mapping.PrimaryKey) {
+				primary = append(primary, key.Attributes...)
+			}
+		}
+		if len(primary) > 0 && len(primary) == len(mapping.PrimaryKey) {
+			return primary, nil
+		}
+		ids := make([]string, 0, len(data.CandidateKeys))
+		for _, key := range data.CandidateKeys {
+			ids = append(ids, string(key.ID))
+		}
+		sort.Strings(ids)
+		return nil, fmt.Errorf("%w: data %s declares %d candidate keys (%s) and no declaration says which one identifies a row",
+			ErrAmbiguousRecordKey, data.ID, len(ids), strings.Join(ids, ", "))
 	}
-	return append([]core.CanonicalID(nil), mapping.PrimaryKey...)
+	if len(data.CandidateKeys) == 1 && len(data.CandidateKeys[0].Attributes) > 0 {
+		return append([]core.CanonicalID(nil), data.CandidateKeys[0].Attributes...), nil
+	}
+	return append([]core.CanonicalID(nil), mapping.PrimaryKey...), nil
 }
+
+// addressableKey is the RecordKey an operation can address a row by: every
+// attribute of it is declared with a type and stored by the mapping. It is the
+// one condition the surface and the contract share, so the surface does not list
+// a row operation whose contract refuses it (#8563).
+func addressableKey(data semantic.Data, mapping persistence.Mapping) ([]core.CanonicalID, error) {
+	ids, err := RecordKey(data, mapping)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if _, err := fieldFromMapping(data, mapping, id, true, true); err != nil {
+			return nil, fmt.Errorf("identity key of data %s cannot address a row: %w", data.ID, err)
+		}
+	}
+	return ids, nil
+}
+
+// ErrAmbiguousRecordKey reports a Data whose identifying key cannot be chosen.
+var ErrAmbiguousRecordKey = errors.New("ambiguous identity key")
 
 // updateScopeFor reads which attributes an update may change from the Database
 // Contract the application requires. The Database Contract already declares them
@@ -787,4 +873,20 @@ func ruleForValidation(rule semantic.Validation) ContractRule {
 		GroupBy:   rule.GroupBy,
 		Relation:  rule.Relation,
 	}
+}
+
+// sameAttributes compares two keys as sets; attribute order is not identity.
+func sameAttributes(a, b []core.CanonicalID) bool {
+	if len(a) == 0 || len(a) != len(b) {
+		return false
+	}
+	x, y := append([]core.CanonicalID(nil), a...), append([]core.CanonicalID(nil), b...)
+	sort.Slice(x, func(i, j int) bool { return x[i] < x[j] })
+	sort.Slice(y, func(i, j int) bool { return y[i] < y[j] })
+	for i := range x {
+		if x[i] != y[i] {
+			return false
+		}
+	}
+	return true
 }

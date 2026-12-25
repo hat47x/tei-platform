@@ -105,8 +105,8 @@ func orderScopedKey(key []string) bool {
 
 // declaredTargetResource names the row a request addresses: the Data ID plus
 // the complete key the Store will use. It returns "" (which CommandAuthorizer
-// refuses) when the key cannot be derived. A key value holding "/" cannot write:
-// the Store's key parser refuses the extra part it spells.
+// refuses) when the key cannot be derived. saveunit.KeyResource states the form
+// and why one resource never names two rows.
 func declaredTargetResource(world ir.World, request command.Request) string {
 	plan, err := applicationview.BuildCommandPlan(world, request.Application, request.Pattern, request.Capability, request.Inputs)
 	if err != nil || plan.Effect == nil {
@@ -115,10 +115,14 @@ func declaredTargetResource(world ir.World, request command.Request) string {
 	key, err := command.PostgresEffectKey(world, request, &semantic.DataEffect{
 		Kind: semantic.DataEffectKind(plan.Effect.Kind), Data: plan.Effect.Data,
 	})
-	if err != nil || key == "" {
+	if err != nil {
 		return ""
 	}
-	return string(plan.Effect.Data) + "/" + key
+	resource, ok := saveunit.KeyResource(key)
+	if !ok {
+		return ""
+	}
+	return string(plan.Effect.Data) + "/" + resource
 }
 
 // guardReadsStored reports whether a transition guard reads at least one
@@ -292,15 +296,27 @@ func buildDeclaredUpdateWiring(
 	if err != nil {
 		return nil, err
 	}
+	if update.DetailRelation != "" {
+		if err := store.CheckDefaultIsolation(context.Background()); err != nil {
+			return nil, fmt.Errorf("declared update %s: %w", config.OperationID, err)
+		}
+	}
 	// The declared transition target is written even when the Capability has no
 	// input for it.
 	fixed := map[core.CanonicalID]string{}
 	for _, input := range update.FixedInputs {
 		fixed[input.Attribute] = input.Value
 	}
+	scopeValues, err := declaredUpdateScopeValues(loaded.World, update, config.ScopeOrderID)
+	if err != nil {
+		return nil, fmt.Errorf("bind the verified order scope to the declared update: %w", err)
+	}
+	executor := command.PostgresDataExecutor{
+		World: loaded.World, Store: store, FixedValues: fixed, ScopeValues: scopeValues,
+	}
 	invoker := command.Invoker{
 		World:        loaded.World,
-		Executor:     command.PostgresDataExecutor{World: loaded.World, Store: store, FixedValues: fixed},
+		Executor:     executor,
 		Authorizer:   command.ReferenceAuthorizer{},
 		DurableStore: true,
 	}
@@ -428,6 +444,63 @@ func buildDeclaredUpdateWiring(
 		return nil, err
 	}
 	return &declaredUpdateWiring{Route: update.Route, Handler: host}, nil
+}
+
+const (
+	declaredOrderScopeRelation  core.CanonicalID = "sales.order.lines"
+	declaredOrderScopeAttribute core.CanonicalID = "sales.order.order_id"
+)
+
+// declaredUpdateScopeValues binds the verified order context to the UPDATE
+// condition for an order-line write. The line's order_id is a relation support
+// column, not a semantic attribute, so it is named by the relation-storage
+// component that the mapping declares and is never read from the request. The
+// relation and source attribute are identified by their canonical identities,
+// not by a trailing local name that another relation could share. The header
+// key order_id is already the row key and needs no separate condition.
+func declaredUpdateScopeValues(world ir.World, update operations.DeclaredUpdate, scopeOrderID string) (map[core.CanonicalID]string, error) {
+	if len(update.Key) != 1 || update.Key[0] != "order_line_id" {
+		return nil, nil
+	}
+	target, err := capabilityEffectData(world, core.CanonicalID(update.Capability))
+	if err != nil {
+		return nil, err
+	}
+	storages := 0
+	components := 0
+	column := ""
+	for _, mapping := range world.Persistence {
+		if mapping.SemanticData != target {
+			continue
+		}
+		for _, storage := range mapping.RelationStorage {
+			if storage.Relation != declaredOrderScopeRelation {
+				continue
+			}
+			storages++
+			for _, component := range storage.Components {
+				if component.SourceAttribute != declaredOrderScopeAttribute {
+					continue
+				}
+				components++
+				column = component.Column
+			}
+		}
+	}
+	switch {
+	case storages == 0:
+		return nil, fmt.Errorf("%s declares no relation storage for %s, which carries the verified order scope", target, declaredOrderScopeRelation)
+	case storages > 1:
+		return nil, fmt.Errorf("%s declares %d relation storage entries for %s, so the scope column is ambiguous", target, storages, declaredOrderScopeRelation)
+	case components == 0:
+		return nil, fmt.Errorf("%s relation storage %s has no component for %s, so the verified order scope has no column", target, declaredOrderScopeRelation, declaredOrderScopeAttribute)
+	case components > 1:
+		return nil, fmt.Errorf("%s relation storage %s maps %s to %d components, so the scope column is ambiguous", target, declaredOrderScopeRelation, declaredOrderScopeAttribute, components)
+	case column == "":
+		return nil, fmt.Errorf("%s relation storage %s maps %s to no physical column", target, declaredOrderScopeRelation, declaredOrderScopeAttribute)
+	default:
+		return map[core.CanonicalID]string{declaredOrderScopeAttribute: scopeOrderID}, nil
+	}
 }
 
 // requireDeclaredUpdateScope verifies the requested order line belongs to the
