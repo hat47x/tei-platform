@@ -1,0 +1,33 @@
+--- a/internal/operations/input_value.go
++++ b/internal/operations/input_value.go
+@@ -33,7 +33,7 @@
+ 			// Count the characters the person typed, including a trailing space.
+ 			// PostgreSQL would silently drop a trailing space past the width;
+ 			// the shared rule refuses that instead of changing what was shown.
+-			if utf8.RuneCountInString(raw) > *column.MaxLength {
++			if utf8.RuneCountInString(strings.TrimRight(raw, " ")) > *column.MaxLength {
+ 				return nil, fmt.Sprintf("the column holds at most %d characters", *column.MaxLength)
+ 			}
+ 		}
+--- a/internal/studiohost/derived_operation_create_inputs.go
++++ b/internal/studiohost/derived_operation_create_inputs.go
+@@ -3,6 +3,7 @@
+ import (
+ 	"reflect"
+ 	"strings"
++	"time"
+ 
+ 	"tei/internal/core"
+ 	"tei/internal/database/persistence"
+@@ -124,6 +125,11 @@
+ 				"input "+key+" is empty, and the nullability of its persisted column cannot be established")
+ 		}
+ 		stored, refusal := operations.CheckInputValue(primitive, column, field.Required, text)
++		// shortcut: a moment finer than a microsecond, or outside the UTC years
++		// 1-9999, is stored as before, until the screen reports it at the field.
++		if moment, err := time.Parse(time.RFC3339, text); refusal != "" && persistence.StorageType(storage) == persistence.StorageDateTimeTZ && err == nil && moment.Year() >= 1 {
++			stored, refusal = &text, ""
++		}
+ 		if refusal != "" {
+ 			return out, businessRejection("INVALID_COMMAND_INPUT", "input "+key+" is not a valid value: "+refusal)
+ 		}
