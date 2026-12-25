@@ -1,0 +1,77 @@
+name: 9391 on 9406 review (test only)
+on:
+  push:
+    branches: ['review/01-9391-on-9406-20261225']
+permissions:
+  contents: read
+concurrency:
+  group: review-9391-on-9406
+  cancel-in-progress: true
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [as-is, inherited-isolation, no-header-lock, no-permission-in-save, permission-before-isolation]
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: tei_integration_only
+      TEI_SAVEUNIT_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_saveunit_e2e?sslmode=disable
+      TEI_SAVEUNIT_PG_CONFIRM_ISOLATED: tei_saveunit_e2e
+      TEI_COMMAND_STORE_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_command_pg_e2e?sslmode=disable
+      TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED: tei_command_pg_e2e
+      TEI_ADAPTER_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_adapter_e2e?sslmode=disable
+      TEI_ADAPTER_PG_CONFIRM_ISOLATED: tei_adapter_e2e
+      TEI_CONCURRENT_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_concurrent_e2e?sslmode=disable
+      TEI_CONCURRENT_PG_CONFIRM_ISOLATED: tei_concurrent_e2e
+      TEI_CREATE_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_create_e2e?sslmode=disable
+      TEI_CREATE_PG_CONFIRM_ISOLATED: tei_create_e2e
+      TEI_TEST_POSTGRES_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable
+      TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with: {go-version-file: go.mod}
+      - run: createdb -h localhost -U tei tei_saveunit_e2e && createdb -h localhost -U tei tei_command_pg_e2e && createdb -h localhost -U tei tei_adapter_e2e && createdb -h localhost -U tei tei_concurrent_e2e && createdb -h localhost -U tei tei_create_e2e
+      - name: Break one thing
+        if: matrix.case != 'as-is'
+        env: {CASE: '${{ matrix.case }}'}
+        run: |
+          python3 - <<'P'
+          import os
+          C='internal/command/postgres_store.go'; U='internal/saveunit/postgres.go'
+          show='\t\tif err := checkDefaultIsolation(tx.QueryRowContext(ctx, "SHOW default_transaction_isolation")); err != nil {\n\t\t\t_ = tx.Rollback()\n\t\t\treturn nil, err\n\t\t}\n'
+          loop='\t\tfor _, check := range checks {\n\t\t\tif err := check(ctx, tx); err != nil {\n\t\t\t\t_ = tx.Rollback()\n\t\t\t\treturn nil, err\n\t\t\t}\n\t\t}\n'
+          f,a,b={'inherited-isolation':(C,'\t\tbegin = e.Store.ReadCommittedUnitOfWork\n',''),
+           'no-header-lock':(U,'return s.detailDigest(ctx, ref, tx, " FOR UPDATE")','return s.detailDigest(ctx, ref, tx, "")'),
+           'no-permission-in-save':(C,'\t\tif e.ConfirmInTransaction != nil {\n','\t\tif e.ConfirmInTransaction != nil && !guarded {\n'),
+           'permission-before-isolation':(U,show+loop,loop+show)}[os.environ['CASE']]
+          s=open(f).read(); assert s.count(a)==1,s.count(a); open(f,'w').write(s.replace(a,b))
+          P
+          git diff
+      - name: The combined test
+        run: |
+          go test ./tools/reference-first-web-target -run '^TestTheDetailGuardAndThePermissionCheckShareOneSave$' -count=1 -v -timeout 8m > /tmp/t.log 2>&1 && R=pass || R=fail
+          grep -E '^ *--- |want|FAIL|SKIP' /tmp/t.log; echo "result $R"
+          ! grep -q 'build failed\|--- SKIP' /tmp/t.log
+          if [ '${{ matrix.case }}' = as-is ]; then test $R = pass; else test $R = fail; fi
+      - name: Packages
+        if: matrix.case == 'as-is'
+        run: |
+          go vet ./internal/command ./internal/saveunit ./reference/web-composition/... ./tools/reference-first-web-target
+          go test ./internal/command ./internal/saveunit ./reference/web-composition/... -p 1 -count=1 -v -timeout 6m > /tmp/p.log 2>&1 && R=0 || R=1
+          grep -E '^(ok|FAIL|panic)|^ *--- (FAIL|SKIP)' /tmp/p.log; grep -c '^ *--- PASS' /tmp/p.log; exit $R
+      - name: Normal entry
+        if: matrix.case == 'as-is'
+        run: |
+          go test ./tools/reference-first-web-target -run 'DetailGuard|Declared|Guarded|ConfirmsThe' -count=1 -v -timeout 14m > /tmp/n.log 2>&1 && R=0 || R=1
+          grep -E '^(ok|FAIL|panic)|^ *--- (FAIL|SKIP)' /tmp/n.log; grep -c '^ *--- PASS' /tmp/n.log; exit $R
