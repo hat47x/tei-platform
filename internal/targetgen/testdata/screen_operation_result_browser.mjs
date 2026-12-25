@@ -62,6 +62,7 @@ const answerState = () => page.evaluate(() => {
     resendAllowed: slot.getAttribute("data-resend-allowed"),
     lookupUnavailable: slot.getAttribute("data-lookup-unavailable"),
     rereadFailed: slot.getAttribute("data-reread-failed"),
+    rereadApplied: slot.getAttribute("data-reread-applied"),
     stale: slot.getAttribute("data-stale"),
     text: slot.textContent,
     disabled: button ? button.disabled : null,
@@ -96,14 +97,24 @@ try {
   check("the first operation was answered 200 applied",
     postResponse.status() === 200 && (await postResponse.json()).status === "applied");
   await waitForCategory("confirmed");
-  await page.waitForTimeout(250); // let the separate GET re-read finish (200 keeps confirmed)
+  await page.waitForFunction(() => {
+    const slot = document.querySelector("form.operation .operation-answer");
+    return slot && slot.getAttribute("data-reread-applied") === "true";
+  }, null, { timeout: 20000 });
   report.first = await answerState();
+  report.firstRowText = await page.locator("[data-screen-rows] tr.selected").textContent();
   check("success is shown as confirmed, not refused", report.first.category === "confirmed");
   check("success keeps the applied-confirmed write state", report.first.write === "applied-confirmed");
   check("success has no resend action", report.first.action === "none" && report.first.resend === "never" &&
     report.first.resendAllowed === "false");
   check("success does not invent a lookup entry", report.first.lookupUnavailable === "false");
   check("success refuses resend in the form", report.first.disabled === true);
+  check("the successful separate reread applied the row display without repositioning",
+    report.first.rereadApplied === "true" &&
+    report.firstRowText.includes("25"));
+  const rereadBody = JSON.parse(await form.getAttribute("data-body"));
+  check("the successful separate reread replaced the displayed version and mutable value",
+    rereadBody.expectedVersion === "4" && rereadBody.expected && rereadBody.expected.unit_price === "25");
   check("one POST reached the generated route", report.postCount === 1 &&
     report.postUrls[0] === new URL(await form.getAttribute("action"), input.url).pathname);
 
@@ -176,6 +187,21 @@ try {
   check("a second submit of the unknown operation sent no request", report.postCount === 3);
   report.unknown.afterResubmitAttempt = { postCount: report.postCount };
   await page.unroute((url) => new URL(url).pathname === operationPath);
+  // The failed answer stays unknown. A browser refresh is a GET of the screen,
+  // not a resubmission of the fetch POST and not a native resend prompt. The
+  // fresh form must still carry the stored version; the failed attempt wrote
+  // nothing (its request was stopped before reaching the generated route).
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForSelector("form.operation");
+  report.unknownReload = {
+    postCount: report.postCount,
+    url: page.url(),
+    expectedVersion: JSON.parse(await page.locator("form.operation").getAttribute("data-body")).expectedVersion,
+  };
+  check("refresh after an unknown result is a GET and does not resend the POST",
+    report.unknownReload.postCount === 3 && new URL(report.unknownReload.url).pathname === "/");
+  check("refresh after an unknown result reads the unchanged stored version",
+    report.unknownReload.expectedVersion === "5");
 
   // Same-key, out-of-order completions: the later-started operation is the
   // current display; an older-started answer arriving later is stale and does
