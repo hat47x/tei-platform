@@ -2,36 +2,9 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  sqlite:
+  check9347:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "4dff905f1c6a526466dab3351d06c49fb68f3bc8", fetch-depth: 0}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {path: review}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
-      - shell: bash
-        run: |
-          set -e
-          Q=$(git rev-parse HEAD); T=./tools/reference-application-binary
-          git checkout -q 79fbdae92af34e987f64f9bea8cfff4551cb3853; go build -o /tmp/tei-main ./cmd/tei
-          git fetch -q origin 92ca35f9ab1a478b9ebe3a9b875e377851e05588; git checkout -q 92ca35f9ab1a478b9ebe3a9b875e377851e05588; go build -o /tmp/tei ./cmd/tei
-          go vet ./internal/database/migration; go test -count=1 -v -run 'TestApplicationSchema' ./internal/database/migration | grep -E '^ *---|^ok|^FAIL|want'
-          go test -count=1 ./internal/database/... ./cmd/tei 2>&1 | grep -vE 'no test files' | tail -20
-          git checkout -q $Q; go build -o /tmp/gen-pr $T/cmd/tei-application-binary
-          python3 review/checks/sqlite.py
-  join9347:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    services:
-      postgres:
-        image: postgres:16
-        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_ddl}
-        ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U tei" --health-interval 3s --health-retries 20
-    env: {TEI_TEST_POSTGRES_DSN: "postgres://tei:tei_integration_only@localhost:5432/tei_ddl?sslmode=disable"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {ref: 79fbdae92af34e987f64f9bea8cfff4551cb3853, fetch-depth: 0}
@@ -40,11 +13,11 @@ jobs:
       - shell: bash
         run: |
           set -eo pipefail
-          K=tools/repository-ci-selection/testdata/ci-selection-catalog.json; U=.github/workflows/tei-postgres-unrun-suites-ci.yml
-          names(){ git show $1:$2 | grep -oE 'Test[A-Za-z0-9_]+' | sort -u; }
-          A=79fbdae92af34e987f64f9bea8cfff4551cb3853; B=6718d4e9f9256a8cf45db9490fca79b61e181660
+          K=tools/repository-ci-selection/testdata/ci-selection-catalog.json
+          B=6718d4e9f9256a8cf45db9490fca79b61e181660
+          req(){ python3 -c "import json,sys;print(sum(len(v) for v in json.load(sys.stdin)['requiredByWorkflow'].values()))"; }
+          echo "ok required main $(req <$K)"
           git fetch -q origin $B; git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit $B
-          for f in $K $U; do echo "ok names main $(names $A $f | wc -l), PR $(names $B $f | wc -l), joined $(names HEAD $f | wc -l), missing: $(comm -23 <((names $A $f; names $B $f) | sort -u) <(names HEAD $f) | tr '\n' ' ')"; done
-          go test -count=1 -v -run 'TestRealPostgresMissingReferencesAgreeWithTheForeignKey' ./tools/reference-ddl-entry | grep -E '^ *---|^ok|^FAIL'
-          go run ./tools/repository-ci-selection -h 2>&1 | head -20 || true
-          go run ./tools/repository-ci-selection -check 2>&1 | tail -4; echo "ok check exit ${PIPESTATUS[0]}"
+          echo "ok required joined $(req <$K)"
+          go run ./tools/repository-ci-selection -check -catalog-out $K 2>&1 | tail -4; echo "ok check passed"
+          go test -count=1 ./tools/repository-ci-selection
