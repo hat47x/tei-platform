@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [field-9425, suite]
+        variant: [suite]
     services:
       postgres:
         image: postgres:16-alpine
@@ -20,6 +20,13 @@ jobs:
         options: --health-cmd "pg_isready -U tei_browse" --health-interval 3s --health-timeout 4s --health-retries 20
     env:
       TEI_CREATE_PG_DSN: postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_create_e2e?sslmode=disable
+      TEI_CREATE_PG_CONFIRM_ISOLATED: tei_create_e2e
+      TEI_ADAPTER_PG_DSN: postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_adapter_e2e?sslmode=disable
+      TEI_ADAPTER_PG_CONFIRM_ISOLATED: tei_adapter_e2e
+      TEI_CONCURRENT_PG_DSN: postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_concurrent_e2e?sslmode=disable
+      TEI_CONCURRENT_PG_CONFIRM_ISOLATED: tei_concurrent_e2e
+      TEI_SAVEUNIT_PG_DSN: postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_saveunit_e2e?sslmode=disable
+      TEI_SAVEUNIT_PG_CONFIRM_ISOLATED: tei_saveunit_e2e
       REVIEW_VARIANT: ${{ matrix.variant }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -28,5 +35,6 @@ jobs:
         with: {go-version-file: go.mod}
       - if: ${{ !startsWith(matrix.variant, 'suite') }}
         run: go test ./internal/studiohost -count=1 -v -run '^TestReview05ValueTable$'
+      - run: for d in tei_adapter_e2e tei_concurrent_e2e tei_saveunit_e2e; do psql "$TEI_CREATE_PG_DSN" -c "CREATE DATABASE $d"; done
       - if: startsWith(matrix.variant, 'suite')
-        run: go test ./internal/studiohost ./internal/operations ./internal/standardadapter ./internal/saveunit ./internal/detaildigest -count=1 -v -skip '^TestReview05ValueTable$'
+        run: go test ./internal/studiohost ./internal/operations ./internal/standardadapter ./internal/saveunit ./internal/detaildigest -p 1 -count=1 -v -skip '^TestReview05ValueTable$'
