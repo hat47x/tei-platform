@@ -37,7 +37,7 @@ func TestKeepUnmappedColumnsKeepsWhatIsOnThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	diff, kept := KeepUnmappedColumns(diff)
+	diff, kept := KeepUnmapped(diff)
 	wantKept := []string{"public.t.Legacy", "unique constraint u_legacy on public.t", "foreign key f_legacy on public.t", "foreign key shared on public.t", "index i_expression on public.t (which columns its expression or predicate reads was not observed)", "index i_included on public.t", "index i_legacy on public.t", "index i_partial on public.t (which columns its expression or predicate reads was not observed)"}
 	if !reflect.DeepEqual(kept, wantKept) {
 		t.Errorf("kept=%q\nwant %q", kept, wantKept)
@@ -55,8 +55,39 @@ func TestKeepUnmappedColumnsKeepsWhatIsOnThem(t *testing.T) {
 
 func TestKeepUnmappedColumnsPlansAnExpressionIndexOfAFullyMappedTable(t *testing.T) {
 	index := physical.Index{Name: "i", Keys: []physical.IndexKey{{Expression: &physical.ProviderExpression{Provider: "postgres", Source: "lower(code)"}}}}
-	diff, kept := KeepUnmappedColumns(schemadiff.Diff{Changes: []schemadiff.Change{{Kind: schemadiff.DropIndex, Table: "public.t", Index: &index}}})
+	diff, kept := KeepUnmapped(schemadiff.Diff{Changes: []schemadiff.Change{{Kind: schemadiff.DropIndex, Table: "public.t", Index: &index}}})
 	if len(kept) != 0 || len(diff.Changes) != 1 {
 		t.Fatalf("kept=%q changes=%+v", kept, diff.Changes)
+	}
+}
+
+func TestKeepUnmappedKeepsTablesAndViews(t *testing.T) {
+	mapped := physical.Table{Schema: "public", Name: "orders", Columns: []physical.Column{{Name: "id", PhysicalType: "pg_catalog.int8"}}}
+	audit, view := mapped, mapped
+	audit.Name = "legacy_audit"
+	view.Name, view.Kind = "legacy_view", physical.TableKindView
+	declared := mapped
+	declared.Columns = append([]physical.Column{{Name: "note", PhysicalType: "pg_catalog.text", Nullable: true}}, mapped.Columns...)
+	parent := physical.Table{Schema: "public", Name: "parents", Columns: mapped.Columns}
+	observedParent := parent
+	observedParent.Columns = append([]physical.Column{{Name: "legacy", PhysicalType: "pg_catalog.int8", Nullable: true}}, mapped.Columns...)
+
+	mapped.ForeignKeys = []physical.ForeignKey{
+		{Name: "f_audit", Columns: []string{"id"}, ReferencedSchema: "public", ReferencedTable: "legacy_audit", ReferencedColumns: []string{"id"}},
+		{Name: "f_no_schema", Columns: []string{"id"}, ReferencedTable: "legacy_audit", ReferencedColumns: []string{"id"}},
+		{Name: "f_column", Columns: []string{"id"}, ReferencedSchema: "public", ReferencedTable: "parents", ReferencedColumns: []string{"legacy"}},
+		{Name: "f_self", Columns: []string{"id"}, ReferencedSchema: "public", ReferencedTable: "orders", ReferencedColumns: []string{"id"}},
+	}
+	diff, err := schemadiff.Compare(physical.SchemaSnapshot{Tables: []physical.Table{declared, parent}}, physical.SchemaSnapshot{Tables: []physical.Table{mapped, audit, view, observedParent}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	diff, kept := KeepUnmapped(diff)
+	if want := []string{"public.legacy_audit", "public.legacy_view", "foreign key f_no_schema on public.orders", "foreign key f_audit on public.orders", "foreign key f_column on public.orders", "public.parents.legacy"}; !reflect.DeepEqual(kept, want) {
+		t.Errorf("kept=%q want %q", kept, want)
+	}
+	// The foreign key between mapped tables is one the mapping could state.
+	if len(diff.Changes) != 2 || diff.Changes[0].Kind != schemadiff.AddColumn || diff.Changes[1].Kind != schemadiff.DropForeignKey || diff.Changes[1].ForeignKey.Name != "f_self" {
+		t.Errorf("only the mapped table's changes belong in the plan: %+v", diff.Changes)
 	}
 }

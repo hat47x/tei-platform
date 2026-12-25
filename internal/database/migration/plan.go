@@ -78,21 +78,26 @@ func isSQLiteHistory(table physical.Table) bool {
 		(table.Kind == "" || table.Kind == physical.TableKindTable)
 }
 
-// KeepUnmappedColumns leaves out of a plan every removal of a column the
-// Workspace does not map, with the unique constraints, foreign keys and indexes
-// on such a column, and of a mapped column's default. It returns what it kept.
+// KeepUnmapped leaves out of a plan every removal of a table, a view or a column
+// the Workspace does not map, with the unique constraints, foreign keys and
+// indexes on such a column and the foreign keys to such a table or column, and of
+// a mapped column's default. It returns what it kept.
 //
-// Neither the version Source nor the applied history records which columns TEI
-// created, so "the mapping no longer names it" cannot be told from "TEI never
-// owned it". An unknown origin is not removed; a person who means the removal
+// Neither the version Source nor the applied history records which tables and
+// columns TEI created, so "the mapping no longer names it" cannot be told from
+// "TEI never owned it". An unknown origin is not removed; a person who means the removal
 // writes the DROP in the version (#6964).
 //
 // The observation does not list the columns an index expression or predicate
 // reads, so on a table with an unmapped column such an index is kept too.
-func KeepUnmappedColumns(diff schemadiff.Diff) (schemadiff.Diff, []string) {
+func KeepUnmapped(diff schemadiff.Diff) (schemadiff.Diff, []string) {
 	key := func(parts ...string) string { return strings.ToLower(strings.Join(parts, "\x1f")) }
 	unmapped, unmappedIn, declared := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	unmappedTable := map[string]bool{}
 	for _, change := range diff.Changes {
+		if change.Kind == schemadiff.DropTable {
+			unmappedTable[key(change.Table)] = true
+		}
 		if change.Kind == schemadiff.DropColumn && change.BeforeColumn != nil {
 			unmapped[key(change.Table, change.BeforeColumn.Name)] = true
 			unmappedIn[key(change.Table)] = true
@@ -109,6 +114,9 @@ func KeepUnmappedColumns(diff schemadiff.Diff) (schemadiff.Diff, []string) {
 	var kept []string
 	for _, change := range diff.Changes {
 		switch change.Kind {
+		case schemadiff.DropTable:
+			kept = append(kept, change.Table)
+			continue
 		case schemadiff.DropColumn:
 			if change.BeforeColumn != nil {
 				kept = append(kept, change.Table+"."+change.BeforeColumn.Name)
@@ -118,6 +126,15 @@ func KeepUnmappedColumns(diff schemadiff.Diff) (schemadiff.Diff, []string) {
 			kind, name, columns := constraintOrIndex(change)
 			item := kind + " " + name + " on " + change.Table
 			keep := slices.ContainsFunc(columns, func(column string) bool { return unmapped[key(change.Table, column)] })
+			if fk := change.ForeignKey; fk != nil {
+				schema := fk.ReferencedSchema
+				if schema == "" { // SQLite observes none: the table is in the same schema.
+					schema, _, _ = strings.Cut(change.Table, ".")
+				}
+				referenced := schema + "." + fk.ReferencedTable
+				keep = keep || unmappedTable[key(referenced)] ||
+					slices.ContainsFunc(fk.ReferencedColumns, func(column string) bool { return unmapped[key(referenced, column)] })
+			}
 			if !keep && unmappedIn[key(change.Table)] && readsUnlistedColumns(change.Index) {
 				keep = true
 				item += " (which columns its expression or predicate reads was not observed)"
