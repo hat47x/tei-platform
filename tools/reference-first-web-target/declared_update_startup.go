@@ -208,7 +208,14 @@ func buildDeclaredUpdateWiring(
 	if err != nil {
 		return nil, err
 	}
-	update, err := operations.DeriveDeclaredUpdate(loaded.World, applicationID, core.CanonicalID(config.OperationID))
+	var update operations.DeclaredUpdate
+	create, err := operations.DeriveDeclaredCreate(loaded.World, applicationID, core.CanonicalID(config.OperationID))
+	creates := !errors.Is(err, operations.ErrNotACreate)
+	if creates {
+		update.Operation, update.Route = create.Operation, create.Route
+	} else {
+		update, err = operations.DeriveDeclaredUpdate(loaded.World, applicationID, core.CanonicalID(config.OperationID))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -216,9 +223,11 @@ func buildDeclaredUpdateWiring(
 	switch {
 	case orderScoped && config.ScopeOrderID == "":
 		return nil, errors.New("declared update config needs the server-side scopeOrderId; without it writes are refused")
+	case creates && config.ScopeOrderID != "":
+		return nil, fmt.Errorf("declared update config scopeOrderId applies only to order keys; %s creates a row", config.OperationID)
 	case !orderScoped && config.ScopeOrderID != "":
 		return nil, fmt.Errorf("declared update config scopeOrderId applies only to order keys; %s is keyed by %s", config.OperationID, strings.Join(update.Key, ", "))
-	case !orderScoped && !update.Versioned:
+	case !orderScoped && !creates && !update.Versioned:
 		// Without a row version the save cannot refuse a stale writer.
 		return nil, fmt.Errorf("declared update %s has no business row version, which per-target authorization requires", config.OperationID)
 	case !orderScoped && update.Transition != nil && len(update.Transition.Requires) != 0 &&
@@ -398,6 +407,10 @@ func buildDeclaredUpdateWiring(
 					Subject: subjectID,
 					Action:  func(command.Request) string { return update.Operation },
 					Resource: func(request command.Request) string {
+						if creates {
+							// No rule can name a row that does not exist yet.
+							return string(create.Data)
+						}
 						return declaredTargetResource(loaded.World, request)
 					},
 					Store: users, Rule: rule,
@@ -408,6 +421,12 @@ func buildDeclaredUpdateWiring(
 				perTarget := invoker
 				perTarget.Authorizer = authorizer
 				perTarget.Executor = confirmed(subjectID, authorizer.rules.Resource)
+				if creates {
+					webcomposition.DeclaredCreateHandler{
+						Application: create.Application, Pattern: create.Pattern, Capability: create.Capability, Invoker: perTarget,
+					}.ServeHTTP(w, r)
+					return
+				}
 				declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: perTarget, Revision: revision}
 				if update.Transition != nil && len(update.Transition.Requires) != 0 {
 					// The same rules judge this subject, operation and complete key
@@ -487,6 +506,12 @@ func buildDeclaredUpdateWiring(
 	})
 	if err != nil {
 		return nil, err
+	}
+	if creates {
+		host, err = withDeclaredCreatePage(host, loaded.World, create, verifier.VerifySession, webcomposition.CSRFConfig{Key: csrfKey})
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &declaredUpdateWiring{Route: update.Route, Handler: host}, nil
 }
