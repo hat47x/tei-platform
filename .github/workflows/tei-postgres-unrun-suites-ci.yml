@@ -257,7 +257,6 @@ on:
       - 'cmd/tei/shop_*_pg_test.go'
       - 'internal/application/**'
       - 'internal/applicationview/**'
-      - 'internal/crossview/**'
       - 'internal/database/persistence/**'
       - 'internal/database/providers/oracle/**'
       - 'internal/database/providers/sqlite/**'

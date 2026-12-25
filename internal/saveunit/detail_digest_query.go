@@ -1,7 +1,6 @@
 package saveunit
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
@@ -103,22 +102,6 @@ func DetailDigestQueryFor(world SemanticWorld, ref DetailSetRef, mapping persist
 	out.SQL = fmt.Sprintf("SELECT %s FROM %s t WHERE %s ORDER BY %s",
 		strings.Join(selects, ", "), mapping.Table, strings.Join(where, " AND "), strings.Join(order, ", "))
 	return out, nil
-}
-
-// RefusedWith reports whether the save unit refused with code before it
-// wrote. Save errors nest, so every one in the chain is looked at.
-func RefusedWith(err error, code string) bool {
-	for err != nil {
-		var refused *SaveError
-		if !errors.As(err, &refused) {
-			return false
-		}
-		if refused.Code == code {
-			return true
-		}
-		err = refused.Unwrap()
-	}
-	return false
 }
 
 // DetailDigestUnsupported says that a declared guard cannot be carried out as
