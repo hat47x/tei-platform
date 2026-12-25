@@ -8,7 +8,9 @@
 ## この手順が前提とするもの
 
 - [初回の手順](first-change.md)の0〜4を終えた作業領域（`TEI_FIRST_WORKSPACE`に位置を入れておく）。そこには、初回で追加した`semantic/sales/unit-price.tei.md`と、Applicationの登録行がある。
-- [初回の手順](first-change.md)と同じ「用意するもの」（`./tei`、実PostgreSQL、DSN）。DB接続の秘密は環境変数から読み、作業領域へ書かない。
+- [初回の手順](first-change.md)と同じ「用意するもの」（`./tei`（[getting-started.md](getting-started.md)の手順でビルドしたCLI）、実PostgreSQL、DSN）。DB接続の秘密は環境変数から読み、作業領域へ書かない。
+
+**この手順を初回とは別のシェル（別プロセス）で始める場合は、初回で使った同じ作業領域の絶対パスを `TEI_FIRST_WORKSPACE` に、同じ検証用DBの接続先を `TEI_VIEW_PG_DSN` に設定し直す。** 両方とも前のプロセスから引き継がれない。写しの直下に `tei.workspace.yaml` があること、初回で追加した `semantic/sales/unit-price.tei.md` とApplicationの登録行があることを確かめる。無い場合は、初回の変更が終わっていない写しを見ているか、新しい写しを作ってしまっている。**この段階で新しい写しを作らない**（作り直すと初回の追加が失われ、この手順の前提が満たされない）。再設定の詳しい手順は[初回の手順](first-change.md)の手順1・手順2の注記にある。
 
 書き換えで触るファイルは3つである。すべて**既存のSourceの書換え**であり、新しいファイルは作らない。
 
@@ -18,14 +20,16 @@
 | `applications/order-entry/application.tei` | 登録行の書き換え（`uses validation`の行を1行だけ書き換える） |
 | `tei.workspace.yaml` | 実装の選択を1行ずつ追記（`implementations:`の末尾） |
 
-参照用の作業領域には言語宣言がある。初回は規則の文書とApplicationの2ファイルを変更し、今回はその2ファイルに加え、非負演算子の実装を選ぶために `tei.workspace.yaml` も変更する。
+参照用の作業領域には言語宣言がある。初回は規則の文書とApplicationの2ファイルを変更し、今回はその2ファイルに加え、非負演算子の実装を選ぶために `tei.workspace.yaml` も変更する（言語宣言の追記ではなく、実装の選択の追記である）。**言語宣言が無い作業領域を扱う場合だけ、`tei.workspace.yaml` の末尾へ `languages:` 節を追記する。既にあれば触らない。**
 
 変更前に単価を使う規則を探すなら、初回を終えた作業領域で `./tei source-index -workspace "$TEI_FIRST_WORKSPACE" -subject-kind semantic-attribute -subject-id sales.order_line.unit_price` を実行する。
 `result.references` の `definition` は項目の定義、`usage` は規則で使っている位置を示す。この例では `semantic/sales/unit-price.tei.md` の9行目が該当し、手順1の後に同じ照会をすると15行目を指す。場所の確認は読取り専用であり、他に直す箇所がないことや、一括改名できることは意味しない。
 
 ## 1. 規則と例を書き換える
 
-次のシェルブロックは、初回手順で作った使い捨ての作業領域に対する再現用です。規則文書を例のファイル全体で置き換えるため、独自の規則やメモを書き足した文書には使わないでください。通常の案件では、エディターで上の3箇所（規則と例、Applicationの利用登録、manifestの既存`implementations:`節）だけを変更し、Gitの差分を確認してから手順2・3へ進みます。manifestの末尾への追記は、この例では`implementations:`が最後にあるため成立します。
+次のシェルブロックは、初回手順で作った使い捨ての作業領域に対する再現用です。規則文書を例のファイル全体で置き換えるため、独自の規則やメモを書き足した文書には使わないでください。通常の案件では、エディターで上の3箇所（規則と例、Applicationの利用登録、manifestの既存`implementations:`節）だけを変更し、Gitの差分を確認してから手順2・3へ進みます。manifestの末尾への追記は、この例では`implementations:`が最後にあるため成立します。**追記するのは `operator:` と `use:` の2行である**（1行目だけを足すと、実装の選択が揃わない）。
+
+**WindowsのPowerShellには `grep`・`awk`・`cp`・`mv`・`[ -L ]` が無い。** POSIXブロックはPowerShell構文へ置き換えてよい（WSLは必須ではない）。手順1の写しの作り方と、書き込みできないTEMPの扱いは[初回の手順](first-change.md)の「用意するもの」と手順1にある。**日本語のリテラルを含むスクリプトをファイルに書くときは、UTF-8でBOM付きとして保存する**（PowerShell 5.1はBOM無しのUTF-8をANSIとして読み、記号や括弧の位置で構文エラーになる）。BOMを避けたい場合は、置換の対象と検査をASCIIだけで書く。
 
 ```bash
 (
@@ -133,7 +137,7 @@ rule sales.order_line.unit_price_non_negative:
 ./tei validate -workspace "$TEI_FIRST_WORKSPACE"
 ```
 
-`ok`で終わる。規則と例、実装の選択が食い違っていれば、ここで止まる。
+`ok`で終わる。規則と例、実装の選択が食い違っていれば、ここで止まる。**`ok`より前に警告が出ても合格である。** 警告は終了コード0で、参照用の作業領域に残る`DATABASE_RELEASE_CONTRACT_NOT_CURRENT`などの警告は、この書換えの失敗を意味しない。食い違いは`RULE_EXAMPLE_MISMATCH`のようなエラーとして止まる。
 
 ## 3. 書き換え後の答えを読み直す
 
@@ -143,7 +147,7 @@ rule sales.order_line.unit_price_non_negative:
   -input order_id=1001 -format json
 ```
 
-初回の手順の読み直しと同じコマンドを、書き換え後の作業領域でそのまま実行する。単価0の明細（`key` 3）が、`sales.order_line.unit_price_non_negative`として`satisfied`になる。規則の名前が変わったので、答えの鍵も`unit_price_positive`から`unit_price_non_negative`に変わる。**古い鍵の答えが残っていれば、それは古い規則がまだ使われているということである。**
+初回の手順の読み直しと同じコマンドを、書き換え後の作業領域でそのまま実行する。単価0の明細（`key` 3、`key`は`result.rows`の明細主キー`sales.order_line.order_line_id`）が、`sales.order_line.unit_price_non_negative`として`satisfied`になる。規則の名前が変わったので、答えの鍵も`unit_price_positive`から`unit_price_non_negative`に変わる。**古い鍵の答えが残っていれば、それは古い規則がまだ使われているということである。**
 
 同じことをSource側でも確かめられる。書き換え後の作業領域で `./tei source-index -workspace "$TEI_FIRST_WORKSPACE" -subject-kind semantic-validation -subject-id sales.order_line.unit_price_positive` は `SUBJECT_NOT_FOUND` で終わり、古い規則がもう存在しないことを述べる。新しいID `sales.order_line.unit_price_non_negative` を渡すと `semantic/sales/unit-price.tei.md` を指し、その規則を書いた行（14行目、`rule sales.order_line.unit_price_non_negative:` の行）を返す。答えの鍵とSourceの両方で、書き換えが着いたことを確かめられる。
 
@@ -159,6 +163,7 @@ rule sales.order_line.unit_price_non_negative:
   : "${TEI_FIRST_WORKSPACE:?}" "${TEI_VIEW_PG_DSN:?}"
   work=$(mktemp -d)
   trap 'rm -rf -- "$work"' 0
+  trap 'exit 130' INT
   ./tei target -workspace "$TEI_FIRST_WORKSPACE" -out "$work/out" \
     -module example.com/firstchange -build -no-checkout \
     -reader sales_core/sales_core.order_line/find_by_order/sql/postgres \
@@ -177,13 +182,22 @@ app.chmod(0o700)
 PY
   export TEI_TARGET_PG_DSN="$TEI_VIEW_PG_DSN"
   export TEI_TARGET_ADDR=127.0.0.1:8080
+  record="${work}-record"
+  mkdir "$record"
+  cp "$work/build.json" "$work/out/build-closure.json" "$record/"
+  echo "受入記録の保存先（この試行の結果）: $record"
+  echo "受入記録の元（終了時に消える）: $work"
   "$work/app" -serve
 )
 ```
 
+初回の[手順5](first-change.md#5-webの画面で同じ答えを見る)と同様に、起動した端末の `serving on` のアドレスとアプリが動き続けていることを確かめる。エラーで終了したらブラウザを開かない。ポートを変更する場合は、上のコードブロック内の `TEI_TARGET_ADDR` と以下の URL を合わせる。**前の試行のアプリが同じポートに残っている場合の確認と停止は、初回の[手順5のWindowsの注意](first-change.md#5-webの画面で同じ答えを見る)にある。** 自分が起動したものでないプロセスは止めない。
+
 [受注1001](http://127.0.0.1:8080/?order_id=1001) を開き、単価の列の判定見出しが `sales.order_line.unit_price_non_negative` になったことを確認する。単価0の行は `satisfied` に変わり、数量0の行の数量判定は `not-satisfied` のままになる。[受注1002](http://127.0.0.1:8080/?order_id=1002) は2行とも両規則が成立し、[受注1003](http://127.0.0.1:8080/?order_id=1003) は `No rows.` になる。行番号は表示位置を表す。主キーは手順3の結果で確認する。
 
-確認後は Ctrl+C で止める。一時ディレクトリの生成物は削除される。初回と同様に生成物のダイジェストを照合し、生成記録にコミットは含めない。
+受入記録を残す場合は、アプリを止める前に、手順4の起動時に表示される「受入記録の保存先」と「受入記録の元」を使って[初回の記録ブロック](first-change.md#初回利用者による完走の受入)を実行する。規則を書き換えて生成し直したため、初回の記録とは別の試行として残す。
+
+確認後は Ctrl+C で止める。`$work` と一時ディレクトリは削除されるが、「受入記録の保存先」は残る。初回と同様に生成物のダイジェストを照合し、生成記録にコミットは含めない。
 
 **Windowsで実行する場合**は、初回の手順5に書いた二点の注意がそのまま当てはまる（生成される実行ファイルに `.exe` が付かないこと、`-build` が使う一時ディレクトリの書込み許可）。正本は[初回の手順5](first-change.md#5-webの画面で同じ答えを見る)に置き、ここには複製しない。
 

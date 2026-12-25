@@ -109,8 +109,8 @@ func TestClassifyLookupTable(t *testing.T) {
 	}{
 		{"replayed", effectcommit.Result{Status: effectcommit.StatusReplayed, Receipt: effectcommit.Receipt{OperationID: "op"}}, nil, Replayed},
 		{"not-recorded", effectcommit.Result{Status: effectcommit.StatusNotRecorded}, nil, NotRecorded},
-		{"denied-after-revoke", effectcommit.Result{Status: effectcommit.StatusDenied}, nil, NotCommitted},
-		{"conflict", effectcommit.Result{Status: effectcommit.StatusConflict}, nil, NotCommitted},
+		{"denied-after-revoke", effectcommit.Result{Status: effectcommit.StatusDenied}, nil, Failed},
+		{"conflict", effectcommit.Result{Status: effectcommit.StatusConflict}, nil, Failed},
 		{"committed-from-lookup", effectcommit.Result{Status: effectcommit.StatusCommitted}, nil, Failed},
 		{"raw-commit-error", effectcommit.Result{}, errors.New("commit failed"), Failed},
 		{"uncertain-type-from-lookup", effectcommit.Result{}, unc, Failed},
@@ -123,6 +123,34 @@ func TestClassifyLookupTable(t *testing.T) {
 	}
 	if d := ClassifyLookup(effectcommit.Result{Status: effectcommit.StatusDenied}, nil); d.Disposition == Replayed {
 		t.Fatal("denied must not read as a stale replayed")
+	}
+}
+
+// What a lookup answers about itself is not read as what the attempt did, and
+// the Outcome always names the operation that was asked after.
+func TestCallerLookupDoesNotSettleTheAttemptByItsOwnRefusal(t *testing.T) {
+	receipt := func(id string) effectcommit.Receipt { return effectcommit.Receipt{OperationID: id} }
+	for _, tc := range []struct {
+		name string
+		look effectcommit.Result
+		err  error
+		want Outcome
+	}{
+		{"denied", effectcommit.Result{Status: effectcommit.StatusDenied}, nil, Outcome{Failed, effectcommit.StatusDenied, "op"}},
+		{"conflict", effectcommit.Result{Status: effectcommit.StatusConflict, Receipt: receipt("op")}, nil, Outcome{Failed, effectcommit.StatusConflict, "op"}},
+		{"unreachable", effectcommit.Result{}, errors.New("no connection"), Outcome{Failed, "", "op"}},
+		{"another operation's receipt", effectcommit.Result{Status: effectcommit.StatusReplayed, Receipt: receipt("op-other")}, nil, Outcome{Failed, "", "op"}},
+		{"a receipt that names none", effectcommit.Result{Status: effectcommit.StatusReplayed}, nil, Outcome{Failed, "", "op"}},
+		{"its own receipt", effectcommit.Result{Status: effectcommit.StatusReplayed, Receipt: receipt("op")}, nil, Outcome{Replayed, effectcommit.StatusReplayed, "op"}},
+		{"no receipt", effectcommit.Result{Status: effectcommit.StatusNotRecorded}, nil, Outcome{NotRecorded, effectcommit.StatusNotRecorded, "op"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &fakeRunner{lookResult: tc.look, lookErr: tc.err}
+			got, err := Caller{Runner: r, Spec: spec}.Lookup(context.Background(), grant(), Intent{OperationID: "op"})
+			if err != nil || got != tc.want || r.executes != 0 {
+				t.Fatalf("got %+v err=%v executes=%d, want %+v", got, err, r.executes, tc.want)
+			}
+		})
 	}
 }
 
@@ -355,7 +383,7 @@ func TestValidateIntentRejectionNeverReachesRunnerAndLeaksNothing(t *testing.T) 
 		t.Fatalf("execute out=%+v err=%v", out, err)
 	}
 	out, err = c.Lookup(context.Background(), grant(), in)
-	if !errors.Is(err, ErrIntentRejected) || out.Disposition != NotCommitted {
+	if !errors.Is(err, ErrIntentRejected) || out.Disposition != Failed || out.OperationID != "op/1" {
 		t.Fatalf("lookup out=%+v err=%v", out, err)
 	}
 	if r.executes != 0 || r.lookups != 0 {

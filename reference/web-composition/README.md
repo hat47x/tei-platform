@@ -509,10 +509,11 @@ Sessionでは、HTTP要求が認証・CSRF・Hostの早期業務認可を通過�
 | `validation-not-satisfied`、Errorなし | 422 | rejected | 業務Validationによる未実行 |
 | `identity-link-denied` / `authorization-denied`、Errorなし | 403 | rejected | 権限・主体の業務拒否 |
 | `identity-link` / `authorization` / `effect-authorization` のExecution Error | 503 | error | 身元・権限基盤が利用できない |
-| `command` / `observation` のExecution Error | 500 | error | 実行成否・観測結果が未確定 |
+| `command` のExecution Error | 500 | error | 実行成否が未確定 |
+| `observation` のExecution Error（Commandは完了、Observationだけ失敗） | 500 | error | 操作は確定、観測結果だけ未確認 |
 | 予期しない非終端Result、Errorなし | 500 | error | 成功と断定できない |
 
-認可等の基盤ErrorのHTTP応答は固定の`trusted identity or authorization resolution unavailable`、その他の未確定の実行Errorは固定の`action completion unconfirmed; inspect authoritative state before retrying`とし、内部のAdapter/Driverエラーメッセージをブラウザに返しません。特にCommand中のTimeoutや障害では、**HTTP 500を「確実にロールバックされた」と解釈しない**ことが重要です。現在のReferenceが使用する合成状態は外部のDurable Commitではありません。実Providerの操作確定を判定する条件・操作ID・Retry Policyは汎用[Issue #1174](https://github.com/hat47x/tei-platform/issues/1174)で整備します。
+認可等の基盤ErrorのHTTP応答は固定の`trusted identity or authorization resolution unavailable`、Commandの未確定な実行Errorは固定の`action completion unconfirmed; inspect authoritative state before retrying`とし、内部のAdapter/Driverエラーメッセージをブラウザに返しません。Commandが完了した後にObservationだけ失敗した場合は固定の`command completed, but the follow-up observation could not be read; re-read the state and do not resubmit`とし、未確定のCommitと混同しないようにします。特にCommand中のTimeoutや障害では、**HTTP 500を「確実にロールバックされた」と解釈しない**ことが重要です。現在のReferenceが使用する合成状態は外部のDurable Commitではありません。実Providerの操作確定を判定する条件・操作ID・Retry Policyは汎用[Issue #1174](https://github.com/hat47x/tei-platform/issues/1174)で整備します。
 
 既存Credential経路のHTTP 422 Execution Error Envelopeは互換のため変更しません。新旧でStatus Semanticsが異なる部分は専用の参照テストで明示します。さらに、Read Runnerが要求する`from`のRFC3339形式はSession HTTP入口で検証し、壊れた日時や存在しない暦日を**400で拒否**します。これは業務Data取得エラーを入力不正として誤分類しないためです。
 

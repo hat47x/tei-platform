@@ -77,7 +77,14 @@ gofmt -l .   # 出力が空であること
 go vet ./...
 go test -count=1 -timeout 60m ./...
 go run ./cmd/tei validate -workspace reference/workspace
+go run ./cmd/tei ael check -root . -format text
 ```
+
+上から四つはコンパイルと既存の検査です。**`tei ael check` は、このリポジトリが自分自身の構成について宣言した内容と、今のソースが一致するかを見ます**（[AEL](ael/tei.ael.json)、[AELの説明](docs/ael.md)）。構成単位に入らないパッケージを足した、層の順序に反するimportを足した、`go.mod`にない外部モジュールを使った、宣言した検証条件のテストを消した、といった変更はここで見つかります。
+
+`check`は宣言とGoソースを読むだけで、ビルドもテスト実行もしません。読んだ結果は必ず`scope`で報告されるので、**「読んで適合した」と「読んでいないものが適合として扱われた」を区別できます**。`clean`は「宣言した規則に反しない」という意味であり、品質全体の証明ではありません。
+
+他セッションの作業branchに同じ検査をかけたい場合は、そのbranchをworktreeに取って`tei ael check -root ../tei-wt-<name> -format json`を実行します。静的検査なので、相手のCIを待たずに構成・依存の観点から影響を確かめられます。
 
 試験時間は実行環境や負荷によって変わります。`cmd/tei`のローカル実測で935秒かかり、既定の10分で時間切れになったため、上の例では`tools/repository-health-check.sh`と同じ`-timeout 60m`を明示しています。`-count=1`は試験結果のキャッシュを避けます。`panic: test timed out after 10m0s`が出た場合は、時間切れまでの出力も確認し、個別の試験の失敗や停止と区別してください。
 

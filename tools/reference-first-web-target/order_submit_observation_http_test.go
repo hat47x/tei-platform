@@ -64,7 +64,7 @@ func TestSubmitObservationFailureAfterCommandDoesNotExposeProviderError(t *testi
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	const want = "action completion unconfirmed; inspect authoritative state before retrying"
+	const want = "command completed, but the follow-up observation could not be read; re-read the state and do not resubmit"
 	if got.ExecutionError != want || got.Result.Stage != "observation" ||
 		got.Result.Command == nil || got.Result.Observation != nil || store.submissions != 1 {
 		t.Fatalf("post-command Observation failure was misrepresented: response=%+v submissions=%d", got, store.submissions)

@@ -3,6 +3,7 @@ package schemadiff
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"tei/internal/database/physical"
@@ -110,9 +111,15 @@ func Compare(desired, actual physical.SchemaSnapshot) (Diff, error) {
 	if desired.Database != actual.Database {
 		return Diff{}, fmt.Errorf("schema database mismatch: desired %s actual %s", desired.Database, actual.Database)
 	}
+	if err := refuseNamesDifferingOnlyInCase(desired, actual); err != nil {
+		return Diff{}, err
+	}
 	d := Diff{Database: string(desired.Database)}
 	dTables := tableMap(desired)
 	aTables := tableMap(actual)
+	if err := refuseRepeatedDeclarations(desired); err != nil {
+		return Diff{}, err
+	}
 	var names []string
 	seen := map[string]struct{}{}
 	for n := range dTables {
@@ -160,6 +167,60 @@ func Compare(desired, actual physical.SchemaSnapshot) (Diff, error) {
 	return d, nil
 }
 
+// refuseNamesDifferingOnlyInCase refuses a declared name that more than one
+// observed object answers to. Names are compared without case, so one of the two
+// would stand for the other, and a change could be planned for the wrong one.
+func refuseNamesDifferingOnlyInCase(desired, actual physical.SchemaSnapshot) error {
+	check := func(kind string, declared, observed []string) error {
+		for _, name := range declared {
+			var same []string
+			for _, other := range observed {
+				if norm(other) == norm(name) {
+					same = append(same, strconv.Quote(other))
+				}
+			}
+			if len(same) > 1 {
+				return fmt.Errorf("the database has %s that differ only in case: %s. TEI compares names without case, so it cannot tell which one the declaration of %s means", kind, strings.Join(same, ", "), name)
+			}
+		}
+		return nil
+	}
+	names := func(s physical.SchemaSnapshot) (out []string) {
+		for _, table := range s.Tables {
+			out = append(out, table.QualifiedName())
+		}
+		return out
+	}
+	if err := check("tables", names(desired), names(actual)); err != nil {
+		return err
+	}
+	observed := tableMap(actual)
+	for _, table := range desired.Tables {
+		other := observed[norm(table.QualifiedName())]
+		if err := check("columns of "+table.QualifiedName(), columnNames(table), columnNames(other)); err != nil {
+			return err
+		}
+		if err := check("indexes on "+table.QualifiedName(), indexNames(table), indexNames(other)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func columnNames(table physical.Table) (out []string) {
+	for _, column := range table.Columns {
+		out = append(out, column.Name)
+	}
+	return out
+}
+
+func indexNames(table physical.Table) (out []string) {
+	for _, index := range table.Indexes {
+		out = append(out, index.Name)
+	}
+	return out
+}
+
 func diffTable(name string, desired, actual physical.Table) ([]Change, []UnresolvedComparison, []UndeclaredAction) {
 	var out []Change
 	var unresolved []UnresolvedComparison
@@ -180,6 +241,11 @@ func diffTable(name string, desired, actual physical.Table) ([]Change, []Unresol
 	for _, n := range names {
 		d, dok := dc[n]
 		a, aok := ac[n]
+		// A bare varchar states no length, so a length the database has is not a
+		// difference, and no other change of the column may drop it.
+		if dok && aok && norm(d.PhysicalType) == "pg_catalog.varchar" && strings.HasPrefix(norm(a.PhysicalType), "pg_catalog.varchar(") {
+			d.PhysicalType = a.PhysicalType
+		}
 		switch {
 		case dok && !aok:
 			cc := d

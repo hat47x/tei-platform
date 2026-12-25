@@ -59,17 +59,18 @@
 | 列・表の削除 | contract | not-required | loses |
 | 任意化（required→optional） | expand | not-required | keeps |
 | 必須化（optional→required） | undetermined（既存NULL件数の観測が無い） | undetermined | keeps |
-| 型の変更 | contract | not-required | undetermined（拡大か縮小か未観測） |
+| 型の変更（必須化を伴う場合も含む） | contract | undetermined（既存の値が変換でき、変換後もキー・制約・NOT NULLを満たすかの観測が無い） | undetermined（拡大か縮小か未観測） |
 | 既定値の変更・削除 | contract | not-required | keeps |
 | 主キーの追加（既存表） | contract（`populate`でなく） | 既存行の件数で決める | keeps |
-| 主キーの置換・削除 | contract | — | keeps |
+| 主キーの置換（キーを広げる場合も含む） | contract | 既存行の件数で決める | keeps |
+| 主キーの削除 | contract | — | keeps |
 | 一意制約・外部キーの追加（既存表） | contract | 既存行の件数で決める | keeps |
 | 一意制約・外部キーの削除 | expand | not-required | keeps |
 | 制約名の変更 | expand（観測が古ければ undetermined） | not-required | keeps |
 | 索引の追加・削除・状態の修復 | expand | not-required | keeps |
 | 未知の種別 | undetermined | not-required | undetermined |
 
-**既存行の件数は、観測が無ければ`undetermined`にする。** 件数0は「観測して0だった」ときだけ0と読む。観測に失敗した理由は応答に残す。これは[意味の変更に伴う既存データの移行設計](SEMANTIC_CHANGE_DATA_EVOLUTION_DESIGN_2026-10.md)§2の「観測できない場合は`unresolved`とし、件数ゼロとはみなさない」を、実装の型で表したものである。
+**既存行の件数は、観測が無ければ`undetermined`にする。** 件数0は「観測して0だった」ときだけ0と読む。制約が比べる列の型を同じ差分が変えるときは、変更前の型で数えた0件を答えにせず`undetermined`にする（`varchar(7)`の`AB`と`AB `は、`char(7)`では等しい）。観測に失敗した理由は応答に残す。これは[意味の変更に伴う既存データの移行設計](SEMANTIC_CHANGE_DATA_EVOLUTION_DESIGN_2026-10.md)§2の「観測できない場合は`unresolved`とし、件数ゼロとはみなさない」を、実装の型で表したものである。
 
 ## 5. スキーマ変更とデータ移行：適用境界を二つに分ける
 
@@ -84,7 +85,11 @@ PostgreSQLの適用境界は二つの関数に分かれる。
 
 **適用は履歴に記録され、再実行は宣言と履歴で判定される。** `ApplyDataStepsWithHistory` は、main が独自に実装した宣言移行の履歴表（`tei_migration_history`、`RecordAppliedMigration`）を読んでから data 手順を実行し、verify 手順の照合が全部通った後に適用を記録する。履歴が「適用済み」を述べるとき、**data 手順がすべて idempotent を宣言していれば再実行は報告付きでスキップ**され、一つでも宣言の無い手順があれば再実行は拒否される。checksum が違う記録（diverged）と failed の記録は、宣言にかかわらず拒否する — idempotent の主張は一つの内容を cover するのであって、すべての内容を cover するのではない。記録は呼び出し側のトランザクションを通して書かれ、この境界が自らトランザクションを開くことはない。この経路が埋める隙間: main の宣言適用は期待件数を照合せず、自分の従来の `ApplyDataSteps` は履歴を記録しなかった。
 
-**適用を記録するとき、接続したサーバーの同一性も残す。** 履歴の行は `server_identity`（`inet_server_addr()` と `inet_server_port()` が示す接続先）を持つ。次の適用は、履歴が述べるサーバーと今の接続先が同じかを確かめ、違えば拒否する。Workspace の `database-instance` は定義と provider を宣言するだけでホストを宣言しないため、「同じ名前のDBを持つ別サーバー」を宣言から照合することはできない。記録した値との比較で検知できるのは、**資格情報の値が後から別サーバーを指すようになった**場合である（東西の変数を最初から入れ替えた状態は、記録が無いので検知できない）。Unix socket 接続では接続先のアドレスが無いため記録せず、比較もしない — この限界は黙って通すことではなく、記録が無いことを明示する。履歴の既存行は列の追加前に書かれていることがあるので、空の `server_identity` は比較から外す。
+**適用を記録するとき、接続したサーバーの同一性も残す。** 履歴の行は `server_identity`（`inet_server_addr()` と `inet_server_port()` が示す接続先）を持つ。次の適用は、履歴が述べるサーバーと今の接続先が同じかを確かめ、違えば拒否する。Workspace の `database-instance` は定義と provider を宣言するだけでホストを宣言しないため、「同じ名前のDBを持つ別サーバー」を宣言から照合することはできない。記録した値との比較で検知できるのは、**資格情報の値が後から別サーバーを指すようになった**場合である（東西の変数を最初から入れ替えた状態は、記録が無いので検知できない）。Unix socket 接続では接続先のアドレスが無いため記録せず、比較もしない — この限界は黙って通すことではなく、記録が無いことを明示する。履歴の既存行は列の追加前に書かれていることがあるので、空の `server_identity` は比較から外す。2026-12-12 より前のTEIが作った履歴表にはこの列がなく、適用も `database-reconcile` も `column "server_identity" does not exist` で止まる。履歴表の所有者が次の文を一度実行すれば、履歴を残したまま続けられる。履歴表も観測に入るので、列を足す前に観測した `based-on` は使えなくなる。観測し直す。TEIは自動では足さない。足す文は列がある表でも所有者を要求し、履歴の追加だけを許した役割の適用を止めるためである。履歴表があるDBでは、適用する役割に要る履歴表の権限は `SELECT` と `INSERT` だけで、スキーマの `CREATE` は要らない。
+
+```sql
+ALTER TABLE public.tei_migration_history ADD COLUMN server_identity text NOT NULL DEFAULT '';
+```
 
 **履歴を比べる側も、その履歴がどこで書かれたかを見る。** `database-reconcile` が `-history-dsn` で履歴を読むとき、行の `server_identity` と今の接続先を比べ、違えば結果の finding に `history-from-another-server` を足して両方のサーバーを名指す。比較そのものは止めない — 復元したコピーの履歴をこの Workspace と比べるのは正当な読みであり、拒否すると利用者が求めた状態の一覧を隠すことになる。finding は「その状態一覧は別のデータベースの過去を述べている」と言う事実であり、どちらを正とするかは人が決める。履歴が複数のサーバーを名指す場合も一つに畳まず全部を出す。履歴ファイル（`-history`）には接続の session が無いため、この比較はしない。Unix socket の接続では接続先のアドレスが無く、記録も比較もできない — 記録が無いことを黙って通すのではなく、比較しないと明示する。
 
@@ -99,6 +104,10 @@ PostgreSQLの適用境界は二つの関数に分かれる。
 **データ手順は取り消さない。** 適用境界はデータを書いた後に巻き戻さない。戻すのはDefinitionが宣言した回復方針（`forward-fix`/`explicit-rollback`/`not-reversible`）の仕事であり、境界が推測する仕事ではない。
 
 **指示（`instruction`）は散文であり、実行も比較もしない。** モデル由来の計画は末尾に「再観測して目標の物理スキーマと比べる」という指示を必ず積む（`planWithRenderer`）。指示は SQL も宣言された期待値も持たないので、`ExecutableStepKinds` に含めず、適用境界は実行しない。それでも**宣言には残す**: 宣言の文法は `instruction { <散文> }` ブロックを持ち、`RenderSource` は本文ごと描画し、`syntax.ParseMigration` は `StepInstruction` として読み戻す。落とすと、計画が述べた確認を宣言が述べない状態になる（data 宣言や `expect` の件数を落とさないのと同じ理由）。本文は Definition の一部なので指紋に含まれ、**散文だけを変えた版は別の版**として扱われる — 記録した版が述べていた確認と、今の版が述べる確認は違うからである。散文が空の指示は、何も述べないブロックになるので `RenderSource` が名指して拒否する。
+
+**PostgreSQLで型が組にならない外部キーは、計画の時点で断る（所有者が採用、2026-12-23、#5877）。** 宣言した両側の列の型が外部キーにできない組なら、行の内容にかかわらず適用は42804で失敗する。`plan-migration` と `desired-schema -format sql` は、その計画が外部キーを追加するとき、または宣言した外部キーの列の型を変えるときだけ、理由を示して止まる。同じ型のほかに通すのは、`varchar` と `text`、`date` と `datetime-tz`（どちらも両方向）、`int64` から `decimal` への参照である。PostgreSQLの規則なので、`tei validate` とほかのプロバイダでは断らない。
+
+**途中で組にならない計画も断る（所有者が採用、2026-12-24、#5877）。** PostgreSQLは、既にある外部キーを列の型を変える文ごとに確かめる。両側の型を同時に変える計画は、変更後の型が組になっていても、片側だけが新しい型になった時点で42804になることがある（`int64` の両側を `text` にする場合など）。計画の文を順にたどり、その時点でDBにある外部キーが組にならなければ、理由を示して止まる。同じ計画の後の文で外す外部キーも対象に含む。判定するのは、宣言できる8つの型どうしのときだけである。既存のDBには `int4`、`char(n)`、`timestamp` など宣言できない型もあり、組になる型の表はそれらを含まない。その型を含む途中の組は断らず、適用時の42804に任せる（1つのトランザクションならDBは変わらない）。文の並べ替えと、外部キーを外して付け直す計画の生成は行わない。外部キーだけを外す版、型を変える版の順に分ければ計画できる。既存の表への外部キーの付け直しは `plan-migration` が描画しないので、利用者のSQLで行う。
 
 ### 5.1. 生成アプリの `migrate`（#7154 L5）
 
@@ -194,7 +203,7 @@ main の `internal/adoption` は、既存DBの表を受容済みの意味と突�
 - drift テーブルへの nullable 列の追加は expand
 - drift テーブルの列の削除は contract で loses
 - 既存行が違反する一意制約の追加は contract で required（件数は観測で決める）
-- 名前の一致する列の型変更は contract で undetermined（桁数の観測が無ければ）
+- 名前の一致する列の型変更は contract で、データも値も undetermined（桁数の観測が無ければ）
 - adoption の CoverageState は分類の入力にはならない（drift の有無だけが入口）
 
 ### 9.4. 証明しないこと

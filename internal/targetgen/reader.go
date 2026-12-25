@@ -5,10 +5,12 @@ import (
 	"sort"
 	"strings"
 
+	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/driver"
 	"tei/internal/environment"
+	"tei/internal/query"
 	"tei/internal/realization"
 	"tei/internal/workspace"
 )
@@ -47,6 +49,15 @@ type Reader struct {
 	// value means the reader cannot qualify its read, and the generated program
 	// reports partial for every request.
 	Coverage *ReaderCoverage
+	// KeyAttributes are the Attributes the persistence mapping of the Query's
+	// result Data names as identifying a row, when this read fills every one of
+	// them. The key is shown for a list read too, not only for a header-detail
+	// relation: the display position never identifies the entity. It is empty
+	// when the Query's result Data has no usable mapping or key.
+	KeyAttributes []core.CanonicalID
+	// Guard is set on a detail reader when a declared operation must compare the
+	// detail set this reader shows.
+	Guard *DetailGuardRead
 }
 
 // ReaderCoverage is what generation resolved about whether this reader returns
@@ -76,11 +87,9 @@ type ReaderCoverage struct {
 	PhysicalTable  string
 	// DeclaredColumns are the persistence columns the table must hold.
 	DeclaredColumns []string
-	// KeyAttributes are the Attributes the persistence mapping names as
-	// identifying a row. The screen shows them beside the display position, so
-	// a person can match a row to the key the command line prints. It is empty
-	// when the mapping states no primary key.
-	KeyAttributes []core.CanonicalID
+	// HeaderParameters names, when Complete, the SQL parameter each header
+	// Attribute fills.
+	HeaderParameters map[core.CanonicalID]string
 }
 
 // ReaderInput is one parameter the SQL takes and the input that fills it.
@@ -92,6 +101,11 @@ type ReaderInput struct {
 	// Nullable says the input may be absent, in which case the parameter is
 	// bound to SQL NULL rather than refused.
 	Nullable bool
+	// Initial optionally names the environment Settings from which the screen
+	// derives the input's initial date. It is (#6070) bound
+	// explicitly from an application browse Filter to this screen; it changes
+	// only the value shown in the unsearched GET form.
+	Initial *application.FilterInitial
 }
 
 // ReaderColumn is one result column and the Attribute it holds.
@@ -168,6 +182,14 @@ func resolveReaders(loaded workspace.Result) ([]Reader, error) {
 			return reader.Columns[i].Attribute < reader.Columns[j].Attribute
 		})
 		reader.Coverage = resolveReaderCoverage(loaded, realization)
+		// The key comes from the Query's result Data, so a list Query that has
+		// no header-detail binding still shows the business key beside the
+		// display position. The mapping and the read columns decide whether a
+		// key is usable; the coverage verdict does not.
+		if resultData := contractQueryResultData(loaded, realization.Target); resultData != "" {
+			reader.KeyAttributes = readerKeyAttributes(loaded, realization.Target.Database, resultData,
+				realization.ResultColumns)
+		}
 		readers = append(readers, reader)
 		nativeTargets[realization.Target.Identity()] = realization.Identity()
 	}
@@ -191,6 +213,70 @@ func resolveReaders(loaded workspace.Result) ([]Reader, error) {
 	}
 	sort.Slice(readers, func(i, j int) bool { return readers[i].ID < readers[j].ID })
 	return readers, nil
+}
+
+// readerKeyAttributes names the Attributes the persistence mapping uses to
+// identify a row of targetData in the given database.
+//
+// A row's identity does not depend on whether this read covers the whole
+// relation: a filtered read is exactly where a person most needs the key, because
+// the list is already known to be incomplete and the display position cannot
+// stand in for the entity. The key columns are therefore read from the mapping
+// before the coverage verdict can return.
+//
+// A key is usable only when the mapping is declared once, has a physical table,
+// names a non-empty key, and this read fills every Attribute that key is made of.
+// A part of a composite key identifies nothing, so it is not shown as one, and an
+// Attribute the read did not fetch is never invented.
+func readerKeyAttributes(loaded workspace.Result, database core.CanonicalID, targetData core.CanonicalID, columns []query.ResultColumnMapping) []core.CanonicalID {
+	var mapping *persistence.Mapping
+	for i := range loaded.World.Persistence {
+		candidate := &loaded.World.Persistence[i]
+		if candidate.Database != database || candidate.SemanticData != targetData {
+			continue
+		}
+		if mapping != nil {
+			return nil
+		}
+		mapping = candidate
+	}
+	if mapping == nil || mapping.Table == "" || len(mapping.PrimaryKey) == 0 {
+		return nil
+	}
+	fills := map[core.CanonicalID]bool{}
+	for _, column := range columns {
+		if column.Attribute != "" {
+			fills[column.Attribute] = true
+		}
+	}
+	for _, key := range mapping.PrimaryKey {
+		if !fills[key] {
+			return nil
+		}
+	}
+	return append([]core.CanonicalID(nil), mapping.PrimaryKey...)
+}
+
+// contractQueryResultData returns the Semantic Data a Contract Query declares
+// as its result. A list Query reads that Data just as a detail Query does, so
+// it is the Data whose persistence key identifies the returned rows.
+func contractQueryResultData(loaded workspace.Result, target realization.ContractQueryTarget) core.CanonicalID {
+	for _, database := range loaded.World.Databases {
+		if database.ID != target.Database {
+			continue
+		}
+		for _, contract := range database.Contracts {
+			if contract.ID != target.Contract {
+				continue
+			}
+			for _, query := range contract.Queries {
+				if query.Name == string(target.Query) {
+					return query.Result
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // resolveReaderCoverage resolves what the Workspace says about whether this
@@ -290,16 +376,19 @@ func resolveReaderCoverage(loaded workspace.Result, sqlReading realization.Contr
 		return out
 	}
 	out.PhysicalSchema, out.PhysicalTable = schema, table
+	out.HeaderParameters = map[core.CanonicalID]string{}
+	for _, bound := range binding.Inputs {
+		for _, input := range sqlReading.Inputs {
+			if input.Input == bound.Input {
+				out.HeaderParameters[bound.SourceAttribute] = input.Parameter
+			}
+		}
+	}
 	for _, column := range mapping.Columns {
 		if column.Column != "" {
 			out.DeclaredColumns = append(out.DeclaredColumns, column.Column)
 		}
 	}
-	// The persistence mapping names the Attributes that identify a row. The
-	// generated screen shows them so a person can match a displayed row to the
-	// key the command line prints: the display position is where the row landed
-	// in this search, which is not the key.
-	out.KeyAttributes = append([]core.CanonicalID(nil), mapping.PrimaryKey...)
 	return out
 }
 
@@ -505,5 +594,5 @@ func (r Resources) ChooseNamedReader(rules []Rule, readerID string) (Reader, err
 			return reader, nil
 		}
 	}
-	return Reader{}, fmt.Errorf("the named reader %s is not declared by this Workspace", readerID)
+	return Reader{}, readerNotDeclared(r, readerID)
 }

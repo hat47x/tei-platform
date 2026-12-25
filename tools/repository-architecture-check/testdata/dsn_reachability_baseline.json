@@ -1,6 +1,0 @@
-{
-  "schemaVersion": "tei.dsn-reachability-baseline/v0",
-  "measuredAt": "2026-12-15",
-  "scope": "DSN ゲート試験のうち、PostgreSQL DSN を設定するどのワークフローからも到達できないもの（-run は正規表現として評価し、パッケージ全体実行も数える）。新規の未到達は落ちる。ここから消えたものも落ちる（縮むことだけ許す）。",
-  "gaps": []
-}
