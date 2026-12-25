@@ -127,7 +127,7 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
 		stored, refusal := operations.CheckInputValue(primitive, column, field.Required, text)
 		// shortcut: a moment finer than a microsecond, or outside the UTC years
 		// 1-9999, is stored as before, until the screen reports it at the field.
-		if moment, err := time.Parse(time.RFC3339, text); refusal != nil && persistence.StorageType(storage) == persistence.StorageDateTimeTZ && err == nil && moment.Year() >= 1 {
+		if oldStudioMomentCompat(storage, refusal, text) {
 			stored, refusal = &text, nil
 		}
 		if refusal != nil {
@@ -155,6 +155,18 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
 		}
 	}
 	return out, nil
+}
+
+// oldStudioMomentCompat is the one Studio-only exception: the shared check's
+// "not-a-moment" refusal for a value Go can parse and whose local year is at
+// least 1 keeps the old Studio behaviour. Any other refusal kind is never
+// overridden (C09 8069449992), so a later rule cannot be bypassed by accident.
+func oldStudioMomentCompat(storage string, refusal *operations.InputValueRefusal, text string) bool {
+	if refusal == nil || refusal.Code != operations.InputValueNotAMoment || persistence.StorageType(storage) != persistence.StorageDateTimeTZ {
+		return false
+	}
+	moment, err := time.Parse(time.RFC3339, text)
+	return err == nil && moment.Year() >= 1
 }
 
 // createColumn finds the persisted column the contract named for this

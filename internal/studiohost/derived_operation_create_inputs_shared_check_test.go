@@ -141,3 +141,26 @@ func TestTheStudioCreateEntranceKeepsTheOldMomentBehaviourUntilTheScreenReportsI
 		}
 	}
 }
+
+// TestTheStudioCompatBranchOnlyOverridesTheMomentRefusal: the exception names
+// the one shared refusal kind it may override (C09 8069449992). A later rule
+// with another Code must not be bypassed by this compatibility arm.
+func TestTheStudioCompatBranchOnlyOverridesTheMomentRefusal(t *testing.T) {
+	const text = "2026-01-01T00:00:00.1234567Z"
+	if !oldStudioMomentCompat(string(persistence.StorageDateTimeTZ), &operations.InputValueRefusal{Code: operations.InputValueNotAMoment, Detail: "x"}, text) {
+		t.Fatal("the known moment refusal is not covered by the Studio compatibility arm")
+	}
+	for _, code := range []operations.InputValueRefusalCode{
+		operations.InputValueNotANumber, operations.InputValueDoesNotFit, operations.InputValueTooLong,
+	} {
+		if oldStudioMomentCompat(string(persistence.StorageDateTimeTZ), &operations.InputValueRefusal{Code: code, Detail: "x"}, text) {
+			t.Fatalf("refusal code %q was overridden by the moment compatibility arm", code)
+		}
+	}
+	if oldStudioMomentCompat(string(persistence.StorageDecimal), &operations.InputValueRefusal{Code: operations.InputValueNotAMoment, Detail: "x"}, text) {
+		t.Fatal("the compatibility arm must stay on the datetime storage")
+	}
+	if oldStudioMomentCompat(string(persistence.StorageDateTimeTZ), &operations.InputValueRefusal{Code: operations.InputValueNotAMoment, Detail: "x"}, "2026-01-01T00:00:00") {
+		t.Fatal("an offset-less value must not be covered by the compatibility arm")
+	}
+}
