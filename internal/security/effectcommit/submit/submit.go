@@ -144,11 +144,13 @@ const (
 	// It is deliberately separate from NotCommitted; each target decides what
 	// it means to its user.
 	Replayed Disposition = "replayed"
-	// NotCommitted: the Runner declared Denied or Conflict. Status tells which.
+	// NotCommitted: Execute only. The Runner declared Denied or Conflict, so this
+	// call wrote nothing. Status tells which.
 	NotCommitted Disposition = "not-committed"
 	// Uncertain: the Commit answer was lost (see the package comment).
 	Uncertain Disposition = "uncertain"
-	// Failed: any other error, or a status that is a contract violation here.
+	// Failed: any other error, or a status that is a contract violation here. From
+	// Lookup also a refused lookup; Status then says Denied or Conflict.
 	Failed Disposition = "failed"
 	// NotRecorded: Lookup only. No receipt in that database.
 	NotRecorded Disposition = "not-recorded"
@@ -187,7 +189,9 @@ func Classify(result effectcommit.Result, err error) Outcome {
 }
 
 // ClassifyLookup reads the answer of Runner.Lookup. A raw error is Failed, never
-// Uncertain: Lookup does not write.
+// Uncertain: Lookup does not write. Denied and Conflict are Failed too: they
+// refuse the lookup and say nothing about the attempt it asked after, which may
+// have written before a permission was revoked. Status keeps the reason.
 func ClassifyLookup(result effectcommit.Result, err error) Outcome {
 	if err != nil {
 		return Outcome{Disposition: Failed}
@@ -198,8 +202,6 @@ func ClassifyLookup(result effectcommit.Result, err error) Outcome {
 		out.Disposition = Replayed
 	case effectcommit.StatusNotRecorded:
 		out.Disposition = NotRecorded
-	case effectcommit.StatusDenied, effectcommit.StatusConflict:
-		out.Disposition = NotCommitted
 	default:
 		out.Disposition = Failed
 	}
@@ -246,18 +248,21 @@ func (c Caller) Execute(ctx context.Context, grant legacyauthorization.Authoriza
 	return out, nil
 }
 
-// Lookup rebuilds the same request and asks the Runner for its receipt.
+// Lookup rebuilds the same request and asks the Runner for its receipt. A refusal
+// before the Runner call is Failed: unlike in Execute, it does not tell whether
+// the earlier attempt wrote. So is a receipt of another operation.
 func (c Caller) Lookup(ctx context.Context, grant legacyauthorization.AuthorizationGrant, in Intent) (Outcome, error) {
 	if c.Runner == nil {
 		return Outcome{Disposition: Failed}, ErrInvalidIntent
 	}
 	req, err := RequestFromGrant(c.Spec, grant, in)
 	if err != nil {
-		return refusalOutcome(err, in), err
+		return Outcome{Disposition: Failed, OperationID: in.OperationID}, err
 	}
 	out := ClassifyLookup(c.Runner.Lookup(ctx, req, grant))
-	if out.OperationID == "" {
-		out.OperationID = in.OperationID
+	if out.Disposition == Replayed && out.OperationID != in.OperationID {
+		out = Outcome{Disposition: Failed}
 	}
+	out.OperationID = in.OperationID
 	return out, nil
 }
