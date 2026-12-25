@@ -37,6 +37,9 @@ type CommandPlanInput struct {
 	Label     string           `json:"label,omitempty"`
 	Value     string           `json:"value,omitempty"`
 	Provided  bool             `json:"provided"`
+	// Null is true when the caller left an omittable date, time or number of a
+	// create empty: the input is given, and its value is SQL NULL.
+	Null bool `json:"null,omitempty"`
 }
 
 // CommandPeriodRefは、Commandの効果が及ぶDataを統制する期間である。
@@ -135,6 +138,7 @@ func BuildCommandPlan(world ir.World, applicationID, patternID, capabilityID cor
 	}
 	for _, input := range command.Inputs {
 		value, provided := values[input.Name]
+		null := provided && emptyMeansNull(world, plan.Effect, input.Attribute, input.Type, value, types)
 		plan.Inputs = append(plan.Inputs, CommandPlanInput{
 			Name:      input.Name,
 			Type:      input.Type,
@@ -142,9 +146,13 @@ func BuildCommandPlan(world ir.World, applicationID, patternID, capabilityID cor
 			Label:     input.Label,
 			Value:     value,
 			Provided:  provided,
+			Null:      null,
 		})
 		if !provided {
 			plan.Missing = append(plan.Missing, input.Name)
+			continue
+		}
+		if null {
 			continue
 		}
 		if err := checkCommandValue(input.Type, value, types); err != nil {
@@ -207,6 +215,10 @@ func buildCommandPatternPlan(world ir.World, applicationID, patternID, capabilit
 		Capability:    capability.ID,
 		Label:         capability.Symbol,
 	}
+	if capability.Effect != nil {
+		plan.Effect = &CommandEffect{Kind: string(capability.Effect.Kind), Data: capability.Effect.Data}
+		plan.Period = periodForEffect(world, capability.Effect.Data)
+	}
 	for _, input := range capability.Inputs {
 		name := string(input.Name)
 		value, provided := values[name]
@@ -215,12 +227,17 @@ func buildCommandPatternPlan(world ir.World, applicationID, patternID, capabilit
 		// only the parameter, so a check that speaks about the attribute
 		// (a value domain, for instance) has nothing to look up and silently
 		// passes. The record-pattern path resolves the binding; this one must too.
+		attribute := commandAttributeFor(world, applicationID, patternID, capabilityID, name)
+		null := provided && emptyMeansNull(world, plan.Effect, attribute, input.Type, value, types)
 		plan.Inputs = append(plan.Inputs, CommandPlanInput{
-			Name: name, Type: input.Type, Value: value, Provided: provided,
-			Attribute: commandAttributeFor(world, applicationID, patternID, capabilityID, name),
+			Name: name, Type: input.Type, Value: value, Provided: provided, Null: null,
+			Attribute: attribute,
 		})
 		if !provided {
 			plan.Missing = append(plan.Missing, name)
+			continue
+		}
+		if null {
 			continue
 		}
 		if err := checkCommandValue(input.Type, value, types); err != nil {
@@ -229,10 +246,6 @@ func buildCommandPatternPlan(world ir.World, applicationID, patternID, capabilit
 	}
 	for _, outcome := range capability.Outcomes {
 		plan.Outcomes = append(plan.Outcomes, CommandOutcome{Name: string(outcome.Name), Payload: outcome.Payload})
-	}
-	if capability.Effect != nil {
-		plan.Effect = &CommandEffect{Kind: string(capability.Effect.Kind), Data: capability.Effect.Data}
-		plan.Period = periodForEffect(world, capability.Effect.Data)
 	}
 	sort.Strings(plan.Missing)
 	plan.Ready = len(plan.Missing) == 0 && len(plan.Invalid) == 0
@@ -259,7 +272,35 @@ func periodForEffect(world ir.World, data core.CanonicalID) *CommandPeriodRef {
 	return nil
 }
 
-func checkCommandValue(typeRef core.CanonicalID, value string, types map[core.CanonicalID]semantic.Type) error {
+// emptyMeansNull reports whether an empty input of a create stands for "no
+// value": an empty string is no date, time or number, so where the attribute may
+// be omitted it is NULL. An empty text stays an empty text. An update keeps
+// refusing it, because there it would clear a stored value.
+func emptyMeansNull(world ir.World, effect *CommandEffect, attributeID, typeRef core.CanonicalID, value string, types map[core.CanonicalID]semantic.Type) bool {
+	if value != "" || effect == nil || effect.Kind != string(semantic.DataEffectCreate) {
+		return false
+	}
+	switch primitiveTypeOf(typeRef, types) {
+	case "std.integer", "std.decimal", "std.money", "std.date", "std.datetime", "std.time":
+	default:
+		return false
+	}
+	for _, namespace := range world.Semantics {
+		for _, data := range namespace.Data {
+			if data.ID != effect.Data {
+				continue
+			}
+			for _, attribute := range data.Attributes {
+				if attribute.ID == attributeID {
+					return !attribute.Required
+				}
+			}
+		}
+	}
+	return false
+}
+
+func primitiveTypeOf(typeRef core.CanonicalID, types map[core.CanonicalID]semantic.Type) core.CanonicalID {
 	primitive := typeRef
 	for depth := 0; depth < 16; depth++ {
 		typ, ok := types[primitive]
@@ -268,7 +309,11 @@ func checkCommandValue(typeRef core.CanonicalID, value string, types map[core.Ca
 		}
 		primitive = typ.Underlying
 	}
-	switch primitive {
+	return primitive
+}
+
+func checkCommandValue(typeRef core.CanonicalID, value string, types map[core.CanonicalID]semantic.Type) error {
+	switch primitiveTypeOf(typeRef, types) {
 	case "std.integer":
 		if _, err := strconv.ParseInt(value, 10, 64); err != nil {
 			return fmt.Errorf("%sは整数ではありません", value)
