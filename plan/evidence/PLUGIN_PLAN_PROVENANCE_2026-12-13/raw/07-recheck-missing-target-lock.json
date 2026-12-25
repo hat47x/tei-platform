@@ -1,8 +1,0 @@
-{
-  "schemaVersion": "tei.cli.plugin-plan-recheck/v0",
-  "ok": false,
-  "error": {
-    "code": "INVALID_ARGUMENT",
-    "message": "the recorded plan was made from a target lock; recheck requires -target-lock"
-  }
-}
