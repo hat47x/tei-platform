@@ -754,6 +754,7 @@ export function planDerivedRun(response) {
         kind: valueOf(failure.kind),
         retryable: valueOf(failure.retryable),
         effectUnknown: failure.effectUnknown === true,
+        input: valueOf(failure.input),
       },
     };
   }
