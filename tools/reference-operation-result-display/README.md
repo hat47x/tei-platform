@@ -62,6 +62,14 @@ enum or result type; the caller then uses the ordinary `Classify`, as in
 `Classify(DeclaredUpdateAnswerEvidence(answer.Status, answer.Code, answer.Conflict, read))`.
 The message text is not an input to classification.
 
+This adapter reads **save** answers only. A result-inquiry answer (for example
+`200 LOOKUP_CONFIRMED`, `409 LOOKUP_NOT_RECORDED`, or `502 LOOKUP_UNAVAILABLE`)
+must not be passed to it: a lookup refusal or failure says nothing about the
+original write, and only a confirmed matching attempt may establish that the
+save happened. The generated screen applies that rule itself (only
+`200 LOOKUP_CONFIRMED` with the matching attempt header is confirmed; every
+other lookup answer leaves the outcome unknown).
+
 | Existing answer | Mapping to `submit.Outcome` | Existing display |
 | --- | --- | --- |
 | `status=applied` (no code/conflict) | `Committed` | `confirmed`, write applied; no resend |
