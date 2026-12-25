@@ -1,0 +1,19 @@
+namespace org
+
+data Person {
+    attribute personId type auth.subject_ref
+    attribute name type std.text
+}
+
+data Assignment {
+    attribute personId type auth.subject_ref
+    attribute roleCode type std.identifier
+    attribute validFrom type std.date
+    attribute validTo type std.date
+}
+
+capability org.assign {
+    input assignment org.assignment
+    output org.assignment
+}
+

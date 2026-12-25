@@ -59,6 +59,61 @@ func TestGenerateEmitsTheAnchoredSortedExpression(t *testing.T) {
 	}
 }
 
+// A step that spreads its invocation over continued lines and merges stderr into
+// its log keeps both meanings after migration: generation folds the lines into
+// the two-line shape, keeps the flags it read, and keeps the stderr redirect.
+func TestGenerateKeepsTheStderrRedirectTheBodyStated(t *testing.T) {
+	selections := []selection{{
+		Workflow: "tei-graph-declarations-postgres-ci.yml",
+		Pattern:  "TestWithStderr",
+		Tests:    []string{"TestWithStderr"},
+	}}
+	body := strings.Join([]string{
+		"      - name: suites",
+		"        shell: bash",
+		"        run: |",
+		"          set -euo pipefail",
+		generateIndent + `log="$RUNNER_TEMP/go-test.log"`,
+		generateIndent + `# BEGIN generated: ci-selection run "TestWithStderr"`,
+		generateIndent + `go test -count=1 -v -timeout 10m \`,
+		generateIndent + `  -run 'TestWithStderr' \`,
+		generateIndent + `  ./tools/reference-graph-declarations 2>&1 | tee "$log"`,
+		generateIndent + `# END generated: ci-selection run "TestWithStderr"`,
+		"",
+	}, "\n")
+	generated, err := Generate(body, selections, nil)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	wantCommand := generateIndent + "go test -count=1 -v -timeout 10m -run '^TestWithStderr$' \\"
+	if !strings.Contains(generated, wantCommand) {
+		t.Fatalf("the invocation was not folded onto one command line:\n%s", generated)
+	}
+	if !strings.Contains(generated, generateIndent+`  ./tools/reference-graph-declarations 2>&1 | tee -a "$log"`) {
+		t.Fatalf("the stderr redirect was dropped and only the log changed:\n%s", generated)
+	}
+}
+
+func TestGeneratePreservesEachInvocationWithTheSameSelector(t *testing.T) {
+	first := generateFixture()
+	second := strings.NewReplacer("name: suites", "name: race suites", "-count=1", "-race -count=2", "15m", "5m", "./cmd/tei", "./internal/execution").Replace(first)
+	got, err := Generate(first+second, []selection{{Pattern: "TestB|TestA", Tests: []string{"TestA", "TestB"}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.ReplaceAll(first+second, "TestB|TestA", "^TestA$|^TestB$")
+	if got != want {
+		t.Fatalf("generation changed more than the selector:\n%s", got)
+	}
+}
+
+func TestGenerateRejectsMismatchedCommandSelector(t *testing.T) {
+	body := strings.Replace(generateFixture(), "-run 'TestB|TestA'", "-run 'TestDifferent'", 1)
+	if _, err := Generate(body, []selection{{Pattern: "TestB|TestA", Tests: []string{"TestA", "TestB"}}}, nil); err == nil {
+		t.Fatal("generator accepted a command whose selector disagrees with its marker")
+	}
+}
+
 // TestGenerateReachesAFixedPoint is the property that makes `-write` safe to
 // run twice: the second pass finds the region by the new marker and produces
 // the same text.
@@ -131,13 +186,79 @@ func TestGenerateRefusesAnUnpairedRegion(t *testing.T) {
 }
 
 // TestGenerateRefusesARegionWithoutAShape keeps the generator honest about what
-// it reads from the body: a region whose command states no timeout or package
-// cannot be regenerated faithfully.
+// it reads from the body: a region whose command states no package cannot be
+// regenerated faithfully. A missing -timeout is not a shape failure — it is a
+// flag the body simply does not state, and migration carries that absence.
 func TestGenerateRefusesARegionWithoutAShape(t *testing.T) {
+	noPackage := strings.Replace(generateFixture(), "\n"+generateIndent+`  ./cmd/tei | tee -a "$log"`, "", 1)
+	if noPackage == generateFixture() {
+		t.Fatal("the fixture did not change; the negative control is not set up")
+	}
+	selections := []selection{{Pattern: "TestB|TestA", Tests: []string{"TestB", "TestA"}}}
+	if _, err := Generate(noPackage, selections, nil); err == nil {
+		t.Fatal("a region whose command states no package was generated")
+	}
+}
+
+// A missing -timeout is carried as missing: migration may not add a bound the
+// step did not have, and may not drop one it had.
+func TestGenerateKeepsAMissingTimeout(t *testing.T) {
 	noTimeout := strings.Replace(generateFixture(), "-timeout 15m ", "", 1)
 	selections := []selection{{Pattern: "TestB|TestA", Tests: []string{"TestB", "TestA"}}}
-	if _, err := Generate(noTimeout, selections, nil); err == nil {
-		t.Fatal("a region whose command states no timeout was generated")
+	generated, err := Generate(noTimeout, selections, nil)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if strings.Contains(generated, "-timeout ") {
+		t.Fatalf("a timeout the body did not state was invented:\n%s", generated)
+	}
+	if !strings.Contains(generated, "-run '^TestA$|^TestB$'") {
+		t.Fatalf("the selector was not canonicalised:\n%s", generated)
+	}
+}
+
+// A one-line `go test ... | tee "$log"` step is folded into the two-line region;
+// its mtime flags and package are carried, and the tee becomes append.
+func TestGenerateMigratesASingleLineStep(t *testing.T) {
+	body := strings.Join([]string{
+		"      - name: suites",
+		"        shell: bash",
+		"        run: |",
+		"          set -euo pipefail",
+		generateIndent + `log="$RUNNER_TEMP/one-line.log"`,
+		generateIndent + `# BEGIN generated: ci-selection run "TestSingle"`,
+		generateIndent + `go test -race -count=3 -v ./internal/execution -run 'TestSingle' | tee "$log"`,
+		generateIndent + `# END generated: ci-selection run "TestSingle"`,
+		"",
+	}, "\n")
+	selections := []selection{{
+		Workflow: "tei-auth-security-postgres-ci.yml",
+		Pattern:  "TestSingle",
+		Tests:    []string{"TestSingle"},
+	}}
+	generated, err := Generate(body, selections, nil)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if !strings.Contains(generated, generateIndent+"go test -race -count=3 -v -run '^TestSingle$' \\") {
+		t.Fatalf("the flags or selector were not carried:\n%s", generated)
+	}
+	if !strings.Contains(generated, generateIndent+`  ./internal/execution | tee -a "$log"`) {
+		t.Fatalf("the package or tee append was not carried:\n%s", generated)
+	}
+}
+
+// A one-line package-wide run states no selector, so it is not a region.
+func TestGenerateRefusesASingleLineWholePackageRun(t *testing.T) {
+	body := strings.Join([]string{
+		generateIndent + `# BEGIN generated: ci-selection run "TestNone"`,
+		generateIndent + `go test -count=1 -v ./internal/security/orgaccess/... | tee "$log"`,
+		generateIndent + `# END generated: ci-selection run "TestNone"`,
+		"",
+	}, "\n")
+	selections := []selection{{Pattern: "TestNone", Tests: []string{"TestNone"}}}
+	if _, err := Generate(body, selections, nil); err == nil {
+		t.Fatal("a package-wide run was migrated as a region")
 	}
 }
 
@@ -150,17 +271,19 @@ func TestCanonicalExpressionAnchorsEveryName(t *testing.T) {
 }
 
 // TestCommittedWorkflowsMatchTheGeneratedSelections is the guard the issue asks
-// for: every marked region in a committed workflow must equal what the catalog
-// generates, so a hand edit inside a region fails instead of drifting silently.
+// for: every marked region in a committed workflow must equal what the committed
+// catalog generates, so a hand edit inside a region fails instead of drifting
+// silently. The catalog is the input here, not a projection rebuilt from the
+// workflows (#8515 PR3).
 func TestCommittedWorkflowsMatchTheGeneratedSelections(t *testing.T) {
 	root := filepath.Join("..", "..")
-	built, _, err := build(root)
+	committed, err := unmarshaledCatalog(filepath.Join("testdata", "ci-selection-catalog.json"))
 	if err != nil {
-		t.Fatalf("build: %v", err)
+		t.Fatalf("read the committed catalog: %v", err)
 	}
 	byWorkflow := map[string][]selection{}
 	marked := map[string]bool{}
-	for _, part := range built.Selections {
+	for _, part := range committed.Selections {
 		byWorkflow[part.Workflow] = append(byWorkflow[part.Workflow], part)
 	}
 	paths, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
@@ -178,7 +301,7 @@ func TestCommittedWorkflowsMatchTheGeneratedSelections(t *testing.T) {
 		}
 		workflow := filepath.Base(path)
 		marked[workflow] = true
-		generated, genErr := Generate(body, byWorkflow[workflow], built.RequiredByWorkflow[workflow])
+		generated, genErr := Generate(body, byWorkflow[workflow], committed.RequiredByWorkflow[workflow])
 		if genErr != nil {
 			t.Fatalf("%s: %v", workflow, genErr)
 		}
@@ -278,11 +401,7 @@ func TestRequiredRegionMustBeTerminated(t *testing.T) {
 // workflow's `-run` expressions, otherwise the job waits for a test it never
 // runs and a SKIP looks like success.
 func TestEveryRequiredNameIsSelectedByItsWorkflow(t *testing.T) {
-	root := filepath.Join("..", "..")
-	built, _, err := build(root)
-	if err != nil {
-		t.Fatalf("build: %v", err)
-	}
+	built := repositoryCatalog(t).catalog
 	if len(built.RequiredByWorkflow) == 0 {
 		t.Fatal("no workflow carries a required region; the guard would pass without checking anything")
 	}

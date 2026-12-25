@@ -25,6 +25,12 @@ type DialogueSession struct {
 	Effect        string `json:"effect"`
 	Operation     string `json:"operation"`
 	Channel       string `json:"channel"`
+	// ReadPreconditions are the displayed-read inputs the channel takes from the
+	// row the caller read (read-version/read-state). They are carried here so a
+	// session's caller sees the same API reservation without reopening the form;
+	// they are not slots the dialogue can answer, and Complete does not count
+	// them as answers.
+	ReadPreconditions []ReadPrecondition `json:"readPreconditions,omitempty"`
 	// Filled maps a slot name to the value collected for it. A slot that is not
 	// present has not been answered.
 	Filled map[string]string `json:"filled"`
@@ -62,6 +68,7 @@ var dialogueSessionAuthorityLimits = []string{
 	"dialogue-session-is-not-execution-authority",
 	"inputs-are-what-the-existing-command-route-accepts-not-a-new-route",
 	"a-refused-value-is-not-kept-in-the-session",
+	"complete-means-the-channel-slots-are-answered-not-that-the-readPreconditions-were-supplied",
 }
 
 // StartDialogueSession begins a conversation for one channel of one operation.
@@ -77,12 +84,13 @@ func StartDialogueSession(world ir.World, applicationID, operationID core.Canoni
 		return DialogueSession{}, err
 	}
 	out := DialogueSession{
-		SchemaVersion:   DialogueSessionSchemaVersion,
-		Effect:          dialogueChannelEffectRO,
-		Operation:       channel.Operation,
-		Channel:         channelName,
-		Filled:          map[string]string{},
-		AuthorityLimits: append([]string(nil), dialogueSessionAuthorityLimits...),
+		SchemaVersion:     DialogueSessionSchemaVersion,
+		Effect:            dialogueChannelEffectRO,
+		Operation:         channel.Operation,
+		Channel:           channelName,
+		ReadPreconditions: append([]ReadPrecondition(nil), channel.ReadPreconditions...),
+		Filled:            map[string]string{},
+		AuthorityLimits:   append([]string(nil), dialogueSessionAuthorityLimits...),
 	}
 	// The parameter map is carried with the channel so a caller does not have to
 	// look it up again; the session applies it when it emits Inputs, and
@@ -91,7 +99,7 @@ func StartDialogueSession(world ir.World, applicationID, operationID core.Canoni
 	out.outcomes = append([]DialogueOutcome(nil), channel.Outcomes...)
 	out.parameterNames = channel.ParameterNames
 	out.ParameterNames = channel.ParameterNames
-	out.slots = append([]DialogueSlot(nil), channel.Slots...)
+	out.slots = askedDialogueSlots(channel.Slots)
 	out.plan = plan
 	out.refresh()
 	return out, nil
@@ -130,7 +138,10 @@ func (s *DialogueSession) Answer(slotName, raw string) (DialogueBinding, error) 
 	return binding, nil
 }
 
-// Complete reports whether every slot has been answered.
+// Complete reports whether every channel slot has been answered. It does not
+// report that the displayed-read ReadPreconditions were supplied: those values
+// are separate from the dialogue answers and a request without them is still
+// refused. A caller must read ReadPreconditions as well as Complete.
 func (s DialogueSession) Complete() bool {
 	return len(s.Remaining) == 0
 }

@@ -93,17 +93,11 @@ func TestAnUnknownCommandIsUnknown(t *testing.T) {
 	}
 }
 
-// TestACommandTheLifecycleNeverSawIsNotApplied is the one case that may let a
-// step run again: nothing was sent under that command, so there is no effect to
-// duplicate.
-func TestACommandTheLifecycleNeverSawIsNotApplied(t *testing.T) {
+func TestMissingLifecycleReceiptLeavesTheEffectUnknown(t *testing.T) {
 	resolver := execution.ResolveFromLifecycle(lifecycleLookup{}, commandID)
 	outcome, err := resolver(context.Background(), "sales.close")
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
-	if outcome != execution.ResolutionNotApplied {
-		t.Fatalf("outcome=%q; a command that was never sent has no effect to duplicate", outcome)
+	if outcome != "" || err == nil {
+		t.Fatalf("missing receipt must not settle the effect: outcome=%q err=%v", outcome, err)
 	}
 }
 

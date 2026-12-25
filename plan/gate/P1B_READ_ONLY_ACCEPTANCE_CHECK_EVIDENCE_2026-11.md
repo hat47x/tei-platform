@@ -101,10 +101,10 @@ TestMarkdownTitleAppearsOnce が本ブランチで FAIL していた。原因は
 
 | 失敗 | main での状態 | 根拠 |
 | --- | --- | --- |
-| TestWorkflowsFollowGoModVersion（	ei-studio-wails-desktop-webview-smoke.yml の literal go-version: '1.26.11'） | **FAIL** | origin/main の当該 workflow に literal が存在 |
-| python3 tools/ci-workflows-test.py（E1 の 	est_setup_go_follows_go_mod、	est_runner_smoke_contract 等5件） | **FAIL** | origin/main の pristine checkout で同一の AssertionError を再現 |
+| TestWorkflowsFollowGoModVersion（`tei-studio-wails-desktop-webview-smoke.yml` の literal go-version: '1.26.11'） | **FAIL** | origin/main の当該 workflow に literal が存在 |
+| python3 tools/ci-workflows-test.py（E1 の `test_setup_go_follows_go_mod`、`test_runner_smoke_contract` 等5件） | **FAIL** | origin/main の pristine checkout で同一の AssertionError を再現 |
 
-E1 の失敗は epository-health の PR候補HEADそのもののE1を検証 ステップであり、**main の workflow 契約自体が壊れている**ことによる。本PRは .github/workflows/ を一切変更していない。
+E1 の失敗は `repository-health` の PR候補HEADそのもののE1を検証 ステップであり、**main の workflow 契約自体が壊れている**ことによる。本PRは .github/workflows/ を一切変更していない。
 
 ### 8.3 結論
 
