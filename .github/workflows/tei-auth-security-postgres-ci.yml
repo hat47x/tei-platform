@@ -170,7 +170,10 @@ jobs:
           # DSNが空だと実DBの試験はSKIPして緑に見える。ここで空を拒否する。
           test -n "${TEI_ORGACCESS_PG_DSN:-}" || { echo 'TEI_ORGACCESS_PG_DSN is empty; the real-PG tests would skip' >&2; exit 1; }
           log="$RUNNER_TEMP/orgaccess-execution-gate-test.log"
-          go test -race -count=3 -v ./internal/execution -run 'TestOrgAccessPreconditionsGateARunPlanDecidedFromRealPostgres' | tee "$log"
+          # BEGIN generated: ci-selection run "^TestOrgAccessPreconditionsGateARunPlanDecidedFromRealPostgres$"
+          go test -race -count=3 -v -run '^TestOrgAccessPreconditionsGateARunPlanDecidedFromRealPostgres$' \
+            ./internal/execution | tee -a "$log"
+          # END generated: ci-selection run "^TestOrgAccessPreconditionsGateARunPlanDecidedFromRealPostgres$"
           name='TestOrgAccessPreconditionsGateARunPlanDecidedFromRealPostgres'
           count="$(grep -Ec -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || true)"
           test "$count" -eq 3 || { echo "required test did not PASS three times: ${name} (observed ${count})" >&2; exit 1; }
@@ -187,7 +190,10 @@ jobs:
           test -z "$(gofmt -l tools/reference-order-assist-provider-offline)"
           test -n "${TEI_ORGACCESS_PG_DSN:-}"
           log="$RUNNER_TEMP/oapo-binding-test.log"
-          go test -race -count=3 -v ./tools/reference-order-assist-provider-offline -run 'TestCaseDatabaseReadsTheExistingTablesAndMappings|TestDecideThroughOrgAccessGatesTheExistingBusinessOperation|TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt' | tee "$log"
+          # BEGIN generated: ci-selection run "^TestCaseDatabaseReadsTheExistingTablesAndMappings$|^TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt$|^TestDecideThroughOrgAccessGatesTheExistingBusinessOperation$"
+          go test -race -count=3 -v -run '^TestCaseDatabaseReadsTheExistingTablesAndMappings$|^TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt$|^TestDecideThroughOrgAccessGatesTheExistingBusinessOperation$' \
+            ./tools/reference-order-assist-provider-offline | tee -a "$log"
+          # END generated: ci-selection run "^TestCaseDatabaseReadsTheExistingTablesAndMappings$|^TestCaseDatabaseRefusesAnOldPolicyRoleTableByNameAndMappingSQLRepairsIt$|^TestDecideThroughOrgAccessGatesTheExistingBusinessOperation$"
           required=(
             'TestCaseDatabaseReadsTheExistingTablesAndMappings'
             'TestDecideThroughOrgAccessGatesTheExistingBusinessOperation'

@@ -212,6 +212,21 @@ func verifyRecord(report VerifyReport, record RunRecord, options VerifyOptions) 
 	}
 	report.Checks = append(report.Checks, Check{Name: "reported-outputs-unchanged", OK: outputsOK,
 		Detail: fmt.Sprintf("%d outputs re-observed", outputCount)})
+	// 2b. A fan-out step's aggregate record names the per-item stdout/stderr
+	// digests it observed. Re-observe them: the aggregate's own digest is
+	// checked above, but an item stream can change without changing it.
+	for _, step := range record.Steps {
+		for _, output := range step.Outputs {
+			if output.Name != "items" || step.Kind != KindFanout {
+				continue
+			}
+			ok, detail, problems := verifyFanoutItems(step.ID, output.Path)
+			for _, problem := range problems {
+				report.Problems = append(report.Problems, problem)
+			}
+			report.Checks = append(report.Checks, Check{Name: "fanout-items:" + step.ID, OK: ok, Detail: detail})
+		}
+	}
 	hasPublication := false
 	for _, step := range record.Steps {
 		if step.PublicationDir != "" {

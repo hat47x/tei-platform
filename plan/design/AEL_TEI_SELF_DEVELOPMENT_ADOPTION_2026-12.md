@@ -38,6 +38,7 @@
 - **生成物・テスト・package mainの除外**: 既定では制約の対象外。生成物のimportや記号の危険は別の検査で扱う必要がある。
 - **verifyの隔離なし**: argvを直接実行するが、シェルを介さないことは隔離でも権限検査でもない。コマンドは呼出し元の環境・権限を引き継ぎ、ファイルを書き換え得る。引数・期待文字列・失敗時の出力末尾は報告に含まれ、秘密値の自動除去はない。信頼できる宣言だけを実行する。
 - **Windows実行環境**: 子プロセスが`%TEMP%`へ書き込めない環境があり、`verify`の`go test`条件は実行できない。この環境では静的検査だけを実行し、command条件を合格と記録しない。CI（Linux）での実行結果を正とする。
+- **入れ子モジュールは宣言が列挙したものだけを読む**: 自前の`go.mod`を持つディレクトリは別モジュールで、既定では`scope.nestedModules`に列挙するだけで、その配下のパッケージ・import・テストは検査しない。実測（main `7651337f85`）では`ael/fixtures/undeclared`・`cmd/tei-studio`・`tools/reference-plugin-registry`の3つで、うち後者2つは宣言の構成単位パス（`cmd`、`tools`）の内側にあり、33ファイルが読まれていなかった。宣言に`nestedModules`として列挙すると、その樹はそのモジュールの`module`行からimport pathを作り、外部モジュールはそのモジュールの`require`で判定して読む。TEIの宣言は`cmd/tei-studio`と`tools/reference-plugin-registry`を列挙し、実測では673→676パッケージ、`files`6901→6925（ビルド制約除外103→112）、指摘0件のままで、読んだ入れ子モジュールは`scope.readNestedModules`とtextの`nested-modules-read:`に現れる。`ael/fixtures/undeclared`は未列挙のままで、`nested-modules-not-scanned:`に残る。読まない既定は変えていないため、列挙しない宣言の`clean`は依然としてその樹を含まない。
 - **規則の妥当性**: AELは宣言した規則に反しないことを検査する。規則が緩すぎる場合も`clean`になる。規則の追加・削除は設計判断であり、この文書とPRに理由を残す。
 - **他セッションの変更範囲**: 各セッションのworktreeで`check`を実行した結果は、その時点のソースと宣言の組み合わせに限る。共有mainへの統合後に再実行する必要がある。
 
@@ -105,9 +106,14 @@ main `d5a9185f31` からCLIをビルドし、同じコミットの宣言を `-de
 
 判断: この制約はAELの新しい規則種別（コメント参照の検査）で扱わない。コメントの整合は既存の文書検査（`tools/repository-plan-check`）とREADME駆動BDDが持ち、AELはGoの構造に徹する。AELを巨大な開発管理システムへ膨らませないための方針である。
 
-### 既存機構との相互関係（2026-12-16整理）
+### 既存機構との相互関係（2026-12-16整理、2026-12-18追記）
 
 AELを他の機構と混同しないため、何がどの対象を扱うかを整理した。いずれも main の実物を読んで確認した。
+
+| 機構 | 扱う対象 | AELとの関係 |
+| --- | --- | --- |
+| `tools/repository-architecture-check` | 本番importの境界（`internal/`発の`cmd`・`tools`・`examples`・`reference`禁止、モジュール直下`core/`の閉鎖、`internal/`内部の下位グループ`core`・`subject`・`composition`・`permission`・`semantic`・`stdlib`の許可関係） | 粒度の違う重複。AELは構成単位をまたぐ辺を宣言で判定し、同機構は`internal/`内部の下位グループまで判定する。現在の宣言は`internal/`を`domain`1つとして扱い、`internal/ael`だけを`architecture-checker`に除く。下位グループの規則は、宣言の構成単位を細分化すればAELでも表せるが、現在は表していない。逆に`plugins/`境界と`tools`→`cmd`はAELだけが持つ。重複部分を同じ答えに保つため、`ael_policy_agreement_test.go` が宣言の本番import判定を評価し、同機構の分類と同じ合成辺で比較する（`core/`の閉鎖、`internal/`→`cmd`/`tools`/`reference`/`examples`の禁止、許可対照）。`internal/`→`examples`は以前AELが構成単位の許可辺だけで通していたが、本番では同機構が禁止するため、`domain-must-not-import-examples-in-non-test-files` を足して答えを揃えた |
+| （上記の帰結）`internal/ael`とのコード共有 | AELの層規則は`tooling`に`internal/ael`（`architecture-checker`、層`tooling`）への依存を許さない。実測でも`tei/internal/ael`をimportするのは`cmd/tei`だけ（`cmd/tei/cli_ael.go`） | したがって両検査はライブラリを共有できず、宣言JSONを協調点に選んだ。統合ではなく「同じ問いに2つの機構が答える」状態を残し、食い違いだけを機械で止める。走査範囲も同一ではない: 同機構はビルド制約を評価せず本番ファイルを読むが、AELは`build.MatchFile`で既定ビルドに絞る。どちらの機構が下位グループを所有するかは未決（Owner判断が要る） |
 
 | 機構 | 扱う対象 | AELとの関係 |
 | --- | --- | --- |
@@ -243,6 +249,22 @@ AELの結果は検証を絞る根拠の一つであり、PRの承認や規則の
 ### 結論
 
 確認できた効果は、宣言済みの規則の照合と、指摘・検査範囲の報告を機械に任せられることです。既知の負債と未所有パッケージを検出した記録はありますが、実際に統合されるはずだった誤りを防いだ件数は不明です。また、人間の確認時間・質問回数を同じ条件で比較していないため、負担の削減量は未計測です。
+
+### 2026-12-19 再評価（適用範囲の拡張後）
+
+適用範囲を広げた変更（任意Goモジュールの読取 #9144、宣言側のモジュール固定 #9181、宣言が列挙した入れ子モジュールの走査 #9223、`verify` の module/scope 報告 #9255、他リポジトリ向け手順書 #9242）と、重複機構の照合（境界規則との合意ガード #9163、同一違反の二重表明 #9196、宣言以前のbaseを不適用とする手順 #9176）を踏まえた再評価である。
+
+**現在の実測（main `1a30f5ef7a`、`go run ./cmd/tei ael check -root . -format text`）**: `module=tei`、678パッケージ、7構成単位、14規則、指摘0件、`roots=. files=7057 build-tagged-skipped=112 nested-modules=1`、`nested-modules-read: cmd/tei-studio, tools/reference-plugin-registry`、`nested-modules-not-scanned: ael/fixtures/undeclared`。ホストCI（Linux）では同じ宣言で packages=678・指摘0件、`verifications=5 passed=5`。
+
+**並行branchへの適用（同一の固定宣言、headのみ走査）**: #9260・#9258・#9257・#9155・#9141 の5 headで指摘0件、いずれも読んだ入れ子2樹・スキップ1樹の分類がmainと一致。走査対象が増えた後も新しい誤検出はこの標本で観測されていない。
+
+**この再評価で確かめられたこと**: 機構は試験で固定され（合意ガード・重複の独立Mat表・モジュール同一性・入れ子fixture・verify scope）、`scope` が「読んだ範囲」を明示する。実際に食い違いを1件見つけて解消した（`internal/`→`examples` でAELが許可・境界規則が禁止、#9163）。誤った `-root` を拒否する保護を失った後、宣言側の固定で戻した（#9181）。
+
+**確かめられていないこと**: 統合されるはずだった誤りをAELが防いだ件数、人間のレビュー時間・質問回数の削減量は、前回と同じく未計測である。`clean` は14規則が走査範囲で満たされた意味に留まり、非Go資産・未列挙の入れ子・生成物の実行やテスト通過は各既存CIが持つ。
+
+**CIとの補完（#9264・#9269）**: 構成単位が所有を主張しながら走査していない樹は警告 `AEL_NESTED_MODULE_NOT_SCANNED` で報告し、健全性確認レーンは `-fail-on warning` で走るようにした。main `6618c95a2c` の実測で `warnings=0` のため通常時は追加コストがない。ゲートは `tools/repository-plan-check/ael_health_step_test.go` が固定し、方針を外すには試験と `docs/ael.md` の同時変更が要る。オープンPR 5件（#9274・#9273・#9155・#9141・#9140）のheadでも警告0件で、このゲートは「主張したが読んでいない樹」を持つ変更だけを止める。
+
+**自己訂正**: #9244 の本文に「単一行の引用符付き`require`は読めない」と書いたが、実測では読めていた（引用符内に空白が無い限り有効）。それを根拠に試作したquote-aware分割器は、負の対照でbase codeも同じfixtureを通ることが分かり、挙動差が無い投機的変更として統合せず破棄した。同種の主張は実測で反証してから記録する。
 
 ## 根拠
 

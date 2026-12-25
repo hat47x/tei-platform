@@ -18,6 +18,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow design -spec job.json -base-di
 go run ./tools/reference-job-workflow/cmd/jobflow run    -spec job.json -journal run-journal.jsonl
 go run ./tools/reference-job-workflow/cmd/jobflow execute -spec job.json -journal run-journal.jsonl   # run と同じ入口
 go run ./tools/reference-job-workflow/cmd/jobflow resume -spec job.json -journal run-journal.jsonl
+go run ./tools/reference-job-workflow/cmd/jobflow resume -spec job.json -journal run-journal.jsonl -dry-run   # 判定だけ。実行も追記もしない
 go run ./tools/reference-job-workflow/cmd/jobflow verify -spec job.json -journal run-journal.jsonl -run-key <key>
 go run ./tools/reference-job-workflow/cmd/jobflow status -journal run-journal.jsonl
 go run ./tools/reference-job-workflow/cmd/jobflow operate -spec job.json -journal run-journal.jsonl -state-dir .jobflow-state
@@ -66,12 +67,14 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 | `limits.maxParallel` | 省略・`0`・`1` は直列。`2..32` は依存レベル内の局所並列上限。値は定義 digest に含まれ、再開時の変更は `DEFINITION_CHANGED` |
 | step `kind` | `etl`・`command`・`tei`・`eki` |
 | `outputs` | その step が作るはずのファイル。無い・digest が変わった場合は verify が問題として名指す |
+| `itemsFile`（fanout） | item 集合の JSON 配列。各 item はオブジェクトで、`args` 配列は step の argv に足され、オブジェクト全体が `JOBFLOW_ITEM_JSON` でプログラムへ渡る |
+| `itemsParallel`（fanout） | この step 内で同時に走らせる item 数の上限（`0` は run の `maxParallel`、直列時は 1。最大 32） |
 
 ### テンプレート
 
 パス・引数・環境値に使えるのは次の閉じた集合だけです。未知の `{{...}}` は拒否します。
 
-`{{runKey}}` `{{runDir}}` `{{baseDir}}` `{{stepID}}` `{{attempt}}` `{{specRevision}}` `{{businessDate}}`
+`{{runKey}}` `{{runDir}}` `{{artifactDir}}` `{{baseDir}}` `{{stepID}}` `{{attempt}}` `{{specRevision}}` `{{businessDate}}`
 
 ### 相対パス
 
@@ -81,7 +84,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 
 - 実行は `runDirRoot/<runKey>/attempt-<n>/` に書きます。ETL の公開ディレクトリは step の `outDir` です。
 - 履歴は `-journal` の JSON Lines です。1 attempt は開始時・有界な実行群の前後・最終 verdict の複数レコードとして追記され、各追記は `fsync` します。途中で落ちた場合、開始済みの記録は `running` のまま残り、未開始の後続chunkは `not-reached` です。
-- `-journal` は必須です。履歴の無い実行は、後の attempt が何が起きたかを知れません。
+- `-journal` は必須です。履歴の無い実行は、後の attempt が何が起きたかを知れません。`status` の各行は、最後の記録に running・unknown・delegated の step があれば `resolve=` でその step ID を名指します（件数だけでは照会の宛先になりません）。これは再開前に照会すべき step の提示であり、解決の代行ではありません。`operate` の履歴行も同じ `pendingSteps` を持ち、テキストの行にも `resolve=` を出します。
 - 同じ run key の既存 attempt がある場合、`-resume` なしでは拒否します（完了済みの再実行も拒否）。`-resume` は定義 digest（意味の版）が同じときだけ進みます。`description` は digest に入らないため、説明文の修正だけでは再開を妨げません。
 - 同じ journal に対して同時に走れる attempt は一つです（`<journal>.run.lock`、`O_EXCL`、24時間で stale）。tick のスケジュールロックとは別です。
 - journal の末尾が書き込み途中で切れた場合、その末尾の不完全な1行だけを読み飛ばします。それ以外の壊れた行は履歴の破損として拒否します。
@@ -101,6 +104,8 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 | step が `succeeded` | 出力を再観測し、digest・byte 数が一致したときだけ引き継ぐ。変わっていれば拒否（`OUTPUT_CHANGED`） |
 | step が `failed` | その step から実行し直す |
 
+`-dry-run` は実行・journal 追記・lock 取得をせず、再開判定だけを返します。判定は `-resume` と同じコード（`decideResume`）を使うため、preview が `would-resume` と言い実行が拒否する、という食い違いを作りません。応答は `carried`・`restart`・`pendingResolutions` を名指しし、`pendingResolutions` は照会すべき step の提示であって解決の代行ではありません。`pendingDetails` は各 step について前 attempt が実際に記録した観測（status・exit code・宣言出力のパスと digest・EKI の受理 task id）を返します。fanout step では集約から item の件数（全体・実行済み・成功・失敗・unknown・未実行）も `fanoutItems` として返し、CLI テキストは `items=<成功>/<全体> unknown=<n> not-run=<n>` を出します。これらは照会を始めるための手掛かりであり、効果が適用されたことの証明ではありません。記録が無ければ `no-prior-attempt`（attempt 1 から始まる）を返します。
+
 ## step の意味と状態
 
 | kind | 何をする | 成功の意味 |
@@ -109,9 +114,25 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 | `command` | argv ベクトルで外部プログラムを実行する（`shell` を明示した場合だけシェル経由）。stdout/stderr をファイルに残す | 終了コード 0 で、宣言した出力が観測できた |
 | `tei` | `-tei-binary`（既定 `tei`）で `tei` の既存入口を呼ぶ | 終了コード 0 |
 | `eki` | EKI の `POST /v1/tasks` に Task を送り、**受理**を記録する | 受理であり、実行ではない（状態 `delegated`） |
+| `fanout` | item ファイルの各オブジェクトごとに同じプログラムを実行する。item ごとの argv・終了コード・stdout/stderr・状態を item ディレクトリに残し、step の観測としては `items.json` 集約だけを記録する | 全 item が exit 0 で、その aggregate が再観測できる（item は業務結果ではない） |
 
 `command` の非ゼロ終了とタイムアウトは `unknown`（効果が適用されたか不明）として記録します。ゼロ以外を「適用されていない」と丸めません。タイムアウトはプロセスツリーごと止めます。`shell: true` は `program` を持てず、引数は一つの文字列だけです（Windows は `cmd /C`、それ以外は `sh -c`）。`eki` の `delegated` は依存する後続 step を進めず、run 全体は `partial` になります。
 
+### fanout（item 集合の並列実行）
+
+`fanout` は「同じプログラムを、宣言した item 集合の数だけ実行する」step です。item 集合はデータであり、第二の DSL ではありません。
+
+```json
+{"id":"shards","kind":"fanout","program":"python","args":["job.py"],
+ "itemsFile":"{{baseDir}}/shards.json","itemsParallel":4,"timeout":"10m",
+ "env":{"TASK":"shard"}}
+```
+
+- `itemsFile` は JSON 配列で、各要素はオブジェクトです。要素の `args` 配列は step の `args` の末尾へ足されます。要素全体は `JOBFLOW_ITEM_JSON`、添字は `JOBFLOW_ITEM_INDEX` として子プロセスへ渡ります。
+- `itemsParallel` はこの step 内の同時実行数です（`0` は run の `limits.maxParallel`、直列時は 1）。item は固定幅 chunk で走り、ある chunk に失敗・unknown が出たら兄弟を待って後続 chunk を開始しません。未実行 item は `items-not-run` として集約に残ります。
+- item の非ゼロ終了は `unknown`（効果が適用されたか不明）です。step 全体は、unknown item があれば `unknown`、起動できない item だけなら `failed`、全 item が終了 0 なら `succeeded` になります。集約 `steps/<id>/items.json` が step の唯一の宣言外観測で、verify はその digest と、集約が item ごとに記録した stdout/stderr の digest・byte 数も再観測します。集約の `items` は index 順に並べます。item ごとの stdout/stderr は `steps/<id>/items/<index>/` に残ります。
+- `outputs` は宣言できません（一つの宣言パスがどの item の出力か決まらないため）。`shell` も受け付けません。item は 1〜100 個です。`env` に `JOBFLOW_ITEM_INDEX`／`JOBFLOW_ITEM_JSON` を書くことはできません（runner が item ごとに決めます）。item が item ディレクトリの外へ書くパスは、宣言出力ではないため並列レベルの衝突検査の対象外です。
+- 再開では、success の step は集約と item ごとの stdout/stderr の再観測が一致するときだけ引き継ぎ、unknown の step は照会が必要です。`-resolve <step>=applied` は拒否します。item ごとの結果を一つの「適用済み」へ畳めないためで、`not-applied` を指定すると全 item を実行し直します（再実行の安全はプログラム側の冪等性に依存します）。
 ## 検証（verify）
 
 `verify` は journal の最終 record を主張として読み、次の検査を**別々の答え**として返します。
@@ -123,7 +144,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 5. run の verdict が `complete` か（失敗した attempt は、出力がたまたま一致しても `ok` にしない）
 6. `-run-dir` を指定したとき、record の run ディレクトリと一致するか
 
-`-spec` を省いた場合は定義 digest の照合をしないので、`unchecked` に `definition-not-compared` を残します。`-journal` と `-run-key` は必須です（run ディレクトリだけでは、照合できる主張がありません）。
+`-spec` を省いた場合は定義 digest の照合をしないので、`unchecked` に `definition-not-compared` を残します。`-journal` と `-run-key` は必須です（run ディレクトリだけでは、照合できる主張がありません）。`fanout` step の集約（`items.json`）がある場合、verify は集約の digest に加えて、集約が記録した各 item の stdout/stderr の digest・byte 数も再観測し、`fanout-items:<step>` として別の答えを返します。集約だけが一致しても item の出力が変わっていれば `ok` にしません。
 
 **公開一式の読み戻しは Consumer の実読取ではありません。** また verify は EKI Task の実行や `tei` の業務結果を確認しません。
 
@@ -209,6 +230,21 @@ tei run-plan -workspace <fixture> -run-plan monthly_close \
 - jobflow の run は `complete`、step は `succeeded`。DB接続は step の標準出力として観測され、jobflow自身はDBを読み書きしない。
 - **観測していないこと**: 実運用DB、書込み、`-execute` 経路、EKIの実行結果。3行はこの試行のfixtureが作った表である。
 
+## 汎用ワークロードの参照例（map/reduce）
+
+業務バッチ以外にも同じ機構が使えることを示す参照例が `examples/map-reduce/job.json` です。12 個の決定的な数値 shard を `limits.maxParallel=4` で並列に処理し、依存する reduce step が shard の件数を確認して合計を書きます。業務データ・DB・外部 Effect は扱いません。
+
+```text
+go run ./tools/reference-job-workflow/cmd/jobflow run \
+  -spec tools/reference-job-workflow/examples/map-reduce/job.json \
+  -journal /tmp/map-reduce.jsonl -run-dir-root /tmp/map-reduce-runs
+```
+
+- 合計の期待値は `mapreduce_example_test.go` が独立に計算します（example program の自己申告を使いません）。
+- `TestMapReduceResumeCarriesAnAppliedShardAfterAPartialFailure` は、shard が出力を書いた後に失敗したケースを再現します。`-resolve <step>=applied` は前 attempt の宣言出力の観測と現在の再観測が一致するときだけ引き継ぎ、成功の受領記録が無いことを「未適用」とみなしません。
+- ここで示すのは DAG・bounded parallel・journal・出力証拠・再開の参照実装上の動作です。分散 worker、複数 host の排他、EKI の実行結果、科学計算や生成AI処理の実運用性能は主張しません。
+- **試行を跨ぐ出力**: `{{artifactDir}}` は同じ run key の全 attempt で同じディレクトリ（`runs/<runKey>/artifacts`）を指します。carried step が前 attempt で書いた宣言出力を、再開した attempt の後続 step がこの placeholder 経由で読めます。例の shard と reduce は `{{artifactDir}}` を使うため、失敗した shard を `applied` として引き継いだ後も reduce が12 shard を読めます。
+  - 注意: 同じ attempt でも retry は同じ場所へ書き換えます。effect step の証拠保持はこの placeholder ではなく、journal の観測記録と `verify` の再観測に依存します。既存出力と異なる byte を書く step を再実行すると、carry は `OUTPUT_CHANGED` で拒否されます。
 ## この版で未実施のこと
 
 - EKI Task の実行完了・結果 body の受領・業務結果への昇格（受理の観測まで。`eki-control` を起動しての 202 は上で実測済み）

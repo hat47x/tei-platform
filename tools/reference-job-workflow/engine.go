@@ -252,6 +252,7 @@ func stepResolvedFields(step Step) map[string]string {
 		"expected":  step.Expected,
 		"outDir":    step.OutDir,
 		"dir":       step.Dir,
+		"itemsFile": step.ItemsFile,
 	}
 }
 
@@ -526,6 +527,28 @@ func verifyDeclaredOutputEvidence(spec Spec, recorded StepRecord, prior RunRecor
 	return nil
 }
 
+// pendingResolutionSteps names the steps whose earlier attempt ended without
+// saying whether the effect was applied and for which the caller supplied no
+// resolution. The ETL slice is excluded because a pure conversion can be rerun
+// safely. The list is the operator's lookup target; it is not an answer.
+func pendingResolutionSteps(spec Spec, prior RunRecord, options Options) []string {
+	var unknown []string
+	for _, step := range prior.Steps {
+		switch step.Status {
+		case StepUnknown, StepRunning, StepDelegated:
+			resolution := strings.TrimSpace(options.Resolutions[step.ID])
+			if resolution == "applied" || resolution == "not-applied" {
+				continue
+			}
+			if step.Kind == KindETL {
+				continue
+			}
+			unknown = append(unknown, step.ID)
+		}
+	}
+	sort.Strings(unknown)
+	return unknown
+}
 func decideResume(spec Spec, digest string, prior RunRecord, options Options) (resumeDecision, error) {
 	if prior.Verdict == VerdictComplete {
 		return resumeDecision{}, refused("RUN_COMPLETED", "run %q attempt %d is already complete; a completed run is not resumed", prior.RunKey, prior.Attempt)
@@ -534,7 +557,6 @@ func decideResume(spec Spec, digest string, prior RunRecord, options Options) (r
 		return resumeDecision{}, refused("DEFINITION_CHANGED", "run %q was recorded under definition digest %s, the current definition is %s; the same run key is not resumed across a changed definition", prior.RunKey, prior.SpecDigest, digest)
 	}
 	decision := resumeDecision{carried: map[string]StepRecord{}, restart: map[string]bool{}}
-	var unknown []string
 	for _, step := range prior.Steps {
 		switch step.Status {
 		case StepSucceeded:
@@ -550,6 +572,10 @@ func decideResume(spec Spec, digest string, prior RunRecord, options Options) (r
 				if step.Kind == KindEKI {
 					// Resolving the submission cannot prove the delegated task ran.
 					return resumeDecision{}, refused("EFFECT_UNKNOWN", "EKI step %q has no observed execution result; resolving submission as applied does not complete the task", step.ID)
+				}
+				if step.Kind == KindFanout {
+					// Per-item evidence cannot be summarised into one "applied" answer.
+					return resumeDecision{}, refused("EFFECT_UNKNOWN", "fanout step %q has per-item outcomes; %q does not prove every item landed. Fix the items outside the runner or resolve the step as not-applied to rerun it", step.ID, "applied")
 				}
 				baseDir := effectiveBaseDir(options)
 				if err := verifyDeclaredOutputEvidence(spec, step, prior, baseDir); err != nil {
@@ -572,12 +598,10 @@ func decideResume(spec Spec, digest string, prior RunRecord, options Options) (r
 					decision.restart[step.ID] = true
 					continue
 				}
-				unknown = append(unknown, step.ID)
 			}
 		}
 	}
-	if len(unknown) > 0 {
-		sort.Strings(unknown)
+	if unknown := pendingResolutionSteps(spec, prior, options); len(unknown) > 0 {
 		return resumeDecision{}, refused("EFFECT_UNKNOWN", "run %q has steps whose earlier attempt ended without saying whether the effect was applied: %s; look each one up and pass -resolve <step>=applied|not-applied before resuming", prior.RunKey, strings.Join(unknown, ", "))
 	}
 	for id := range options.Resolutions {
@@ -609,6 +633,15 @@ func decideResume(spec Spec, digest string, prior RunRecord, options Options) (r
 			}
 			if observed.Digest != output.Digest || observed.Bytes != output.Bytes {
 				return resumeDecision{}, refused("OUTPUT_CHANGED", "step %q output %q changed since attempt %d; it is not carried", id, output.Name, prior.Attempt)
+			}
+			if output.Name == "items" && step.Kind == KindFanout {
+				// A fan-out step's aggregate names the per-item stream digests.
+				// Carrying only the aggregate digest would let a changed item
+				// stream ride along into the resumed attempt.
+				ok, detail, problems := verifyFanoutItems(id, output.Path)
+				if !ok {
+					return resumeDecision{}, refused("OUTPUT_CHANGED", "step %q fanout items are not carried: %s (%s)", id, detail, strings.Join(problems, "; "))
+				}
 			}
 		}
 	}

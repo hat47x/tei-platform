@@ -18,6 +18,7 @@ AELは、目的で挙げた五つの面を一つの文書にまとめ、それ�
 | 面 | 宣言での場所 | 検査が答えること |
 | --- | --- | --- |
 | アーキテクチャ | `components`、`dependencies.layers` | すべてのGoパッケージがちょうど一つの構成単位に属するか。層の順序に反する依存がないか |
+| 対象の同一性 | `module`（任意） | 検査したリポジトリがその宣言の対象か |
 | 依存関係 | `dependencies.layers`、`dependencies.allowedEdges`、`dependencies.modules` | 構成単位をまたぐimportが許された向きか。外部モジュールが`go.mod`に宣言されているか。禁止したモジュールを使っていないか |
 | 実装規約 | `conventions` | パッケージに説明があるか。ファイル名が規約に合うか |
 | 設計制約 | `constraints` | 禁止したimportや記号（`os.Exit`など）を使っていないか |
@@ -31,6 +32,7 @@ AELは、目的で挙げた五つの面を一つの文書にまとめ、それ�
 {
   "version": "tei.ael/v0",
   "name": "tei-platform",
+  "module": "tei",
   "roots": ["cmd", "core", "internal", "plugins", "tools"],
   "excludes": [],
   "components": [
@@ -98,14 +100,14 @@ AELは、目的で挙げた五つの面を一つの文書にまとめ、それ�
 
 ## 実行する
 
-リポジトリの根で実行します。
+リポジトリの根で実行します。TEI以外のGoリポジトリやPluginモジュールに適用する手順と、最小の宣言例は[自分のGoリポジトリへ適用する](ael-adoption.md)にまとめています。
 
 ```sh
 go run ./cmd/tei ael check -root . -format text
 go run ./cmd/tei ael verify -root . -format text
 ```
 
-`check` は宣言とソースを読むだけで、ビルドもテストも実行しません。`verify` は宣言した検証条件を実行します。まず `check` を通し、その後に必要なときだけ `verify` を実行してください。
+`check` は宣言とソースを読むだけで、ビルドもテストも実行しません。`verify` は宣言した検証条件を実行します。まず `check` を通し、その後に必要なときだけ `verify` を実行してください。`verify` の報告も `module` と `scope` を持ち、実行した条件がどのリポジトリ・どの読み取り範囲に対して試されたかを示します（text出力では `module=` と `scope:` の行）。
 
 `tei commands` は、この読み取り専用の発見面に `ael` を載せています。`check` は宣言を変えない読み取り、`verify` は宣言したcommand条件を実行する操作です。`ael` の `effect: read-only` は「正本の意味を変えない」という意味であり、`verify` が走らせるコマンドの副作用を保証しません。
 
@@ -117,7 +119,7 @@ go run ./cmd/tei ael verify -root . -format text
 | `-only` | `verify`だけ: 指定したIDの検証条件だけを実行し、他は`not-run`として報告する |
 | `-fail-on` | `check`だけ: `error`（既定）または `warning`。指定した重要度以上の指摘があると終了コード1 |
 
-`check` の終了コードは、0が違反なし（警告のみを含む）、1が`-fail-on`以上の指摘あり、2が引数・宣言・読み取りの失敗です。`verify` の終了コードは、0が選択した条件がすべて合格、1が一つ以上不合格、2が引数・宣言・読み取りの失敗です。未知の`-only` IDや検証条件が空の場合は実行前に終了コード2で拒否します。選択した条件だけが合格し、未実行の条件が残るときは報告全体の`status`が`partial`（終了コード0）となり、全条件の合格を意味しません。2のときは検査は何も結論していません。
+`check` の終了コードは、0が違反なし（警告のみを含む）、1が`-fail-on`以上の指摘あり、2が引数・宣言・読み取りの失敗です。TEI自身の健全性確認（`tools/repository-health-check.sh`）は `-fail-on warning` で `check` を走らせ、警告も失敗として扱います。現在の宣言は警告0件であり、警告は負債の記録と、宣言が所有を主張しながら読んでいない樹（`AEL_NESTED_MODULE_NOT_SCANNED`）の報告を含むため、既定の`error`だけでは見えません。`verify` の終了コードは、0が選択した条件がすべて合格、1が一つ以上不合格、2が引数・宣言・読み取りの失敗です。未知の`-only` IDや検証条件が空の場合は実行前に終了コード2で拒否します。選択した条件だけが合格し、未実行の条件が残るときは報告全体の`status`が`partial`（終了コード0）となり、全条件の合格を意味しません。2のときは検査は何も結論していません。
 
 JSONは `tei.ael.check/v0` で、`status` は `clean`、`warnings`、`violations` のいずれかです。`declaration.digest` は検査が実際に読んだ宣言のバイト列のSHA-256で、後から同じ宣言を読んだかを照合できます。`scope` は検査が実際に読んだ範囲です。
 
@@ -193,6 +195,10 @@ AELは、TEIの並列開発で次の四つの場面に使います。README駆�
 
 変数には絶対パスを入れます。両報告の `declaration.digest` と `scope.roots` を照合し、対象コミット、`scope.nestedModules`、ビルド制約による除外、指摘の差分を記録します。`test-presence` は対象側のソースを読みます。基準版に試験がなければ、その指摘を基準版の結果に残し、PRが新たに持ち込んだ違反と区別します。解析できない宣言（終了コード2）は未検査として扱います。
 
+比較を始める前に、両側がその宣言の対象を含むかを確かめます。`ael/` の宣言ファイル、宣言が名指す構成単位のパス（例 `internal/ael`）、`verifications` が指すパッケージとテストが対象側にあるかを見ます。無ければ、その版は現行宣言より前の履歴であり、比較は**不適用**です。
+
+不適用の例: PRのmerge-baseとheadのどちらにも `ael/` と `internal/ael` が無い場合、現行宣言の `architecture-checker` 構成単位と3つの `test-presence`（`tei/internal/ael` ×2、`tei/cmd/tei` ×1）は「対象に無い」と報告されます。この指摘は変更影響ではなく、履歴の欠落です。base/headで同一の指摘が並ぶときは、まずこの不適用を疑い、rebase後の再接続で判定します。実際に観測した例では、`ael/` を持たない古いWIP branchで `AEL_COMPONENT_EMPTY` 1件・`AEL_VERIFICATION_PACKAGE_MISSING` 2件・`AEL_VERIFICATION_TEST_MISSING` 1件に加え、既知の負債`AEL_PACKAGE_DOC_MISSING` 2件と`AEL_TEST_FILE_MISSING` 1件の計7件がbase/headで同一でした。
+
 `scope.filesExcludedByBuildConstraints` は件数であり、除外されたファイル名の一覧ではありません。件数が同じでも、同じファイルを読んだとは限りません。`clean` の場合も、変更されたGoファイルのビルド条件（タグ、OS・アーキテクチャ）と、変更先が別モジュールかどうかを確認します。読み取らなかった変更については、該当する条件の既存テストやCIへ引き継ぎ、確認できなければ未検証と記録します。
 
 [PR #9030 の比較例](https://github.com/hat47x/tei-platform/pull/9030#issuecomment-7806651352)では、base/headとも指摘0件でしたが、ビルド制約で除外されたファイルが101件から102件になりました。差分から `api_standard_declarations_test.go` のビルド条件を確認し、`go test -count=1 -tags 'tei_api_only,tei_order_only' -run '^TestAPIOrderWithStandardDeclarations$' -v ./tools/reference-first-web-target` で試験が実行され、通過したことを確かめました。この試験はHTTPハンドラーの応答を確認するもので、リンク済み成果物の同梱境界は[既存の成果物検査](https://github.com/hat47x/tei-platform/actions/runs/49939275999/job/153922765414)で別に確認します。
@@ -206,7 +212,10 @@ AELは、TEIの並列開発で次の四つの場面に使います。README駆�
 - `check` はビルド、テスト実行、ファイル編集をしません。`verify` は宣言した`command`だけを実行し、実行したことのない条件を合格とは言いません。`test-presence` はテストの存在だけを確かめ、そのテストが通ることは確かめません。
 - 既定のビルド（現在のGOOS/GOARCH、追加タグなし）に含まれるファイルだけを読みます。ビルド制約で除外されたファイルのimportや記号は検査しません。
 - `roots` の省略時はリポジトリ直下のGoパッケージも読みます。正規化後に重複・包含するroot、明示rootの非ディレクトリや途中のシンボリックリンク、除外ディレクトリ・別モジュールの配下への直接指定は拒否します。
-- `testdata`、入れ子の`go.mod`を持つ別モジュール、宣言が`excludes`で除いたディレクトリは読みません。読まなかったものを「適合」とは呼びません。
+- `testdata`、宣言が`excludes`で除いたディレクトリは読みません。読まなかったものを「適合」とは呼びません。
+- 自前の`go.mod`を持つ樹は別モジュールで、既定では読みません。読むには宣言の `nestedModules` にそのディレクトリを列挙します。列挙した樹はそのモジュールの`module`行からimport pathを作り、**そのモジュールの`go.mod`の`require`で外部モジュールを判定**します（rootの`require`ではない）。パッケージの所有は通常どおり構成単位のパスで決まるため、`cmd/…`や`tools/…`の内側にある別モジュールも、それらを所有する構成単位に属します。列挙は任意で、列挙しなかった入れ子モジュールは `scope.nestedModules` に残り、text出力では `nested-modules-not-scanned:` 行に列挙されます。**構成単位のパスの内側にある未列挙の入れ子モジュールは、宣言が所有を主張しながら読んでいない樹**なので、警告 `AEL_NESTED_MODULE_NOT_SCANNED` で報告します（どの構成単位のパスにも属さない入れ子モジュールは対象外）。読んだ入れ子モジュールは `scope.readNestedModules` と `nested-modules-read:` 行に現れます。列挙したパスが実在しない、`go.mod`が無い、`excludes`と重なる、入れ子同士が重なる、scan rootの外にある、のいずれも終了コード2で拒否します。
+- 対象リポジトリのモジュールパスは、その`go.mod`の`module`行から読みます。`module`行が引用符付きの文字列でも、引用符を外したパスとして扱います。`require`の各パスも同じく引用符を外して照合するため、引用符付きで書かれた依存は「宣言されていない」とも「禁止モジュールに一致しない」とも判定されません。TEIのモジュール名を検査器に埋め込んでいないため、宣言形式`tei.ael/v0`は別モジュールのGoリポジトリにも適用できます。ただし、Goモジュールでないディレクトリ、複数モジュールの同時検査（1回の`check`は1つのrootモジュールと、列挙した入れ子モジュールを対象にする）は扱いません。宣言の既定パスは`<root>/ael/tei.ael.json`なので、別のファイル名を使うリポジトリは`-declaration`で明示します。
+- 読み取ったモジュールは `check` の `module` 欄と text 出力の `module=` に現れます。`clean` はそのモジュールの範囲で宣言を満たしたという意味です。宣言が `module` を固定していれば、`go.mod` の `module` 行と一致しないリポジトリは終了コード2で拒否され、誤った `-root` が「そのリポジトリの結果」として報告されることはありません。TEI自身の宣言は `"module": "tei"` を持ちます。顧客リポジトリの宣言は自分が対象とするモジュールを同じ欄で固定できます。`verify` は同じスキャンの後に command を root で実行するため、この拒否は誤ったリポジトリでの実行も止めます。`module` を書かない宣言は固定なしで、対象の `go.mod` をそのまま読みます。
 - 外部モジュールについては、`go.mod`に載っているかだけを見ます。取得、ライセンス、脆弱性、実際のビルド可否は見ません。
 - Goのソースと宣言だけを読み、Markdown、ワークフロー、JSON、SQLなどの非Go資産は検査しません。文書やCIの規約は、それぞれの既存検査が担当します。
 - `verify` はargvを直接実行しますが、シェルを介さないことは隔離でも権限検査でもありません。コマンドは呼出し元の環境・権限を引き継ぎ、ファイルを書き換え得ます。引数・期待文字列・失敗時の出力末尾は報告に含まれ、秘密値の自動除去は行いません。信頼できる宣言だけを実行し、報告を共有する前に内容を確認してください。
@@ -235,4 +244,9 @@ AELは、TEIの並列開発で次の四つの場面に使います。README駆�
 | `AEL_FILE_NAME_MISMATCH` | warning | ファイル名が規約に合わない |
 | `AEL_VERIFICATION_TEST_MISSING` | error | 名指したテストがない |
 | `AEL_VERIFICATION_PACKAGE_MISSING` | error | 名指したパッケージがない |
+
+### 一つの違反に複数の指摘が出る場合
+
+宣言は、層の順序と `constraints` で同じ禁止を二度述べることがあります（TEIの宣言では `product-does-not-depend-on-development-tools` が層の禁止を言い直しています）。これは、層だけを緩めた編集が開発ツールを製品コードへ開かないための二重の表明です。そのため同じ`file:line`のimportに `AEL_FORBIDDEN_DEPENDENCY` と `AEL_FORBIDDEN_IMPORT` が並ぶことがあり、**指摘2件は違反2件ではなく、1件の違反を2つの規則が述べたもの**です。AELは重複を畳みません。どちらの規則も単独で捕まえられることは `internal/ael/overlapping_rules_test.go` が固定しています。片方を「他方が覆っている」として消すと、層を広げたときの再発防止も失います。
 | `AEL_COMPONENT_EMPTY` | warning | 構成単位のパスが何も含んでいない |
+| `AEL_NESTED_MODULE_NOT_SCANNED` | warning | 構成単位のパス内にある別モジュールを宣言が読んでいない（`nestedModules`へ追加するか、その樹を構成単位から除外する） |

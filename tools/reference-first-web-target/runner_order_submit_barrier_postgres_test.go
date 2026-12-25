@@ -240,7 +240,7 @@ func TestRunnerOrderSubmitRealPostgresBarrierAuthorityChangeVersusHeldTransactio
 			// After the change a Lookup of the held order is Denied, not a stale Replayed.
 			res, lerr := fresh.LookupSubmit(ctx, 1001)
 			out := submit.ClassifyLookup(res, lerr)
-			if out.Disposition != submit.NotCommitted || out.Status != effectcommit.StatusDenied {
+			if out.Disposition != submit.Failed || out.Status != effectcommit.StatusDenied {
 				t.Fatalf("lookup after change=%+v", out)
 			}
 		})

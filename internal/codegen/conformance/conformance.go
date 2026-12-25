@@ -614,14 +614,23 @@ func checkDeterminism(adapter Adapter, design []byte, first Output, firstErr err
 
 // checkFormatting requires every generated .go file to be gofmt output and
 // formatting it twice to be a no-op.
+//
+// gofmt is Go's formatter, so this check is only about Go. An output that holds
+// no .go file is not-applicable rather than a pass: a C or another-language
+// generator would otherwise receive a passing "formatting" receipt for
+// something this kit never looked at. The report names the files it did not
+// judge, so a caller can tell a formatting claim from an unchecked one.
 func checkFormatting(output Output, genErr error) CheckResult {
 	if genErr != nil {
 		return CheckResult{Status: StatusFail, Detail: "the generator did not produce output: " + genErr.Error()}
 	}
+	goFiles, otherFiles := 0, 0
 	for _, file := range sortedFiles(output.Files) {
 		if !strings.HasSuffix(file.Path, ".go") {
+			otherFiles++
 			continue
 		}
+		goFiles++
 		formatted, err := format.Source(file.Content)
 		if err != nil {
 			return CheckResult{Status: StatusFail, Detail: file.Path + " does not parse as Go: " + err.Error()}
@@ -633,6 +642,12 @@ func checkFormatting(output Output, genErr error) CheckResult {
 		if err != nil || !bytes.Equal(again, formatted) {
 			return CheckResult{Status: StatusFail, Detail: file.Path + " changes when formatted a second time"}
 		}
+	}
+	if goFiles == 0 {
+		return CheckResult{Status: StatusNotApplicable, Detail: "the output holds no .go file; gofmt is the only formatter this check knows, so other targets are not judged"}
+	}
+	if otherFiles > 0 {
+		return CheckResult{Status: StatusPass, Detail: fmt.Sprintf("%d non-Go file(s) were not checked by this formatter", otherFiles)}
 	}
 	return CheckResult{Status: StatusPass}
 }

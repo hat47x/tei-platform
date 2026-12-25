@@ -32,9 +32,9 @@ type pluginPlanRecheckReport struct {
 // the facts that hold now through the same code path the planner uses, and names
 // every field that moved.
 //
-// A movement is not a refusal of the plan: applying it would be unsafe, which is
-// the recheck's answer, and applying remains a separate qualified operation.
-func pluginPlanRecheckJSON(out io.Writer, planPath, workspacePath, worldPath, incomingPackagePath string, signaturePath string, trustedKeys []string, trustedDirectoryPath, revocationListPath, pluginLockPath, targetLockPath, sourceIndexPath string, extraArgs int) (int, error) {
+// A movement is not a refusal or permission; it is only the answer that the
+// recorded facts differ from the facts read now.
+func pluginPlanRecheckJSON(out io.Writer, planPath, workspacePath, worldPath string, pluginLockPath, targetLockPath, sourceIndexPath string, extraArgs int) (int, error) {
 	if planPath == "" {
 		return resultInvalidArgument(out, "plugin-plan-recheck", "plugin-plan-recheck requires -plan: the recorded plan is the thing being rechecked")
 	}
@@ -66,6 +66,12 @@ func pluginPlanRecheckJSON(out io.Writer, planPath, workspacePath, worldPath, in
 	if !operations.IsPlanAction(action) {
 		return resultInvalidArgument(out, "plugin-plan-recheck", "invalid recorded action: "+action)
 	}
+	if action != operations.PlanActionUpdate && targetLockPath != "" {
+		return resultInvalidArgument(out, "plugin-plan-recheck", "-target-lock is only valid when rechecking an update plan")
+	}
+	if action != operations.PlanActionUpdate && recorded.Snapshot.TargetLockFingerprint != "" {
+		return resultInvalidArgument(out, "plugin-plan-recheck", "a non-update plan must not record a target-lock fingerprint")
+	}
 	if recorded.Environment == "" {
 		return resultInvalidArgument(out, "plugin-plan-recheck", "the recorded plan names no environment")
 	}
@@ -74,27 +80,13 @@ func pluginPlanRecheckJSON(out io.Writer, planPath, workspacePath, worldPath, in
 		return resultInvalidArgument(out, "plugin-plan-recheck", "invalid recorded environment: "+envErr.Error())
 	}
 
-	// The same inputs the plan needed. Asking for them is what keeps the recheck
-	// from fabricating a movement: a fact it cannot rebuild is an input problem.
-	if action == operations.PlanActionInstall && incomingPackagePath == "" {
-		return resultInvalidArgument(out, "plugin-plan-recheck",
-			"the recorded plan was made from an incoming package; recheck requires -package")
-	}
-	if action != operations.PlanActionInstall && incomingPackagePath != "" {
-		return resultInvalidArgument(out, "plugin-plan-recheck", "-package belongs to a recorded install plan")
-	}
-	if action != operations.PlanActionInstall &&
-		(signaturePath != "" || len(trustedKeys) > 0 || trustedDirectoryPath != "" || revocationListPath != "") {
-		return resultInvalidArgument(out, "plugin-plan-recheck",
-			"trust material belongs to a recorded install plan: no other action reads an incoming package")
-	}
 	if recorded.Snapshot.PluginLockFingerprint != "" && pluginLockPath == "" {
 		return resultInvalidArgument(out, "plugin-plan-recheck",
 			"the recorded plan was made with a plugin lock; recheck requires -plugin-lock")
 	}
 	// An update is made from two locks. The recorded diff only describes what
 	// those two said, so the target lock is rebuilt too rather than substituted.
-	if recorded.Snapshot.TargetLockFingerprint != "" && targetLockPath == "" {
+	if action == operations.PlanActionUpdate && recorded.Snapshot.TargetLockFingerprint != "" && targetLockPath == "" {
 		return resultInvalidArgument(out, "plugin-plan-recheck",
 			"the recorded plan was made from a target lock; recheck requires -target-lock")
 	}
@@ -117,24 +109,6 @@ func pluginPlanRecheckJSON(out io.Writer, planPath, workspacePath, worldPath, in
 	w, identity, loadErr := loadWorldWithIdentity(worldPath, workspacePath)
 	if loadErr != nil {
 		return resultLoadFailure(out, "plugin-plan-recheck", loadErr)
-	}
-
-	var incoming *plugin.PackageVerification
-	if incomingPackagePath != "" {
-		raw, readErr := os.ReadFile(incomingPackagePath)
-		if readErr != nil {
-			return resultInputLoadFailure(out, "plugin-plan-recheck", readErr)
-		}
-		verification := plugin.VerifyPluginPackage(plugin.PackageVerifyInput{Bytes: raw})
-		incoming = &verification
-		material, code, materialErr := loadPluginTrustMaterial("plugin-plan-recheck", out, raw,
-			signaturePath, trustedKeys, trustedDirectoryPath, revocationListPath)
-		if code != 0 {
-			return code, materialErr
-		}
-		if verification.Verified {
-			material.applyTo(incoming)
-		}
 	}
 
 	var pluginLock *plugin.Lock
@@ -183,10 +157,6 @@ func pluginPlanRecheckJSON(out io.Writer, planPath, workspacePath, worldPath, in
 		}
 		targetID = parsed
 	}
-	if action == operations.PlanActionInstall && incoming != nil && incoming.Verified {
-		targetID = incoming.Plugin.ID
-	}
-
 	currentPlan, planErr := operations.PluginPlan(operations.PluginPlanInput{
 		Plugins:                     w.Plugins,
 		Bundles:                     w.Bundles,
@@ -198,7 +168,6 @@ func pluginPlanRecheckJSON(out io.Writer, planPath, workspacePath, worldPath, in
 		TargetLock:                  targetLock,
 		SourceFingerprint:           sourceFingerprint,
 		SourceFingerprintProvenance: sourceProvenance,
-		Incoming:                    incoming,
 	})
 	if planErr != nil {
 		var badAction *operations.InvalidPlanActionError
@@ -222,8 +191,8 @@ func pluginPlanRecheckJSON(out io.Writer, planPath, workspacePath, worldPath, in
 		Recheck:       recheck,
 		AuthorityLimits: []string{
 			"this is a read-only comparison of the recorded facts with the facts that hold now",
-			"a movement is not a refusal of the plan: it says applying it would be unsafe",
-			"it does not apply, re-decide, approve or grant anything; applying is a separate qualified operation",
+			"a movement reports difference, not whether a proposed Source edit should be made",
+			"it does not apply, re-decide, approve or grant anything",
 		},
 	}
 	return emitResult(out, resultEnvelopeWithWorkspace("plugin-plan-recheck", "", report, identity), 0)
@@ -235,12 +204,16 @@ func pluginPlanRecheckJSON(out io.Writer, planPath, workspacePath, worldPath, in
 // says otherwise: a failed plan is not a plan to recheck.
 func decodeRecordedPlan(planBytes []byte) (operations.Plan, error) {
 	var envelope struct {
-		OK     *bool           `json:"ok"`
-		Result json.RawMessage `json:"result"`
+		SchemaVersion string          `json:"schemaVersion"`
+		OK            *bool           `json:"ok"`
+		Result        json.RawMessage `json:"result"`
 	}
 	if err := json.Unmarshal(planBytes, &envelope); err == nil && envelope.OK != nil {
 		if !*envelope.OK {
 			return operations.Plan{}, errors.New("the recorded plan is a failed envelope, not a plan")
+		}
+		if envelope.SchemaVersion != "tei.cli.plugin-plan/v1" {
+			return operations.Plan{}, fmt.Errorf("unsupported recorded plan envelope schemaVersion %q; recheck accepts tei.cli.plugin-plan/v1", envelope.SchemaVersion)
 		}
 		if len(envelope.Result) == 0 {
 			return operations.Plan{}, errors.New("the recorded envelope carries no plan")
@@ -249,11 +222,24 @@ func decodeRecordedPlan(planBytes []byte) (operations.Plan, error) {
 		if err := json.Unmarshal(envelope.Result, &plan); err != nil {
 			return operations.Plan{}, fmt.Errorf("the recorded plan cannot be decoded: %w", err)
 		}
+		if err := validateRecordedPlanSchema(plan); err != nil {
+			return operations.Plan{}, err
+		}
 		return plan, nil
 	}
 	var plan operations.Plan
 	if err := json.Unmarshal(planBytes, &plan); err != nil {
 		return operations.Plan{}, fmt.Errorf("the recorded plan cannot be decoded: %w", err)
 	}
+	if err := validateRecordedPlanSchema(plan); err != nil {
+		return operations.Plan{}, err
+	}
 	return plan, nil
+}
+
+func validateRecordedPlanSchema(plan operations.Plan) error {
+	if plan.SchemaVersion != operations.PluginPlanSchemaVersion {
+		return fmt.Errorf("unsupported recorded Plan schemaVersion %q; recheck accepts %s", plan.SchemaVersion, operations.PluginPlanSchemaVersion)
+	}
+	return nil
 }
