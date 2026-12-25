@@ -186,19 +186,19 @@ func isDividerRow(cells []string) bool {
 }
 
 func normalizeTableHeaders(headers []string) ([]string, error) {
+	required := []string{"step id", "operation", "pattern", "expect", "fixture", "expected result"}
 	aliases := map[string]string{
-		"step id":         "step id",
 		"step_id":         "step id",
 		"step":            "step id",
-		"operation":       "operation",
-		"pattern":         "pattern",
-		"expect":          "expect",
-		"fixture":         "fixture",
-		"expected result": "expected result",
 		"expected_result": "expected result",
 		"expected-result": "expected result",
 		"result":          "expected result",
 	}
+	for _, name := range required {
+		aliases[name] = name
+	}
+	// Check canonical names before rowToMap can overwrite a cell through an alias.
+	positions := make(map[string]int, len(required))
 	out := make([]string, len(headers))
 	for i, h := range headers {
 		key := strings.ToLower(strings.TrimSpace(h))
@@ -206,7 +206,16 @@ func normalizeTableHeaders(headers []string) ([]string, error) {
 		if !ok {
 			return nil, fmt.Errorf("unknown table column %q", h)
 		}
+		if first, seen := positions[alias]; seen {
+			return nil, fmt.Errorf("duplicate table column %q at positions %d and %d", alias, first, i+1)
+		}
+		positions[alias] = i + 1
 		out[i] = alias
+	}
+	for _, name := range required {
+		if _, found := positions[name]; !found {
+			return nil, fmt.Errorf("missing required table column %q", name)
+		}
 	}
 	return out, nil
 }
@@ -296,18 +305,22 @@ func parseResolvePatternExpect(raw string) (string, string, string, error) {
 	var data, query string
 	for _, p := range parts {
 		kv := strings.SplitN(strings.TrimSpace(p), ":", 2)
-		if len(kv) != 2 {
+		if len(kv) != 2 || strings.TrimSpace(kv[1]) == "" {
 			return "", "", "", fmt.Errorf("invalid expect fragment %q", p)
 		}
-		switch strings.ToLower(strings.TrimSpace(kv[0])) {
-		case "browse":
-			kind = "browse"
+		token := strings.ToLower(strings.TrimSpace(kv[0]))
+		switch token {
+		case "browse", "record":
+			if kind != "" {
+				return "", "", "", fmt.Errorf("multiple pattern expectations: %s and %s", kind, token)
+			}
+			kind = token
 			data = strings.TrimSpace(kv[1])
 		case "query":
+			if query != "" {
+				return "", "", "", errors.New("duplicate query in expect")
+			}
 			query = strings.TrimSpace(kv[1])
-		case "record":
-			kind = "record"
-			data = strings.TrimSpace(kv[1])
 		default:
 			return "", "", "", fmt.Errorf("unsupported expect token %q", kv[0])
 		}
@@ -317,6 +330,9 @@ func parseResolvePatternExpect(raw string) (string, string, string, error) {
 	}
 	if kind == "browse" && query == "" {
 		return "", "", "", errors.New("browse requires query:<name>")
+	}
+	if kind == "record" && query != "" {
+		return "", "", "", errors.New("record cannot expect Query")
 	}
 	return kind, data, query, nil
 }
@@ -333,6 +349,9 @@ func parseValidationExpect(raw string) (map[string]string, error) {
 			return nil, fmt.Errorf("invalid validation expectation %q", p)
 		}
 		rule := strings.TrimSpace(kv[0])
+		if _, seen := out[rule]; seen {
+			return nil, fmt.Errorf("duplicate validation expectation %q", rule)
+		}
 		outcome := strings.TrimSpace(strings.ToLower(kv[1]))
 		switch outcome {
 		case "satisfied", "not-satisfied":

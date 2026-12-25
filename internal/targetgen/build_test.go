@@ -40,6 +40,27 @@ func TestWorkspaceBecomesABuiltApplicationWithAClosure(t *testing.T) {
 	if built.Closure.Module.Path != modulePath {
 		t.Fatalf("closure module %q, want %q", built.Closure.Module.Path, modulePath)
 	}
+	// The artifact states what it does not depend on. A generated application
+	// that linked the generator module could not run on a Host without the
+	// TEI checkout, so the closure records the question and the answer
+	// instead of leaving a reader to assume it. "No dependency" and "not
+	// checked" are different claims, and Checked tells them apart.
+	independence := built.Closure.Independence
+	if !independence.Checked {
+		t.Fatal("the build did not state that it read the executable's build info")
+	}
+	if independence.GeneratorModule != targetgen.GeneratorModule {
+		t.Fatalf("generatorModule=%q, want %q", independence.GeneratorModule, targetgen.GeneratorModule)
+	}
+	if independence.DependsOnGeneratorModule {
+		t.Fatalf("the generated application links the generator module: %+v", independence)
+	}
+	for _, dependency := range independence.Dependencies {
+		if dependency == targetgen.GeneratorModule {
+			t.Fatalf("the generated application states a dependency on %q: %v",
+				targetgen.GeneratorModule, independence.Dependencies)
+		}
+	}
 	if len(built.Closure.Requirements) != 0 {
 		t.Fatalf("the generated application required modules: %+v", built.Closure.Requirements)
 	}

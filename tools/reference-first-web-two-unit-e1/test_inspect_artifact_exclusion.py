@@ -7,6 +7,7 @@ turn these tests red.
 """
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -144,6 +145,23 @@ class ApiBinaryTests(unittest.TestCase):
         result = self.inspect(self.build("newpkg", files))
         self.assertFalse(result["passed"])
         self.assertIn("tei/internal/brandnew", result["unexpectedTeiPackages"])
+
+    def test_artifact_local_dependency_is_distinct_from_its_sibling(self):
+        for label, directory, expected in (
+                ("local", "tools/reference-first-web-target", True),
+                ("sibling", "tools/reference-first-web-target-other", False)):
+            package = f"tei/{directory}/fixturedep"
+            files = self.clean_files(
+                [package], "\tfmt.Println(fixturedep.Run())\n",
+                {f"{directory}/fixturedep/dep.go": pkg_source("fixturedep")})
+            exe = self.build("boundary-" + label, files)
+            self.assertIn(package + ".Run", module.parse_nm(module.run_nm(exe, GO)))
+            for profile in ("json-api", "frozen-world"):
+                with self.subTest(label=label, profile=profile):
+                    result = self.inspect(exe, profile)
+                    self.assertEqual(result["passed"], expected, result["failures"])
+                    self.assertEqual(set(result["unexpectedTeiPackages"]),
+                                     set() if expected else {package})
 
     def test_stripped_binary_fails_closed(self):
         exe = self.build("stripped", self.clean_files(), ldflags="-s -w")
@@ -504,6 +522,56 @@ class EffectiveAllowanceTests(unittest.TestCase):
                 mock.patch("sys.stdout", new_callable=io.StringIO) as output:
             self.assertEqual(module.main(["--compare-to-policy", str(SOURCE)]), 0)
         self.assertIn("json-api %s code" % pkg, output.getvalue())
+
+    def test_artifact_boundary_is_segment_scoped_and_does_not_hide_dependencies(self):
+        prefix = "tei/tools/reference-first-web-target/"
+        local = prefix + "messageresolve"
+        core = ["main.main", "tei/internal/driver.Run"]
+        for profile in ("json-api", "frozen-world"):
+            with self.subTest(profile=profile):
+                self.assertTrue(module.analyze_symbols(core + [local + ".Run"], profile)["passed"])
+                self.assertNotIn(local, module.effective_allowance(packages={local})[profile])
+                for outside in ("tei/tools/reference-first-web-target-other/messageresolve",
+                                "tei/tools/other-target/messageresolve", "tei/internal/unlisted"):
+                    r = module.analyze_symbols(core + [local + ".Use[" + outside + ".T]"], profile)
+                    self.assertIn(outside, r["unexpectedTeiPackages"])
+                r = module.analyze_symbols(core + [local + ".Use[tei/internal/studiohost.T]"], profile)
+                self.assertIn("tei/internal/studiohost", r["forbiddenHits"])
+
+    def test_relocated_resolver_is_covered_by_the_boundary_and_cannot_be_replaced(self):
+        # State after the relocation (#8529): the resolver lives under the
+        # artifact-owned prefix, so no table lists it and a same-leaf package
+        # added outside the prefix must still widen. The shape was measured
+        # before the move in #8955; this pins the post-move state.
+        old = "tei/internal/messageresolve"
+        outside = "tei/tools/other-target/messageresolve"
+        profiles = ("frozen-world", "json-api")
+        kinds = ("code", "type-descriptor")
+        self.assertNotIn(old, module.RUNTIME_EXPECTED)
+        self.assertNotIn(old, module.KNOWN_INTRUSION)
+        self.assertNotIn(old, module.TYPE_ONLY_LINKAGE)
+        widened = [f"{profile} {outside} {kind}" for profile in profiles for kind in kinds]
+        restored = [f"{profile} {old} {kind}" for profile in profiles for kind in kinds]
+        for addition, exit_code, expected_widened in (
+                ((outside,), 1, widened),
+                ((old,), 1, restored)):
+            with self.subTest(addition=addition), mock.patch.object(
+                    module, "RUNTIME_EXPECTED", module.RUNTIME_EXPECTED + addition), mock.patch(
+                    "sys.stdout", new_callable=io.StringIO) as stdout:
+                self.assertEqual(module.main(["--compare-to-policy", str(SOURCE)]), exit_code)
+                self.assertEqual(json.loads(stdout.getvalue()), {
+                    "widened": expected_widened, "narrowed": [],
+                })
+
+    def test_comparison_rejects_missing_or_changed_artifact_boundary(self):
+        for text in ("", 'ARTIFACT_OWN_PREFIX = "tei/tools/"\n',
+                     'ARTIFACT_OWN_PREFIX = "tei/tools/reference-first-web-target"\n'):
+            with self.subTest(base=text), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory) / "policy.py"
+                base.write_text(text, encoding="utf-8")
+                with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                    self.assertEqual(module.main(["--compare-to-policy", str(base)]), 1)
+                self.assertIn("prefix differs", stderr.getvalue())
 
     def test_duplicates_and_overlaps_are_reported(self):
         with mock.patch.multiple(module, RUNTIME_EXPECTED=module.RUNTIME_EXPECTED + ("tei/internal/driver",),

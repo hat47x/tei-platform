@@ -47,6 +47,8 @@ func (e *runExecution) executeStep(ctx context.Context, step Step) stepOutcome {
 		return e.executeCommandStep(ctx, step)
 	case KindEKI:
 		return e.executeEKIStep(ctx, step)
+	case KindFanout:
+		return e.executeFanoutStep(ctx, step)
 	default:
 		return stepOutcome{status: StepFailed, detail: fmt.Sprintf("unknown step kind %q", step.Kind), effectState: "not-applied"}
 	}

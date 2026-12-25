@@ -1,0 +1,11 @@
+:rows fixtures/rows.concepts.json
+:rows
+:check-rows
+:decide demo.item.qty_at_most
+:decide demo.item.some_above_cap
+:why demo.item.qty_at_most
+:why demo.item.some_above_cap
+:check-references
+:check-roles
+:check-projectability
+:digest session
