@@ -1090,10 +1090,16 @@ func TestTheDeclaredDetailGuardComparesDaysAndMoments(t *testing.T) {
 		{"day changed", `update public.order_lines set shipped_on='2026-12-02' where order_line_id=1`, true},
 		{"moment changed by one microsecond", `update public.order_lines set received_at='2026-12-01 00:00:00.123457+00' where order_line_id=1`, true},
 		{"moment cleared", `update public.order_lines set received_at=null where order_line_id=1`, true},
+		{"moment before the year 1 in UTC changed", `update public.order_lines set received_at='0001-01-01 00:00:00.000001+09' where order_line_id=2`, true},
+		{"moment after the year 9999 changed", `update public.order_lines set received_at='10000-01-02 00:00:00.000001+00' where order_line_id=3`, true},
 	} {
 		t.Run(scene.name, func(t *testing.T) {
 			detailGuardReset(t, db)
-			detailGuardExec(t, db, `update public.order_lines set shipped_on='2026-12-01', received_at='2026-12-01 00:00:00.123456+00' where order_line_id=1`)
+			// The other lines hold moments a caller could not write; the set is still
+			// compared, so they stop neither the page nor a save.
+			detailGuardExec(t, db, `update public.order_lines set shipped_on='2026-12-01', received_at='2026-12-01 00:00:00.123456+00' where order_line_id=1`,
+				`update public.order_lines set received_at='0001-01-01 00:00:00+09' where order_line_id=2`,
+				`update public.order_lines set received_at='10000-01-02 00:00:00+00' where order_line_id=3`)
 			body := chain.guardedBody(t)
 			if scene.change != "" {
 				detailGuardExec(t, db, scene.change)
