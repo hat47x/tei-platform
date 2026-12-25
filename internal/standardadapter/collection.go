@@ -224,7 +224,15 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 		}
 	}
 
-	tx, err := c.Writer.BeginTx(ctx, nil)
+	// READ COMMITTED is stated where the parent row is locked: the set is read
+	// after waiting for that lock, and at a higher level inherited from the
+	// database's default it would still be the set from before the lock (#9423).
+	// SQLite takes no row lock and offers no such level.
+	var options *sql.TxOptions
+	if _, locks := c.Dialect.(rowLockingDialect); locks {
+		options = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	}
+	tx, err := c.Writer.BeginTx(ctx, options)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("begin the save transaction: %w", err)
 	}
