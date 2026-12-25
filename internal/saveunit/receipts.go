@@ -91,6 +91,14 @@ func (s *PostgresStore) WithReceipts(table ReceiptTable) (*ReceiptableStore, err
 // because the save's transaction has already committed by the time a confirmed
 // result exists.
 func (r *ReceiptableStore) RecordReceipt(ctx context.Context, receipt SaveReceipt) error {
+	return r.insertReceipt(ctx, r.db, receipt)
+}
+
+type receiptWriter interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func (r *ReceiptableStore) insertReceipt(ctx context.Context, db receiptWriter, receipt SaveReceipt) error {
 	if receipt.OperationID == "" {
 		return &SaveError{Code: "SAVE_RECEIPT_NO_IDENTITY", Message: "a confirmed result needs an operation identity"}
 	}
@@ -101,7 +109,6 @@ func (r *ReceiptableStore) RecordReceipt(ctx context.Context, receipt SaveReceip
 		// blank record: refuse and say the record was not written.
 		return &SaveError{Code: "SAVE_RECEIPT_WRITE_FAILED", Message: err.Error(), Cause: err}
 	}
-	db, _ := r.PostgresStore.database()
 	query := fmt.Sprintf(
 		`INSERT INTO %s (operation_id, owner, generation, application, pattern, applied) VALUES ($1,$2,$3,$4,$5,$6)`,
 		r.table)
@@ -155,4 +162,30 @@ func (s *PostgresStore) database() (*sql.DB, bool) {
 		return nil, false
 	}
 	return s.db, true
+}
+
+// ForAttempt binds a single request to a private copy of the store. Unlike the
+// post-commit ReceiptRecorder contract, this journal entry is visible only if
+// the same transaction commits both the changes and the entry. A duplicate
+// operation ID aborts the transaction instead of replacing the first result.
+func (r *ReceiptableStore) ForAttempt(operationID, owner string, generation int) (*PostgresStore, error) {
+	if operationID == "" || owner == "" || generation < 1 || r.attempt != nil {
+		return nil, &SaveError{Code: "SAVE_RECEIPT_INVALID", Message: "a transaction needs one bound attempt"}
+	}
+	store := *r.PostgresStore
+	store.attempt = &transactionReceipt{journal: r, operationID: operationID, owner: owner, generation: generation}
+	return &store, nil
+}
+
+type transactionReceipt struct {
+	journal            *ReceiptableStore
+	operationID, owner string
+	generation         int
+}
+
+func (a *transactionReceipt) record(ctx context.Context, tx *sql.Tx, unit *SaveUnit, applied []AppliedChange) error {
+	return a.journal.insertReceipt(ctx, tx, SaveReceipt{
+		OperationID: a.operationID, Owner: a.owner, Generation: a.generation,
+		Application: unit.Application, Pattern: unit.Pattern, Applied: applied,
+	})
 }
