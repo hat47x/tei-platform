@@ -1,0 +1,26 @@
+﻿component tei.std.organization v1.0.0 {
+    plugin tei.org.standard v1.0.0
+    kind organization
+    requires tei.std.login v1.0.0
+    item-group person data org.person {
+        item personId type auth.subject_ref required
+        item name type std.text required
+    }
+    item-group assignment data org.assignment {
+        item personId type auth.subject_ref required
+        item roleCode type std.identifier required
+        item validFrom type std.date required
+        item validTo type std.date optional
+    }
+    item-group principal data auth.principal {
+        item subjectId type std.identifier required
+    }
+    context application
+    function org.assign {
+        intent command
+        input assignment
+        output assignment
+        pattern case_workbench.assign
+    }
+}
+

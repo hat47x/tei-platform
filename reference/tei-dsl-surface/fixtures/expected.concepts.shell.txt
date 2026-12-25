@@ -1,0 +1,70 @@
+type demo.grade symbol=Grade kind=alias underlying=std.text chain=demo.grade->std.text values=A,B
+operator demo.within inputs=value:number,low:number,high:number refutes=false confirms=false
+  input 1 name=value type=number of-each-row=false absent-as=
+  input 2 name=low type=number of-each-row=false absent-as=
+  input 3 name=high type=number of-each-row=false absent-as=
+  rows-reason per-record
+operator demo.every_at_most inputs=value:number:of-each-row,limit:number refutes=true confirms=false
+  input 1 name=value type=number of-each-row=true absent-as=
+  input 2 name=limit type=number of-each-row=false absent-as=
+  rows-reason refutes-on-some-rows
+operator demo.some_above inputs=value:number:of-each-row,limit:number refutes=false confirms=true
+  input 1 name=value type=number of-each-row=true absent-as=
+  input 2 name=limit type=number of-each-row=false absent-as=
+  rows-reason confirms-on-some-rows
+operator demo.sum_at_most inputs=amount:number:of-each-row,limit:number refutes=true confirms=false
+  input 1 name=amount type=number of-each-row=true absent-as=
+  input 2 name=limit type=number of-each-row=false absent-as=
+  rows-reason refutes-on-some-rows
+implement demo.every_at_most use tei.number.every-at-most
+implement demo.some_above use tei.number.some-above
+implement demo.sum_at_most use tei.number.sum-at-most
+implement demo.within use tei.number.within
+rule demo.item.qty_positive positive subject=demo.item attribute=demo.item.qty relation= operator= compared= if-present=false scope= group-by= source=43:1
+rule demo.item.qty_in_range operator subject=demo.item attribute=demo.item.qty relation= operator=demo.within compared= if-present=false scope= group-by= source=46:1
+rule-input demo.item.qty_in_range name=value value=demo.item.qty absent-as= if-present=false
+rule-input demo.item.qty_in_range name=low value=constant:0 absent-as= if-present=false
+rule-input demo.item.qty_in_range name=high value=constant:100 absent-as= if-present=false
+rule demo.item.qty_at_most operator subject=demo.item attribute=demo.item.qty relation= operator=demo.every_at_most compared= if-present=false scope=demo.order.items group-by= source=49:1
+rule-input demo.item.qty_at_most name=value value=demo.item.qty absent-as= if-present=false
+rule-input demo.item.qty_at_most name=limit value=demo.item.cap absent-as= if-present=false
+rule demo.item.some_above_cap operator subject=demo.item attribute=demo.item.qty relation= operator=demo.some_above compared= if-present=false scope=demo.order.items group-by= source=52:1
+rule-input demo.item.some_above_cap name=value value=demo.item.qty absent-as= if-present=false
+rule-input demo.item.some_above_cap name=limit value=demo.item.cap absent-as= if-present=false
+rule demo.item.sum_at_most operator subject=demo.item attribute=demo.item.qty relation= operator=demo.sum_at_most compared= if-present=false scope=demo.order.items group-by= source=55:1
+rule-input demo.item.sum_at_most name=amount value=demo.item.qty absent-as= if-present=false
+rule-input demo.item.sum_at_most name=limit value=demo.item.budget absent-as= if-present=false
+rule-kind operator 4
+rule-kind positive 1
+rule-kind total 5
+demo.every_at_most	implementation	use:tei.number.every-at-most
+demo.every_at_most	operator	takes,takes,refutes
+demo.grade	type	
+demo.item	data	attribute,attribute,attribute,attribute
+demo.item	rule-subject	by:demo.item.qty_positive
+demo.item	rule-subject	by:demo.item.qty_in_range
+demo.item	rule-subject	by:demo.item.qty_at_most
+demo.item	rule-subject	by:demo.item.some_above_cap
+demo.item	rule-subject	by:demo.item.sum_at_most
+demo.item.qty_at_most	rule	demo.item.qty
+demo.item.qty_in_range	rule	demo.item.qty
+demo.item.qty_positive	rule	demo.item.qty
+demo.item.some_above_cap	rule	demo.item.qty
+demo.item.sum_at_most	rule	demo.item.qty
+demo.order	data	attribute,relation
+demo.order.items	relation	
+demo.some_above	implementation	use:tei.number.some-above
+demo.some_above	operator	takes,takes,confirms
+demo.sum_at_most	implementation	use:tei.number.sum-at-most
+demo.sum_at_most	operator	takes,takes,refutes
+demo.within	implementation	use:tei.number.within
+demo.within	operator	takes,takes,takes
+role-count data 2
+role-count implementation 4
+role-count operator 4
+role-count relation 1
+role-count rule 5
+role-count rule-subject 5
+role-count type 1
+role-count total 22
+sha256:61db5e9b2dd6e3adb8e34c25ffb1abc7a5e2102b8a05d080d76b15daff956159 target=namespace

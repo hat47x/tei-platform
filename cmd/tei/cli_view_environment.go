@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
-
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/decisiontable"
@@ -83,17 +81,22 @@ type destinationDeclaration struct {
 // It is not evidence on its own: Declaration.Checked says whether this read
 // confirmed it, and the qualification above is what decides Coverage.
 type destinationRead struct {
-	Application          core.CanonicalID             `json:"application"`
-	Pattern              core.CanonicalID             `json:"pattern"`
-	Environment          core.CanonicalID             `json:"environment"`
-	Relation             core.CanonicalID             `json:"relation"`
-	KeyAttributes        []core.CanonicalID           `json:"keyAttributes"`
-	Coverage             string                       `json:"coverage"`
-	CoverageDeclared     string                       `json:"coverageDeclared"`
-	CoverageBasis        string                       `json:"coverageBasis,omitempty"`
-	CoverageReason       string                       `json:"coverageReason,omitempty"`
-	Declaration          *destinationDeclaration      `json:"declaration,omitempty"`
-	Rows                 []destinationRow             `json:"rows"`
+	Application      core.CanonicalID        `json:"application"`
+	Pattern          core.CanonicalID        `json:"pattern"`
+	Environment      core.CanonicalID        `json:"environment"`
+	Relation         core.CanonicalID        `json:"relation"`
+	KeyAttributes    []core.CanonicalID      `json:"keyAttributes"`
+	Coverage         string                  `json:"coverage"`
+	CoverageDeclared string                  `json:"coverageDeclared"`
+	CoverageBasis    string                  `json:"coverageBasis,omitempty"`
+	CoverageReason   string                  `json:"coverageReason,omitempty"`
+	Declaration      *destinationDeclaration `json:"declaration,omitempty"`
+	Rows             []destinationRow        `json:"rows"`
+	// RowCount is how many rows this read returned. It states the same number
+	// as len(Rows) for a caller that reads the JSON without counting, so a
+	// first run against a database that never received the seed shows 0
+	// instead of an empty array the caller has to notice.
+	RowCount             int                          `json:"rowCount"`
 	PerRow               map[string]map[string]string `json:"perRow"`
 	PerRelation          map[string]string            `json:"perRelation"`
 	PerRowUndecided      map[string]map[string]string `json:"perRowUndecided,omitempty"`
@@ -334,7 +337,7 @@ func readEnvironmentRowsWithDeciderAndTables(
 		}
 	}
 	if selected == nil {
-		return destinationRead{}, fmt.Errorf("environment %s is not declared", envID)
+		return destinationRead{}, environmentNotDeclared(world, envID)
 	}
 	var instanceID core.CanonicalID
 	for _, binding := range selected.Bindings {
@@ -478,9 +481,16 @@ func readEnvironmentRowsWithDeciderAndTables(
 		CoverageBasis:    qualification.Basis,
 		CoverageReason:   qualification.Reason,
 		Declaration:      declaration,
-		Rows:             make([]destinationRow, 0, len(execution.Execution.Result.Rows)),
-		PerRow:           map[string]map[string]string{},
-		PerRelation:      map[string]string{},
+		// RowCount names how many rows this read returned, so a caller that
+		// reads only the JSON can tell "the order has no lines" from "the read
+		// returned nothing at all". The rows array already carries the same
+		// number as its length; this field states it without the caller having
+		// to count, which is what a first run against a database that never
+		// received the seed needs to see.
+		RowCount:    len(execution.Execution.Result.Rows),
+		Rows:        make([]destinationRow, 0, len(execution.Execution.Result.Rows)),
+		PerRow:      map[string]map[string]string{},
+		PerRelation: map[string]string{},
 	}
 	ids := make([]string, 0, len(execution.Execution.Result.Rows))
 	for _, row := range execution.Execution.Result.Rows {

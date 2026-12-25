@@ -60,9 +60,9 @@ func resolveConnectionTarget(environments []environment.Environment, versionData
 	switch len(matches) {
 	case 0:
 		if namedInstance != "" {
-			return ConnectionTarget{}, fmt.Errorf("no database-instance named %s for %s", namedInstance, versionDatabase)
+			return ConnectionTarget{}, fmt.Errorf("%s", noInstanceMessage(environments, versionDatabase, namedInstance))
 		}
-		return ConnectionTarget{}, fmt.Errorf("no environment declares a database-instance of %s", versionDatabase)
+		return ConnectionTarget{}, fmt.Errorf("%s", noInstanceMessage(environments, versionDatabase, ""))
 	case 1:
 		if chosen.Provider != environment.ProviderPostgres {
 			return ConnectionTarget{}, fmt.Errorf("database-instance %s requires provider postgres for declared migration apply", chosen.ID)

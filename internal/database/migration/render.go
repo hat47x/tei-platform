@@ -46,7 +46,8 @@ func Render(provider environment.DatabaseProvider, diff schemadiff.Diff) ([]stri
 // another faithful way — SQLite carries a declared-type change as a table
 // rebuild — and that form needs the Desired definition, not just the diff. A
 // provider that does not need the Desired schema ignores it, so the entry point
-// is the same for every provider and the caller never special-cases one.
+// is the same for every provider and the caller never special-cases one. PostgreSQL
+// reads it only to refuse a foreign key whose two column types it cannot join.
 func RenderWithDesired(provider environment.DatabaseProvider, diff schemadiff.Diff, desired *physical.SchemaSnapshot) ([]string, error) {
 	if len(diff.Unresolved) > 0 {
 		return nil, fmt.Errorf("migration SQL rendering requires a fully resolved schema diff: %d unresolved comparison(s)", len(diff.Unresolved))
@@ -56,6 +57,11 @@ func RenderWithDesired(provider environment.DatabaseProvider, diff schemadiff.Di
 		for _, change := range diff.Changes {
 			if change.Kind == schemadiff.DropTable {
 				return nil, fmt.Errorf("postgres drop-table rendering requires complete provider partition observation")
+			}
+		}
+		if desired != nil {
+			if err := postgres.RefuseForeignKeyTypes(*desired, diff); err != nil {
+				return nil, err
 			}
 		}
 		return postgres.RenderMigrationSQL(diff)

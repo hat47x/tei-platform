@@ -178,6 +178,12 @@ func TestDeclaredApplyBoundaryEnforcesDriftAndConsent(t *testing.T) {
 				Provider: environment.ProviderPostgres, Source: "DELETE FROM public.consent_guard_probe",
 			}}},
 		}
+		// Naming a destructive version does not stand in for based-on.
+		if err := migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), definition, nil, db, dsn, currentDatabaseName(t, db),
+			migration.DeclaredApplyPolicy{AllowDestructive: true}); !errors.Is(err, migration.ErrDeclarationRefused) || !strings.Contains(err.Error(), "no migration history") {
+			t.Fatalf("a version without based-on ran on tables without history: %v", err)
+		}
+		definition = basedOnNow(t, db, definition)
 		apply := func(policy migration.DeclaredApplyPolicy) error {
 			return migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), definition, nil, db, dsn, currentDatabaseName(t, db), policy)
 		}

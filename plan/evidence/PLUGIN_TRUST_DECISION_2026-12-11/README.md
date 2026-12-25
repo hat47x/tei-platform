@@ -1,4 +1,6 @@
-# 信頼の材料を、決定の入口と受け渡しへ通す（2026-12-11）
+# 信頼の材料を、当時の決定入口へ渡した観測（2026-12-11）
+
+> Historical CLI evidence from before #7155 Plan v1. The rows showing `plugin-plan -action install` describe that prior command/result contract; current package verification and eligibility belong to `plugin-package-verify` and `plugin-package-adoption`. Raw result JSON is preserved as observed.
 
 - 対象: 設計 [PLUGIN_TRUST_INTO_DECISION_2026-12-11.md](../../design/PLUGIN_TRUST_INTO_DECISION_2026-12-11.md)（実装済み）
 - 位置づけ: **実CLIの観測**。前の証跡（[PLUGIN_SIGNATURE_INSTALL_2026-12-09](../PLUGIN_SIGNATURE_INSTALL_2026-12-09/README.md)・[PLUGIN_TRUST_REVOCATION_2026-12-10](../PLUGIN_TRUST_REVOCATION_2026-12-10/README.md)・[PLUGIN_SIGNATURE_REAL_PG_2026-12-10](../PLUGIN_SIGNATURE_REAL_PG_2026-12-10/README.md)）は検査入口と実PostgreSQLを扱った。この証跡は、**決定の入口**（導入判断・導入計画）が同じ信頼材料を受け、**問われて拒否された署名の下で計画を作らない**ことを通す

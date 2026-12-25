@@ -34,6 +34,7 @@ var acceptedCommands = []string{
 	"db-introspect",
 	"db-measure",
 	"db-realization-plan",
+	"dsl",
 	"dbcheck",
 	"decide",
 	"decisions",
@@ -466,6 +467,11 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\nreads the Workspace, lowers the rules the target can realize, and writes the\ngenerated application with the input record and the manifest beside it. The input\nrecord names what the generation read; the manifest names the files it wrote\nand the change from the previously published generation.\n\nwith -build the application is compiled and its dependency closure is recorded\nbeside it. The closure names the toolchain, the module and the sources the build\nread, and states what it does not fix: the standard library beyond its reported\nversion, the compiler's internal tools and the build environment.\n\nthis command lowers rules and writes files. It does not accept meaning, grant\npermission to run anything, or replace a published generation whose files a\nperson changed after they were written unless -replace says so.\n")
 			return out.String()
 		}
+		if command == "relation-query" {
+			writeFlagHelp(&out, fs, command, nil)
+			fmt.Fprint(&out, "\nrequires exactly one of -workspace or -world, plus -application and -query.\nThis command does not execute SQL against a database.\n")
+			return out.String()
+		}
 		if command == "target-readers" {
 			// The command parses its own FlagSet, so the listing is derived from
 			// the same FlagSet that parses the arguments.
@@ -790,7 +796,8 @@ func printHelp(out io.Writer, fs *flag.FlagSet, command string) {
 // and fails when the two disagree, so a newly dispatched command or a
 // changed dereference cannot leave this map behind.
 var sharedFlagNamesForDispatch = map[string][]string{
-	"standard-bindings":                 {"bindings", "components", "pretty", "workspace"},
+	"dsl":                               {},
+	"standard-bindings":                 {"application", "bindings", "components", "form", "pretty", "workspace"},
 	"application-api":                   {"application", "out", "workspace"},
 	"application-release-compatibility": {"application", "deployment", "state", "version"},
 	"application-screen":                {"application", "command-base", "out", "workspace"},
@@ -827,7 +834,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"init":                              {},
 	"integration-surface":               {"application", "out", "workspace"},
 	"issue-grant":                       {"grant-access", "grant-capability", "grant-declaration", "grant-declared-scope", "grant-issuer", "grant-kind", "grant-out", "grant-reason", "grant-resolved-root", "grant-run-key", "grant-scope", "issue-log"},
-	"migration-fingerprint":             {"database", "version"},
+	"migration-fingerprint":             {"actual", "database", "version"},
 	"normalize-postgres-plan":           {"database", "explain", "query", "schema"},
 	"observed-index":                    {"analysis", "plan", "schema"},
 	"operation-api":                     {"application", "operation", "out", "workspace"},
@@ -841,10 +848,9 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"periods":                           {"advance", "application", "close-capability", "period-state-file", "period-states", "workspace"},
 	"plan-migration":                    {"actual", "database", "plan-out", "plan-source", "provider", "version", "workspace", "write-version"},
 	"provider-capabilities":             {"out"},
-	"relation-query":                    {},
 	"release-graph":                     {"application", "deployment", "state", "version"},
 	"rule-constraint-plan":              {"format", "out", "workspace"},
-	"run-plan":                          {"application", "breakpoint", "business-date", "execute", "grant-env", "holidays", "lifecycle", "operation-input", "output-dsn", "store-confirm", "store-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
+	"run-plan":                          {"application", "breakpoint", "business-date", "execute", "grant-env", "holidays", "lifecycle", "lookup-binding", "lookup-document", "lookup-key-template", "lookup-observed-means", "lookup-operation", "operation-input", "output-dsn", "store-confirm", "store-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
 	"rename-plan":                       {"apply", "new-name", "subject-id", "subject-kind", "workspace"},
 	"schema-diff":                       {"actual", "desired"},
 	"solution-release-graph":            {"deployment", "solution", "version"},
