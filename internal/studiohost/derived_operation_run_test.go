@@ -114,7 +114,7 @@ func TestTheEntranceRunsTheBindingTheSurfaceNamed(t *testing.T) {
 		Outcome:    "created",
 		Payload:    map[string]any{"order_id": "1"},
 	}}
-	host := hostWithExecution(t, service)
+	host := hostWithValidationExecution(t, service)
 
 	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
 		map[string]any{
@@ -254,9 +254,9 @@ func TestTheEntranceKeepsTheWorkspaceAllowlist(t *testing.T) {
 // business rejection and not a claim that nothing ran.
 func TestTheEntranceDoesNotClaimAnEffectItCannotKnow(t *testing.T) {
 	service := &recordingExecution{err: errors.New("connection lost mid-statement")}
-	host := hostWithExecution(t, service)
+	host := hostWithValidationExecution(t, service)
 	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
-		map[string]any{"sales.order.order_id": "1"})
+		map[string]any{"sales.order.order_id": "1", "sales.order.status": "open"})
 	if r.OK || r.Failure == nil {
 		t.Fatalf("an execution error was reported as success: %+v", r)
 	}
@@ -279,7 +279,7 @@ func TestAPerRootExecutionTakesPrecedenceOverTheHostOne(t *testing.T) {
 	rootService := &recordingExecution{result: capabilityinvoke.BusinessResult{
 		Capability: "sales.order.register", Mode: capabilityinvoke.ResultOutcome, Outcome: "created",
 	}}
-	host, err := NewReadOnlyWithFactoryAndObserver([]string{standardCRDWorkspace(t)},
+	host, err := NewReadOnlyWithFactoryAndObserver([]string{validationWorkspace(t)},
 		func(string) (RootServices, error) {
 			return RootServices{Execution: rootService}, nil
 		}, nil)
@@ -289,7 +289,7 @@ func TestAPerRootExecutionTakesPrecedenceOverTheHostOne(t *testing.T) {
 	host.Execution = hostService
 
 	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
-		map[string]any{"sales.order.order_id": "1"})
+		map[string]any{"sales.order.order_id": "1", "sales.order.status": "open"})
 	if !r.OK {
 		t.Fatalf("the derived create did not run: %+v", r)
 	}
