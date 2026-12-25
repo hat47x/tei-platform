@@ -25,7 +25,7 @@ function screenRemember(form, body, headers) {
 }
 
 // An attempt may be given up only when a second one cannot repeat its write
-// unseen: the save was answered with a refusal, the Host was then asked and
+// unseen: the save was answered with a refusal or a failure, the Host was then asked and
 // holds no receipt, and the request states the row version it was decided on, so
 // at most one of two attempts on that version can apply. The values alone are not
 // enough: a save that keeps them leaves the row matching for the next one. An
@@ -65,7 +65,7 @@ function screenRecoveryResult(form, view, stale) {
       Object.prototype.hasOwnProperty.call(current.expected || {}, name) || pending.body[name] === current[name];
   });
   if (!sameKey) { return; }
-  if (view.write === "not-established" && view.category !== "failed" && pending.answered !== "not-established") {
+  if (view.write === "not-established" && pending.answered !== "not-established") {
     pending.answered = "not-established";
     try { sessionStorage.setItem(key, JSON.stringify(pending)); } catch (error) { return; }
   }
@@ -83,6 +83,15 @@ function screenRecoveryResult(form, view, stale) {
   button.onclick = function() {
     if (button.disabled) { return; }
     button.disabled = true;
+    // The entry that changes the person clears this storage. A page left open
+    // still holds the earlier input, so it must not send it any more.
+    var kept = null;
+    try { kept = sessionStorage.getItem(key); } catch (error) { kept = null; }
+    if (kept !== JSON.stringify(pending)) {
+      slot.setAttribute("data-lookup-failed","true");
+      slot.querySelector(".operation-result-next").textContent = "このタブの試行の記録が変わったため、照会を送っていません。画面を読み直してください。";
+      return;
+    }
     fetch(pending.route + "/result", {
       method: "POST", credentials: "same-origin", redirect: "error", cache: "no-store",
       headers: {"Content-Type":"application/json", "X-Tei-Attempt":pending.attempt, "X-Tei-Lookup":"1"},

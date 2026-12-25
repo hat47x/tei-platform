@@ -30,6 +30,7 @@ const tick = () => new Promise(r => setTimeout(r, 5));
     if (c.lookup && kept()) {
       const again = mk("r1", c.body), w2 = world(file, store, [again], () => reply(c.lookup), {}, () => again);
       got.releaseBeforeLookup = got.releaseBeforeLookup || !!again.querySelector(".operation-release");
+      if (c.cleared) { for (const k of Object.keys(store)) { delete store[k]; } }
       again.querySelector(".operation-lookup").onclick(); await tick();
       const release = again.querySelector(".operation-release");
       got.releaseAfterLookup = !!release; got.keptAfterLookup = kept();

@@ -1181,6 +1181,7 @@ func checkWriterRelease(t *testing.T, p *writerProbe) {
 		{"name": "before release", "from": "50", "version": "4", "old": "55", "lookup": missing, "shown": "55", "shownVersion": "5", "next": "60"},
 		{"name": "before lookup", "from": "60", "version": "6", "old": "65", "lookup": "LOOKUP_CONFIRMED", "shownVersion": "7"},
 		{"name": "other writer", "from": "65", "version": "7", "old": "75", "lookup": missing, "shown": "70", "shownVersion": "8", "next": "75"},
+		{"name": "database failure", "from": "75", "version": "9", "old": "85", "lookup": missing, "shown": "75", "shownVersion": "9", "next": "80"},
 	}})
 	events := json.NewDecoder(output)
 	// Each step names the row and the number of committed updates an
@@ -1288,6 +1289,26 @@ func checkWriterRelease(t *testing.T, p *writerProbe) {
 	send("other writer released")
 	at("other writer saved", "75", "9", 8)
 	send("other writer saved")
+
+	// The receipt cannot be written, so the whole save is undone and answered
+	// as failed.
+	at("database failure ready", "75", "9", 8)
+	if _, err := p.selectedDB.Exec("alter table public.tei_update_receipts add constraint refuse_receipts check (false) not valid"); err != nil {
+		t.Fatal(err)
+	}
+	send("database failure ready")
+	at("database failure refused", "75", "9", 8)
+	if _, err := p.selectedDB.Exec("alter table public.tei_update_receipts drop constraint refuse_receipts"); err != nil {
+		t.Fatal(err)
+	}
+	send("database failure refused")
+	at("database failure looked", "75", "9", 8)
+	looked(absent)
+	send("database failure looked")
+	at("database failure released", "75", "9", 8)
+	send("database failure released")
+	at("database failure saved", "80", "10", 9)
+	send("database failure saved")
 	_ = input.Close()
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("browser: %v", err)
