@@ -21,9 +21,13 @@ jobs:
           norm() { tr -s ' \n;' ' ' | sed 's/^ //;s/ $//'; }
           sed -n '/schema sql sqlite {/,/^    }/p' /tmp/plan.tei | sed '1d;$d' | norm > /tmp/a; norm < /tmp/new.sql > /tmp/b; cmp -s /tmp/a /tmp/b && echo "R the plan from an empty database and desired-schema state the same SQL" || { echo "R SQL differs"; diff <(fold -w150 /tmp/a) <(fold -w150 /tmp/b) | head -6 | sed 's/^/R | /'; }
           D=/tmp/ws/databases/sales-core/migrations; rm -rf $D; mkdir -p $D/20261225_001
-          { printf 'migration 20261225_001 {\n    database sales_core\n    recovery forward-fix\n\n    schema sql sqlite {\n'; sed 's/^/        /' /tmp/new.sql; printf '    }\n}\n'; } > $D/20261225_001/migration.tei
+          /tmp/tei plan-migration -workspace reference/workspace -database sales_core -provider sqlite -actual /tmp/actual.json -version 20261225_001 > /tmp/plan.json 2>/dev/null
+          /tmp/tei migration-apply -plan /tmp/plan.json -confirm sales_core 2>&1 | grep message | cut -c1-300 | sed 's/^/R migration-apply | /'
+          put() { cp "$1" $D/20261225_001/migration.tei; }
+          hand() { printf 'migration 20261225_001 {\n    database sales_core\n    recovery forward-fix\n\n    schema sql sqlite {\n'; sed 's/^/        /' "$1"; printf '    }\n}\n'; }
+          sed '/^    based-on /d' /tmp/plan.tei > /tmp/v1; hand /tmp/new.sql > /tmp/v2; sed 's/"main"\.//g' /tmp/new.sql > /tmp/short.sql; hand /tmp/short.sql > /tmp/v3
           cd tools/reference-application-binary
-          /tmp/gen -workspace /tmp/ws -application order_entry -out /tmp/out -binary /tmp/app > /tmp/log 2>&1; echo "R hand-written version, generate exit $?"; grep -i error /tmp/log | sed 's/^/R | /'
-          for i in 1 2; do TEI_DSN=/tmp/new.db /tmp/app migrate > /tmp/log 2>&1; echo "R migrate $i exit $?"; head -3 /tmp/log | sed 's/^/R | /'; done
-          python3 -c "import sqlite3;c=sqlite3.connect('/tmp/new.db');print('R tables',[r[0] for r in c.execute(\"select name from sqlite_master where type='table' order by 1\")]);print('R history',c.execute('select version,tool from tei_migration_history').fetchall())"
-          /tmp/tei migration-apply -plan <(/tmp/tei plan-migration -workspace reference/workspace -database sales_core -provider sqlite -actual /tmp/actual.json -version 20261225_001) -confirm sales_core 2>&1 | tail -4 | cut -c1-300 | sed 's/^/R | /'
+          n=0; for v in "plan, based-on removed" "desired-schema, by hand" "desired-schema, by hand, without main."; do n=$((n+1)); put /tmp/v$n; rm -rf /tmp/out /tmp/app /tmp/new.db
+            /tmp/gen -workspace /tmp/ws -application order_entry -out /tmp/out -binary /tmp/app > /tmp/log 2>&1; echo "R == $v: generate exit $?"
+            for i in 1 2; do TEI_DSN=/tmp/new.db /tmp/app migrate > /tmp/log 2>&1; echo "R migrate $i exit $? $(head -c 200 /tmp/log | tr '\n' ' ')"; done
+            python3 -c "import sqlite3;c=sqlite3.connect('/tmp/new.db');print('R tables',[r[0] for r in c.execute(\"select name from sqlite_master where type='table' order by 1\")],'history',c.execute('select version from tei_migration_history').fetchall())"; done
