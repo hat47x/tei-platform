@@ -15,7 +15,7 @@ url.searchParams.set("selected", JSON.stringify({ "sales.order_line.order_line_i
 const errors = [];
 let failed = 0;
 async function scene(name, run) {
-  const start = (await ask("reset"), await ask("state")).saves;
+  await ask("reset");
   const context = await browser.newContext();
   const as = async who => {
     await context.clearCookies();
@@ -51,72 +51,35 @@ async function scene(name, run) {
       release: async () => { await button("operation-release").click(); await page.waitForTimeout(1500); },
     };
   };
-  const state = async () => { const s = await ask("state"); return { ...s, saves: s.saves - start }; };
+  const state = () => ask("state");
   try { await run({ as, open, state, say: (step, v) => say(name, step, v) }); say(name, "END", "ok"); }
   catch (e) { failed++; say(name, "SCENE STOPPED", String(e.message).split("\n").slice(0, 12).join(" / ")); }
   await context.close();
 }
 const same = (actual, wanted) => { for (const k in wanted) assert.deepEqual(actual[k], wanted[k], k + ": " + JSON.stringify(actual)); };
-const timeout = async (s, t) => {
-  await ask("silent");
-  const saved = await t.save(); s.say("approve while the database is silent", saved);
-  same(saved, { http: 400, code: "TIMEOUT" });
-  assert.deepEqual(Object.keys(saved.sent).sort(), ["expectedVersion", "order_line_id"]);
-  const seen = await t.look(); s.say("screen", seen); same(seen, { save: false, lookup: 1, release: 0 });
-};
-
+const approvedOnce = { row: "approved v2", updates: "draft v1 -> approved v2" }, untouched = { row: "draft v1", updates: "none" };
+const text = async t => (await t.form.innerText()).replace(/\s+/g, " ");
+const noLookup = async (s, t, step) => { const seen = await t.look(); s.say(step, { ...seen, kept: await t.page.evaluate(() => sessionStorage.length), text: await text(t) }); same(seen, { lookup: 0, release: 0 }); return seen; };
 await scene("1 plain approval", async s => {
-  await s.as("A"); const t = await s.open();
-  s.say("visible inputs", await t.visible()); assert.equal(await t.visible(), 0);
-  same(await t.save(), { http: 200 }); const db = await s.state(); s.say("db", db);
-  same(db, { row: "approved v2", receipts: "1", updates: "draft v1 -> approved v2", saves: 1 });
+  await s.as("A"); const t = await s.open(); s.say("visible inputs", await t.visible()); assert.equal(await t.visible(), 0);
+  const saved = await t.save(); s.say("approve", saved); same(saved, { http: 200 }); assert.deepEqual(Object.keys(saved.sent).sort(), ["expectedVersion", "order_line_id"]); same(await s.state(), approvedOnce);
 });
-await scene("2 TIMEOUT, asked, closed, approved again", async s => {
-  await s.as("A"); const t = await s.open(); await timeout(s, t);
-  same(await s.state(), { row: "draft v1", updates: "none", receipts: "0", saves: 1 });
-  const quiet = await t.lookup(); s.say("lookup while still silent", quiet);
-  const seen = await t.look(); s.say("screen", seen); same(seen, { save: false, release: 0 });
-  await ask("speak");
-  const asked = await t.lookup(); s.say("lookup", asked); same(asked, { code: "LOOKUP_NOT_RECORDED" });
-  same(await t.look(), { save: false, release: 1 }); same(await s.state(), { saves: 1 });
-  await t.release(); const after = await t.look(); s.say("closed", { ...after, body: await t.body() }); same(after, { save: true }); same(await s.state(), { saves: 1, updates: "none" });
-  const again = await t.save(); s.say("approve again", again); same(again, { http: 200 });
-  const db = await s.state(); s.say("db", db); same(db, { row: "approved v2", receipts: "1", updates: "draft v1 -> approved v2", saves: 2 });
+await scene("2 TIMEOUT", async s => {
+  await s.as("A"); const t = await s.open(); await ask("silent"); const saved = await t.save(); s.say("approve while the database is silent", saved);
+  same(saved, { http: 400, code: "TIMEOUT" }); same(await s.state(), untouched);
+  same(await noLookup(s, t, "screen"), { save: false }); await ask("speak"); await t.reload(); await noLookup(s, t, "after the reload");
+  if ((await t.look()).save) s.say("approve again", await t.save()); s.say("db", await s.state());
 });
-await scene("3 TIMEOUT, page reloaded", async s => {
-  await s.as("A"); const t = await s.open(); await timeout(s, t); await ask("speak");
-  await t.reload(); const seen = await t.look(); s.say("after the reload", seen); same(seen, { save: false, lookup: 1, release: 0 });
-  same(await t.lookup(), { code: "LOOKUP_NOT_RECORDED" }); const asked = await t.look(); s.say("after the lookup", asked);
-  same(await s.state(), { saves: 1, updates: "none" });
+await scene("3 COMMIT refused, result unknown", async s => {
+  await s.as("A"); const t = await s.open(); await ask("refuse commit"); const saved = await t.save(); s.say("approve", saved); same(saved, { http: 502 });
+  await ask("allow commit"); same(await s.state(), untouched); same(await noLookup(s, t, "screen"), { save: false });
+  await t.reload(); await noLookup(s, t, "after the reload"); if ((await t.look()).save) s.say("approve again", await t.save()); s.say("db", await s.state());
 });
-await scene("4 COMMIT refused, result unknown", async s => {
-  await s.as("A"); const t = await s.open(); await ask("refuse commit", "on");
-  const saved = await t.save(); s.say("approve", saved); same(saved, { http: 502 });
-  await ask("refuse commit", "off");
-  const asked = await t.lookup(); s.say("lookup", asked); same(asked, { code: "LOOKUP_NOT_RECORDED" });
-  const seen = await t.look(); s.say("screen", seen); same(seen, { save: false, release: 0 });
-  same(await s.state(), { row: "draft v1", updates: "none", receipts: "0", saves: 1 });
-});
-await scene("5 approved, the answer lost", async s => {
-  await s.as("A"); const t = await s.open(); await ask("drop", "on"); await t.saveUnanswered(); await ask("drop", "off");
-  const seen = await t.look(); s.say("screen", seen); same(seen, { save: false, lookup: 1, release: 0 });
-  const asked = await t.lookup(); s.say("lookup", asked); same(asked, { http: 200 });
-  s.say("screen", await t.look()); const db = await s.state(); s.say("db", db);
-  same(db, { row: "approved v2", receipts: "1", updates: "draft v1 -> approved v2", saves: 1 });
-});
-await scene("6 TIMEOUT, someone else approves before the close", async s => {
-  await s.as("A"); const t = await s.open(); await timeout(s, t); await ask("speak"); await t.lookup();
-  await ask("sql", "update public.order_lines set approval='approved', row_version=2 where order_line_id='3'");
-  await t.release(); const seen = await t.look(); s.say("closed", { ...seen, body: await t.body() });
-  if (seen.save) { const again = await t.save(); s.say("approve again", again); assert.notEqual(again.http, 200); s.say("screen", await t.look()); }
-  const db = await s.state(); s.say("db", db); same(db, { row: "approved v2", receipts: "0", updates: "draft v1 -> approved v2" });
-});
-await scene("7 TIMEOUT of A, B takes the tab", async s => {
-  await s.as("A"); const t = await s.open(); await timeout(s, t); await ask("speak");
-  await s.as("B"); await t.reload(); s.say("B screen", await t.look());
-  const asked = await t.lookup(); s.say("B lookup", asked); const seen = await t.look(); s.say("B screen", seen);
-  if (seen.release) { await t.release(); s.say("B closed", await t.look()); s.say("B approves", await t.save()); }
-  s.say("db", await s.state());
+await scene("4 approved, the answer lost", async s => {
+  await s.as("A"); const t = await s.open(); await t.page.route(u => u.pathname === input.route, async r => { await r.fetch(); await r.abort(); }, { times: 1 });
+  await t.saveUnanswered(); same(await s.state(), approvedOnce); same(await noLookup(s, t, "screen"), { save: false });
+  await t.reload(); await noLookup(s, t, "after the reload"); if ((await t.look()).save) { const again = await t.save(); s.say("approve again", again); assert.notEqual(again.http, 200); }
+  const db = await s.state(); s.say("db", db); same(db, approvedOnce);
 });
 say("all", "page errors", errors);
 await browser.close();

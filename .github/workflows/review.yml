@@ -16,8 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "generated approval pg14", pg: "14", sha: 83dd38429eda0069aff9282db3c288da0e92a1c5, overlay: "", run: 'PGV=14-alpine bash ../review/checks/approval.sh'}
-          - {name: "generated approval pg18", pg: "18", sha: 83dd38429eda0069aff9282db3c288da0e92a1c5, overlay: "", run: 'PGV=18-alpine bash ../review/checks/approval.sh'}
+          - {name: "generated approval pg14", pg: "14", sha: 83dd38429eda0069aff9282db3c288da0e92a1c5, overlay: "review03v review03hwire", run: 'cp ../review/checks/review03v.mjs tools/reference-first-web-target/testdata/; go test -count=1 -v -run "^TestReview03V" ./tools/reference-first-web-target'}
+          - {name: "generated approval pg18", pg: "18", sha: 83dd38429eda0069aff9282db3c288da0e92a1c5, overlay: "review03v review03hwire", run: 'cp ../review/checks/review03v.mjs tools/reference-first-web-target/testdata/; go test -count=1 -v -run "^TestReview03V" ./tools/reference-first-web-target'}
     services:
       postgres:
         image: postgres:${{ matrix.pg }}
