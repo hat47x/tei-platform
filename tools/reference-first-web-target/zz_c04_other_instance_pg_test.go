@@ -64,6 +64,21 @@ func c04Workspace(t *testing.T) string {
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// DSH-04 scratch addition: the selected instance needs its own declared
+	// PostgreSQL executor binding for the order-line read.
+	bindingPath := filepath.Join(root, "environments", "development", "contract-query-executors", "order-line-find-by-order-second.tei")
+	binding := `contract-query-executor-binding {
+    environment development
+    instance sales_core.second
+    database sales_core
+    contract sales_core.order_line
+    query find_by_order
+    executor database.query.postgres
+}
+`
+	if err := os.WriteFile(bindingPath, []byte(binding), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	return root
 }
 
