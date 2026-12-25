@@ -92,6 +92,10 @@ func TestGeneratedScreenReleasesAnAttemptOnlyAfterARefusalAndALookup(t *testing.
 		{step{Name: "refusal of a request that states no row", Body: unstated, Save: unauthorized, Lookup: missing}, true, false, true},
 		{step{Name: "values without a version", Body: unversioned, Inputs: changed, Save: conflict, Lookup: missing}, true, false, true},
 		{step{Name: "kept values without a version", Body: unversioned, Save: conflict, Lookup: missing}, true, false, true},
+		{step{Name: "another writer at the Host", Body: approve, Save: refused(409, "WRITER_MISMATCH", ""), Lookup: unavailable}, true, false, true},
+		{step{Name: "no place for the receipt", Body: approve, Save: refused(503, "RECEIPT_UNAVAILABLE", ""), Lookup: unavailable}, true, false, true},
+		{step{Name: "the attempt cannot be verified", Body: approve, Save: refused(403, "ATTEMPT_UNAVAILABLE", ""), Lookup: unavailable}, true, false, true},
+		{step{Name: "the attempt cannot be bound", Body: approve, Save: refused(400, "INVALID_ATTEMPT", ""), Lookup: missing}, true, true, true},
 		{step{Name: "invalid request", Body: approve, Save: invalid}, false, false, false},
 		{step{Name: "late refusal", Body: approve, Save: unauthorized, Late: true, Lookup: missing}, true, false, true},
 		{step{Name: "storage cleared under an open page", Body: approve, Save: unauthorized, Lookup: confirmed, Cleared: true}, true, false, false},
@@ -130,13 +134,14 @@ func TestGeneratedScreenReleasesAnAttemptOnlyAfterARefusalAndALookup(t *testing.
 			if g.KeptAfterSave != want.kept || g.ReleaseBeforeLookup || g.ReleaseAfterLookup != want.release || g.KeptAfterLookup != want.keptAfterLookup {
 				t.Errorf("got %+v, want kept=%t release=%t keptAfterLookup=%t", g, want.kept, want.release, want.keptAfterLookup)
 			}
-			// Another tab is held only while nothing answered whether the save
-			// applied. A conflict leaves the attempt in its own tab alone.
-			switch {
-			case want.Save.Body["status"] == "unknown" && !g.HintAfterSave:
-				t.Error("an unknown outcome no longer holds the row for another tab")
-			case (want.Save.Status == 409 || want.Save.Status == 200) && g.HintAfterSave:
-				t.Error("an answered save still holds the row for another tab")
+			// Another tab is held only while the save may still have applied. A
+			// refusal leaves the attempt in its own tab alone.
+			code := want.Save.Body["code"]
+			held := want.Save.Body["status"] == "unknown" || code == "COMMAND_EXECUTION_FAILED" ||
+				code == "TIMEOUT" || code == "COMMAND_RECORD_FAILED" ||
+				want.Late && want.Save.Body["status"] == "rejected" // an answer to an older operation changes nothing
+			if g.HintAfterSave != held {
+				t.Errorf("the row is held for another tab=%t, want %t", g.HintAfterSave, held)
 			}
 			if want.release && g.KeptAfterRelease {
 				t.Error("the released attempt is still kept")
@@ -219,5 +224,38 @@ func TestGeneratedScreenExplainsAnAttemptOfAnEarlierGeneration(t *testing.T) {
 				t.Errorf("next step %q, want a new tab suggested=%t", g.Next, want.newTab)
 			}
 		})
+	}
+}
+
+// A new revision changes the source a receipt is bound to, not the writer: the
+// screen compares the writer alone before it suggests a new tab.
+func TestGeneratedScreenNamesTheWriterApartFromTheRevision(t *testing.T) {
+	values := func(writer, revision string) (source, target string) {
+		var b bytes.Buffer
+		if err := writeScreenHandler(&b, &Reader{}, nil, "/orders", false, nil, []Operation{{ID: "app.update", Writer: writer, Revision: revision}}); err != nil {
+			t.Fatal(err)
+		}
+		text := b.String()
+		value := func(name string) string {
+			_, rest, ok := strings.Cut(text, "var "+name+" = map[string]string{\n")
+			line, _, _ := strings.Cut(rest, "\n")
+			if !ok || !strings.Contains(line, "sha256.Sum256(") {
+				t.Fatalf("%s is not generated: %q", name, line)
+			}
+			return line
+		}
+		return value("screenRecoveryFor"), value("screenRecoveryWriterFor")
+	}
+	source1, writer1 := values("east", "rev1")
+	source2, writer2 := values("east", "rev2")
+	_, other := values("west", "rev1")
+	if source1 == source2 {
+		t.Error("a receipt of an earlier generation would be looked up")
+	}
+	if writer1 != writer2 {
+		t.Error("the writer looks different after a new revision")
+	}
+	if writer1 == other {
+		t.Error("another writer looks the same")
 	}
 }

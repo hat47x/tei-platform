@@ -54,6 +54,8 @@ func TestTheGeneratedSaveRouteDoesNotTurnAnUnreadableHostAnswerIntoARefusal(t *t
 		{"the isolation refusal beside a conflict", `{"status":"rejected","code":"ENVIRONMENT_PREREQUISITE_MISMATCH","conflict":"missing"}`, 503, 502, "HOST_OUTCOME_UNKNOWN"},
 		{"the permission that cannot be read", `{"status":"rejected","code":"TARGET_PERMISSION_UNAVAILABLE"}`, 503, 503, "TARGET_PERMISSION_UNAVAILABLE"},
 		{"the permission beside a conflict", `{"status":"rejected","code":"TARGET_PERMISSION_UNAVAILABLE","conflict":"missing"}`, 503, 502, "HOST_OUTCOME_UNKNOWN"},
+		{"no place for the receipt", `{"status":"rejected","code":"RECEIPT_UNAVAILABLE"}`, 503, 503, "RECEIPT_UNAVAILABLE"},
+		{"no place for the receipt beside a conflict", `{"status":"rejected","code":"RECEIPT_UNAVAILABLE","conflict":"missing"}`, 503, 502, "HOST_OUTCOME_UNKNOWN"},
 		{"another 503", `{"status":"rejected","code":"TRANSITION_GUARD_UNAVAILABLE"}`, 503, 502, "HOST_OUTCOME_UNKNOWN"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

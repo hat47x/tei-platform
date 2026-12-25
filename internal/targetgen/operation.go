@@ -431,12 +431,13 @@ func forwardOperation(w http.ResponseWriter, r *http.Request, host, path, attemp
 	switch {
 	case parsed && host200.Status == "applied" && response.StatusCode == http.StatusOK:
 		answer(w, http.StatusOK, host200)
-	// A 5xx does not say that nothing was written, except these two refusals.
+	// A 5xx does not say that nothing was written, except these three refusals.
 	// The Host answers them before the change, or after it undid the change: the
-	// database's isolation differs, or the target permission cannot be read.
+	// database's isolation differs, the target permission cannot be read, or there
+	// is no place for the receipt a resumable save needs.
 	case parsed && host200.Status == "rejected" && response.StatusCode >= 400 &&
 		(response.StatusCode < 500 || response.StatusCode == http.StatusServiceUnavailable && host200.Conflict == "" &&
-			(host200.Code == "ENVIRONMENT_PREREQUISITE_MISMATCH" || host200.Code == "TARGET_PERMISSION_UNAVAILABLE")):
+			(host200.Code == "ENVIRONMENT_PREREQUISITE_MISMATCH" || host200.Code == "TARGET_PERMISSION_UNAVAILABLE" || host200.Code == "RECEIPT_UNAVAILABLE")):
 		answer(w, response.StatusCode, host200)
 	case parsed && host200.Status == "unknown":
 		answer(w, http.StatusBadGateway, host200)
