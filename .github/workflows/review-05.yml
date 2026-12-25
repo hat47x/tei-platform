@@ -1,0 +1,32 @@
+name: review 05-9442
+on:
+  push:
+    branches: [review/05-9442-20261225]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [held, suite]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: {POSTGRES_USER: tei_browse, POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_create_e2e}
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U tei_browse" --health-interval 3s --health-timeout 4s --health-retries 20
+    env:
+      TEI_CREATE_PG_DSN: postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_create_e2e?sslmode=disable
+      REVIEW_VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, fetch-depth: 3}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: go.mod}
+      - if: ${{ !startsWith(matrix.variant, 'suite') }}
+        run: go test ./internal/studiohost -count=1 -v -run '^TestReview05ValueTable$'
+      - if: startsWith(matrix.variant, 'suite')
+        run: go test ./internal/studiohost ./internal/operations -count=1 -v -skip '^TestReview05ValueTable$'
