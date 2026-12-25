@@ -52,8 +52,13 @@ type Summary struct {
 
 // Report is the answer of one check.
 type Report struct {
-	Kind        string         `json:"kind"`
-	Root        string         `json:"root"`
+	Kind string `json:"kind"`
+	Root string `json:"root"`
+	// Module is the Go module the scan read from the checked repository's
+	// go.mod. It is reported because a clean result is only meaningful for the
+	// module that was actually read: the checker no longer refuses a
+	// repository by name, so the report has to say which repository it judged.
+	Module      string         `json:"module"`
 	Declaration DeclarationRef `json:"declaration"`
 	Summary     Summary        `json:"summary"`
 	Scope       ScanScope      `json:"scope"`
@@ -64,8 +69,9 @@ type Report struct {
 // Check compares the declaration with the scanned repository.
 func Check(doc *Document, declarationPath, declarationDigest string, graph *Graph) Report {
 	report := Report{
-		Kind: CheckKind,
-		Root: graph.Root,
+		Kind:   CheckKind,
+		Root:   graph.Root,
+		Module: graph.Module,
 		Declaration: DeclarationRef{
 			Path:   declarationPath,
 			Digest: declarationDigest,
@@ -83,6 +89,10 @@ func Check(doc *Document, declarationPath, declarationDigest string, graph *Grap
 	matches := assignComponents(doc.Components, graph)
 
 	report.Findings = append(report.Findings, checkCoverage(doc.Components, graph, matches)...)
+	// A nested module the declaration owns but does not read is the case where
+	// "clean" would speak for a tree the scan never looked at. Report it next to
+	// coverage, before the rules that only see read packages.
+	report.Findings = append(report.Findings, checkUnreadClaimedTrees(doc, graph)...)
 	report.Findings = append(report.Findings, checkDependencies(doc, graph, matches)...)
 	report.Findings = append(report.Findings, checkConstraints(doc, graph, matches)...)
 	report.Findings = append(report.Findings, checkConventions(doc, graph, matches)...)
@@ -154,6 +164,37 @@ func directoryWithin(dir, declared string) bool {
 		return true
 	}
 	return dir == declared || strings.HasPrefix(dir, declared+"/")
+}
+
+// checkUnreadClaimedTrees reports a separate Go module that sits inside a
+// component's path without being declared in nestedModules. The declaration
+// claims the tree, the scan skips it as another build unit, and a clean result
+// would otherwise be read as covering it. It is a warning because the fix is a
+// declaration decision: opt the tree in, or exclude it from the component.
+// A skipped nested module outside every component path is not reported here; no
+// component claims it, and AEL_PACKAGE_NOT_IN_COMPONENT already covers the
+// packages it would contain if it were read.
+func checkUnreadClaimedTrees(doc *Document, graph *Graph) []Finding {
+	findings := []Finding{}
+	for _, dir := range graph.Scope.NestedModules {
+		for _, component := range doc.Components {
+			if !componentOwnsDirectory(component, dir) {
+				continue
+			}
+			findings = append(findings, Finding{
+				Code:      "AEL_NESTED_MODULE_NOT_SCANNED",
+				Severity:  SeverityWarning,
+				Rule:      "scope",
+				Component: component.ID,
+				File:      dir,
+				Message: fmt.Sprintf(
+					"%s is a separate Go module inside component %q's path; the declaration does not read it (add it to nestedModules, or exclude the tree from the component)",
+					dir, component.ID),
+			})
+			break
+		}
+	}
+	return findings
 }
 
 func checkCoverage(declared []Component, graph *Graph, matches map[string][]string) []Finding {
@@ -274,7 +315,7 @@ func checkDependencies(doc *Document, graph *Graph, matches map[string][]string)
 					// Standard-library imports are the constraint section's
 					// business, not the module policy's.
 				default:
-					module := graph.moduleFor(imported.Path)
+					module := graph.moduleFor(pkg, imported.Path)
 					if module == "" {
 						findings = append(findings, Finding{
 							Code:      "AEL_UNDECLARED_MODULE",
@@ -319,7 +360,7 @@ func checkConstraints(doc *Document, graph *Graph, matches map[string][]string) 
 				if file.Generated && !constraint.IncludeGenerated {
 					continue
 				}
-				if strings.HasSuffix(file.Name, "_test.go") && !constraint.IncludeTests {
+				if strings.HasSuffix(file.Name, "_test.go") && !constraint.includesTests() {
 					continue
 				}
 				switch constraint.Kind {
@@ -363,6 +404,18 @@ func (c Constraint) matchesImport(imported string) bool {
 	return imported == c.Import
 }
 
+// includesTests reports whether the constraint applies to *_test.go files.
+// The default is kind-dependent: an import constraint is about the library a
+// consumer compiles, so it also reads the tests' imports (a test still
+// compiles), while a symbol constraint is about a decision the authoring code
+// makes, so tests decide nothing.
+func (c Constraint) includesTests() bool {
+	if c.IncludeTests == nil {
+		return c.Kind == "forbidden-import"
+	}
+	return *c.IncludeTests
+}
+
 // SeverityOrDefault keeps constraints that do not name a severity at the
 // enforceable default. A constraint that needs to document known debt can say
 // "warning" instead of silently passing.
@@ -377,6 +430,13 @@ func checkConventions(doc *Document, graph *Graph, matches map[string][]string) 
 	var findings []Finding
 	for _, convention := range doc.Conventions {
 		for _, pkg := range scopedPackages(doc, graph, matches, convention.Scope) {
+			// The component is carried on the convention findings so a reader
+			// can filter them: a package that opens the JSON report needs to
+			// know which component the rule was scoped to without re-deriving it.
+			component := ""
+			if owners := matches[pkg.Dir]; len(owners) == 1 {
+				component = owners[0]
+			}
 			switch convention.Kind {
 			case "file-naming":
 				includeTests := convention.IncludeTests == nil || *convention.IncludeTests
@@ -388,12 +448,13 @@ func checkConventions(doc *Document, graph *Graph, matches map[string][]string) 
 						continue
 					}
 					findings = append(findings, Finding{
-						Code:     "AEL_FILE_NAME_MISMATCH",
-						Severity: SeverityWarning,
-						Rule:     convention.ID,
-						Package:  pkg.ImportPath,
-						File:     file.Path,
-						Message:  fmt.Sprintf("%s does not match %s; %s", file.Name, convention.Pattern, convention.ID),
+						Code:      "AEL_FILE_NAME_MISMATCH",
+						Severity:  SeverityWarning,
+						Rule:      convention.ID,
+						Component: component,
+						Package:   pkg.ImportPath,
+						File:      file.Path,
+						Message:   fmt.Sprintf("%s does not match %s; %s", file.Name, convention.Pattern, convention.ID),
 					})
 				}
 			case "package-documentation":
@@ -401,24 +462,26 @@ func checkConventions(doc *Document, graph *Graph, matches map[string][]string) 
 					continue
 				}
 				findings = append(findings, Finding{
-					Code:     "AEL_PACKAGE_DOC_MISSING",
-					Severity: SeverityWarning,
-					Rule:     convention.ID,
-					Package:  pkg.ImportPath,
-					File:     pkg.Dir,
-					Message:  fmt.Sprintf("package %s has no package comment in any non-test file", pkg.ImportPath),
+					Code:      "AEL_PACKAGE_DOC_MISSING",
+					Severity:  SeverityWarning,
+					Rule:      convention.ID,
+					Component: component,
+					Package:   pkg.ImportPath,
+					File:      pkg.Dir,
+					Message:   fmt.Sprintf("package %s has no package comment in any non-test file", pkg.ImportPath),
 				})
 			case "test-file-presence":
 				if packageHasTestFile(pkg) {
 					continue
 				}
 				findings = append(findings, Finding{
-					Code:     "AEL_TEST_FILE_MISSING",
-					Severity: SeverityWarning,
-					Rule:     convention.ID,
-					Package:  pkg.ImportPath,
-					File:     pkg.Dir,
-					Message:  fmt.Sprintf("package %s has no test file", pkg.ImportPath),
+					Code:      "AEL_TEST_FILE_MISSING",
+					Severity:  SeverityWarning,
+					Rule:      convention.ID,
+					Component: component,
+					Package:   pkg.ImportPath,
+					File:      pkg.Dir,
+					Message:   fmt.Sprintf("package %s has no test file", pkg.ImportPath),
 				})
 			}
 		}
@@ -514,8 +577,20 @@ func symbolUses(file PackageFile, symbol string) []symbolUse {
 	return uses
 }
 
+// isInternalImport reports whether an import names a package of a module this
+// scan read. A declared nested module's own path counts as internal too: its
+// packages were scanned, so a dependency inside it is an architectural edge,
+// not an external module.
 func (g *Graph) isInternalImport(importPath string) bool {
-	return importPath == g.Module || strings.HasPrefix(importPath, g.Module+"/")
+	if importPath == g.Module || strings.HasPrefix(importPath, g.Module+"/") {
+		return true
+	}
+	for _, modulePath := range g.NestedModuleByDir {
+		if importPath == modulePath || strings.HasPrefix(importPath, modulePath+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *Graph) isStandardLibrary(importPath string) bool {
@@ -526,9 +601,13 @@ func (g *Graph) isStandardLibrary(importPath string) bool {
 	return !strings.Contains(first, ".")
 }
 
-func (g *Graph) moduleFor(importPath string) string {
+// moduleFor answers which module a package's external import is declared by. The
+// answer is the importing package's own module: a nested module's dependencies
+// live in its go.mod, not in the root module's.
+func (g *Graph) moduleFor(pkg *Package, importPath string) string {
+	candidates := g.ModuleRequires[pkg.Module]
 	best := ""
-	for _, module := range g.Modules {
+	for _, module := range candidates {
 		if importPath == module || strings.HasPrefix(importPath, module+"/") {
 			if len(module) > len(best) {
 				best = module

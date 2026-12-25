@@ -56,6 +56,40 @@ Workspace宣言のみ（`internal/workspace/testdata/standard-binding-workspace`
 - `tei standard-bindings -workspace examples/standard-components -pretty=false`
 - 終了コード0。`portal` は `resolved`、`back_office` は `partial`。同じ `tei.std.login` を共有し、Database alias は `portal` と `back_office`、時計は `clock.utc` と `clock.local`、optional の `displayName` は portal だけが結ぶ。両方とも2機能が `injected`。Plugin定義は無いため `pluginAssociation.state=absent`。
 
+## 2026-12-15 追補：意味構造との結合を深化させた
+
+同じ記録に、標準部品と案件固有の意味構造を結ぶ手段を追加した。
+
+| 追加 | 内容 |
+| --- | --- |
+| 項目群のData scope | `item-group ... data <Data>`。群の属性はそのDataのものだけ。別Dataは `STANDARD_BINDING_GROUP_DATA_MISMATCH` |
+| alias | `item x of <group>.<item>` / `item x of <component>/<group>.<item>`。一つの属性を複数項目が共有し、`aliasOf` で参照元を示す。属性の複製・第二Dataを作らない |
+| aliasの診断 | 循環・未宣言部品への参照・別部品Bindingの未解決・`attribute`との同時指定を拒否 |
+| 部品間接続 | `requires <component> [v<version>] [optional]`。必須は同じApplicationのBindingを要求し、`optional-absent` は解決を止めない |
+| 機能の合成 | `capability`・`pattern`・`validation` を既存宣言へ名前で接続し、存在と適合（Pattern種別と`intent`、Validation属性の結合）だけを読む |
+| 補完候補 | 未結合項目へ、同じData・型・roleの既存属性を`proposals`として返す。結合ではなく状態を変えない |
+| Context kind | `static`/`semantic`/`request`/`selection`/`operation`/`time`/`range`/`granularity`。値の位置づけの分類で解決規則は変えない |
+
+合成参照は既存のCapability・Pattern・Validation・Query・Operatorを使い、領域ごとの専用Binderを追加していない。
+
+DSLから解決までの確認:
+
+- `internal/workspace/testdata/standard-composition-workspace` は、`requires`・同一部品alias・部品間alias・`data` scope・Capability/Validation合成をDSLで宣言する。
+- `examples/standard-component-composition` は同じ内容を例として出荷し、READMEに期待応答を書く。
+- `go run ./cmd/tei standard-bindings -workspace examples/standard-component-composition -pretty=false` は終了コード0、診断0件、`tei.std.login: resolved`、`tei.std.organization: partial`（optionalの`validTo`のみ未結合）、`requires` は `case_workbench->tei.std.login@1.0.0` で `resolved`、各機能は `injected` で `composition` が `declared`。
+- 未結合の`validTo`には`org.assignment`の`std.date`属性が`proposals`として並び、結合状態は`partial`のまま。
+- `validation` の合成は既存`semantic.ProjectRuleDirectReads`を再利用し、対象属性・比較属性・GroupBy・Operator入力の属性を求めて、機能の入出力群での結合を確かめる。リテラル入力は属性として数えない。Operator規則の参照が解決できない場合は`dependency-unresolved`として注入しない。Relationを名指すValidationの実際の読み取り・被覆はqualifyせず、`detail`に残す。
+
+試験:
+
+```sh
+go test ./internal/standardcomponent ./internal/syntax ./internal/workspace ./cmd/tei
+go vet ./internal/standardcomponent ./internal/syntax ./internal/workspace ./cmd/tei ./tools/reference-standard-component-binding
+go run ./cmd/tei ael check -root . -format text
+```
+
+対象試験は `ok`、AELは `clean`。実Plugin選択・実DB・Effect・呼出し・意味受理は引き続き未確認。
+
 ## 委任の試行
 
 目標は独立作業を `provider=crowllm, model=gpt-oss-120b-uncensored, reasoning_effort=high` へ並列委任することを求めた。

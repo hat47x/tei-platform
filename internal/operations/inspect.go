@@ -153,6 +153,11 @@ func inspectSubject(root string, subject sourceindex.Subject) (SubjectInspection
 var InspectionSubjectKinds = []string{
 	"semantic", "semantic-type", "semantic-data", "semantic-attribute", "semantic-relation",
 	"semantic-candidate-key", "semantic-functional-dependency", "semantic-capability", "semantic-validation",
+	// An operator contract names the inputs a rule may bind after `is`. It is
+	// declared in a semantic namespace and selected by the manifest; without
+	// the kind it is only readable through the Source Index, which refuses a
+	// canonical answer for its inputs.
+	"semantic-operator",
 	// A period, calendar, effect rule and run plan are declared semantic elements
 	// the Workspace parses, anchors and validates. Without them a designer could
 	// declare a closed period, a fiscal calendar, an effect rule or a run plan
@@ -248,6 +253,22 @@ func inspectCanonical(world ir.World, subject sourceindex.Subject) (json.RawMess
 	case "semantic-capability":
 		for _, namespace := range world.Semantics {
 			for _, item := range namespace.Capabilities {
+				if string(item.ID) == subject.ID {
+					matches = append(matches, item)
+				}
+			}
+		}
+	case "semantic-operator":
+		// An operator contract is declared, selected by the manifest and
+		// implemented; without this kind a designer could declare an operator,
+		// read the Source Index reference for it, and then have no canonical way
+		// to answer what the operator says its inputs are — the same
+		// `UNSUPPORTED_SUBJECT_KIND` dead end every other kind here closed.
+		// The Source Index already carries semantic-operator references for a
+		// Markdown operator authoring source, so the kind was indexed while the
+		// observation path refused it.
+		for _, namespace := range world.Semantics {
+			for _, item := range namespace.Operators {
 				if string(item.ID) == subject.ID {
 					matches = append(matches, item)
 				}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,12 +50,9 @@ import (
 // claim atomicity across two database instances; a unit that spans them must be
 // refused by whatever composes the Providers, not reported as atomic here.
 
-// KeyPart binds one part of an EntityChange.Key string to a semantic attribute.
-//
-// The reference save unit writes a key as ordered "label=value" parts joined by
-// "/", for example "order=ORD-1/line=1". The labels are the business names the
-// caller uses; the attribute is what the persistence mapping turns into a column.
-// Declaring both keeps the adapter from guessing which label means which column.
+// KeyPart binds one attribute of an EntityChange.Key (see EncodeKey) to the
+// business name messages use for it. The attribute is what the persistence
+// mapping turns into a column.
 type KeyPart struct {
 	Label     string
 	Attribute core.CanonicalID
@@ -178,6 +176,32 @@ func validatePostgresMapping(entry PostgresStoreMapping) error {
 			}
 		}
 	}
+	if entry.Mapping.VersionAttribute != "" {
+		mapped, ok := columnForAttribute(entry.Mapping, entry.Mapping.VersionAttribute)
+		if !ok {
+			return &ConfigError{
+				Code: "SAVE_PG_VERSION_ATTRIBUTE_UNMAPPED",
+				Message: fmt.Sprintf("%s declares version attribute %s, which its persistence mapping does not store",
+					entry.Mapping.SemanticData, entry.Mapping.VersionAttribute),
+			}
+		}
+		if mapped.Storage != persistence.StorageInt64 || mapped.Nullability != persistence.Required {
+			return &ConfigError{
+				Code: "SAVE_PG_VERSION_UNSUPPORTED",
+				Message: fmt.Sprintf("%s version column %s is %s/%s; this store can compare and advance only a required int64 counter",
+					entry.Mapping.SemanticData, mapped.Column, mapped.Storage, mapped.Nullability),
+			}
+		}
+		for _, key := range entry.Mapping.PrimaryKey {
+			if key == entry.Mapping.VersionAttribute {
+				return &ConfigError{
+					Code: "SAVE_PG_VERSION_KEY_ATTRIBUTE",
+					Message: fmt.Sprintf("%s declares version attribute %s as part of its primary key",
+						entry.Mapping.SemanticData, entry.Mapping.VersionAttribute),
+				}
+			}
+		}
+	}
 	seenLabels := map[string]bool{}
 	for _, part := range entry.Key {
 		if part.Label == "" {
@@ -211,6 +235,43 @@ func columnForAttribute(mapping persistence.Mapping, attribute core.CanonicalID)
 		}
 	}
 	return persistence.ColumnMapping{}, false
+}
+
+// columnForExpectedAttribute resolves an expectation to exactly one mapped
+// semantic attribute or one relation-owned support column. The latter is named
+// by its relation source attribute, as a relation-storage declaration names it,
+// and is compared against the same physical column by the UPDATE. If both a
+// normal column and a relation storage component name the same attribute, or
+// more than one support column does, it is not chosen by position.
+func columnForExpectedAttribute(mapping persistence.Mapping, attribute core.CanonicalID) (persistence.ColumnMapping, bool) {
+	normal, hasNormal := columnForAttribute(mapping, attribute)
+	var relation persistence.ColumnMapping
+	hasRelation := false
+	for _, storage := range mapping.RelationStorage {
+		for _, component := range storage.Components {
+			if component.SourceAttribute != attribute {
+				continue
+			}
+			if hasRelation {
+				return persistence.ColumnMapping{}, false
+			}
+			hasRelation = true
+			relation = persistence.ColumnMapping{
+				Attribute: attribute, Column: component.Column,
+				Storage: component.Storage, Nullability: component.Nullability,
+			}
+		}
+	}
+	if hasNormal && hasRelation {
+		return persistence.ColumnMapping{}, false
+	}
+	if hasNormal {
+		return normal, true
+	}
+	if !hasRelation {
+		return persistence.ColumnMapping{}, false
+	}
+	return relation, true
 }
 
 // keyColumn is one resolved key part: its label and the mapped column.
@@ -249,9 +310,9 @@ func (s *PostgresStore) keyColumns(data core.CanonicalID) ([]keyColumn, error) {
 	return out, nil
 }
 
-// parseKeyString reads "label=value/label=value" into a label-to-value map. An
-// unknown or missing label is refused: applying a change against a key the
-// mapping cannot resolve would either write the wrong row or silently match none.
+// parseKeyString reads an EncodeKey key into a label-to-value map. An unknown or
+// missing attribute is refused: applying a change against a key the mapping
+// cannot resolve would either write the wrong row or silently match none.
 func parseKeyString(data core.CanonicalID, key string, columns []keyColumn) (map[string]string, error) {
 	values := map[string]string{}
 	if key == "" {
@@ -263,46 +324,40 @@ func parseKeyString(data core.CanonicalID, key string, columns []keyColumn) (map
 			Message: fmt.Sprintf("%s is saved with an empty key, but its mapping declares %d key part(s)", data, len(columns)),
 		}
 	}
-	for _, part := range strings.Split(key, "/") {
-		if part == "" {
+	parts, ok := decodeKey(key)
+	if !ok {
+		return nil, &SaveError{
+			Code:    "SAVE_PG_KEY_MALFORMED",
+			Message: fmt.Sprintf("%s key %q is not a list of attribute and value pairs", data, key),
+		}
+	}
+	labels := map[core.CanonicalID]string{}
+	for _, column := range columns {
+		labels[column.mapped.Attribute] = column.label
+	}
+	for _, part := range parts {
+		label, known := labels[part.Attribute]
+		if !known {
 			return nil, &SaveError{
-				Code:    "SAVE_PG_KEY_MALFORMED",
-				Message: fmt.Sprintf("%s key %q has an empty part", data, key),
+				Code: "SAVE_PG_KEY_MISMATCH",
+				Message: fmt.Sprintf("%s key %q carries %s, which the mapping does not declare as a key part",
+					data, KeyText(key), part.Attribute),
 			}
 		}
-		equals := strings.Index(part, "=")
-		if equals <= 0 {
-			return nil, &SaveError{
-				Code:    "SAVE_PG_KEY_MALFORMED",
-				Message: fmt.Sprintf("%s key %q has a part %q without label=value", data, key, part),
-			}
-		}
-		label := part[:equals]
 		if _, exists := values[label]; exists {
 			return nil, &SaveError{
 				Code:    "SAVE_PG_KEY_MALFORMED",
-				Message: fmt.Sprintf("%s key %q names %q twice", data, key, label),
+				Message: fmt.Sprintf("%s key %q names %q twice", data, KeyText(key), label),
 			}
 		}
-		values[label] = part[equals+1:]
+		values[label] = part.Value
 	}
-	known := map[string]bool{}
 	for _, column := range columns {
-		known[column.label] = true
 		if _, ok := values[column.label]; !ok {
 			return nil, &SaveError{
 				Code: "SAVE_PG_KEY_MISMATCH",
 				Message: fmt.Sprintf("%s key %q does not carry the declared key part %q",
-					data, key, column.label),
-			}
-		}
-	}
-	for label := range values {
-		if !known[label] {
-			return nil, &SaveError{
-				Code: "SAVE_PG_KEY_MISMATCH",
-				Message: fmt.Sprintf("%s key %q carries %q, which the mapping does not declare as a key part",
-					data, key, label),
+					data, KeyText(key), column.label),
 			}
 		}
 	}
@@ -401,9 +456,39 @@ func postgresValue(column persistence.ColumnMapping, value string) (any, error) 
 			}
 		}
 		return number, nil
-	case persistence.StorageVarchar, persistence.StorageText, persistence.StorageDateTimeTZ,
+	case persistence.StorageVarchar, persistence.StorageText,
 		persistence.StorageDate, persistence.StorageDecimal, persistence.StorageJSON:
 		return value, nil
+	case persistence.StorageBoolean:
+		// A truth is bound as a Go bool, not as the caller's text: PostgreSQL's
+		// boolean column takes a bool, and the driver would otherwise be handed a
+		// string. The canonical form already settles t/true/1 and f/false/0 onto
+		// one value, so the same reachable spellings are accepted here and the
+		// settled value is what is bound.
+		canonical, err := detaildigest.CanonicalValue(
+			detaildigest.Column{Attribute: string(column.Attribute), Storage: column.Storage}, value)
+		if err != nil {
+			return nil, err
+		}
+		if canonical == nil {
+			return nil, nil
+		}
+		return *canonical == "true", nil
+	case persistence.StorageDateTimeTZ:
+		// A moment is bound as its canonical text, not as the caller's spelling:
+		// a text without a zone would be read by PostgreSQL in the SESSION's
+		// TimeZone, so the same input would become a different instant depending
+		// on the connection. The one canonical form refuses that text instead.
+		canonical, err := detaildigest.CanonicalValue(
+			detaildigest.Column{Attribute: string(column.Attribute), Storage: column.Storage}, value)
+		if err != nil {
+			return nil, err
+		}
+		if canonical == nil {
+			// A NULL bind is the caller's nil, not the text of one.
+			return nil, nil
+		}
+		return *canonical, nil
 	default:
 		return nil, &SaveError{
 			Code:    "SAVE_PG_VALUE_TYPE",
@@ -441,6 +526,47 @@ func (s *PostgresStore) UnitOfWork() UnitOfWorkTx {
 	return UnitOfWorkTx{Start: func(ctx context.Context) (Transaction, error) {
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
+			return nil, err
+		}
+		return &PostgresTransaction{tx: tx}, nil
+	}}
+}
+
+// ErrIsolationPrerequisite means the connection's default isolation level is not
+// the one a guarded save was designed for.
+var ErrIsolationPrerequisite = errors.New("ENVIRONMENT_PREREQUISITE_MISMATCH: default_transaction_isolation")
+
+// CheckDefaultIsolation refuses a database, role or connection whose default
+// isolation level is not read committed. A Host calls it before it serves a
+// guarded save, so a raised default is found at startup and not per request.
+func (s *PostgresStore) CheckDefaultIsolation(ctx context.Context) error {
+	return checkDefaultIsolation(s.db.QueryRowContext(ctx, "SHOW default_transaction_isolation"))
+}
+
+func checkDefaultIsolation(row rowScanner) error {
+	var level string
+	if err := row.Scan(&level); err != nil {
+		return err
+	}
+	if level != "read committed" {
+		return fmt.Errorf("%w is %q, but a save that compares a detail set needs \"read committed\"; writers outside this application may depend on the raised level, so set it for this application's role explicitly", ErrIsolationPrerequisite, level)
+	}
+	return nil
+}
+
+// ReadCommittedUnitOfWork begins every transaction at READ COMMITTED explicitly.
+// A guarded save locks the header and then reads the details in a new statement;
+// at a higher level that statement would still see the rows from before the lock.
+// The connection's default is checked again because the pool can reconnect with
+// another one.
+func (s *PostgresStore) ReadCommittedUnitOfWork() UnitOfWorkTx {
+	return UnitOfWorkTx{Start: func(ctx context.Context) (Transaction, error) {
+		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+		if err != nil {
+			return nil, err
+		}
+		if err := checkDefaultIsolation(tx.QueryRowContext(ctx, "SHOW default_transaction_isolation")); err != nil {
+			_ = tx.Rollback()
 			return nil, err
 		}
 		return &PostgresTransaction{tx: tx}, nil
@@ -497,7 +623,7 @@ func (s *PostgresStore) CheckImmutableChange(change EntityChange) error {
 			continue
 		}
 		if *old != *patch.Value {
-			return &UnchangedField{Data: change.Data, Field: attribute, Key: change.Key}
+			return &UnchangedField{Data: change.Data, Field: attribute, Key: KeyText(change.Key)}
 		}
 	}
 	return nil
@@ -542,7 +668,18 @@ func (s *PostgresStore) ReadSnapshot(keys []EntityKey) (StoreSnapshot, error) {
 // A caller must present a digest this store produced. The value is opaque: it
 // is a guard over the read-to-save window, not a row version (a set restored to
 // its original rows reproduces the digest).
+//
+// The parent row is locked before the set is read, in a statement of its own: a
+// writer that also locks the parent is waited for, and its rows are then seen.
+// FOR UPDATE and not FOR NO KEY UPDATE, because a foreign key check takes FOR
+// KEY SHARE on the parent and only FOR UPDATE makes such an insert wait.
+// Detail rows are not locked, so a writer that ignores the parent can still
+// change them after the comparison.
 func (s *PostgresStore) DetailDigest(ctx context.Context, ref DetailSetRef, tx Transaction) (string, error) {
+	return s.detailDigest(ctx, ref, tx, " FOR UPDATE")
+}
+
+func (s *PostgresStore) detailDigest(ctx context.Context, ref DetailSetRef, tx Transaction, lock string) (string, error) {
 	pgTx, ok := tx.(*PostgresTransaction)
 	if !ok || pgTx == nil || pgTx.tx == nil {
 		return "", &SaveError{
@@ -554,21 +691,9 @@ func (s *PostgresStore) DetailDigest(ctx context.Context, ref DetailSetRef, tx T
 	if err != nil {
 		return "", err
 	}
-	if entry.Mapping.Table == "" {
-		return "", &ConfigError{
-			Code:    "SAVE_PG_NO_MAPPING",
-			Message: fmt.Sprintf("%s has no table in its persistence mapping", ref.Target),
-		}
-	}
-
-	// The relation's declared key correspondence names the parent attribute and
-	// the child attribute that holds it. The store does not guess a foreign key.
-	keys := declaredRelationKeys(s.world, ref.Parent, ref.Relation)
-	if len(keys) == 0 {
-		return "", &SaveError{
-			Code:    "SAVE_PG_KEY_MISMATCH",
-			Message: fmt.Sprintf("relation %s declares no key correspondence, so the detail set cannot be scoped to its parent", ref.Relation),
-		}
+	query, err := DetailDigestQueryFor(s.world, ref, entry.Mapping)
+	if err != nil {
+		return "", err
 	}
 	parentKeys, err := s.keyColumns(ref.Parent)
 	if err != nil {
@@ -579,108 +704,47 @@ func (s *PostgresStore) DetailDigest(ctx context.Context, ref DetailSetRef, tx T
 		return "", err
 	}
 
-	// Every child column that carries a parent key becomes a WHERE equality.
-	where := make([]string, 0, len(keys))
-	args := make([]any, 0, len(keys))
-	for _, key := range keys {
-		childColumn, ok := columnForAttribute(entry.Mapping, key.TargetAttribute)
-		if !ok {
-			return "", &ConfigError{
-				Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
-				Message: fmt.Sprintf("%s child key %s does not resolve to a column", ref.Target, key.TargetAttribute),
-			}
-		}
-		value, ok := parentValueForAttribute(parentKeys, parentValues, key.SourceAttribute, s, ref.Parent)
-		if !ok {
-			return "", &SaveError{
-				Code:    "SAVE_PG_KEY_MISMATCH",
-				Message: fmt.Sprintf("%s parent key %s does not resolve to a value in %q", ref.Parent, key.SourceAttribute, ref.ParentKey),
-			}
-		}
-		where = append(where, fmt.Sprintf("t.%s = $%d", childColumn.Column, len(args)+1))
-		args = append(args, value)
-	}
-
 	// A digest does not represent a parent that is absent: the save is refused
 	// before it can ask for one (#8362).
 	parentMapping, err := s.mappingFor(ref.Parent)
 	if err != nil {
 		return "", err
 	}
-	parentWhere := make([]string, 0, len(keys))
-	parentArgs := make([]any, 0, len(keys))
-	for _, key := range keys {
-		column, ok := columnForAttribute(parentMapping.Mapping, key.SourceAttribute)
+	parentWhere := make([]string, 0, len(query.ParentKeys))
+	args := make([]any, 0, len(query.ParentKeys))
+	for _, attribute := range query.ParentKeys {
+		column, ok := columnForAttribute(parentMapping.Mapping, attribute)
 		if !ok {
 			return "", &ConfigError{
 				Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
-				Message: fmt.Sprintf("%s parent key %s does not resolve to a column", ref.Parent, key.SourceAttribute),
+				Message: fmt.Sprintf("%s parent key %s does not resolve to a column", ref.Parent, attribute),
 			}
 		}
-		value, ok := parentValueForAttribute(parentKeys, parentValues, key.SourceAttribute, s, ref.Parent)
+		value, ok := parentValueForAttribute(parentKeys, parentValues, attribute, s, ref.Parent)
 		if !ok {
 			return "", &SaveError{
 				Code:    "SAVE_PG_KEY_MISMATCH",
-				Message: fmt.Sprintf("%s parent key %s does not resolve to a value in %q", ref.Parent, key.SourceAttribute, ref.ParentKey),
+				Message: fmt.Sprintf("%s parent key %s does not resolve to a value in %q", ref.Parent, attribute, KeyText(ref.ParentKey)),
 			}
 		}
-		parentWhere = append(parentWhere, fmt.Sprintf("p.%s = $%d", column.Column, len(parentArgs)+1))
-		parentArgs = append(parentArgs, value)
+		parentWhere = append(parentWhere, fmt.Sprintf("p.%s = $%d", column.Column, len(args)+1))
+		args = append(args, value)
 	}
 	var parentPresent int
 	if err := pgTx.tx.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT 1 FROM %s p WHERE %s", parentMapping.Mapping.Table, strings.Join(parentWhere, " AND ")),
-		parentArgs...).Scan(&parentPresent); err != nil {
+		"SELECT 1 FROM %s p WHERE %s%s", parentMapping.Mapping.Table, strings.Join(parentWhere, " AND "), lock),
+		args...).Scan(&parentPresent); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", &SaveError{
 				Code:    "SAVE_PG_PARENT_MISSING",
-				Message: fmt.Sprintf("%s has no row for %q, so the detail set has no parent to belong to", ref.Parent, ref.ParentKey),
+				Message: fmt.Sprintf("%s has no row for %q, so the detail set has no parent to belong to", ref.Parent, KeyText(ref.ParentKey)),
 			}
 		}
 		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
 	}
 
-	// The canonical digest is one definition shared with the collection adapter
-	// (#8359): declared attributes only, explicit expressions (never SELECT * or
-	// the database's row text), and the declared identifier key for the order.
-	columns := make([]detaildigest.Column, 0, len(entry.Mapping.Columns))
-	selects := make([]string, 0, len(entry.Mapping.Columns))
-	for _, column := range entry.Mapping.Columns {
-		columns = append(columns, detaildigest.Column{
-			Attribute: string(column.Attribute),
-			Storage:   column.Storage,
-			Precision: column.Precision,
-			Scale:     column.Scale,
-		})
-		if column.Storage == persistence.StorageDecimal {
-			// The exact text of a decimal, so the provider cannot round it on
-			// the way into the digest.
-			selects = append(selects, "t."+column.Column+"::text")
-			continue
-		}
-		selects = append(selects, "t."+column.Column)
-	}
-	order := make([]string, 0, len(entry.Mapping.PrimaryKey))
-	for _, attribute := range entry.Mapping.PrimaryKey {
-		column, ok := columnForAttribute(entry.Mapping, attribute)
-		if !ok {
-			return "", &ConfigError{
-				Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
-				Message: fmt.Sprintf("%s primary key attribute %s does not resolve to a column, so the rows have no declared order", ref.Target, attribute),
-			}
-		}
-		order = append(order, "t."+column.Column)
-	}
-	if len(order) == 0 {
-		return "", &ConfigError{
-			Code:    "SAVE_PG_KEY_EMPTY",
-			Message: fmt.Sprintf("%s declares no key, so the rows have no declared order", ref.Target),
-		}
-	}
-
-	query := fmt.Sprintf(`SELECT %s FROM %s t WHERE %s ORDER BY %s`,
-		strings.Join(selects, ", "), entry.Mapping.Table, strings.Join(where, " AND "), strings.Join(order, ", "))
-	sqlRows, err := pgTx.tx.QueryContext(ctx, query, args...)
+	columns := query.Columns
+	sqlRows, err := pgTx.tx.QueryContext(ctx, query.SQL, args...)
 	if err != nil {
 		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
 	}
@@ -724,7 +788,7 @@ func (s *PostgresStore) ReadDetailDigest(ctx context.Context, ref DetailSetRef) 
 	if err != nil {
 		return "", err
 	}
-	digest, digestErr := s.DetailDigest(ctx, ref, tx)
+	digest, digestErr := s.detailDigest(ctx, ref, tx, "")
 	if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && digestErr == nil {
 		return "", rollbackErr
 	}
@@ -1102,6 +1166,30 @@ func (s *PostgresStore) insertChange(ctx context.Context, tx *sql.Tx, entry Post
 			values[field.mapped.Column] = bound
 		}
 	}
+	if entry.Mapping.VersionAttribute != "" {
+		versionColumn, ok := columnForAttribute(entry.Mapping, entry.Mapping.VersionAttribute)
+		if !ok {
+			return &ConfigError{
+				Code: "SAVE_PG_VERSION_ATTRIBUTE_UNMAPPED",
+				Message: fmt.Sprintf("%s declares version attribute %s, which its persistence mapping does not store",
+					entry.Mapping.SemanticData, entry.Mapping.VersionAttribute),
+			}
+		}
+		for _, field := range fields {
+			if field.mapped.Attribute == entry.Mapping.VersionAttribute {
+				return &SaveError{
+					Code: "SAVE_PG_VERSION_CHANGE_FIELD",
+					Message: fmt.Sprintf("%s create names its version column %s as a change field; the store sets the initial version",
+						change.Data, versionColumn.Column),
+				}
+			}
+		}
+		// The first version is the store's value, not an input. A create that
+		// otherwise satisfies its required columns starts this counter at 1.
+		if _, present := values[versionColumn.Column]; !present {
+			values[versionColumn.Column] = int64(1)
+		}
+	}
 	for _, column := range entry.Mapping.Columns {
 		if column.Nullability != persistence.Required {
 			continue
@@ -1164,8 +1252,50 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 	if err != nil {
 		return err
 	}
-	assignments := make([]string, 0, len(fields))
-	args := make([]any, 0, len(fields)+len(keyValues))
+	versionColumn, hasVersion := persistence.ColumnMapping{}, false
+	if entry.Mapping.VersionAttribute != "" {
+		versionColumn, hasVersion = columnForAttribute(entry.Mapping, entry.Mapping.VersionAttribute)
+		if !hasVersion {
+			return &ConfigError{
+				Code: "SAVE_PG_VERSION_ATTRIBUTE_UNMAPPED",
+				Message: fmt.Sprintf("%s declares version attribute %s, which its persistence mapping does not store",
+					entry.Mapping.SemanticData, entry.Mapping.VersionAttribute),
+			}
+		}
+		if change.ExpectedVersion == nil {
+			return &SaveError{
+				Code: "SAVE_PG_VERSION_REQUIRED",
+				Message: fmt.Sprintf("%s update does not state the business version it read from column %s",
+					change.Data, versionColumn.Column),
+			}
+		}
+		for _, field := range fields {
+			if field.mapped.Attribute != entry.Mapping.VersionAttribute {
+				continue
+			}
+			return &SaveError{
+				Code: "SAVE_PG_VERSION_CHANGE_FIELD",
+				Message: fmt.Sprintf("%s update names its version column %s as a change field; the store advances the version, the caller states only the value it read",
+					change.Data, versionColumn.Column),
+			}
+		}
+		if _, named := change.ExpectedState[entry.Mapping.VersionAttribute]; named {
+			return &SaveError{
+				Code: "SAVE_PG_VERSION_AS_EXPECTED_STATE",
+				Message: fmt.Sprintf("%s names version attribute %s in expected state; state it through the business version",
+					change.Data, entry.Mapping.VersionAttribute),
+			}
+		}
+		if change.ExpectedNullState[entry.Mapping.VersionAttribute] {
+			return &SaveError{
+				Code: "SAVE_PG_VERSION_AS_EXPECTED_STATE",
+				Message: fmt.Sprintf("%s expects version attribute %s to be NULL; this store compares a stated required counter",
+					change.Data, entry.Mapping.VersionAttribute),
+			}
+		}
+	}
+	assignments := make([]string, 0, len(fields)+1)
+	args := make([]any, 0, len(fields)+len(keyValues)+1)
 	for _, field := range fields {
 		switch {
 		case field.change.Unchanged:
@@ -1220,6 +1350,16 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 			Message: fmt.Sprintf("%s update names no column to change", change.Data),
 		}
 	}
+	if hasVersion {
+		quotedVersion, err := quotePostgresIdentifier(versionColumn.Column)
+		if err != nil {
+			return err
+		}
+		// The next value is derived from the stored value inside the same
+		// statement that compares the old one. A caller cannot supply 7 + 1 as
+		// an ordinary field and make the version disagree with this write.
+		assignments = append(assignments, quotedVersion+" = "+quotedVersion+" + 1")
+	}
 	where, keyArgs, err := s.keyConditionFromKey(change.Data, change.Key, len(args)+1)
 	if err != nil {
 		return err
@@ -1239,6 +1379,26 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 		where += " and " + guard
 		args = append(args, guardArgs...)
 	}
+	guarded := guard != ""
+	if hasVersion {
+		expected, err := postgresValue(versionColumn, *change.ExpectedVersion)
+		if err != nil {
+			return &SaveError{
+				Code:    "SAVE_PG_VERSION_TYPE",
+				Message: fmt.Sprintf("%s version column %s cannot carry the value %q the caller read", change.Data, versionColumn.Column, *change.ExpectedVersion),
+				Cause:   err,
+			}
+		}
+		quotedVersion, err := quotePostgresIdentifier(versionColumn.Column)
+		if err != nil {
+			return err
+		}
+		// Compare the exact stored counter and write the next one under the same
+		// WHERE. A second writer that read the same old counter matches zero rows.
+		where += fmt.Sprintf(" and %s = $%d", quotedVersion, len(args)+1)
+		args = append(args, expected)
+		guarded = true
+	}
 
 	statement := "update " + table + " set " + strings.Join(assignments, ", ") + " where " + where
 	result, err := tx.ExecContext(ctx, statement, args...)
@@ -1249,7 +1409,7 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 	if err != nil {
 		return &SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: err.Error(), Cause: err}
 	}
-	return s.updateMatchedRow(ctx, tx, change, guard, affected)
+	return s.updateMatchedRow(ctx, tx, change, guarded, affected)
 }
 
 // updateMatchedRow turns how many rows an update changed into the save result.
@@ -1257,33 +1417,79 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 // that cannot answer is its own fault (SAVE_PG_ROWS_AFFECTED), and a statement
 // that matched nothing is a missing row.
 //
-// `guard` is the expected-state condition this update carried ("" when the caller
-// did not ask for one). With a guard, zero rows means either the row is gone or
-// its stored value moved; both are the caller's stale state, and the answer names
-// which one the store can prove by re-reading under the same transaction.
-func (s *PostgresStore) updateMatchedRow(ctx context.Context, tx *sql.Tx, change EntityChange, guard string, affected int64) error {
+// guarded reports whether this update carried an expected-state or
+// expected-version condition. With one, zero rows means either the row is gone
+// or its stored value moved; both are the caller's stale state, and the answer
+// names which one the store can prove by re-reading under the same transaction.
+func (s *PostgresStore) updateMatchedRow(ctx context.Context, tx *sql.Tx, change EntityChange, guarded bool, affected int64) error {
 	if affected == 0 {
-		if guard != "" {
+		if guarded {
 			return s.expectedStateConflict(ctx, tx, change)
 		}
 		return &SaveError{
 			Code:    "SAVE_APPLY_FAILED",
-			Cause:   &ReferenceFailure{Code: ReferenceRecordMissing, Message: fmt.Sprintf("%s %s is not stored", change.Data, change.Key)},
-			Message: fmt.Sprintf("update of %s %s matched no row", change.Data, change.Key),
+			Cause:   &ReferenceFailure{Code: ReferenceRecordMissing, Message: fmt.Sprintf("%s %s is not stored", change.Data, KeyText(change.Key))},
+			Message: fmt.Sprintf("update of %s %s matched no row", change.Data, KeyText(change.Key)),
 		}
 	}
-	return nil
+	return s.requireSingleRow(ctx, tx, change, affected)
+}
+
+// requireSingleRow refuses a write by key when the key names more than one
+// stored row. The caller named one record, so the stored rows do not keep the
+// declared key unique. The error makes the unit's transaction roll back, so none
+// of the rows stays changed. Sending the same request again cannot help until
+// the stored rows are corrected.
+//
+// A stated precondition sits in the same WHERE as the key and can narrow two
+// rows to one, so the affected count alone does not prove the key: with a
+// precondition the rows are counted again by key alone, in the same transaction.
+// This finds duplicates already stored; only a unique constraint stops a
+// concurrent writer from adding one.
+func (s *PostgresStore) requireSingleRow(ctx context.Context, tx *sql.Tx, change EntityChange, affected int64) error {
+	matched := affected
+	if affected == 1 && (len(change.ExpectedState) > 0 || len(change.ExpectedNullState) > 0 || change.ExpectedVersion != nil) {
+		entry, err := s.mappingFor(change.Data)
+		if err != nil {
+			return err
+		}
+		table, err := quotePostgresTable(entry.Mapping.Table)
+		if err != nil {
+			return err
+		}
+		where, args, err := s.keyConditionFromKey(change.Data, change.Key, 1)
+		if err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, "select count(*) from "+table+" where "+where, args...).Scan(&matched); err != nil {
+			return &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+		}
+		if change.Kind == ChangeKindDelete {
+			// The deleted row is no longer counted.
+			matched += affected
+		}
+	}
+	if matched <= 1 {
+		return nil
+	}
+	return &SaveError{
+		Code:    "SAVE_PG_KEY_NOT_UNIQUE",
+		Message: fmt.Sprintf("%s of %s %s matched %d rows; the declared key must name one stored row", change.Kind, change.Data, KeyText(change.Key), matched),
+	}
 }
 
 // ExpectedStateConflict is the business refusal a guarded save returns when the
 // stored value is not the one the caller read. It is a business rejection: the
 // same request sent again answers the same way until the caller re-reads.
 type ExpectedStateConflict struct {
-	Data     core.CanonicalID
-	Key      string
-	Missing  bool
-	Expected map[core.CanonicalID]string
-	Stored   map[string]*string
+	Data              core.CanonicalID
+	Key               string
+	Missing           bool
+	Expected          map[core.CanonicalID]string
+	ExpectedNullState map[core.CanonicalID]bool
+	VersionAttribute  core.CanonicalID
+	ExpectedVersion   *string
+	Stored            map[string]*string
 }
 
 func (e *ExpectedStateConflict) Error() string {
@@ -1318,27 +1524,41 @@ var _ failure.Failure = (*ExpectedStateConflict)(nil)
 // the honest cursor: the store does not invent a comparison the caller did not ask
 // for, and the save's result therefore does not claim one happened.
 func (s *PostgresStore) expectedStateCondition(change EntityChange, firstPlaceholder int) (string, []any, error) {
-	if len(change.ExpectedState) == 0 {
+	if len(change.ExpectedState) == 0 && len(change.ExpectedNullState) == 0 {
 		return "", nil, nil
 	}
 	entry, err := s.mappingFor(change.Data)
 	if err != nil {
 		return "", nil, err
 	}
-	attributes := make([]core.CanonicalID, 0, len(change.ExpectedState))
+	attributes := make([]core.CanonicalID, 0, len(change.ExpectedState)+len(change.ExpectedNullState))
 	for attribute := range change.ExpectedState {
+		attributes = append(attributes, attribute)
+	}
+	for attribute, null := range change.ExpectedNullState {
+		if !null {
+			continue
+		}
 		attributes = append(attributes, attribute)
 	}
 	sort.Slice(attributes, func(i, j int) bool { return attributes[i] < attributes[j] })
 
 	parts := make([]string, 0, len(attributes))
 	args := make([]any, 0, len(attributes))
-	for i, attribute := range attributes {
-		mapped, ok := columnForAttribute(entry.Mapping, attribute)
+	seen := map[core.CanonicalID]bool{}
+	for _, attribute := range attributes {
+		if seen[attribute] {
+			return "", nil, &SaveError{
+				Code:    "SAVE_PG_EXPECTED_STATE_AMBIGUOUS",
+				Message: fmt.Sprintf("%s expects %s to be both a value and NULL", change.Data, attribute),
+			}
+		}
+		seen[attribute] = true
+		mapped, ok := columnForExpectedAttribute(entry.Mapping, attribute)
 		if !ok {
 			return "", nil, &SaveError{
 				Code: "SAVE_PG_UNKNOWN_FIELD",
-				Message: fmt.Sprintf("%s states an expected value for %s, which its mapping does not store",
+				Message: fmt.Sprintf("%s states an expected value for %s, which its mapping does not store as one unambiguous column",
 					change.Data, attribute),
 			}
 		}
@@ -1346,11 +1566,15 @@ func (s *PostgresStore) expectedStateCondition(change EntityChange, firstPlaceho
 		if err != nil {
 			return "", nil, err
 		}
+		if change.ExpectedNullState[attribute] {
+			parts = append(parts, quoted+" is null")
+			continue
+		}
 		bound, err := postgresValue(mapped, change.ExpectedState[attribute])
 		if err != nil {
 			return "", nil, err
 		}
-		parts = append(parts, fmt.Sprintf("%s = $%d", quoted, firstPlaceholder+i))
+		parts = append(parts, fmt.Sprintf("%s = $%d", quoted, firstPlaceholder+len(args)))
 		args = append(args, bound)
 	}
 	return strings.Join(parts, " and "), args, nil
@@ -1368,10 +1592,15 @@ func (s *PostgresStore) expectedStateConflict(ctx context.Context, tx *sql.Tx, c
 	}
 	row, stored := snapshot[EntityKey{Data: change.Data, Key: change.Key}]
 	conflict := &ExpectedStateConflict{
-		Data:     change.Data,
-		Key:      change.Key,
-		Expected: change.ExpectedState,
-		Stored:   map[string]*string{},
+		Data:              change.Data,
+		Key:               KeyText(change.Key),
+		Expected:          change.ExpectedState,
+		ExpectedNullState: change.ExpectedNullState,
+		ExpectedVersion:   change.ExpectedVersion,
+		Stored:            map[string]*string{},
+	}
+	if entry, err := s.mappingFor(change.Data); err == nil && entry.Mapping.VersionAttribute != "" {
+		conflict.VersionAttribute = entry.Mapping.VersionAttribute
 	}
 	if !stored {
 		conflict.Missing = true
@@ -1383,7 +1612,7 @@ func (s *PostgresStore) expectedStateConflict(ctx context.Context, tx *sql.Tx, c
 }
 
 // CandidateKeyConflict refuses a create whose fully-named candidate key already
-// appears on a different stored row.
+// appears on a stored row.
 //
 // The reference executor refuses this. A route that skipped it would accept a
 // different set of business changes for the same accepted Application, which
@@ -1395,7 +1624,7 @@ func (s *PostgresStore) expectedStateConflict(ctx context.Context, tx *sql.Tx, c
 // candidate key never reaches the database. The check therefore reads the table
 // itself. A candidate key that is not fully named says nothing about uniqueness
 // and is skipped.
-func (s *PostgresStore) CandidateKeyConflict(data core.CanonicalID, key string, values map[core.CanonicalID]*string, candidates [][]core.CanonicalID) error {
+func (s *PostgresStore) CandidateKeyConflict(data core.CanonicalID, values map[core.CanonicalID]*string, candidates [][]core.CanonicalID) error {
 	if len(candidates) == 0 || s.db == nil {
 		return nil
 	}
@@ -1408,7 +1637,10 @@ func (s *PostgresStore) CandidateKeyConflict(data core.CanonicalID, key string, 
 		return err
 	}
 	for _, candidate := range candidates {
-		if len(candidate) == 0 {
+		// The physical primary key is enforced by the database, which reports it
+		// as RECORD_EXISTS. Every other candidate key is read here; a create has
+		// no row of its own to exclude, even when that key is its identity.
+		if len(candidate) == 0 || sameAttributeSet(candidate, entry.Mapping.PrimaryKey) {
 			continue
 		}
 		conditions := make([]string, 0, len(candidate))
@@ -1435,16 +1667,9 @@ func (s *PostgresStore) CandidateKeyConflict(data core.CanonicalID, key string, 
 		if !complete {
 			continue
 		}
-		// The row being changed must not match itself. Every write this store
-		// applies names the row by its key, so the key condition identifies it.
-		exclude, excludeArgs, err := s.keyConditionFromKey(data, key, len(args)+1)
-		if err != nil {
-			return err
-		}
-		query := "select 1 from " + table + " where " + strings.Join(conditions, " and ") +
-			" and not (" + exclude + ") limit 1"
+		query := "select 1 from " + table + " where " + strings.Join(conditions, " and ") + " limit 1"
 		var probe int
-		err = s.db.QueryRow(query, append(args, excludeArgs...)...).Scan(&probe)
+		err = s.db.QueryRow(query, args...).Scan(&probe)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -1472,6 +1697,17 @@ func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry Post
 	if err != nil {
 		return err
 	}
+	// The preconditions the caller stated go into the same WHERE as the key, as
+	// they do for an update, so no other writer fits between the comparison and
+	// the delete. Only a mapping without a version column accepts the key alone.
+	guard, guardArgs, err := s.deletePrecondition(entry, change, len(args)+1)
+	if err != nil {
+		return err
+	}
+	if guard != "" {
+		where += " and " + guard
+		args = append(args, guardArgs...)
+	}
 	result, err := tx.ExecContext(ctx, "delete from "+table+" where "+where, args...)
 	if err != nil {
 		return classifyPostgresWriteError(err, change)
@@ -1481,13 +1717,66 @@ func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry Post
 		return &SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: err.Error(), Cause: err}
 	}
 	if affected == 0 {
+		if guard != "" {
+			return s.expectedStateConflict(ctx, tx, change)
+		}
 		return &SaveError{
 			Code:    "SAVE_APPLY_FAILED",
-			Cause:   &ReferenceFailure{Code: ReferenceRecordMissing, Message: fmt.Sprintf("%s %s is not stored", change.Data, change.Key)},
-			Message: fmt.Sprintf("delete of %s %s matched no row", change.Data, change.Key),
+			Cause:   &ReferenceFailure{Code: ReferenceRecordMissing, Message: fmt.Sprintf("%s %s is not stored", change.Data, KeyText(change.Key))},
+			Message: fmt.Sprintf("delete of %s %s matched no row", change.Data, KeyText(change.Key)),
 		}
 	}
-	return nil
+	return s.requireSingleRow(ctx, tx, change, affected)
+}
+
+// deletePrecondition builds the condition for the state and the business version
+// the caller read before this delete. A stated precondition that cannot be
+// compared is refused: dropping it would delete a row the caller did not mean.
+// A mapping that declares a version column requires the version, as for an update.
+func (s *PostgresStore) deletePrecondition(entry PostgresStoreMapping, change EntityChange, firstPlaceholder int) (string, []any, error) {
+	version := entry.Mapping.VersionAttribute
+	_, versionAsState := change.ExpectedState[version]
+	if version != "" && (versionAsState || change.ExpectedNullState[version]) {
+		return "", nil, &SaveError{
+			Code: "SAVE_PG_VERSION_AS_EXPECTED_STATE",
+			Message: fmt.Sprintf("%s names version attribute %s in expected state; state it through the business version",
+				change.Data, version),
+		}
+	}
+	if version != "" && change.ExpectedVersion == nil {
+		return "", nil, &SaveError{
+			Code:    "SAVE_PG_VERSION_REQUIRED",
+			Message: fmt.Sprintf("%s delete does not state the business version it read from %s", change.Data, version),
+		}
+	}
+	condition, args, err := s.expectedStateCondition(change, firstPlaceholder)
+	if err != nil || change.ExpectedVersion == nil {
+		return condition, args, err
+	}
+	column, mapped := columnForAttribute(entry.Mapping, version)
+	if !mapped {
+		return "", nil, &SaveError{
+			Code:    "SAVE_PG_VERSION_NOT_DECLARED",
+			Message: fmt.Sprintf("%s delete states a business version, but its mapping stores no version column to compare", change.Data),
+		}
+	}
+	expected, err := postgresValue(column, *change.ExpectedVersion)
+	if err != nil {
+		return "", nil, &SaveError{
+			Code:    "SAVE_PG_VERSION_TYPE",
+			Message: fmt.Sprintf("%s version column %s cannot carry the value %q the caller read", change.Data, column.Column, *change.ExpectedVersion),
+			Cause:   err,
+		}
+	}
+	quoted, err := quotePostgresIdentifier(column.Column)
+	if err != nil {
+		return "", nil, err
+	}
+	if condition != "" {
+		condition += " and "
+	}
+	condition += fmt.Sprintf("%s = $%d", quoted, firstPlaceholder+len(args))
+	return condition, append(args, expected), nil
 }
 
 func (s *PostgresStore) keyConditionFromKey(data core.CanonicalID, key string, firstPlaceholder int) (string, []any, error) {
@@ -1518,7 +1807,7 @@ func classifyPostgresWriteError(err error, change EntityChange) error {
 	if isPostgresUniqueViolation(err) {
 		return &SaveError{
 			Code:    "SAVE_APPLY_FAILED",
-			Cause:   &ReferenceFailure{Code: ReferenceRecordExists, Message: fmt.Sprintf("%s %s already exists", change.Data, change.Key)},
+			Cause:   &ReferenceFailure{Code: ReferenceRecordExists, Message: fmt.Sprintf("%s %s already exists", change.Data, KeyText(change.Key))},
 			Message: err.Error(),
 		}
 	}
@@ -1540,4 +1829,13 @@ func isPostgresUniqueViolation(err error) bool {
 		strings.Contains(message, "duplicate key") ||
 		strings.Contains(message, "重複したキー値") ||
 		strings.Contains(message, "一意性制約")
+}
+
+// sameAttributeSet compares keys as sets: a key's attribute order is not part of
+// what it identifies.
+func sameAttributeSet(a, b []core.CanonicalID) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(a, b)
 }

@@ -296,6 +296,23 @@ func TestPlanRenameRefusesBadNewNames(t *testing.T) {
 	}
 }
 
+// TestPlanRenameRefusesNonCanonicalQualifiedNames checks a subject declared by
+// its qualified name: the new name is written verbatim, so one that is not an
+// identity would leave a Source that does not parse. The planner refuses it, so
+// no entry point (CLI or LSP) receives a plan to apply.
+func TestPlanRenameRefusesNonCanonicalQualifiedNames(t *testing.T) {
+	rule := sourceindex.Subject{Kind: "semantic-validation", ID: "sales.order.quantity_positive"}
+	input := testInput(t, subjectAt{rule, "semantic/sales/validation.tei", rule.ID, sourceindex.RoleDefinition})
+	for _, name := range []string{"sales.order.A", "sales.order.1x", "sales.order.a-b", "sales.order."} {
+		if _, err := sourceedit.PlanRename(input, rule, name); err == nil {
+			t.Errorf("the new identifier %q was accepted", name)
+		}
+	}
+	if _, err := sourceedit.PlanRename(input, rule, "sales.order.qty_positive"); err != nil {
+		t.Errorf("a canonical new name was refused: %v", err)
+	}
+}
+
 // TestPlanRenameRefusesAnUnknownSubject checks a subject the index does not
 // have cannot be renamed.
 func TestPlanRenameRefusesAnUnknownSubject(t *testing.T) {

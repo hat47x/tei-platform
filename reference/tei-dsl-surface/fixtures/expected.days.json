@@ -1,0 +1,29 @@
+{
+  "rows.days.json": {
+    "demo.item.shipped_not_before": {
+      "state": "not-satisfied",
+      "reason": "counterexample-at-row-1",
+      "coverage": "complete"
+    },
+    "demo.item.shipped_not_after": {
+      "state": "not-satisfied",
+      "reason": "counterexample-at-row-2",
+      "coverage": "complete"
+    },
+    "demo.line.shipped_not_before": {
+      "state": "not-satisfied",
+      "reason": "counterexample-in-rows",
+      "coverage": "complete"
+    },
+    "demo.line.shipped_not_after": {
+      "state": "satisfied",
+      "reason": "rows-hold",
+      "coverage": "complete"
+    },
+    "demo.line.some_shipped_before": {
+      "state": "satisfied",
+      "reason": "witness-in-rows",
+      "coverage": "complete"
+    }
+  }
+}

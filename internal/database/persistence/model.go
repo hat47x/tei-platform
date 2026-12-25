@@ -69,13 +69,20 @@ func (n Nullability) Valid() bool {
 // element. It is intentionally separate from the semantic model so the same
 // domain meaning can be realized by different databases and physical layouts.
 type Mapping struct {
-	ID                core.CanonicalID          `json:"id"`
-	Database          core.CanonicalID          `json:"database"`
-	SemanticData      core.CanonicalID          `json:"semanticData"`
-	Table             string                    `json:"table"`
-	Columns           []ColumnMapping           `json:"columns"`
-	RelationStorage   []RelationStorageMapping  `json:"relationStorage,omitempty"`
-	PrimaryKey        []core.CanonicalID        `json:"primaryKey,omitempty"`
+	ID              core.CanonicalID         `json:"id"`
+	Database        core.CanonicalID         `json:"database"`
+	SemanticData    core.CanonicalID         `json:"semanticData"`
+	Table           string                   `json:"table"`
+	Columns         []ColumnMapping          `json:"columns"`
+	RelationStorage []RelationStorageMapping `json:"relationStorage,omitempty"`
+	PrimaryKey      []core.CanonicalID       `json:"primaryKey,omitempty"`
+	// VersionAttribute names the one mapped column this Data uses as its
+	// business version (the UPDCOUNTER-equivalent). An empty value means the
+	// Data uses no version column, so an update must state its compare field
+	// through expected state instead. A declared version is owned by the Save
+	// Store: it compares the old value and writes the next value in the same
+	// statement, and a caller cannot replace it as a normal change field.
+	VersionAttribute  core.CanonicalID          `json:"versionAttribute,omitempty"`
 	UniqueConstraints []UniqueConstraintMapping `json:"uniqueConstraints,omitempty"`
 	Indexes           []IndexMapping            `json:"indexes,omitempty"`
 	ForeignKeys       []ForeignKeyMapping       `json:"foreignKeys,omitempty"`

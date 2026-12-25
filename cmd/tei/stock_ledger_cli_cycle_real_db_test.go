@@ -314,14 +314,14 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	}
 	firstHeaders, firstRows := screenTable(t, firstPage)
 	if !reflect.DeepEqual(firstHeaders, []string{
-		"row number", "stock.stock_item.on_hand", "stock.stock_item.on_hand_non_negative",
+		"stock.stock_item.stock_item_id", "row number", "stock.stock_item.on_hand", "stock.stock_item.on_hand_non_negative",
 	}) {
 		t.Fatalf("the first screen's columns are %v", firstHeaders)
 	}
 	if !reflect.DeepEqual(firstRows, [][]string{
-		{"1", "120", "satisfied"},
-		{"2", "0", "satisfied"},
-		{"3", "-15", "not-satisfied"},
+		{"11", "1", "120", "satisfied"},
+		{"12", "2", "0", "satisfied"},
+		{"13", "3", "-15", "not-satisfied"},
 	}) {
 		t.Fatalf("the first screen's rows are %v", firstRows)
 	}
@@ -423,7 +423,7 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	}
 	secondHeaders, secondRows := screenTable(t, secondServer.get(t, "/?warehouse_id=1"))
 	if !reflect.DeepEqual(secondHeaders, []string{
-		"row number", "stock.stock_item.on_hand", "stock.stock_item.reserved",
+		"stock.stock_item.stock_item_id", "row number", "stock.stock_item.on_hand", "stock.stock_item.reserved",
 		"stock.stock_item.on_hand_non_negative", "stock.stock_item.reserved_non_negative",
 	}) {
 		t.Fatalf("the regenerated screen's columns are %v", secondHeaders)
@@ -431,9 +431,9 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	// The regenerated screen must show every answer in its own rule's cell:
 	// row 2 carries the only not-satisfied answer, and it is the added rule's.
 	if !reflect.DeepEqual(secondRows, [][]string{
-		{"1", "120", "20", "satisfied", "satisfied"},
-		{"2", "0", "-5", "satisfied", "not-satisfied"},
-		{"3", "-15", "0", "not-satisfied", "satisfied"},
+		{"11", "1", "120", "20", "satisfied", "satisfied"},
+		{"12", "2", "0", "-5", "satisfied", "not-satisfied"},
+		{"13", "3", "-15", "0", "not-satisfied", "satisfied"},
 	}) {
 		t.Fatalf("the regenerated screen's rows are %v", secondRows)
 	}
@@ -522,7 +522,7 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	}
 	atMostHeaders, atMostRows := screenTable(t, atMostServer.get(t, "/?warehouse_id=1"))
 	if !reflect.DeepEqual(atMostHeaders, []string{
-		"row number", "stock.stock_item.on_hand", "stock.stock_item.reserved",
+		"stock.stock_item.stock_item_id", "row number", "stock.stock_item.on_hand", "stock.stock_item.reserved",
 		"stock.stock_item.on_hand_non_negative", "stock.stock_item.reserved_at_most_on_hand",
 		"stock.stock_item.reserved_non_negative",
 	}) {
@@ -532,9 +532,9 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	// counterexample (0 is not at most -15) in the comparison rule's own cell.
 	// The rule columns follow the generation's rule order (sorted by ID).
 	if !reflect.DeepEqual(atMostRows, [][]string{
-		{"1", "120", "20", "satisfied", "satisfied", "satisfied"},
-		{"2", "0", "-5", "satisfied", "satisfied", "not-satisfied"},
-		{"3", "-15", "0", "not-satisfied", "not-satisfied", "satisfied"},
+		{"11", "1", "120", "20", "satisfied", "satisfied", "satisfied"},
+		{"12", "2", "0", "-5", "satisfied", "satisfied", "not-satisfied"},
+		{"13", "3", "-15", "0", "not-satisfied", "not-satisfied", "satisfied"},
 	}) {
 		t.Fatalf("the comparison screen's rows are %v", atMostRows)
 	}
@@ -627,16 +627,16 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	// on_hand_at_least_reserved < on_hand_non_negative < reserved_at_most_on_hand
 	// < reserved_non_negative.
 	if !reflect.DeepEqual(atLeastHeaders, []string{
-		"row number", "stock.stock_item.on_hand", "stock.stock_item.reserved",
+		"stock.stock_item.stock_item_id", "row number", "stock.stock_item.on_hand", "stock.stock_item.reserved",
 		"stock.stock_item.on_hand_at_least_reserved", "stock.stock_item.on_hand_non_negative",
 		"stock.stock_item.reserved_at_most_on_hand", "stock.stock_item.reserved_non_negative",
 	}) {
 		t.Fatalf("the at-least screen's columns are %v", atLeastHeaders)
 	}
 	if !reflect.DeepEqual(atLeastRows, [][]string{
-		{"1", "120", "20", "satisfied", "satisfied", "satisfied", "satisfied"},
-		{"2", "0", "-5", "satisfied", "satisfied", "satisfied", "not-satisfied"},
-		{"3", "-15", "0", "not-satisfied", "not-satisfied", "not-satisfied", "satisfied"},
+		{"11", "1", "120", "20", "satisfied", "satisfied", "satisfied", "satisfied"},
+		{"12", "2", "0", "-5", "satisfied", "satisfied", "satisfied", "not-satisfied"},
+		{"13", "3", "-15", "0", "not-satisfied", "not-satisfied", "not-satisfied", "satisfied"},
 	}) {
 		t.Fatalf("the at-least screen's rows are %v", atLeastRows)
 	}
@@ -700,9 +700,9 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 		t.Fatalf("the Query change altered the screen's columns: %v", thirdHeaders)
 	}
 	if !reflect.DeepEqual(thirdRows, [][]string{
-		{"1", "-15", "0", "not-satisfied", "satisfied"},
-		{"2", "0", "-5", "satisfied", "not-satisfied"},
-		{"3", "120", "20", "satisfied", "satisfied"},
+		{"13", "1", "-15", "0", "not-satisfied", "satisfied"},
+		{"12", "2", "0", "-5", "satisfied", "not-satisfied"},
+		{"11", "3", "120", "20", "satisfied", "satisfied"},
 	}) {
 		t.Fatalf("the screen after the Query change shows %v", thirdRows)
 	}
@@ -968,7 +968,7 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	}
 	reorderHeaders, reorderRows := screenTable(t, reorderServer.get(t, "/?warehouse_id=1"))
 	if !reflect.DeepEqual(reorderHeaders, []string{
-		"row number", "stock.stock_item.on_hand", "stock.stock_item.reorder_point",
+		"stock.stock_item.stock_item_id", "row number", "stock.stock_item.on_hand", "stock.stock_item.reorder_point",
 		"stock.stock_item.on_hand_at_least_reorder_point", "stock.stock_item.on_hand_non_negative",
 	}) {
 		t.Fatalf("the reorder point screen's columns are %v", reorderHeaders)
@@ -976,9 +976,9 @@ func TestStockLedgerSixStageCycleThroughTheProductCLI(t *testing.T) {
 	// A value that the database returned as NULL is shown as NULL and makes
 	// the comparison undecided; it is not read as zero.
 	if !reflect.DeepEqual(reorderRows, [][]string{
-		{"1", "-15", "-20", "satisfied", "not-satisfied"},
-		{"2", "0", "NULL", "undecided", "satisfied"},
-		{"3", "120", "10", "satisfied", "satisfied"},
+		{"13", "1", "-15", "-20", "satisfied", "not-satisfied"},
+		{"12", "2", "0", "NULL", "undecided", "satisfied"},
+		{"11", "3", "120", "10", "satisfied", "satisfied"},
 	}) {
 		t.Fatalf("the reorder point screen's rows are %v", reorderRows)
 	}
@@ -1856,7 +1856,10 @@ func screenTable(t *testing.T, screen string) ([]string, [][]string) {
 		t.Fatalf("the screen has no table: %s", screen)
 	}
 	var headers []string
-	for _, match := range regexp.MustCompile(`(?s)<th>(.*?)</th>`).FindAllStringSubmatch(rows[0][1], -1) {
+	// A header may carry a class (the generated key column does), so the
+	// pattern must accept attributes; matching a bare <th> would silently drop
+	// the key header while keeping its cell.
+	for _, match := range regexp.MustCompile(`(?s)<th[^>]*>(.*?)</th>`).FindAllStringSubmatch(rows[0][1], -1) {
 		headers = append(headers, cellText(match[1]))
 	}
 	var body [][]string
