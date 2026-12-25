@@ -17,8 +17,15 @@ import (
 // reconciliation. The native PostgreSQL history table has its own lifecycle.
 // Keep it in the original observation, including the drift fingerprint.
 func CompareApplicationSchema(desired, actual physical.SchemaSnapshot, provider environment.DatabaseProvider) (schemadiff.Diff, error) {
-	if provider == environment.ProviderSQLite && !slices.ContainsFunc(desired.Tables, isSQLiteHistory) {
-		actual.Tables = slices.DeleteFunc(slices.Clone(actual.Tables), isSQLiteHistory)
+	if provider == environment.ProviderSQLite && slices.ContainsFunc(actual.Tables, isSQLiteHistory) {
+		declared := slices.IndexFunc(desired.Tables, func(table physical.Table) bool {
+			return strings.EqualFold(table.QualifiedName(), "main."+MigrationHistoryTable)
+		})
+		if declared < 0 {
+			actual.Tables = slices.DeleteFunc(slices.Clone(actual.Tables), isSQLiteHistory)
+		} else if !isSQLiteHistory(desired.Tables[declared]) {
+			return schemadiff.Diff{}, fmt.Errorf("main.%s in the database is the migration history of a generated application, and the model declares another table with that name; give the declared table another name", MigrationHistoryTable)
+		}
 	}
 	if provider != environment.ProviderPostgres {
 		return schemadiff.Compare(desired.Normalize(), actual.Normalize())
