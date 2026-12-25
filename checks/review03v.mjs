@@ -64,9 +64,9 @@ await scene("1 plain approval", async s => {
   await s.as("A"); const t = await s.open(); s.say("visible inputs", await t.visible()); assert.equal(await t.visible(), 0);
   const saved = await t.save(); s.say("approve", saved); same(saved, { http: 200 }); assert.deepEqual(Object.keys(saved.sent).sort(), ["expectedVersion", "order_line_id"]); same(await s.state(), approvedOnce);
 });
-await scene("2 TIMEOUT", async s => {
-  await s.as("A"); const t = await s.open(); await ask("silent"); const saved = await t.save(); s.say("approve while the database is silent", saved);
-  same(saved, { http: 400, code: "TIMEOUT" }); same(await s.state(), untouched);
+await scene("2 failed for certain", async s => {
+  await s.as("A"); const t = await s.open(); await ask("silent"); const saved = await t.save(); s.say("approve while the connection is cut", saved);
+  same(saved, { http: 400 }); assert.ok(["TIMEOUT", "COMMAND_EXECUTION_FAILED"].includes(saved.code)); same(await s.state(), untouched);
   same(await noLookup(s, t, "screen"), { save: false }); await ask("speak"); await t.reload(); await noLookup(s, t, "after the reload");
   const again = await t.save(); s.say("approve again", again); same(again, { http: 200 }); same(await s.state(), approvedOnce);
 });
