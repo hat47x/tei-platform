@@ -341,8 +341,9 @@ func TestResumableAttemptIsRefusedWhenTheJournalCannotBeAsked(t *testing.T) {
 	if bound != nil || !errors.As(err, &refused) || refused.Code != "SAVE_RECEIPT_UNAVAILABLE" {
 		t.Fatalf("store=%v error=%v, want SAVE_RECEIPT_UNAVAILABLE and no store", bound, err)
 	}
-	if strings.Contains(err.Error(), "private") {
-		t.Errorf("the refusal repeats the database's text: %v", err)
+	// The Host logs the cause through LogReason, which leaves out its text.
+	if !errors.Is(err, fake.queryErr) {
+		t.Errorf("the refusal lost its cause: %v", err)
 	}
 	if len(fake.statements) != 1 || !strings.HasPrefix(fake.statements[0], "SELECT EXISTS") {
 		t.Errorf("statements sent: %q, want the one question about the column", fake.statements)
