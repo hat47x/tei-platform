@@ -80,8 +80,8 @@ func isSQLiteHistory(table physical.Table) bool {
 
 // KeepUnmapped leaves out of a plan every removal of a table, a view or a column
 // the Workspace does not map, with the unique constraints, foreign keys and
-// indexes on such a column and the foreign keys to such a table, and of a mapped
-// column's default. It returns what it kept.
+// indexes on such a column and the foreign keys to such a table or column, and of
+// a mapped column's default. It returns what it kept.
 //
 // Neither the version Source nor the applied history records which tables and
 // columns TEI created, so "the mapping no longer names it" cannot be told from
@@ -131,7 +131,9 @@ func KeepUnmapped(diff schemadiff.Diff) (schemadiff.Diff, []string) {
 				if schema == "" { // SQLite observes none: the table is in the same schema.
 					schema, _, _ = strings.Cut(change.Table, ".")
 				}
-				keep = keep || unmappedTable[key(schema+"."+fk.ReferencedTable)]
+				referenced := schema + "." + fk.ReferencedTable
+				keep = keep || unmappedTable[key(referenced)] ||
+					slices.ContainsFunc(fk.ReferencedColumns, func(column string) bool { return unmapped[key(referenced, column)] })
 			}
 			if !keep && unmappedIn[key(change.Table)] && readsUnlistedColumns(change.Index) {
 				keep = true
