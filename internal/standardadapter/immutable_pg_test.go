@@ -25,7 +25,7 @@ func TestADetailSaveKeepsAnImmutableValue(t *testing.T) {
 	const (
 		code      = "school.enrollment.code"
 		stored    = `SELECT string_agg(enrollment_id || ':' || status || ':' || coalesce(code::text, 'NULL') || '/' || revision, ' ' ORDER BY enrollment_id) || ' header/' || (SELECT revision FROM public.ver_courses WHERE course_id = 1) FROM public.ver_enrollments WHERE course_id = 1`
-		other     = `SELECT e.course_id || ':' || e.status || ':' || e.code || '/' || e.revision || ' header/' || c.revision FROM public.ver_enrollments e JOIN public.ver_courses c USING (course_id) WHERE enrollment_id = 20`
+		other     = `SELECT e.course_id || ':' || e.status || '/' || e.revision || ' header/' || c.revision FROM public.ver_enrollments e JOIN public.ver_courses c USING (course_id) WHERE enrollment_id = 20`
 		immutable = "immutable field changed"
 		before    = "10:a:F1/3 11:b:NULL/3 header/3"
 	)
@@ -39,9 +39,9 @@ func TestADetailSaveKeepsAnImmutableValue(t *testing.T) {
 		rows           []detailRow
 		refusal        string
 		writes         string // statements attempted, rolled back or not
-		want           string
+		want           string // the stored rows after the save, or "" when nothing changes
 	}{
-		{"a row of another parent", "text", []detailRow{line(10, "a", "F1"), line(11, "b", nil), line(20, "z", "G1")}, "duplicate key", "1", before},
+		{"a row of another parent", "text", []detailRow{line(10, "a", "F1"), line(11, "b", nil), line(20, "z", "F1")}, "duplicate key", "1", before},
 		{"another value", "text", []detailRow{line(10, "a", "ZZ"), line(11, "b", nil)}, immutable, "0", before},
 		{"another value beside an allowed change", "text", []detailRow{line(10, "new", "ZZ"), line(11, "b", nil)}, immutable, "0", before},
 		{"cleared", "text", []detailRow{line(10, "a", nil), line(11, "b", nil)}, immutable, "0", before},
@@ -52,14 +52,29 @@ func TestADetailSaveKeepsAnImmutableValue(t *testing.T) {
 		{"an added row", "text", []detailRow{line(10, "a", "F1"), line(11, "b", nil), line(12, "c", "N1")}, "", "2", "10:a:F1/3 11:b:NULL/3 12:c:N1/1 header/4"},
 		{"char(n) without its padding", "char(7)", []detailRow{line(10, "a", "F1"), line(11, "b", nil)}, "", "0", before},
 		{"char(n) with its padding", "char(7)", []detailRow{line(10, "a", "F1     "), line(11, "b", nil)}, "", "0", before},
+		{"the same date", "date", []detailRow{line(10, "a", "2026-12-01"), line(11, "b", nil)}, "", "0", ""},
+		{"another date", "date", []detailRow{line(10, "a", "2026-12-02"), line(11, "b", nil)}, immutable, "0", ""},
+		{"the same moment at another offset", "timestamptz", []detailRow{line(10, "a", "2026-12-01T09:00:00+09:00"), line(11, "b", nil)}, "", "0", ""},
+		{"another moment", "timestamptz", []detailRow{line(10, "a", "2026-12-01T09:00:00Z"), line(11, "b", nil)}, immutable, "0", ""},
+		{"the same decimal with another scale", "numeric(12,2)", []detailRow{line(10, "a", "1.5"), line(11, "b", nil)}, "", "0", ""},
+		{"another decimal", "numeric(12,2)", []detailRow{line(10, "a", "1.51"), line(11, "b", nil)}, immutable, "0", ""},
 		{"another char(n)", "char(7)", []detailRow{line(10, "a", "ZZ"), line(11, "b", nil)}, immutable, "0", before},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			storage, seed := persistence.StorageVarchar, "F1"
+			switch test.codeType {
+			case "date":
+				storage, seed = persistence.StorageDate, "2026-12-01"
+			case "timestamptz":
+				storage, seed = persistence.StorageDateTimeTZ, "2026-12-01T00:00:00Z"
+			case "numeric(12,2)":
+				storage, seed = persistence.StorageDecimal, "1.50"
+			}
 			db, read := openDeclaredVersionDatabase(t,
 				`CREATE TABLE public.ver_courses (course_id bigint PRIMARY KEY, course_name text, revision bigint NOT NULL)`,
 				`CREATE TABLE public.ver_enrollments (enrollment_id bigint PRIMARY KEY, course_id bigint NOT NULL REFERENCES public.ver_courses, student_id bigint NOT NULL, status text NOT NULL, revision bigint NOT NULL, code `+test.codeType+`)`,
 				`INSERT INTO public.ver_courses VALUES (1, 'Algebra', 3), (2, 'Biology', 3)`,
-				`INSERT INTO public.ver_enrollments VALUES (10, 1, 500, 'a', 3, 'F1'), (11, 1, 500, 'b', 3, NULL), (20, 2, 500, 'z', 3, 'G1')`,
+				`INSERT INTO public.ver_enrollments VALUES (10, 1, 500, 'a', 3, '`+seed+`'), (11, 1, 500, 'b', 3, NULL), (20, 2, 500, 'z', 3, '`+seed+`')`,
 				// A sequence keeps counting when the transaction is rolled back.
 				`CREATE SEQUENCE public.ver_writes OWNED BY public.ver_courses.course_id`,
 				`CREATE OR REPLACE FUNCTION public.ver_count() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM nextval('public.ver_writes'); RETURN coalesce(NEW, OLD); END $$`,
@@ -70,6 +85,8 @@ func TestADetailSaveKeepsAnImmutableValue(t *testing.T) {
 			declareRevision(&w, 0, courseRevision, true)
 			declareRevision(&w, 1, enrollmentRevision, true)
 			declareImmutableCode(&w, 1, code)
+			column := &w.Persistence[1].Columns[len(w.Persistence[1].Columns)-1]
+			column.Storage = storage
 			adapter, err := standardadapter.NewCollection(w, db, standardadapter.PostgresDialect(), "school_core")
 			if err != nil {
 				t.Fatal(err)
@@ -79,11 +96,14 @@ func TestADetailSaveKeepsAnImmutableValue(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if test.want == "" { // unchanged; the text of a moment depends on the session
+				test.want = read(stored)
+			}
 			result, err := adapter.Invoke(context.Background(), "school.enrollment.save_all_direct", detailInput(digest, test.rows))
 			if test.refusal == "" && (err != nil || result.Outcome != "saved") || test.refusal != "" && (err == nil || !strings.Contains(err.Error(), test.refusal)) {
 				t.Errorf("outcome=%q err=%v, want refusal %q", result.Outcome, err, test.refusal)
 			}
-			if got := read(other); got != "2:z:G1/3 header/3" {
+			if got := read(other); got != "2:z/3 header/3" {
 				t.Errorf("the other parent's row=%q", got)
 			}
 			if got := read(stored); got != test.want {
