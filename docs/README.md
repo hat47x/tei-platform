@@ -21,8 +21,9 @@
 | 要求と検証根拠のつながり | [上位の受け入れシナリオとの追跡関係](../plan/UPSTREAM_ACCEPTANCE_SCENARIO_TRACEABILITY.md) | [TEIの計画](../plan/README.md) |
 | 宣言をどこに書くか（構文の参照） | [構文の参照](syntax-reference.md) | [はじめてTEIを読む方へ](for-readers.md) |
 | 現在どこまで動くか | [現在の実装状況](status.md) | [TEIの計画](../plan/README.md) |
+| 生成アプリで一行を保存し、独立検収まで追う | [受入 #9138](https://github.com/hat47x/tei-platform/issues/9138)（[変更先対応表](https://github.com/hat47x/tei-platform/issues/9138#issuecomment-7886709424)は2026-12-20時点。最新の状態は #9138 の最新の記録で確かめる） | [現在の実装状況](status.md) |
 | 操作契約の実行面（計画所属・順序・再開・同時実行・作用・receipt・委譲）を読む | [操作契約の実行面を読み、確かめる](operation-execution-face.md) | [現在の実装状況](status.md) |
-| 構成・依存関係・実装規約・検証条件を宣言して検査する | [AELによる構成の宣言と検査](ael.md) | [全体構成](architecture.md) |
+| 構成・依存関係・実装規約・検証条件を宣言して検査する | [AELによる構成の宣言と検査](ael.md)／[自分のGoリポジトリへ適用する](ael-adoption.md) | [全体構成](architecture.md) |
 | 実際に動かす | [TEIを動かす](getting-started.md) | [現在の実装状況](status.md) |
 | 小さい例から順に試す | [実行できる例](../examples/README.md) | [TEIを動かす](getting-started.md) |
 | 新しい案件を始める | [案件を始めるためのテンプレート](../templates/README.md) | [TEIを動かす](getting-started.md) |
@@ -31,6 +32,7 @@
 | 自分のプログラムや道具から使う | [外から使える入口](public-surface.md) | [実行できる例](../examples/README.md) |
 | 規則を一つ足して答えが変わるのを確かめる | [はじめての一変更](first-change.md) | [いま進めること](../plan/NOW.md) |
 | 足した規則を書き換えて答えが変わるのを確かめる | [二回目の変更](second-change.md) | [はじめての一変更](first-change.md) |
+| TEI DSL の説明面で規則の誤りを見つけられるかを調べる | [説明面の測定手順](dsl-explanation-measurement-protocol.md) | [参照実装の説明面](../reference/tei-dsl-surface/README.md#explanation初見のレビュー面) |
 | 出荷する Operator の実装を一つ足す | [Operator 実装の追加手順](adding-an-operator.md) | [規則の正規形とOperator署名](../plan/design/RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md) |
 | 業務の判断を決定表として書き、確かめる | [決定表を書く・読む・確かめる](decision-table-authoring.md) | [BRMS決定表の設計記録](../plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md) |
 | 実PostgreSQLの試験をローカルで再現する | [実PostgreSQLスイートのローカル実行](postgres-local-suites.md) | [CIの実PostgreSQL試験](../.github/workflows/tei-postgres-unrun-suites-ci.yml) |

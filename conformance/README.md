@@ -19,8 +19,12 @@
 
 | ケース | 何を確かめるか |
 | --- | --- |
-| `001-positive-decimal` | 正値規則の生成が決定的で、診断を出さず、ケース入力を変えない |
+| `001-positive-decimal` | 正値規則の生成が決定的で、診断を出さず、ケース入力を変えない。**生成したCをハーネスと一緒にコンパイルして実行し**、6行の読み（値4・0・-1・2.5・null・未取得）への三値の答えを期待と照合する |
 | `002-refused-operator-rule` | この適応器の契約外の規則種別を、期待した診断で拒否する（成功しない） |
+| `003-non-negative` | 非負規則（0は成立）を実実行で判定する。0=satisfied・4=satisfied・-1=not-satisfied・2.5=satisfied・null/未取得=undecided の6行を期待と照合 |
+| `004-within` | 範囲規則（low≦値≦high）を実実行で判定する。low境界・high境界・上限外・下限外・高値null(absent as zero)・高値未取得・値null の8行を期待と照合 |
+| `005-required-if` | 条件付き必須を実実行で判定する。トリガーが値を持つときだけ規則が語り、必須属性が無値ならnot-satisfied、トリガーがnullならsatisfied、トリガー未取得で必須属性が無値ならundecided の7行を期待と照合 |
+| `006-not-after` | 2つの日付を実実行で判定する。開始<終了と同日はsatisfied、開始>終了はnot-satisfied、終了がnullなら（if-present）satisfied、開始がnullならundecided、開始未取得+終了nullはsatisfied、終了未取得はundecided の8行を期待と照合 |
 
 `conformance/customer-generator/cases/` の2ケース（顧客が所有する別moduleの生成器を、キットが**import せずプロセスとして駆動**する）:
 
@@ -46,7 +50,7 @@
 ## 誰が読むか
 
 - `internal/codegen/conformance/validationgenadapter/adapter_test.go` が `conformance/validationgen/cases` を読み、適合試験を実行する。
-- `internal/codegen/conformance/cemitadapter/adapter_test.go` が `conformance/cemit/cases` を読み、同じキットを C の Target に実行する。C の実行検査は適応器に走査器（ハーネス）がまだ無いため `not-run` と理由を返す（偽の合格を出さない）。
+- `internal/codegen/conformance/cemitadapter/adapter_test.go` が `conformance/cemit/cases` を読み、同じキットを C の Target に実行する。C の実行検査は、生成した `.c` と適応器のハーネスをそのマシンの C コンパイラでビルドし、行ごとの読（present／null／未取得）に対する三値の答えを実実行から取る。**この適応器が下げる規則（正値・非負・within・required-if・not-after）を走らせ**、同じ値0が「正値では不成立・非負では成立」になること、withinが2属性（値と高値）と定数下限を読み高値nullを`absent as zero`として扱うこと、required-ifがpresence readerで2属性を読み**トリガー未取得はundecided**になること、not-afterが**date readerで2つの日付**を比較し開始>終了はnot-satisfied・終了nullは（if-present）satisfied・開始nullはundecidedになることを含めて照合する。契約外の種別やコンパイラの無いマシンは行ごとの理由付き `not-run` にして偽の合格を出さない。
 - `internal/codegen/conformance/procgenerator/adapter_test.go` が `conformance/customer-generator/cases` を読み、**repository のmoduleではない**顧客生成器をビルドしてキットで判定する。顧客生成器のmoduleは一時ディレクトリに作られ、その依存に `tei` を含まないことを試験が確かめる。プロセス契約は実行検査のハーネスを定めていないため、実行検査を宣言したケースは `not-run` と理由を返す。
 - 説明の正本は [生成器の適合試験キットの設計](../plan/design/GENERATOR_CONFORMANCE_KIT_2026-12.md) と
   [実装状況](../docs/status.md) の「生成器の適合試験キット」の行。ここには役割と構成だけを置き、設計の説明を複製しない。

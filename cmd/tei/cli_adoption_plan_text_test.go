@@ -195,4 +195,96 @@ func TestAdoptionPlanTextRendersRelationAndNextActionRows(t *testing.T) {
 	}
 }
 
+// The text form names the surface the next step goes to, and only that one:
+// a summary that lists every alternative surface is no longer a one-line
+// summary, and a step printed without its owner sends the reader looking it up.
+func TestAdoptionPlanTextNamesTheOwnerSurfaceOfANextStep(t *testing.T) {
+	var out bytes.Buffer
+	writeAdoptionTextOwners(&out, []adoption.OwnerHandoff{
+		{Command: "tei adoption-plan -aspect model-candidate", Followable: true},
+		{Command: "tei db-introspect", Followable: true},
+		{Command: "tei three-element rea-intake", Followable: true},
+	})
+	if got, want := out.String(), "  owner: tei adoption-plan -aspect model-candidate\n  more surfaces: 2 (see the JSON or -aspect next-actions)\n"; got != want {
+		t.Fatalf("owner line=%q, want %q", got, want)
+	}
+
+	// A surface that needs another command first states that command, so the
+	// reader does not run a command that cannot work alone.
+	out.Reset()
+	writeAdoptionTextOwners(&out, []adoption.OwnerHandoff{{
+		Command:      "tei knowledge-data-design-candidate-review",
+		Followable:   false,
+		Prerequisite: &adoption.HandoffPrerequisite{Command: "tei knowledge-context", Produces: "-data-design-candidate-fingerprint"},
+	}})
+	want := "  owner: tei knowledge-data-design-candidate-review  (first: tei knowledge-context, which produces -data-design-candidate-fingerprint)\n"
+	if got := out.String(); got != want {
+		t.Fatalf("owner line=%q, want %q", got, want)
+	}
+
+	// An empty owner list prints nothing: a step that this package hands nowhere
+	// must not look like a step with an owner.
+	out.Reset()
+	writeAdoptionTextOwners(&out, nil)
+	if out.String() != "" {
+		t.Fatalf("an empty owner list printed %q", out.String())
+	}
+}
+
+// At scale, every table can carry the same candidate diagnostics. Printing that
+// line under every row turns a forty-table report into eighty lines of the same
+// sentence and buries the rows. The summary is stated once when it is uniform,
+// and each table keeps its own diagnostics when they differ.
+func TestAdoptionPlanTextStatesUniformDiagnosticsOnce(t *testing.T) {
+	makeTable := func(name string, diagnostics []string) adoption.TableAdoption {
+		return adoption.TableAdoption{
+			Table: name, State: adoption.CoverageCandidateOnly, NextStep: adoption.StepModelTable,
+			CandidateDiagnostics: diagnostics,
+		}
+	}
+	plan := adoption.Plan{
+		Database: "sales_core",
+		Tables: []adoption.TableAdoption{
+			makeTable("public.t01", []string{"physical-pk-requires-owner-acceptance"}),
+			makeTable("public.t02", []string{"physical-pk-requires-owner-acceptance"}),
+			makeTable("public.t03", []string{"physical-pk-requires-owner-acceptance"}),
+		},
+		Totals: adoption.PlanTotals{Tables: 3, CandidateOnly: 3},
+	}
+	var out bytes.Buffer
+	if err := writeAdoptionTablesText(&out, plan); err != nil {
+		t.Fatalf("uniform: %v", err)
+	}
+	if strings.Count(out.String(), "physical-pk-requires-owner-acceptance") != 1 {
+		t.Fatalf("the uniform diagnostic is repeated:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "candidate diagnostics (all 3 tables): physical-pk-requires-owner-acceptance") {
+		t.Fatalf("the uniform diagnostic is not summarised once:\n%s", out.String())
+	}
+
+	// The diagnostics differ, so each table must state its own.
+	plan.Tables[2].CandidateDiagnostics = []string{"no-candidate-key"}
+	out.Reset()
+	if err := writeAdoptionTablesText(&out, plan); err != nil {
+		t.Fatalf("mixed: %v", err)
+	}
+	if !strings.Contains(out.String(), "  candidate diagnostics: physical-pk-requires-owner-acceptance") ||
+		!strings.Contains(out.String(), "  candidate diagnostics: no-candidate-key") {
+		t.Fatalf("a table lost its own diagnostics:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "(all 3 tables)") {
+		t.Fatalf("a mixed report still summarised as uniform:\n%s", out.String())
+	}
+
+	// One table differs only by having no diagnostics: that is not uniform either.
+	plan.Tables[1].CandidateDiagnostics = nil
+	out.Reset()
+	if err := writeAdoptionTablesText(&out, plan); err != nil {
+		t.Fatalf("one-empty: %v", err)
+	}
+	if strings.Contains(out.String(), "(all 3 tables)") {
+		t.Fatalf("a report with one empty row was summarised as uniform:\n%s", out.String())
+	}
+}
+
 var _ io.Writer = (*bytes.Buffer)(nil)

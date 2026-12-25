@@ -18,6 +18,7 @@ on:
       - '.github/workflows/tei-stock-ledger-postgres-ci.yml'
       - 'examples/stock-ledger/**'
       - 'testdata/stock-ledger/**'
+      - 'tools/readme-bdd/**'
       - 'cmd/tei/**'
       - 'internal/workspace/**'
       - 'internal/validation/**'
@@ -106,9 +107,10 @@ jobs:
           export TEI_VIEW_PG_CONFIRM_ISOLATED='tei_stock_ledger_e2e'
           test -n "$TEI_VIEW_PG_DSN" || { echo "TEI_VIEW_PG_DSN is empty; the test would skip" >&2; exit 1; }
           log="$RUNNER_TEMP/stock-ledger-go-test.log"
-          go test -count=1 -v -timeout 15m \
-            -run '^TestStockLedgerReadsRealPostgresThroughTheProductCLI$' \
-            ./cmd/tei | tee "$log"
+          # BEGIN generated: ci-selection run "^TestStockLedgerReadsRealPostgresThroughTheProductCLI$"
+          go test -count=1 -v -timeout 15m -run '^TestStockLedgerReadsRealPostgresThroughTheProductCLI$' \
+            ./cmd/tei | tee -a "$log"
+          # END generated: ci-selection run "^TestStockLedgerReadsRealPostgresThroughTheProductCLI$"
           # A SKIP whose reason names the DSN means the environment did not reach the
           # test. A skipped test exits 0, so the skip is rejected here instead.
           bash tools/check-real-postgres-skip.sh "$log"
@@ -119,6 +121,8 @@ jobs:
           fi
           grep -q -- '--- PASS: TestStockLedgerReadsRealPostgresThroughTheProductCLI' "$log"
           echo "stock ledger real-PostgreSQL read: PASS"
+          # Keep the full acceptance above; also verify the README's narrower selector.
+          TEI_README_BDD_STOCK_LEDGER=1 go run ./tools/readme-bdd -readme examples/stock-ledger/README.md -require-all
       - name: 在庫台帳の一覧を実PostgreSQLから読む
         shell: bash
         run: |
@@ -127,9 +131,10 @@ jobs:
           export TEI_VIEW_PG_CONFIRM_ISOLATED='tei_stock_list_e2e'
           test -n "$TEI_VIEW_PG_DSN" || { echo "TEI_VIEW_PG_DSN is empty; the test would skip" >&2; exit 1; }
           log="$RUNNER_TEMP/stock-list-go-test.log"
-          go test -count=1 -v -timeout 15m \
-            -run '^TestStockListReadsRealPostgresThroughTheProductCLI$' \
-            ./cmd/tei | tee "$log"
+          # BEGIN generated: ci-selection run "^TestStockListReadsRealPostgresThroughTheProductCLI$"
+          go test -count=1 -v -timeout 15m -run '^TestStockListReadsRealPostgresThroughTheProductCLI$' \
+            ./cmd/tei | tee -a "$log"
+          # END generated: ci-selection run "^TestStockListReadsRealPostgresThroughTheProductCLI$"
           # Same rule as the stock ledger step: a skip whose reason names the DSN means
           # the environment did not reach the test, and a skipped test exits 0.
           bash tools/check-real-postgres-skip.sh "$log"
@@ -150,9 +155,10 @@ jobs:
           export TEI_VIEW_PG_CONFIRM_ISOLATED='tei_stock_list_e2e'
           test -n "$TEI_VIEW_PG_DSN" || { echo "TEI_VIEW_PG_DSN is empty; the test would skip" >&2; exit 1; }
           log="$RUNNER_TEMP/stock-count-list-go-test.log"
-          go test -count=1 -v -timeout 15m \
-            -run '^TestStockCountListReadsRealPostgresThroughTheProductCLI$' \
-            ./cmd/tei | tee "$log"
+          # BEGIN generated: ci-selection run "^TestStockCountListReadsRealPostgresThroughTheProductCLI$"
+          go test -count=1 -v -timeout 15m -run '^TestStockCountListReadsRealPostgresThroughTheProductCLI$' \
+            ./cmd/tei | tee -a "$log"
+          # END generated: ci-selection run "^TestStockCountListReadsRealPostgresThroughTheProductCLI$"
           bash tools/check-real-postgres-skip.sh "$log"
           if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
             echo "the stock count list test failed:" >&2
@@ -174,9 +180,10 @@ jobs:
           export TEI_DATABASE_CREDENTIAL="$TEI_VIEW_PG_DSN"
           test -n "$TEI_VIEW_PG_DSN" || { echo "TEI_VIEW_PG_DSN is empty; the test would skip" >&2; exit 1; }
           log="$RUNNER_TEMP/stock-ledger-cycle-go-test.log"
-          go test -count=1 -v -timeout 15m \
-            -run '^TestStockLedgerSixStageCycleThroughTheProductCLI$' \
-            ./cmd/tei | tee "$log"
+          # BEGIN generated: ci-selection run "^TestStockLedgerSixStageCycleThroughTheProductCLI$"
+          go test -count=1 -v -timeout 15m -run '^TestStockLedgerSixStageCycleThroughTheProductCLI$' \
+            ./cmd/tei | tee -a "$log"
+          # END generated: ci-selection run "^TestStockLedgerSixStageCycleThroughTheProductCLI$"
           bash tools/check-real-postgres-skip.sh "$log"
           if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
             echo "the stock ledger cycle failed:" >&2

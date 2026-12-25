@@ -163,6 +163,7 @@ rule sales.order_line.unit_price_non_negative:
   : "${TEI_FIRST_WORKSPACE:?}" "${TEI_VIEW_PG_DSN:?}"
   work=$(mktemp -d)
   trap 'rm -rf -- "$work"' 0
+  trap 'exit 130' INT
   ./tei target -workspace "$TEI_FIRST_WORKSPACE" -out "$work/out" \
     -module example.com/firstchange -build -no-checkout \
     -reader sales_core/sales_core.order_line/find_by_order/sql/postgres \
@@ -181,15 +182,22 @@ app.chmod(0o700)
 PY
   export TEI_TARGET_PG_DSN="$TEI_VIEW_PG_DSN"
   export TEI_TARGET_ADDR=127.0.0.1:8080
+  record="${work}-record"
+  mkdir "$record"
+  cp "$work/build.json" "$work/out/build-closure.json" "$record/"
+  echo "受入記録の保存先（この試行の結果）: $record"
+  echo "受入記録の元（終了時に消える）: $work"
   "$work/app" -serve
 )
 ```
 
-初回の[手順5](first-change.md#5-webの画面で同じ答えを見る)と同様に、起動した端末の `serving on` のアドレスとアプリが動き続けていることを確かめる。エラーで終了したらブラウザを開かない。ポートを変更する場合は、上のコードブロック内の `TEI_TARGET_ADDR` と以下の URL を合わせる。
+初回の[手順5](first-change.md#5-webの画面で同じ答えを見る)と同様に、起動した端末の `serving on` のアドレスとアプリが動き続けていることを確かめる。エラーで終了したらブラウザを開かない。ポートを変更する場合は、上のコードブロック内の `TEI_TARGET_ADDR` と以下の URL を合わせる。**前の試行のアプリが同じポートに残っている場合の確認と停止は、初回の[手順5のWindowsの注意](first-change.md#5-webの画面で同じ答えを見る)にある。** 自分が起動したものでないプロセスは止めない。
 
 [受注1001](http://127.0.0.1:8080/?order_id=1001) を開き、単価の列の判定見出しが `sales.order_line.unit_price_non_negative` になったことを確認する。単価0の行は `satisfied` に変わり、数量0の行の数量判定は `not-satisfied` のままになる。[受注1002](http://127.0.0.1:8080/?order_id=1002) は2行とも両規則が成立し、[受注1003](http://127.0.0.1:8080/?order_id=1003) は `No rows.` になる。行番号は表示位置を表す。主キーは手順3の結果で確認する。
 
-確認後は Ctrl+C で止める。一時ディレクトリの生成物は削除される。初回と同様に生成物のダイジェストを照合し、生成記録にコミットは含めない。
+受入記録を残す場合は、アプリを止める前に、手順4の起動時に表示される「受入記録の保存先」と「受入記録の元」を使って[初回の記録ブロック](first-change.md#初回利用者による完走の受入)を実行する。規則を書き換えて生成し直したため、初回の記録とは別の試行として残す。
+
+確認後は Ctrl+C で止める。`$work` と一時ディレクトリは削除されるが、「受入記録の保存先」は残る。初回と同様に生成物のダイジェストを照合し、生成記録にコミットは含めない。
 
 **Windowsで実行する場合**は、初回の手順5に書いた二点の注意がそのまま当てはまる（生成される実行ファイルに `.exe` が付かないこと、`-build` が使う一時ディレクトリの書込み許可）。正本は[初回の手順5](first-change.md#5-webの画面で同じ答えを見る)に置き、ここには複製しない。
 

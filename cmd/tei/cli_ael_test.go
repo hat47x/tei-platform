@@ -95,6 +95,66 @@ func TestAELCheckTextNamesLocation(t *testing.T) {
 	}
 }
 
+// TestAELCheckTextNamesTheNestedModulesItDidNotScan separates "clean" from
+// "read": a count alone does not say which trees the scan skipped, and a
+// declaration can own a path that contains another module. The rendering must
+// name the skipped directories, and must not invent the line when there are
+// none.
+func TestAELCheckTextNamesTheNestedModulesItDidNotScan(t *testing.T) {
+	var out bytes.Buffer
+	writeAELCheckText(&out, ael.Report{
+		Kind:        ael.CheckKind,
+		Root:        "fixture",
+		Module:      "tei",
+		Declaration: ael.DeclarationRef{Path: "ael/fixture.json", Digest: "sha256:00", Name: "fixture"},
+		Scope: ael.ScanScope{
+			Roots:         []string{"."},
+			NestedModules: []string{"cmd/studio", "tools/plugin-registry"},
+		},
+		Status:   "clean",
+		Findings: []ael.Finding{},
+	})
+	text := out.String()
+	if !strings.Contains(text, "nested-modules-not-scanned: cmd/studio, tools/plugin-registry") {
+		t.Fatalf("text report does not name the skipped nested modules:\n%s", text)
+	}
+
+	// The other half of the distinction: a declaration that opted a nested
+	// module in must say so, so a reader can see what the result covers.
+	out.Reset()
+	writeAELCheckText(&out, ael.Report{
+		Kind:        ael.CheckKind,
+		Root:        "fixture",
+		Module:      "tei",
+		Declaration: ael.DeclarationRef{Path: "ael/fixture.json", Digest: "sha256:00", Name: "fixture"},
+		Scope: ael.ScanScope{
+			Roots:             []string{"."},
+			ReadNestedModules: []string{"plugin/extra"},
+			NestedModules:     []string{"fixtures"},
+		},
+		Status:   "clean",
+		Findings: []ael.Finding{},
+	})
+	text = out.String()
+	if !strings.Contains(text, "nested-modules-read: plugin/extra") {
+		t.Fatalf("text report does not name the nested modules it read:\n%s", text)
+	}
+
+	out.Reset()
+	writeAELCheckText(&out, ael.Report{
+		Kind:        ael.CheckKind,
+		Root:        "fixture",
+		Module:      "tei",
+		Declaration: ael.DeclarationRef{Path: "ael/fixture.json", Digest: "sha256:00", Name: "fixture"},
+		Scope:       ael.ScanScope{Roots: []string{"."}},
+		Status:      "clean",
+		Findings:    []ael.Finding{},
+	})
+	if strings.Contains(out.String(), "nested-modules-not-scanned") {
+		t.Fatalf("text report invented a skipped-module line with none:\n%s", out.String())
+	}
+}
+
 // TestAELVerifyReportsFailure fixes the verify contract: a declared command
 // whose exit code contradicts the declaration exits 1 and names the failure.
 func TestAELVerifyReportsFailure(t *testing.T) {
@@ -127,6 +187,43 @@ func TestAELVerifyReportsFailure(t *testing.T) {
 	}
 	if report.Kind != ael.VerifyKind || report.Status != ael.VerifyFailed || report.Summary.Failed != 1 {
 		t.Fatalf("report = %+v, want one failed verification", report)
+	}
+}
+
+// TestAELVerifyTextNamesTheJudgedRepository fixes the human rendering of
+// verify: a reader must be able to see which module and scan scope the executed
+// conditions were exercised against. The skipped/read nested-module lines are
+// part of that scope.
+func TestAELVerifyTextNamesTheJudgedRepository(t *testing.T) {
+	var out bytes.Buffer
+	writeAELVerifyText(&out, ael.VerifyReport{
+		Kind:   ael.VerifyKind,
+		Root:   "fixture",
+		Module: "example.com/acme-orders",
+		Declaration: ael.DeclarationRef{
+			Path: "ael/fixture.json", Digest: "sha256:00", Name: "fixture",
+		},
+		Scope: ael.ScanScope{
+			Roots:             []string{"."},
+			Files:             42,
+			NestedModules:     []string{"fixtures"},
+			ReadNestedModules: []string{"plugin/extra"},
+		},
+		Summary: ael.VerifySummary{Total: 1, Passed: 1},
+		Status:  ael.VerifyPassed,
+		Results: []ael.VerificationRun{},
+	})
+	text := out.String()
+	for _, wanted := range []string{
+		"module=example.com/acme-orders",
+		"scope: roots=. files=42",
+		"nested-modules-not-scanned: fixtures",
+		"nested-modules-read: plugin/extra",
+		"verifications=1 passed=1",
+	} {
+		if !strings.Contains(text, wanted) {
+			t.Fatalf("verify text does not contain %q:\n%s", wanted, text)
+		}
 	}
 }
 

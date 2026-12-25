@@ -1,0 +1,22 @@
+{
+  "demo.metric": {
+    "coverage": "complete",
+    "rows": [
+      {
+        "demo.metric.amount": 3,
+        "demo.metric.limit": 8,
+        "demo.metric.code": "A"
+      },
+      {
+        "demo.metric.amount": 5,
+        "demo.metric.limit": 8,
+        "demo.metric.code": "B"
+      },
+      {
+        "demo.metric.amount": null,
+        "demo.metric.limit": 8,
+        "demo.metric.code": "C"
+      }
+    ]
+  }
+}

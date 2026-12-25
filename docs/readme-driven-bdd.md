@@ -89,6 +89,8 @@ README駆動BDDは、**一つのREADMEの節**に制約の表と実行可能な�
 6. **権限を主張しない。** PASSは、その版・その環境で観測した範囲の一致だけを言う。意味受理、配備、認可、実DBの副作用、読取範囲の完全性を意味しない。
 7. **変更した側と既存機能側を分けて列挙する。** `-list -changed-path` は、明示された出典リンクと一致した例を `selection.candidates`、一致しなかった例を `selection.notSelected` に分ける。両者は重複せず、解析できた全例を覆う。候補は変更した側の再検証に、`notSelected` は既存機能側の回帰確認に使う。**どちらも実行して初めて確かめられ、列挙だけでは影響の有無を主張しない。** 採用・置換で「変更したパスがすべて例に名指しされている」ことを要求する場合は `-require-match` を使う。一致しないパスがあれば計画を出した後に終了コード1で失敗する。これは例による被覆の確認であり、影響範囲や既存機能の無事の証明ではない。
 
+8. **実環境がない場合は未実行を報告する。** 任意の `requires` の書き方と集計は[検証ツールの契約](../tools/readme-bdd/README.md#結果の見方)を参照する。宣言の読取りと、接続・認証・業務結果の実測を分ける。既存の使い捨て環境の受入を呼ぶ場合は、終了コードだけでなく対象試験の合格を検査し、独立Expectedを複製しない。CI全体の試験選択は [#8494](https://github.com/hat47x/tei-platform/issues/8494)・[#8515](https://github.com/hat47x/tei-platform/issues/8515) の範囲とする。
+
 ## 5. 生成AIが自律開発に使う循環
 
 ```text
@@ -168,7 +170,7 @@ selection.notSelected → その例も含めて -discover で全例を実行（�
 3. `argv` はシェルを介さず実行する。`cwd` はリポジトリのルートからの相対パス。
 4. `expect` は観測だけを持つ（終了コード、stdoutのJSON部分一致・配列の一件一致・文字列、stderrの文字列）。**期待を実測から更新しない。**
 
-この四つを満たす限り、TEIのチェッカは必須ではない。逆に、TEIのチェッカを使う場合も、外部ハーネスが読むブロックを増やす必要はない（同じブロックを両方が読む）。
+この四つを満たす限り、TEIのチェッカは必須ではない。ただし `requires` を宣言した例は、その前提を扱えるハーネスでのみ実行する。未対応のハーネスは前提を無視して起動せず、未実行を報告する。同じブロックを両方で読み、期待を転記しない。
 
 ### 転記を避ける
 
@@ -178,7 +180,57 @@ selection.notSelected → その例も含めて -discover で全例を実行（�
 
 逆に、期待が文書の散文にしかない場合（例: 「例外が期間外なら義務は残る」という一文）は、節の `expect` がその一文の**実行可能な写し**になる。この写しは転記ではなく、散文の意味を機械が読める形に一度だけ置いたものである。どちらに置いたかを、制約表の「独立Expectedの由来」欄へ書く。
 
-## 9. 関連
+## 9. 変更の計画と実行
+
+**変更を入れるときは、一つの計画から「変更した側」と「既存機能側」の両方を実行する。** 計画はコマンドの出力（JSON）であり、登録一覧ではない。
+
+```text
+go run ./tools/readme-bdd -discover -list -changed-path <変更したリポジトリ相対パス> -json
+        ↓
+selection.candidates   根拠ごとの候補（basis: readme / provenance-link / argv-path / argv-dir）
+selection.cases        再検証する例の一覧（同じ例は一度だけ）
+selection.notSelected  選ばれなかった例（既存機能側）
+selection.unmatchedPaths  解析できた文書の範囲で一致しなかった入力
+```
+
+| 側 | 何を実行するか | 何を言えるか |
+| --- | --- | --- |
+| 変更した側 | `selection.cases` の各例を、その文書の `sectionSha256` を付けて `-case` で単独再実行する | その例が書いた観測と、いまの実測が一致したこと |
+| 既存機能側 | `-discover` で全例を実行する（`selection.notSelected` を含む） | 既存の約束が今も成立したこと |
+
+**一つの変更を計画から実行する例（2026年12月18日の実測）。** 出荷例の `examples/project-index/nested/semantic/sales/capability.tei` を変えた場合である。
+
+```text
+変更したパス ──▶ -discover -list -changed-path
+                   ├─ selection.candidates   4件（I5 は provenance-link と argv-dir の二根拠、I3・I4 は argv-dir）
+                   ├─ selection.cases        3件（I3・I4・I5。同じ例は一度だけ）
+                   └─ selection.notSelected  49件（例: I1・I2）
+                          │
+        ┌─────────────────┴──────────────────┐
+        ▼                                    ▼
+ -case × 3（各文書の sectionSha256）   -discover（全52例）
+ PASS（変更した側）                   PASS（既存機能側）
+```
+
+- 変更した側: `go run ./tools/readme-bdd -readme examples/project-index/README.md -case <caseId> -expect-section-sha256 <その文書のsectionSha256> -json` を `selection.cases` の件数だけ繰り返す。各回で `selectedCase` が一致し、除外件数が 4（その文書の例5件のうち1件を選んだため）であることを確かめる。
+- 既存機能側: `go run ./tools/readme-bdd -discover` を実行し、`selection.notSelected` の例も含めて全例がPASSすることを確かめる。
+- 被覆を要求する場合: 同じ `-changed-path` に `-require-match` を付ける。未名指しのパスがあれば計画を出した後に終了コード1になる。
+
+件数はこの時点の実測であり、例を足せば増える。固定値として扱わない。
+**`-require-match` は採用・置換で使う。** 指定したすべての変更パスが、解析できた文書のいずれかの例に名指しされていることを要求する。一致しないパスがあれば、計画JSONを出した後に終了コード1で失敗し、未一致のパスを名指しする。解析に失敗した文書がある場合は、パスの不一致ではなく解析失敗を理由にする。
+
+**置換で例を減らすときは、件数下限を同じ変更で下げる。** `TestDiscoveredRepositoryReadmesPass` は発見した例数が `minDiscoveredCases` を割ったことを失敗として報告する。改名・移動は件数も名指し回帰下限も変えないため、差分レビューと名指し回帰下限（`required`）が担う。
+
+**この計画が言わないこと。**
+
+- 候補は「明示された出典リンクまたは例の `argv` がそのパスを名指す」だけを根拠にする。影響の完全な特定でも、依存グラフの探索でもない。
+- `notSelected` は「影響を受けない」証明ではない。既存側も実行して初めて確かめられる。
+- `-case` の節ピンはREADMEの節の一致だけを示す。DSL・独立Expected・実行環境の同一性は保証しない。
+- まだ実行できない例（環境が無いもの）の区別は、この計画の外にある。未実行をPASSと読まない扱いは、別の変更で扱う。
+
+**外部から使うとき。** CLI・Plugin・Studio・CIは同じ計画JSONを読む。`selection.cases` を反復し、文書の `sectionSha256` を付けて自分の実行器で再実行すればよい。実行器・登録・プロセスの強制は無い。
+
+## 10. 関連
 
 - [開発エージェント作業ガイド](agent-development-guide.md) §3（独立Expected、fail-closed）
 - [TEI文書品質ガイド](documentation-quality.md) §5（具体例を設計検証に使う）

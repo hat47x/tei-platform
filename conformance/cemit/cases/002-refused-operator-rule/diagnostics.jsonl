@@ -1,1 +1,1 @@
-{"code":"UNSUPPORTED_RULE","message":"cemit lowers positive rules in this adapter\u0027s contract; the design states operator for sales.order_line.quantity_within_limit"}
+{"code":"UNSUPPORTED_RULE","message":"cemit lowers positive, non-negative and within rules in this adapter\u0027s contract; the design states operator for sales.order_line.quantity_within_limit"}

@@ -9,7 +9,7 @@
     "description": "Derived from one TEI operation contract. The request and response schemas are derived; the HTTP route is not.",
     "x-tei-source": {
       "contractSchemaVersion": "tei.operations.operation-contract/v0",
-      "surfaceRule": "tei.operation-surface/standard-crud/v3",
+      "surfaceRule": "tei.operation-surface/standard-crud/v6",
       "worldFingerprint": "sha256:408f5a4fc5c946df0beeac13db9c72a5c721c37b6d4397c78541be8e2d014c6a",
       "modelRevision": "sha256:0368e799a2cf03ad45f7d9fbd25877ad611ac17f06ccb125be27255f6078ac0c",
       "workspace": {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 )
@@ -147,6 +148,7 @@ func (e *runExecution) executeFanoutStep(ctx context.Context, step Step) stepOut
 			break
 		}
 	}
+	sort.Slice(report.Items, func(i, j int) bool { return report.Items[i].Index < report.Items[j].Index })
 	// One aggregate record is the step's evidence. Its digest is what a later
 	// verification or a carried resume re-observes; per-item stdout/stderr are
 	// kept under the item directories for a human.

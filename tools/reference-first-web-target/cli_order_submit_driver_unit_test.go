@@ -43,12 +43,13 @@ func TestRunnerOrderSubmitCLIDriverLinePerDisposition(t *testing.T) {
 	}{
 		{"committed", &scriptedRunner{exec: effectcommit.Result{Status: effectcommit.StatusCommitted, Receipt: effectcommit.Receipt{OperationID: "op"}}}, []string{"submit-order", "7"}, cliExitOK, "submitted order 7 operation=op"},
 		{"replayed", &scriptedRunner{exec: effectcommit.Result{Status: effectcommit.StatusReplayed, Receipt: effectcommit.Receipt{OperationID: "op"}}}, []string{"submit-order", "7"}, cliExitOK, "already submitted order 7 operation=op"},
-		{"denied", &scriptedRunner{exec: effectcommit.Result{Status: effectcommit.StatusDenied}}, []string{"submit-order", "7"}, cliExitNotCommitted, "not submitted order 7 (denied)"},
-		{"conflict", &scriptedRunner{exec: effectcommit.Result{Status: effectcommit.StatusConflict}}, []string{"submit-order", "7"}, cliExitNotCommitted, "not submitted order 7 (resource-conflict)"},
+		{"denied", &scriptedRunner{exec: effectcommit.Result{Status: effectcommit.StatusDenied}}, []string{"submit-order", "7"}, cliExitNotCommitted, "not submitted order 7 (denied); review the reason before retrying"},
+		{"conflict", &scriptedRunner{exec: effectcommit.Result{Status: effectcommit.StatusConflict}}, []string{"submit-order", "7"}, cliExitNotCommitted, "not submitted order 7 (resource-conflict); re-read the order before a new operation"},
 		{"uncertain", &scriptedRunner{execErr: unc}, []string{"submit-order", "7"}, cliExitUncertain, "unconfirmed order 7; run lookup-order 7"},
-		{"failed", &scriptedRunner{execErr: errors.New("boom")}, []string{"submit-order", "7"}, cliExitFailed, "failed order 7"},
-		{"lookup-not-recorded", &scriptedRunner{look: effectcommit.Result{Status: effectcommit.StatusNotRecorded}}, []string{"lookup-order", "7"}, cliExitNotRecorded, "no record for order 7"},
-		{"lookup-denied", &scriptedRunner{look: effectcommit.Result{Status: effectcommit.StatusDenied}}, []string{"lookup-order", "7"}, cliExitNotCommitted, "not submitted order 7 (denied)"},
+		{"failed", &scriptedRunner{execErr: errors.New("boom")}, []string{"submit-order", "7"}, cliExitFailed, "failed order 7; inspect the result with lookup-order 7"},
+		{"lookup-not-recorded", &scriptedRunner{look: effectcommit.Result{Status: effectcommit.StatusNotRecorded}}, []string{"lookup-order", "7"}, cliExitNotRecorded, "no record for order 7; inspect the order before retrying"},
+		{"lookup-denied", &scriptedRunner{look: effectcommit.Result{Status: effectcommit.StatusDenied}}, []string{"lookup-order", "7"}, cliExitFailed, "could not look up order 7 (denied); whether it was submitted is not known"},
+		{"lookup-failed", &scriptedRunner{lookErr: errors.New("boom")}, []string{"lookup-order", "7"}, cliExitFailed, "could not look up order 7; whether it was submitted is not known"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer

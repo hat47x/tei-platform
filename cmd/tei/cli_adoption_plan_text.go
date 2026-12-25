@@ -82,6 +82,23 @@ func writeAdoptionTablesText(out io.Writer, plan adoption.Plan) error {
 	if _, err := fmt.Fprintf(out, "database %s  aspect tables  (read-only)\n", plan.Database); err != nil {
 		return err
 	}
+	totals := plan.Totals
+	if _, err := fmt.Fprintf(out,
+		"tables=%d  modelled=%d  mapped-with-drift=%d  candidate-only=%d  unexplained=%d\n",
+		totals.Tables, totals.Modelled, totals.MappedWithDrift, totals.CandidateOnly, totals.Unexplained); err != nil {
+		return err
+	}
+	// At scale the projection reports the same candidate diagnostics for every
+	// table, and one line per table repeats it into hundreds of identical lines.
+	// When every table carries the same diagnostics, they are stated once; when
+	// they differ, each table states its own below its line.
+	uniformDiagnostics := adoptionTextUniformDiagnostics(plan.Tables)
+	if uniformDiagnostics != nil {
+		if _, err := fmt.Fprintf(out, "candidate diagnostics (all %d tables): %s\n",
+			len(plan.Tables), strings.Join(uniformDiagnostics, ", ")); err != nil {
+			return err
+		}
+	}
 	for _, table := range plan.Tables {
 		data := string(table.SemanticData)
 		if data == "" {
@@ -101,15 +118,19 @@ func writeAdoptionTablesText(out io.Writer, plan adoption.Plan) error {
 		if err := writeAdoptionTextDetail(out, "nullability drift", table.NullabilityDrift); err != nil {
 			return err
 		}
-		if err := writeAdoptionTextDetail(out, "candidate diagnostics", table.CandidateDiagnostics); err != nil {
-			return err
+		if uniformDiagnostics == nil {
+			if err := writeAdoptionTextDetail(out, "candidate diagnostics", table.CandidateDiagnostics); err != nil {
+				return err
+			}
 		}
-	}
-	totals := plan.Totals
-	if _, err := fmt.Fprintf(out,
-		"tables=%d  modelled=%d  mapped-with-drift=%d  candidate-only=%d  unexplained=%d\n",
-		totals.Tables, totals.Modelled, totals.MappedWithDrift, totals.CandidateOnly, totals.Unexplained); err != nil {
-		return err
+		// A next step whose owner surface is not printed is a step the reader
+		// has to look up. The text form names it here, including the prerequisite
+		// when the surface cannot run alone: an `author-candidate-key` row goes to
+		// an Owner decision, and that decision is reached through a command whose
+		// argument comes from another command.
+		if table.NextStep != adoption.StepNone {
+			writeAdoptionTextOwners(out, table.Owner)
+		}
 	}
 	fmt.Fprintln(out, "the plan is read-only: it changes no Source, database or World; a plan is not evidence that a migration was applied")
 	return nil
@@ -120,6 +141,13 @@ func writeAdoptionTablesText(out io.Writer, plan adoption.Plan) error {
 // declared one so a reader sees the correspondence the plan reported.
 func writeAdoptionRelationText(out io.Writer, plan adoption.RelationPlan) error {
 	if _, err := fmt.Fprintf(out, "database %s  aspect relations  (read-only)\n", plan.Database); err != nil {
+		return err
+	}
+	totals := plan.Totals
+	if _, err := fmt.Fprintf(out,
+		"relations=%d  modelled=%d  accepted-not-stored=%d  stored-not-accepted=%d  candidate-only=%d  unexplained=%d\n",
+		totals.Relations, totals.Modelled, totals.AcceptedNotStored,
+		totals.StoredNotAccepted, totals.CandidateOnly, totals.Unexplained); err != nil {
 		return err
 	}
 	for _, relation := range plan.Relations {
@@ -137,13 +165,9 @@ func writeAdoptionRelationText(out io.Writer, plan adoption.RelationPlan) error 
 			relation.State, relation.NextStep, observed, declared); err != nil {
 			return err
 		}
-	}
-	totals := plan.Totals
-	if _, err := fmt.Fprintf(out,
-		"relations=%d  modelled=%d  accepted-not-stored=%d  stored-not-accepted=%d  candidate-only=%d  unexplained=%d\n",
-		totals.Relations, totals.Modelled, totals.AcceptedNotStored,
-		totals.StoredNotAccepted, totals.CandidateOnly, totals.Unexplained); err != nil {
-		return err
+		if relation.NextStep != adoption.RelationStepNone {
+			writeAdoptionTextOwners(out, relation.Owner)
+		}
 	}
 	return nil
 }
@@ -153,6 +177,12 @@ func writeAdoptionRelationText(out io.Writer, plan adoption.RelationPlan) error 
 // named is a step a reader cannot take.
 func writeAdoptionNextActionsText(out io.Writer, report adoption.NextActionsReport) error {
 	if _, err := fmt.Fprintf(out, "database %s  aspect next-actions  (read-only)\n", report.Database); err != nil {
+		return err
+	}
+	totals := report.Totals
+	if _, err := fmt.Fprintf(out,
+		"actions=%d  observe=%d  author=%d  ask-owner=%d  none=%d\n",
+		totals.Actions, totals.Observe, totals.Author, totals.AskOwner, totals.None); err != nil {
 		return err
 	}
 	for _, action := range report.Actions {
@@ -175,12 +205,6 @@ func writeAdoptionNextActionsText(out io.Writer, report adoption.NextActionsRepo
 			}
 		}
 	}
-	totals := report.Totals
-	if _, err := fmt.Fprintf(out,
-		"actions=%d  observe=%d  author=%d  ask-owner=%d  none=%d\n",
-		totals.Actions, totals.Observe, totals.Author, totals.AskOwner, totals.None); err != nil {
-		return err
-	}
 	fmt.Fprintln(out, "an author action is not permission to write, and an ask-owner action is not an owner decision")
 	return nil
 }
@@ -196,4 +220,51 @@ func writeAdoptionTextDetail(out io.Writer, label string, values []string) error
 		return err
 	}
 	return nil
+}
+
+// writeAdoptionTextOwners prints the first owner surface a report named for one
+// object. The first surface is the one the plan's next step names; the others are
+// alternatives, so they stay in the JSON and in -aspect next-actions rather than
+// turning a one-line summary into a list. The prerequisite is printed when it
+// exists because a surface that cannot run alone would otherwise send the reader
+// into a failed command.
+func writeAdoptionTextOwners(out io.Writer, owners []adoption.OwnerHandoff) {
+	printed := 0
+	for _, owner := range owners {
+		if owner.Command == "" || printed > 0 {
+			continue
+		}
+		if prereq := owner.Prerequisite; prereq != nil && prereq.Command != "" {
+			fmt.Fprintf(out, "  owner: %s  (first: %s, which produces %s)\n",
+				owner.Command, prereq.Command, prereq.Produces)
+		} else {
+			fmt.Fprintf(out, "  owner: %s\n", owner.Command)
+		}
+		printed++
+	}
+	if remaining := len(owners) - printed; remaining > 0 {
+		fmt.Fprintf(out, "  more surfaces: %d (see the JSON or -aspect next-actions)\n", remaining)
+	}
+}
+
+// adoptionTextUniformDiagnostics returns the diagnostics every table shares, or
+// nil when they differ. A nil answer also covers the case where only some tables
+// carry diagnostics: those must stay beside their own table, because a reader
+// checking a table needs to see its diagnostics on that table's line.
+func adoptionTextUniformDiagnostics(tables []adoption.TableAdoption) []string {
+	if len(tables) == 0 || len(tables[0].CandidateDiagnostics) == 0 {
+		return nil
+	}
+	first := tables[0].CandidateDiagnostics
+	for _, table := range tables[1:] {
+		if len(table.CandidateDiagnostics) != len(first) {
+			return nil
+		}
+		for index, diagnostic := range table.CandidateDiagnostics {
+			if diagnostic != first[index] {
+				return nil
+			}
+		}
+	}
+	return first
 }

@@ -104,6 +104,16 @@ func main() {
 		}
 		return
 	}
+	if command == "relation-query" {
+		code, err := runRelationQueryCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "model" {
 		code, err := runModelCommand(os.Args[2:], os.Stdout)
 		if err != nil {
@@ -146,6 +156,16 @@ func main() {
 	}
 	if command == "self-build" {
 		code, err := runSelfBuildCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "dsl" {
+		code, err := runDslCommand(os.Args[2:], os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1967,15 +1987,7 @@ func main() {
 			os.Exit(2)
 		}
 		dbid := canonicalOrExit("database", *databaseID)
-		db, ok := findDatabase(w, dbid)
-		if !ok {
-			fmt.Fprintln(os.Stderr, unknownDatabaseMessage(w, *databaseID))
-			os.Exit(2)
-		}
-		if db.Ownership != database.OwnershipManagedHere {
-			fmt.Fprintf(os.Stderr, "database %s is %s; TEI does not own its migration lifecycle\n", dbid, db.Ownership)
-			os.Exit(2)
-		}
+		managedDatabaseOrExit(w, dbid)
 		pid := environment.DatabaseProvider(*providerName)
 		if !pid.Known() || pid == environment.ProviderGeneric {
 			fmt.Fprintln(os.Stderr, unsupportedProviderMessage(string(pid)))
@@ -1997,6 +2009,10 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
+		diff, kept := migration.KeepUnmappedColumns(diff)
+		for _, item := range kept {
+			fmt.Fprintf(os.Stderr, "kept %s: the database has it, no mapping names it, and TEI cannot tell who created it. To remove it, write the DROP in the version yourself\n", item)
+		}
 		// The version carries the observation the plan was made against, and
 		// the fingerprint comes from the one function the apply also uses: a
 		// plan's based-on and the apply's pre-run observation are only
@@ -2006,6 +2022,12 @@ func main() {
 		if fpErr != nil {
 			fmt.Fprintln(os.Stderr, fpErr)
 			os.Exit(2)
+		}
+		if pid == environment.ProviderPostgres {
+			if err := postgres.RefuseForeignKeyTypes(desired, diff); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
 		}
 		m, err := migration.Plan(*migrationVersion, dbid, basedOn, diff, pid)
 		if err != nil {
@@ -2082,11 +2104,32 @@ func main() {
 		}
 	case "migration-fingerprint":
 		validateOrExit(w)
-		if *databaseID == "" || *migrationVersion == "" {
-			fmt.Fprintln(os.Stderr, "-database and -version are required")
+		if *databaseID == "" || (*migrationVersion == "") == (*actualPath == "") {
+			fmt.Fprintln(os.Stderr, "-database and one of -version or -actual are required")
 			os.Exit(2)
 		}
 		dbid := canonicalOrExit("database", *databaseID)
+		if *actualPath != "" {
+			// The line a version written by hand needs to start from this
+			// observation; plan-migration writes the same one (ADR-0049, decision 3).
+			managedDatabaseOrExit(w, dbid)
+			var actual physical.SchemaSnapshot
+			if err := decodeJSONFile(*actualPath, &actual); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			if actual.Database != dbid {
+				fmt.Fprintf(os.Stderr, "the observation is of database %q, not %q; observe it with db-introspect -database %s\n", actual.Database, dbid, dbid)
+				os.Exit(2)
+			}
+			basedOn, err := migration.ObservationFingerprint(actual)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			fmt.Printf("based-on %q\n", basedOn)
+			return
+		}
 		m, ok := findMigration(w, dbid, *migrationVersion)
 		if !ok {
 			fmt.Fprintf(os.Stderr, "unknown migration %s for database %s\n", *migrationVersion, dbid)
@@ -2110,6 +2153,7 @@ func main() {
 			os.Exit(2)
 		}
 		dbid := canonicalOrExit("database", *databaseID)
+		managedDatabaseOrExit(w, dbid)
 		pid := environment.DatabaseProvider(*providerName)
 		if !pid.Known() || pid == environment.ProviderGeneric {
 			fmt.Fprintln(os.Stderr, unsupportedProviderMessage(string(pid)))
@@ -2621,11 +2665,6 @@ func main() {
 	case "index":
 		validateOrExit(w)
 		writeJSON(index.Build(w))
-	case "relation-query":
-		if err := runRelationQueryCommand(os.Args[2:], os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
 	default:
 		flag.Usage()
 		os.Exit(2)
@@ -2954,6 +2993,22 @@ func findSolutionRelease(w ir.World, id core.CanonicalID, version string) (relea
 	return releaseplan.Definition{}, false
 }
 
+// managedDatabaseOrExit stops a command that reads the difference between the
+// mapping and the database as a pending change. Only a managed-here database
+// has a desired schema: on any other, what the mapping omits belongs to the
+// database's owner and is not a removal.
+func managedDatabaseOrExit(w ir.World, id core.CanonicalID) {
+	db, ok := findDatabase(w, id)
+	if !ok {
+		fmt.Fprintln(os.Stderr, unknownDatabaseMessage(w, string(id)))
+		os.Exit(2)
+	}
+	if db.Ownership != database.OwnershipManagedHere {
+		fmt.Fprintf(os.Stderr, "database %s is %s; TEI does not own its migration lifecycle. Read how the mapping covers it with adoption-plan\n", id, db.Ownership)
+		os.Exit(2)
+	}
+}
+
 func findApplicationRelease(w ir.World, applicationID core.CanonicalID, version string) (apprelease.Definition, bool) {
 	for _, r := range w.ApplicationReleases {
 		if r.Application == applicationID && r.Version == version {
@@ -3006,7 +3061,7 @@ func upsertState(states []release.StateSnapshot, state release.StateSnapshot) []
 // part of a persistence mapping today, so the statements carry no numeric(p,s);
 // the definitions do not declare it and this must not guess it.
 func desiredSchemaSQL(snap physical.SchemaSnapshot, provider environment.DatabaseProvider) ([]string, error) {
-	diff, err := schemadiff.Compare(snap, physical.SchemaSnapshot{Database: snap.Database})
+	diff, err := migration.CompareApplicationSchema(snap, physical.SchemaSnapshot{Database: snap.Database}, provider)
 	if err != nil {
 		return nil, err
 	}

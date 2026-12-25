@@ -13,7 +13,7 @@ import (
 // repository does not declare, and never writes it back.
 
 func TestValidateCatalogRejectsATestNameTheRepositoryDoesNotDeclare(t *testing.T) {
-	index := map[string]string{"TestAlpha": "cmd/tei"}
+	index := map[string]map[string]bool{"TestAlpha": {"cmd/tei": true}}
 	for _, tc := range []struct {
 		name string
 		cat  catalog
@@ -40,7 +40,7 @@ func TestValidateCatalogRejectsATestNameTheRepositoryDoesNotDeclare(t *testing.T
 }
 
 func TestValidateCatalogAcceptsTheDeclaredNameAndPackage(t *testing.T) {
-	index := map[string]string{"TestAlpha": "cmd/tei"}
+	index := map[string]map[string]bool{"TestAlpha": {"cmd/tei": true}}
 	cat := catalog{Selections: []selection{{
 		Workflow: "w.yml", Pattern: "^TestAlpha$", Tests: []string{"TestAlpha"}, Package: "cmd/tei",
 	}}}
@@ -125,9 +125,9 @@ func TestCommittedCatalogStatesThePackageOfEveryGeneratedRegion(t *testing.T) {
 				continue
 			}
 			for _, name := range entry.Tests {
-				if index[name] != entry.Package {
-					t.Errorf("%s: %q is declared in %q, not the stated package %q",
-						workflow, name, index[name], entry.Package)
+				if !packageMatchesRegion(entry.Package, index[name]) {
+					t.Errorf("%s: %q is not declared in the stated package %q",
+						workflow, name, entry.Package)
 				}
 			}
 		}
@@ -184,15 +184,22 @@ func TestEveryGeneratedRegionPackageIsInTheWorkflowPaths(t *testing.T) {
 				continue
 			}
 			checked++
+			// A region may name a subtree (./internal/concern/...); the directory
+			// half is what a paths filter has to cover.
+			pkgDir := strings.TrimSuffix(part.Package, "/...")
 			covered := false
 			for _, filter := range filters {
 				dir := strings.TrimPrefix(filter, "./")
 				dir = strings.TrimSuffix(dir, "/**")
 				dir = strings.TrimSuffix(dir, "/")
 				dir = strings.TrimSuffix(dir, "*")
-				// A filter that names the package directory, or a file inside it,
-				// starts this workflow when the region's package changes.
-				if part.Package == dir || strings.HasPrefix(dir, part.Package+"/") {
+				// Either the filter names the package directory (or a wildcard
+				// above it: internal/driver/** covers internal/driver/validationread),
+				// or it names a file inside the package: a change to the package
+				// starts this workflow in both cases.
+				if pkgDir == dir ||
+					strings.HasPrefix(pkgDir, dir+"/") ||
+					strings.HasPrefix(dir, pkgDir+"/") {
 					covered = true
 					break
 				}

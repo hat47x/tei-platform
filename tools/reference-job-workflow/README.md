@@ -84,7 +84,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 
 - 実行は `runDirRoot/<runKey>/attempt-<n>/` に書きます。ETL の公開ディレクトリは step の `outDir` です。
 - 履歴は `-journal` の JSON Lines です。1 attempt は開始時・有界な実行群の前後・最終 verdict の複数レコードとして追記され、各追記は `fsync` します。途中で落ちた場合、開始済みの記録は `running` のまま残り、未開始の後続chunkは `not-reached` です。
-- `-journal` は必須です。履歴の無い実行は、後の attempt が何が起きたかを知れません。status の各行は、最後の記録に running・unknown・delegated の step があれば esolve= でその step ID を名指します（件数だけでは照会の宛先になりません）。これは再開前に照会すべき step の提示であり、解決の代行ではありません。operate の履歴行も同じ pendingSteps を持ちます。
+- `-journal` は必須です。履歴の無い実行は、後の attempt が何が起きたかを知れません。`status` の各行は、最後の記録に running・unknown・delegated の step があれば `resolve=` でその step ID を名指します（件数だけでは照会の宛先になりません）。これは再開前に照会すべき step の提示であり、解決の代行ではありません。`operate` の履歴行も同じ `pendingSteps` を持ち、テキストの行にも `resolve=` を出します。
 - 同じ run key の既存 attempt がある場合、`-resume` なしでは拒否します（完了済みの再実行も拒否）。`-resume` は定義 digest（意味の版）が同じときだけ進みます。`description` は digest に入らないため、説明文の修正だけでは再開を妨げません。
 - 同じ journal に対して同時に走れる attempt は一つです（`<journal>.run.lock`、`O_EXCL`、24時間で stale）。tick のスケジュールロックとは別です。
 - journal の末尾が書き込み途中で切れた場合、その末尾の不完全な1行だけを読み飛ばします。それ以外の壊れた行は履歴の破損として拒否します。
@@ -104,7 +104,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 | step が `succeeded` | 出力を再観測し、digest・byte 数が一致したときだけ引き継ぐ。変わっていれば拒否（`OUTPUT_CHANGED`） |
 | step が `failed` | その step から実行し直す |
 
-`-dry-run` は実行・journal 追記・lock 取得をせず、再開判定だけを返します。判定は `-resume` と同じコード（`decideResume`）を使うため、preview が `would-resume` と言い実行が拒否する、という食い違いを作りません。応答は `carried`・`restart`・`pendingResolutions` を名指しし、`pendingResolutions` は照会すべき step の提示であって解決の代行ではありません。`pendingDetails` は各 step について前 attempt が実際に記録した観測（status・exit code・宣言出力のパスと digest・EKI の受理 task id）を返します。これらは照会を始めるための手掛かりであり、効果が適用されたことの証明ではありません。記録が無ければ `no-prior-attempt`（attempt 1 から始まる）を返します。
+`-dry-run` は実行・journal 追記・lock 取得をせず、再開判定だけを返します。判定は `-resume` と同じコード（`decideResume`）を使うため、preview が `would-resume` と言い実行が拒否する、という食い違いを作りません。応答は `carried`・`restart`・`pendingResolutions` を名指しし、`pendingResolutions` は照会すべき step の提示であって解決の代行ではありません。`pendingDetails` は各 step について前 attempt が実際に記録した観測（status・exit code・宣言出力のパスと digest・EKI の受理 task id）を返します。fanout step では集約から item の件数（全体・実行済み・成功・失敗・unknown・未実行）も `fanoutItems` として返し、CLI テキストは `items=<成功>/<全体> unknown=<n> not-run=<n>` を出します。これらは照会を始めるための手掛かりであり、効果が適用されたことの証明ではありません。記録が無ければ `no-prior-attempt`（attempt 1 から始まる）を返します。
 
 ## step の意味と状態
 
@@ -130,9 +130,9 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 
 - `itemsFile` は JSON 配列で、各要素はオブジェクトです。要素の `args` 配列は step の `args` の末尾へ足されます。要素全体は `JOBFLOW_ITEM_JSON`、添字は `JOBFLOW_ITEM_INDEX` として子プロセスへ渡ります。
 - `itemsParallel` はこの step 内の同時実行数です（`0` は run の `limits.maxParallel`、直列時は 1）。item は固定幅 chunk で走り、ある chunk に失敗・unknown が出たら兄弟を待って後続 chunk を開始しません。未実行 item は `items-not-run` として集約に残ります。
-- item の非ゼロ終了は `unknown`（効果が適用されたか不明）です。step 全体は、unknown item があれば `unknown`、起動できない item だけなら `failed`、全 item が終了 0 なら `succeeded` になります。集約 `steps/<id>/items.json` が step の唯一の宣言外観測で、verify はその digest を再観測します。item ごとの stdout/stderr は `steps/<id>/items/<index>/` に残ります。
+- item の非ゼロ終了は `unknown`（効果が適用されたか不明）です。step 全体は、unknown item があれば `unknown`、起動できない item だけなら `failed`、全 item が終了 0 なら `succeeded` になります。集約 `steps/<id>/items.json` が step の唯一の宣言外観測で、verify はその digest と、集約が item ごとに記録した stdout/stderr の digest・byte 数も再観測します。集約の `items` は index 順に並べます。item ごとの stdout/stderr は `steps/<id>/items/<index>/` に残ります。
 - `outputs` は宣言できません（一つの宣言パスがどの item の出力か決まらないため）。`shell` も受け付けません。item は 1〜100 個です。`env` に `JOBFLOW_ITEM_INDEX`／`JOBFLOW_ITEM_JSON` を書くことはできません（runner が item ごとに決めます）。item が item ディレクトリの外へ書くパスは、宣言出力ではないため並列レベルの衝突検査の対象外です。
-- 再開では、success の step は集約の再観測で引き継ぎ、unknown の step は照会が必要です。`-resolve <step>=applied` は拒否します。item ごとの結果を一つの「適用済み」へ畳めないためで、`not-applied` を指定すると全 item を実行し直します（再実行の安全はプログラム側の冪等性に依存します）。
+- 再開では、success の step は集約と item ごとの stdout/stderr の再観測が一致するときだけ引き継ぎ、unknown の step は照会が必要です。`-resolve <step>=applied` は拒否します。item ごとの結果を一つの「適用済み」へ畳めないためで、`not-applied` を指定すると全 item を実行し直します（再実行の安全はプログラム側の冪等性に依存します）。
 ## 検証（verify）
 
 `verify` は journal の最終 record を主張として読み、次の検査を**別々の答え**として返します。
@@ -144,7 +144,7 @@ go run ./tools/reference-job-workflow/cmd/jobflow eki-observe -submission <run>/
 5. run の verdict が `complete` か（失敗した attempt は、出力がたまたま一致しても `ok` にしない）
 6. `-run-dir` を指定したとき、record の run ディレクトリと一致するか
 
-`-spec` を省いた場合は定義 digest の照合をしないので、`unchecked` に `definition-not-compared` を残します。`-journal` と `-run-key` は必須です（run ディレクトリだけでは、照合できる主張がありません）。
+`-spec` を省いた場合は定義 digest の照合をしないので、`unchecked` に `definition-not-compared` を残します。`-journal` と `-run-key` は必須です（run ディレクトリだけでは、照合できる主張がありません）。`fanout` step の集約（`items.json`）がある場合、verify は集約の digest に加えて、集約が記録した各 item の stdout/stderr の digest・byte 数も再観測し、`fanout-items:<step>` として別の答えを返します。集約だけが一致しても item の出力が変わっていれば `ok` にしません。
 
 **公開一式の読み戻しは Consumer の実読取ではありません。** また verify は EKI Task の実行や `tei` の業務結果を確認しません。
 

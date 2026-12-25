@@ -4,6 +4,28 @@
 
 - 対象: `tei db-introspect`（既存DBのカタログを読む）→ `tei adoption-plan`（表ごとの採用状態と次の一手を読む）→ 写像（`persist`）の宣言 → `tei validate`。
 - 前提: ビルド済みの`./tei`（[TEIを動かす](getting-started.md)）、既存DBの読み取り用接続先、DBの名前を自分で確認できること。
+- **コマンドを実行する場所**: この文書のコマンドは、`./tei` をビルドした**リポジトリのルート**で実行します。`go run ./cmd/tei …` を使う場合も同じです。作業領域（`./adopted`）をリポジトリの外に作っても、`go run` をその外のディレクトリで実行すると `go.mod file not found` で失敗し、`tei`自身の診断ではありません。
+
+## 0. 誰がこのDBの表を変更するかを先に決める
+
+作業領域の `database` 宣言の `ownership` で、DBの構造を変更する責任者を選びます。
+
+```tei
+database sales_core {
+    kind relational
+    ownership external-observed
+    uses semantic sales
+}
+```
+
+| `ownership` | 選ぶ場面 | 写像に書いていない列・表の扱い |
+| --- | --- | --- |
+| `external-observed` | 旧システムなど、TEIの外でDBの構造を管理している。**既存DBはここから始める** | 事実として報告するだけ。`plan-migration`・`database-reconcile` は拒否され、移行の版を置くと `validate` がエラーにする |
+| `managed-here` | このDBの構造をTEIの宣言で管理する | `plan-migration` は写像に無い列と、その列に付いた一意制約・外部キー・索引を消さず、残したものを標準エラーに出す。式や条件が読む列は観測に出ないので、写像に無い列がある表では、式索引と条件つき索引もすべて残す。写像では書けない列の既定値も残す。消すときは、版に `DROP` を自分で書く。`database-reconcile` は差分として `drop-column` を返す |
+
+- この手順の `db-introspect`・`adoption-plan`・`validate` は、どちらでも同じように使えます。ただし `-aspect overview` は、`external-observed` のDBを `unmanaged` として合計から除きます。
+- `managed-here` へ切り替えるのは、残す列と制約をすべて写像に書き、`adoption-plan` の `unmappedInMapping` が空になってからです。写像に無い外部キー・一意制約・索引と、列の既定値は `unmappedInMapping` に出ません。切り替えた直後に `database-reconcile` の差分を読み、意図しない `drop-*` と `alter-column` が無いことを確かめます。
+- 破壊的な文は `-allow-destructive <版ID>` で名指したときだけ実行されます。名指しは「消してよい」という指示です。写像の書き漏らしかどうかは検査しません。
 
 ## 1. 既存DBを観測する
 
@@ -61,7 +83,9 @@ persist sales_core.order_lines {
 }
 ```
 
-- `storage` は `int64`・`varchar`・`text`・`datetime-tz`・`date`・`decimal`・`json`・`boolean` のいずれかです（`int32` などは `INVALID_PERSISTENCE_STORAGE_TYPE` で拒否されます）。
+- `persist` の `semantic` と `column` に書く canonical ID は、各dot区間が `[a-z][a-z0-9_]*`（**小文字のみ**）です。`sales.Customer` のように大文字を含めると `PARSE_ERROR invalid canonical id` で止まります。`data` の宣言で使った名前をそのまま使うのが最短です。
+
+`storage` は `int64`・`varchar`・`text`・`datetime-tz`・`date`・`decimal`・`json`・`boolean` のいずれかです（`int32` などは `INVALID_PERSISTENCE_STORAGE_TYPE` で拒否されます）。
 - `primary-key` を書かないと、`tei validate` は `CANDIDATE_KEY_NOT_CARRIED_BY_STORAGE` を**警告**として返します。行を一意に決める宣言が写像側に無いためです。警告のまま進めると、その写像は行の識別子を主張しません。
 - `table` はスキーマ修飾した実表名にします。観測が `sales.order_lines` なら `public.order_lines` ではありません。
 
@@ -91,7 +115,22 @@ persist sales_core.order_lines {
 
 `modelled` が0件のまま `ok` だけが出ている場合、写像が書かれていないか、`table` のスキーマ修飾・`storage` の種類・`primary-key` の宣言が観測と合っていません。手順2の状態表へ戻り、`nextStep` が `model-table` の行から直します。
 
-`-aspect next-actions` の `author` はまだ作業が残っていることを、`none` はその対象に作業が残っていないことを述べます。`none` が全てになるまでが、この手順の到達点です。
+### `modelled` でも Owner の決定が残る場合
+
+写像が全部の列を覆っていても、`nextStep` が `author-candidate-key` のまま残ることがあります。業務キーが**構造上の候補**のままで、まだ受理されていないためです。この状態は次のように出ます。
+
+- `-aspect tables`: `state=modelled`、`next=author-candidate-key`
+- `-aspect next-actions`: `action=ask-owner`、`gate=accepted-business-key`、`owner: tei knowledge-data-design-candidate-review`、`why:` に「再読取では満たせない」旨
+- `-aspect stages`: `populate` のままで、`contract` へ進む関門が `accepted-business-key`
+
+**`ask-owner` は、写像・列・`primary-key` の作業が終わっていないという意味ではありません。** 残っているのは「この構造上のキーを業務のキーとして受理するか」という、CLIの再読取では生まれない決定です。手順3〜4の作業（採用）は完了しており、完了条件の2番目は満たしています。決定は `owner` が名指す窓口へ引き継ぎます（`tei knowledge-context -disclose data-design` が返す fingerprint を前提に `tei knowledge-data-design-candidate-review` へ渡す。前提が満たせるかは `owner[].prerequisite` と `followable` が述べます）。
+
+### 2つの終わりを混ぜない
+
+- **採用の終わり**: 採用しようとした表が `modelled` で `missingInCatalog` が空。写像の作業が残っていない。
+- **残作業ゼロ**: `-aspect next-actions` の `author` が0。**`ask-owner` は呼出し側の作業ではない**ので、これが残っていても「採用の終わり」は判定できる。
+
+`author` が残るうちは、その対象（未採用の表、未宣言の外部キー、driftした写像）に写像の作業が残っています。`none` が全てになるのは、採用対象をすべて終え、かつOwnerの決定まで済んだ後です。
 
 ## この手順で主張しないこと
 

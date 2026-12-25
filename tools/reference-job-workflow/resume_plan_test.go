@@ -2,6 +2,7 @@ package jobflow
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -175,5 +176,53 @@ func TestPreviewResumeDetailCarriesTheAdmittedEKITask(t *testing.T) {
 	}
 	if len(preview.PendingDetail) != 1 || preview.PendingDetail[0].EKITaskID != "tsk_lookup" {
 		t.Fatalf("pending detail=%+v; want the admitted task id", preview.PendingDetail)
+	}
+}
+
+// TestPreviewResumeDetailSummarisesFanoutItems pins that a pending fan-out step
+// tells the operator how many items succeeded, failed or never ran before the
+// step is resolved.
+func TestPreviewResumeDetailSummarisesFanoutItems(t *testing.T) {
+	directory := t.TempDir()
+	itemsPath := filepath.Join(directory, "items.json")
+	logPath := filepath.Join(directory, "items.log")
+	writeFanoutItems(t, itemsPath, []string{"p1", "bad-once", "p3"})
+	// mark the middle item as fail-once without editing the helper: the item
+	// record carries the fail marker by payload.
+	items := []map[string]any{
+		{"payload": "p1"},
+		{"payload": "p2", "fail": "once"},
+		{"payload": "p3"},
+	}
+	encoded, err := json.Marshal(items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(itemsPath, encoded, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	specPath := fanoutSpec(t, directory, itemsPath, logPath, 2, "")
+	options := Options{
+		SpecPath: specPath, BaseDir: directory,
+		JournalPath: filepath.Join(t.TempDir(), "journal.jsonl"),
+		RunDirRoot:  filepath.Join(t.TempDir(), "runs"),
+	}
+	first, err := Run(context.Background(), options)
+	if err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	if first.Verdict != VerdictFailed {
+		t.Fatalf("first verdict=%s; want an unknown item", first.Verdict)
+	}
+	preview, previewErr := PreviewResume(options)
+	if previewErr == nil || preview.OK {
+		t.Fatalf("preview did not refuse: report=%+v err=%v", preview, previewErr)
+	}
+	if len(preview.PendingDetail) != 1 || preview.PendingDetail[0].FanoutItems == nil {
+		t.Fatalf("pending detail has no fanout counts: %+v", preview.PendingDetail)
+	}
+	counts := preview.PendingDetail[0].FanoutItems
+	if counts.Total != 3 || counts.Succeeded != 1 || counts.Unknown != 1 || counts.NotRun != 1 {
+		t.Fatalf("fanout counts=%+v; want total 3, succeeded 1, unknown 1, not-run 1", counts)
 	}
 }
