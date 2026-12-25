@@ -168,7 +168,6 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 		}
 	}
 
-	begin := e.Store.UnitOfWork
 	if guarded {
 		relation, err := guardedDetailRelation(e.World, capability.Effect.Data)
 		if err != nil {
@@ -178,14 +177,13 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 			Relation: relation.ID, Target: relation.Target, Kind: saveunit.ChangeKindUpdate,
 			ExpectedDetailDigest: request.DetailDigest,
 		})
-		begin = e.Store.ReadCommittedUnitOfWork
 	}
 
 	saver := e.Saver
 	if saver == nil {
-		unitOfWork := begin()
+		unitOfWork := e.Store.UnitOfWork()
 		if e.ConfirmInTransaction != nil {
-			unitOfWork = begin(markRefusal(e.ConfirmInTransaction, request))
+			unitOfWork = e.Store.UnitOfWork(markRefusal(e.ConfirmInTransaction, request))
 		}
 		saver = saveunit.NewSaver(
 			saveunit.WithStore(e.Store),
