@@ -24,12 +24,30 @@ go run ./tools/reference-application-binary/cmd/tei-application-binary \
 既知の限界:
 
 - `recent_orders` は `input from std.datetime` を宣言しています。宣言のない引数は `text-undeclared` として文字列のまま渡し、`manifest.json` の `inputDeclaration` に `undeclared` と残ります。
-- `.sql` はSource Indexの対象外です。`SourceRevision` には `.sql` のSHA-256を別に加えています。
+- `sourceRevision` は、どのモードでも管理対象のSource（`.tei` と、そこから参照する `.sql` など）のパスとバイトから作ります。コメントや改行だけの変更でも変わります。`tei.workspace.yaml` は含みません。
+- `-function` モードの `sourceRevision` には、使ったSQLのSHA-256も別に加えています。
+- `-function` なしの旧モードの `sourceRevision` は、`tei model catalog` の `modelRevision` と同じ値です。旧モードの `modelRevision` は別の値で、この生成器が読み取った内容だけを表します。
+- 旧モードは `tei.workspace.yaml` の `sources` を見ず、一番上の `semantic`・`applications`・`queries`・`databases` を固定で読みます。`sources` にないフォルダーの中身が生成物に入っても、`sourceRevision` には出ません（`modelRevision` は変わります）。
+- 外部のWorkspaceを `imports` で取り込む構成は、取り込んだ中身をSourceの版に含められないので、どのモードも生成前に `WORKSPACE_IMPORTS_NOT_BOUND` で止まります。
+- どの版の値も、生成器・テンプレート・Goの版を含みません。値が同じでも、再生成を省いてよいことや、配備してよいことにはなりません。
 - 実PostgreSQL試験は `TEI_TASK9_PG_DSN`（データベース名 `tei_task9_probe`）を指定した場合だけ動きます。Seedは `examples/data-source-workbench/recent_orders_product_seed.sql`、独立Expectedは `testdata/browse_recent_orders_expected.json` です。
 
 ## `-function` なしの旧モード
 
 `databases/` のMigrationを抽出して `migrations.go` を生成します。Query・Command・Validationは生成器内の固定内容で、Sourceに依存しません（Migration以外はSourceを変えても出力が変わらないことを2026-11-12に確認）。P0-Aの試験はこの旧モードを対象とします。
+
+生成した `migrate` が宣言どおりに扱えないSQLiteの版があれば、ファイルを書く前にエラーで止まります。
+
+- `schema`・`data`・`verify` のどれかが2つ以上ある版、またはこの順に並んでいない版
+- `parent` か `based-on` のある版
+- 生成器の読み方がTEI本体と食い違う版（SQLの行が `database` や `recovery` で始まる、手順の見出しの空白が2つ、`migrations/<版>/migration.tei` 以外の場所にある、など）
+- Applicationが使わない `database` の版、または版の `database` が2つ以上あるWorkspace
+
+`tei plan-migration -provider sqlite -write-version` が書く版には `based-on`（計画したときのDBの状態）が付くので、この入口では使えません。`based-on` を確かめてSQLiteの版を適用するコマンドは、まだTEIにありません（`tei migration-apply` はPostgreSQL用です）。行を消しても安全にはならず、DBが計画時と違うことに気づけなくなるだけです。空のDBを新しく作るときは、`tei desired-schema -provider sqlite -format sql` が出すSQLを見て版を書きます。既存のDBを、計画時の状態と照合して変える手段は、SQLiteにはまだありません。
+
+SQLiteの手順がない版は生成を止めません。生成した `migrate` が、その版を示して断ります。版はフォルダー名の順に適用します。
+
+`migrate` が適用後に確かめるのは、版に書いた表と列ができたことだけです。モデルにある列を版に書き忘れても、警告なしに適用済みになります。適用した後のDBを `tei db-introspect -provider sqlite` で観測し、`tei plan-migration -provider sqlite` で比べると見つかります。出たSQLは確認に使うだけで、そのまま流さないでください。
 
 ## `-validations` モード（Validationの規則の門）
 

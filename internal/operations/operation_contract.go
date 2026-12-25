@@ -174,19 +174,31 @@ const contractAuthorityLimit = "contract-is-not-execution-authority"
 // BuildOperationContract derives the contract for one operation of one
 // application from a loaded World. An unknown operation is an error: a consumer
 // must not receive an empty contract that reads like "nothing to declare".
-func BuildOperationContract(world ir.World, applicationID, operationID core.CanonicalID) (OperationContract, error) {
+func BuildOperationContract(world ir.World, applicationID, requested core.CanonicalID) (OperationContract, error) {
 	surface := DeriveOperationSurface(world, string(applicationID))
 	for i := range surface.Operations {
-		if surface.Operations[i].ID == string(operationID) {
+		if surface.Operations[i].ID == string(requested) {
 			return contractForOperation(world, applicationID, surface.Operations[i])
 		}
 	}
 	// An operation belongs to the application the caller selected. Do not
 	// search other applications: that would return a valid-looking contract for
 	// a different selection and could misbind a generated form or navigation.
+	//
+	// The gap that stopped the derivation is part of the answer. The surface
+	// states one gap for create and update, which need the same key.
+	why := ""
+	for _, gap := range surface.Gaps {
+		target := core.CanonicalID(gap.Target)
+		if requested == core.CanonicalID(operationID(applicationID, gap.Kind, target)) ||
+			gap.Kind == "create" && requested == core.CanonicalID(operationID(applicationID, "update", target)) {
+			why = fmt.Sprintf(" (%s: %s)", gap.Reason, gap.Detail)
+			break
+		}
+	}
 	return OperationContract{}, &ValidationFailure{
 		Stage: StageLoad,
-		Err:   fmt.Errorf("operation %s is not derived for application %s", operationID, applicationID),
+		Err:   fmt.Errorf("operation %s is not derived for application %s%s", requested, applicationID, why),
 	}
 }
 
@@ -234,9 +246,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	// is a different contract. Reading a standard contract for it would make a
 	// design intention look like a derived, typed I/O that this package read
 	// from the World.
-	switch operation.Origin {
-	case "derived", "overridden":
-	default:
+	if !operation.Carried() {
 		return OperationContract{}, &ValidationFailure{
 			Stage: StageLoad,
 			Err: fmt.Errorf(
@@ -267,7 +277,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	// The contract refuses a read whose inputs do not identify the record, so a
 	// consumer never receives a read that cannot select one row (#8563).
 	if operation.Kind == "read" {
-		keyIDs, err := RecordKey(data, mapping)
+		keyIDs, err := addressableKey(data, mapping)
 		if err != nil {
 			return OperationContract{}, &ValidationFailure{Stage: StageLoad, Err: fmt.Errorf("operation %s: %w", operation.ID, err)}
 		}
@@ -339,8 +349,8 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		}
 		out.Outputs = append(out.Outputs, field)
 	}
-	keyIDs, err := RecordKey(data, mapping)
-	// A list names no row, so an ambiguous key only leaves its contract without
+	keyIDs, err := addressableKey(data, mapping)
+	// A list names no row, so an unusable key only leaves its contract without
 	// a business key; every operation that addresses a row is refused.
 	if err != nil && operation.Kind != "list" {
 		return OperationContract{}, &ValidationFailure{Stage: StageLoad, Err: fmt.Errorf("operation %s: %w", operation.ID, err)}
@@ -668,6 +678,23 @@ func RecordKey(data semantic.Data, mapping persistence.Mapping) ([]core.Canonica
 		return append([]core.CanonicalID(nil), data.CandidateKeys[0].Attributes...), nil
 	}
 	return append([]core.CanonicalID(nil), mapping.PrimaryKey...), nil
+}
+
+// addressableKey is the RecordKey an operation can address a row by: every
+// attribute of it is declared with a type and stored by the mapping. It is the
+// one condition the surface and the contract share, so the surface does not list
+// a row operation whose contract refuses it (#8563).
+func addressableKey(data semantic.Data, mapping persistence.Mapping) ([]core.CanonicalID, error) {
+	ids, err := RecordKey(data, mapping)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if _, err := fieldFromMapping(data, mapping, id, true, true); err != nil {
+			return nil, fmt.Errorf("identity key of data %s cannot address a row: %w", data.ID, err)
+		}
+	}
+	return ids, nil
 }
 
 // ErrAmbiguousRecordKey reports a Data whose identifying key cannot be chosen.
