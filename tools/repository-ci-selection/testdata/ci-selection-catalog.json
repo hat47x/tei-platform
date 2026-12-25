@@ -797,6 +797,22 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestADetailSaveAdvancesTheDeclaredVersions$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$",
+      "tests": [
+        "TestADetailSaveAdvancesTheDeclaredVersions",
+        "TestAMomentDigestsTheSameAcrossProvidersAndSessions",
+        "TestASingleRowWriteOwnsTheDeclaredVersion",
+        "TestConcurrentDigestSavesIncludeAnEmptyReplacement",
+        "TestConcurrentDigestSavesOnDifferentParentsBothApply",
+        "TestConcurrentDigestSavesSerializeOnTheParentRow",
+        "TestConcurrentExpectedStateUpdatesSerializeOnOneRow",
+        "TestTheAdapterWritesAgainstRealPostgres",
+        "TestTheReferenceCreatePathRunsAgainstRealPostgres"
+      ],
+      "package": "internal/standardadapter"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestAGuardRefusalNeverOpensTheTransaction$|^TestARequiredObserverFailureKeepsTheCommittedRow$|^TestTheConcernChainCommitsOnRealPostgreSQL$|^TestTheConcernChainRollsBackWhenTheOperationFails$|^TestWithoutADeclaredBoundaryTheOperationIsRefused$",
       "tests": [
         "TestAGuardRefusalNeverOpensTheTransaction",
@@ -1867,6 +1883,7 @@
       "TestADayRuleDecidesRealPostgresRows",
       "TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether",
       "TestADestructiveVersionFromAnEmptyDatabaseNeedsNoNaming",
+      "TestADetailSaveAdvancesTheDeclaredVersions",
       "TestADuplicatePersistenceMappingIsRefusedBeforeTheCoverageIsQualified",
       "TestADuplicateRelationStorageDeclarationIsRefusedBeforeTheCoverage",
       "TestADuplicateSQLRealizationIsRefusedAtLoad",
@@ -1929,6 +1946,7 @@
       "TestARowScopedTypedAbsentMappingDecidesRealPostgresRows",
       "TestARowScopedTypedTextRuleDecidesRealPostgresRows",
       "TestASecondRelationStorageBlockIsRefusedAtLoad",
+      "TestASingleRowWriteOwnsTheDeclaredVersion",
       "TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath",
       "TestAStorageEntryWithNoComponentsIsRefusedAtParse",
       "TestATextAndTruthAbsentMappingDecidesRealPostgresRows",
