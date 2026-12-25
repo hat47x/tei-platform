@@ -26,12 +26,13 @@ function screenRemember(form, body, headers) {
 
 // An attempt may be given up only when a second one cannot repeat its write
 // unseen: the save was answered with a refusal, the Host was then asked and
-// holds no receipt, and the request states the row it was decided on, so at
-// most one of two attempts on that row can apply. An unknown outcome never
-// qualifies: nothing answered that save.
+// holds no receipt, and the request states the row version it was decided on, so
+// at most one of two attempts on that version can apply. The values alone are not
+// enough: a save that keeps them leaves the row matching for the next one. An
+// unknown outcome never qualifies: nothing answered that save.
 function screenRecoveryReleasable(pending) {
-  var stated = pending.body.expectedVersion !== undefined || Object.keys(pending.body.expected || {}).length !== 0;
-  return pending.answered === "not-established" && pending.lookup === "not-recorded" && stated;
+  return pending.answered === "not-established" && pending.lookup === "not-recorded" &&
+    pending.body.expectedVersion !== undefined;
 }
 
 function screenRecoveryResult(form, view, stale) {
