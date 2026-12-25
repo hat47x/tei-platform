@@ -33,6 +33,8 @@ go run ./tools/reference-xead-source-adapter \
   -verify-candidate-evidence /path/to/saved-evidence.json
 ```
 
-Only white space in the saved file may differ from that output. The command prints the evidence again if it still matches. Otherwise it prints only the reason and exits with an error. A match does not say that the evidence supports the change it is attached to.
+Only white space in the saved file may differ from that output. Repeated or reordered members, names in another case, and characters written as `\uXXXX` escapes are refused, and so is a byte order mark (BOM) at the start. `>` in Windows PowerShell 5.1 can add one. In that case the evidence is not stale: save it again as UTF-8 without a BOM.
 
-Observed source values and structural locators can be sensitive. Keep inputs, detailed observations, and generated local evidence outside the public repository. Public receipts omit source values, text, unknown schema names, and structural paths.
+The command prints the evidence again if it still matches. Otherwise it prints only the reason, on standard error, and exits with an error. A match does not say that the evidence supports the change it is attached to.
+
+Observed source values and structural locators can be sensitive. Keep inputs, detailed observations, and generated local evidence outside the public repository. Error messages can also repeat text from the inputs, for example an unsupported `FormatVersion`, a name in malformed XML, or a value in an edited evidence file, and they can show digests. Do not publish them without checking. Public receipts omit source values, text, unknown schema names, and structural paths.
