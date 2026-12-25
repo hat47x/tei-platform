@@ -1304,6 +1304,10 @@ func TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart(t *testing.T) {
 // two normal Host processes. The independent SQL connections never use the
 // application's writer selection or read route.
 type writerProbe struct {
+	// refuseAt names the Host that answers a save whose first copy is held.
+	refuseAt                                                            atomic.Value
+	held                                                                chan *http.Request
+	legacy                                                              bool
 	reboundHost, deniedHost, outOfScopeHost                             string
 	appURL, route, selectedHost, otherHost, selectedWriter, otherWriter string
 	selectedDB, otherDB                                                 *sql.DB
@@ -1520,7 +1524,8 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		reader = "other_core/other_core.order_line/find_by_order/sql/postgres"
 	}
 	selectedDB, otherDB := openWriterDB(t, selectedName, legacy), openWriterDB(t, otherName, false)
-	p := &writerProbe{selectedDB: selectedDB, otherDB: otherDB, selectedWriter: selectedWriter, otherWriter: otherWriter, lookupResults: make(chan string, 8)}
+	p := &writerProbe{selectedDB: selectedDB, otherDB: otherDB, selectedWriter: selectedWriter, otherWriter: otherWriter, lookupResults: make(chan string, 8), held: make(chan *http.Request, 1), legacy: legacy}
+	p.refuseAt.Store("")
 	base := []string{
 		"1|1001|1|A-100|2.00|100.00||v1", "2|1001|2|B-200|0.00|250.00||v1", "3|1001|2|C-300|5.00|0.00||v1",
 		"4|1002|1|A-100|3.00|100.00||v1", "5|1002|2|B-200|12.00|250.00||v1",
@@ -1684,7 +1689,23 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		if got := r.Header.Values("X-Tei-Writer"); len(got) != 1 || got[0] != selectedWriter {
 			t.Errorf("generated writer must replace caller header, got %v", got)
 		}
-		req, e := http.NewRequest(r.Method, p.target.Load().(string)+r.URL.RequestURI(), r.Body)
+		target := p.target.Load().(string)
+		if refuser := p.refuseAt.Load().(string); save && refuser != "" {
+			raw, e := io.ReadAll(r.Body)
+			if e != nil {
+				t.Error(e)
+				return
+			}
+			first, e := http.NewRequest(r.Method, target+r.URL.RequestURI(), bytes.NewReader(raw))
+			if e != nil {
+				t.Error(e)
+				return
+			}
+			first.Header = r.Header.Clone()
+			p.held <- first
+			target, r.Body = refuser, io.NopCloser(bytes.NewReader(raw))
+		}
+		req, e := http.NewRequest(r.Method, target+r.URL.RequestURI(), r.Body)
 		if e != nil {
 			t.Error(e)
 			http.Error(w, "request", 500)
@@ -1888,6 +1909,174 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 	p.assertDB(2)
 	if p.attempts.Load() != 5 || p.dropped.Load() != 1 {
 		t.Fatalf("unexpected writes=%d or lost replies=%d", p.attempts.Load(), p.dropped.Load())
+	}
+	checkWriterRelease(t, p)
+}
+
+// A refusal may answer the second copy of a POST while the first is still on
+// its way. Giving the attempt up must not write twice, whether the first copy
+// arrives after the next save, before the release, or before the lookup.
+func checkWriterRelease(t *testing.T, p *writerProbe) {
+	t.Helper()
+	headers, cookies := map[string]string{}, map[string]string{}
+	for name := range p.headers {
+		if !strings.EqualFold(name, "Cookie") {
+			headers[name] = p.headers.Get(name)
+		}
+	}
+	for _, c := range (&http.Request{Header: p.headers}).Cookies() {
+		cookies[c.Name] = c.Value
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", filepath.Join("testdata", "writer_release.mjs"))
+	cmd.Stderr = os.Stderr
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = input.Close()
+		if cmd.ProcessState == nil {
+			_ = cmd.Wait()
+		}
+	}()
+	send := func(value any) {
+		t.Helper()
+		if err := json.NewEncoder(input).Encode(value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const missing = "LOOKUP_NOT_RECORDED"
+	send(map[string]any{"url": p.appURL, "route": p.route, "headers": headers, "cookies": cookies, "cases": []map[string]string{
+		{"name": "after", "from": "35", "version": "3", "old": "45", "lookup": missing, "shown": "35", "shownVersion": "3", "next": "50"},
+		{"name": "before release", "from": "50", "version": "4", "old": "55", "lookup": missing, "shown": "55", "shownVersion": "5", "next": "60"},
+		{"name": "before lookup", "from": "60", "version": "6", "old": "65", "lookup": "LOOKUP_CONFIRMED", "shownVersion": "7"},
+		{"name": "other writer", "from": "65", "version": "7", "old": "75", "lookup": missing, "shown": "70", "shownVersion": "8", "next": "75"},
+	}})
+	events := json.NewDecoder(output)
+	// Each step names the row and the number of committed updates an
+	// independent connection must see before the browser goes on.
+	at := func(phase, price, version string, updates int) {
+		t.Helper()
+		var event struct{ Phase string }
+		if err := events.Decode(&event); err != nil || event.Phase != phase {
+			t.Fatalf("browser at %q, want %q: %v", event.Phase, phase, err)
+		}
+		table, key := "public.order_lines", "order_line_id"
+		if p.legacy {
+			table, key = "public.legacy_items", "legacy_line_id"
+		}
+		var gotPrice, gotVersion string
+		var n int
+		if err := p.selectedDB.QueryRow("select trim_scale(unit_price)::text, row_version::text, (select count(*) from public.writer_audit) from "+table+" where "+key+"=3").Scan(&gotPrice, &gotVersion, &n); err != nil {
+			t.Fatal(err)
+		}
+		if gotPrice != price || gotVersion != version || n != updates {
+			t.Fatalf("%s: row %s/v%s after %d updates, want %s/v%s after %d", phase, gotPrice, gotVersion, n, price, version, updates)
+		}
+		t.Logf("browser: %s, row %s/v%s, %d committed updates", phase, price, version, updates)
+	}
+	deliver := func(want string) {
+		t.Helper()
+		response, err := (&http.Client{Timeout: 30 * time.Second}).Do(<-p.held)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var answer webcomposition.DeclaredUpdateAnswer
+		if err := json.NewDecoder(response.Body).Decode(&answer); err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("%d %s", response.StatusCode, answer.Status); got != want {
+			t.Fatalf("the held copy was answered %s %s, want %s", got, answer.Code, want)
+		}
+		t.Logf("the held first copy arrives: %d %s %s", response.StatusCode, answer.Status, answer.Code)
+	}
+	looked := func(want string) {
+		t.Helper()
+		if got := <-p.lookupResults; got != want {
+			t.Fatalf("Host answered the lookup %q, want %q", got, want)
+		}
+	}
+	const absent, present = "409 LOOKUP_NOT_RECORDED", "200 LOOKUP_CONFIRMED"
+
+	at("after ready", "35", "3", 2)
+	p.refuseAt.Store(p.outOfScopeHost)
+	send("after ready")
+	at("after refused", "35", "3", 2)
+	p.refuseAt.Store("")
+	send("after refused")
+	at("after looked", "35", "3", 2)
+	looked(absent)
+	send("after looked")
+	at("after released", "35", "3", 2)
+	send("after released")
+	at("after saved", "50", "4", 3)
+	deliver("409 rejected")
+	send("after saved")
+
+	at("before release ready", "50", "4", 3)
+	p.refuseAt.Store(p.deniedHost)
+	send("before release ready")
+	at("before release refused", "50", "4", 3)
+	p.refuseAt.Store("")
+	send("before release refused")
+	at("before release looked", "50", "4", 3)
+	looked(absent)
+	deliver("200 applied")
+	send("before release looked")
+	at("before release released", "55", "5", 4)
+	send("before release released")
+	at("before release saved", "60", "6", 5)
+	send("before release saved")
+
+	at("before lookup ready", "60", "6", 5)
+	p.refuseAt.Store(p.outOfScopeHost)
+	send("before lookup ready")
+	at("before lookup refused", "60", "6", 5)
+	p.refuseAt.Store("")
+	deliver("200 applied")
+	send("before lookup refused")
+	at("before lookup looked", "65", "7", 6)
+	looked(present)
+	send("before lookup looked")
+
+	at("other writer ready", "65", "7", 6)
+	table, key := "public.order_lines", "order_line_id"
+	if p.legacy {
+		table, key = "public.legacy_items", "legacy_line_id"
+	}
+	if _, err := p.selectedDB.Exec("update " + table + " set unit_price=70, row_version=row_version+1 where " + key + "=3"); err != nil {
+		t.Fatal(err)
+	}
+	send("other writer ready")
+	at("other writer refused", "70", "8", 7)
+	send("other writer refused")
+	at("other writer looked", "70", "8", 7)
+	looked(absent)
+	send("other writer looked")
+	at("other writer released", "70", "8", 7)
+	send("other writer released")
+	at("other writer saved", "75", "9", 8)
+	send("other writer saved")
+	_ = input.Close()
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("browser: %v", err)
+	}
+	if len(p.held) != 0 || len(p.lookupResults) != 0 {
+		t.Fatal("extra save or lookup")
+	}
+	var others int
+	if err := p.otherDB.QueryRow("select count(*) from public.writer_audit").Scan(&others); err != nil || others != 0 {
+		t.Fatalf("the other database was updated %d times: %v", others, err)
 	}
 }
 func legacyWriterSnapshot(t *testing.T, db *sql.DB) []string {

@@ -1,0 +1,110 @@
+// The Go test owns the relay, the Hosts and both DB observers. It delays the
+// first copy of a save and lets the second one be refused, as a repeated POST
+// can. Only explicit clicks on the generated form send requests.
+import assert from "node:assert/strict";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
+
+const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+const receive = async () => JSON.parse((await lines.next()).value);
+const input = await receive();
+const root = process.env.TEI_PLAYWRIGHT_ROOT;
+const executablePath = process.env.TEI_BROWSER_BINARY;
+if (!root || !executablePath) throw Error("Set TEI_PLAYWRIGHT_ROOT and TEI_BROWSER_BINARY");
+const entry = path.join(root, "node_modules", "playwright-core", "index.mjs");
+const { chromium } = await import(pathToFileURL(entry).href);
+const browser = await chromium.launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+try {
+  const context = await browser.newContext({ extraHTTPHeaders: input.headers });
+  const url = new URL(input.url);
+  url.searchParams.set("order_id", "1001");
+  url.searchParams.set("selected", JSON.stringify({ "sales.order_line.order_line_id": "3" }));
+  await context.addCookies(Object.entries(input.cookies).map(([name, value]) => ({ name, value, url: url.origin })));
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  const errors = [], posts = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("request", request => {
+    if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
+  });
+  const form = page.locator("form.operation");
+  const price = form.locator('input[name="unit_price"]');
+  const save = form.locator('button[type="submit"]');
+  const lookup = form.locator("button.operation-lookup");
+  const release = form.locator("button.operation-release");
+  const next = form.locator(".operation-result-next");
+  const click = async (button, route) => {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url() === url.origin + route && r.request().method() === "POST"),
+      button.click(),
+    ]);
+    return response;
+  };
+  const step = async phase => {
+    assert.deepEqual(errors, []);
+    console.log(JSON.stringify({ phase }));
+    assert.equal(await receive(), phase);
+  };
+  const shows = async (value, version) => {
+    assert.equal(await price.inputValue(), value);
+    assert.equal(JSON.parse(await form.getAttribute("data-body")).expectedVersion, version);
+  };
+  await page.goto(url.href);
+  for (const c of input.cases) {
+    await shows(c.from, c.version);
+    await step(c.name + " ready");
+    posts.length = 0;
+    await price.fill(c.old);
+    const refused = await click(save, input.route);
+    const attempt = refused.request().headers()["x-tei-attempt"];
+    assert.match(attempt, /^[0-9a-f]{32}$/);
+    assert.equal((await refused.json()).status, "rejected");
+    await form.locator('.operation-answer[data-write="not-established"]').waitFor();
+    assert.equal(await save.isDisabled(), true);
+    assert.equal(await release.count(), 0);
+    await step(c.name + " refused");
+    const looked = await click(lookup, input.route + "/result");
+    assert.equal(looked.request().headers()["x-tei-attempt"], attempt);
+    assert.equal((await looked.json()).code, c.lookup);
+    if (c.lookup === "LOOKUP_CONFIRMED") {
+      await form.locator('.operation-answer[data-category="confirmed"][data-reread-applied="true"]').waitFor();
+      assert.equal(await release.count(), 0);
+      await step(c.name + " looked");
+      await page.reload();
+      await shows(c.old, c.shownVersion);
+      assert.equal(await lookup.count(), 0);
+      assert.deepEqual(posts, [input.route, input.route + "/result"]);
+      continue;
+    }
+    await release.waitFor();
+    assert.match(await next.textContent(), /この後に反映されることもあります/);
+    // The offer survives a reload, and the refused input is not put back.
+    await page.reload();
+    await release.waitFor();
+    assert.equal(await save.isDisabled(), true);
+    await step(c.name + " looked");
+    await Promise.all([page.waitForEvent("load"), release.click()]);
+    await shows(c.shown, c.shownVersion);
+    assert.equal(await save.isDisabled(), false);
+    assert.equal(await lookup.count(), 0);
+    assert.equal(await release.count(), 0);
+    // Neither the lookup nor giving up claims that the old save was applied.
+    assert.equal(await form.locator('.operation-answer[data-category="confirmed"]').count(), 0);
+    assert.deepEqual(posts, [input.route, input.route + "/result"]);
+    await step(c.name + " released");
+    await price.fill(c.next);
+    const saved = await click(save, input.route);
+    assert.equal(saved.status(), 200);
+    assert.notEqual(saved.request().headers()["x-tei-attempt"], attempt);
+    assert.deepEqual(saved.request().postDataJSON(), { order_line_id: "3", unit_price: c.next, expected: { unit_price: c.shown }, expectedVersion: c.shownVersion });
+    await form.locator('.operation-answer[data-category="confirmed"][data-reread-applied="true"]').waitFor();
+    await step(c.name + " saved");
+    await page.reload();
+  }
+} catch (error) {
+  console.error("writer release browser failure", error);
+  throw error;
+} finally {
+  await browser.close();
+}
