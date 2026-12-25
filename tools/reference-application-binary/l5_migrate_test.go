@@ -251,6 +251,97 @@ func TestL5MigrateRefusesForeignDialect(t *testing.T) {
 	}
 }
 
+// The generated migrate cannot carry out every declaration. One it would run
+// differently from what it says stops the generation; a PostgreSQL one does not,
+// because the generated migrate refuses it by name.
+func TestL5GenerationRefusesWhatMigrateCannotCarryOut(t *testing.T) {
+	step := func(kind, dialect string) string {
+		return "    " + kind + " sql " + dialect + " {\n        SELECT 1;\n    }\n"
+	}
+	data, verify := step("data", "sqlite"), step("verify", "sqlite expect 1")
+	for _, tc := range []struct{ name, database, body, want string }{
+		{"one step of each kind, in order", "sales_core", step("schema", "sqlite") + data + "    instruction {\n        look\n    }\n" + verify, ""},
+		{"two data steps", "sales_core", data + data, "at most one"},
+		{"two verify steps", "sales_core", verify + verify, "at most one"},
+		{"data before schema", "sales_core", data + step("schema", "sqlite"), "in that order"},
+		{"a second data step of another dialect", "sales_core", data + step("data", "postgres"), "at most one"},
+		{"parent", "sales_core", "    parent " + l5MigrationID + "\n" + data, "parent"},
+		{"based-on", "sales_core", "    based-on \"sha256:0\"\n" + data, "based-on"},
+		{"the other database of the application", "master_data", data, "one database"},
+		{"PostgreSQL", "master_data", "    parent " + l5MigrationID + "\n" + step("data", "postgres") + step("data", "postgres"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := l5SQLiteWorkspace(t)
+			dir := filepath.Join(ws, "databases", strings.ReplaceAll(tc.database, "_", "-"), "migrations", "20261224_001")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "migration.tei"), []byte("migration 20261224_001 {\n    database "+tc.database+"\n    recovery forward-fix\n"+tc.body+"}\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := appgen.ExtractModel(ws, l5ApplicationID)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), "20261224_001") || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+		})
+	}
+	if _, err := appgen.ExtractModel(l5SQLiteWorkspace(t), strings.ToUpper(l5ApplicationID)); err != nil {
+		t.Fatalf("the application is found whatever the case of its ID: %v", err)
+	}
+	ws := l5SQLiteWorkspace(t)
+	app := filepath.Join(ws, "applications", "order-entry", "application.tei")
+	source, err := os.ReadFile(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(app, []byte(strings.Replace(string(source), "target sales_core", "target master_data", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := appgen.ExtractModel(ws, l5ApplicationID); err == nil || !strings.Contains(err.Error(), "does not use this database") {
+		t.Fatalf("a version of a database the application does not use: %v", err)
+	}
+}
+
+// The check reads the Source with TEI's reader and the generated migrate gets
+// what the generator's own reader kept, so a version the two read differently
+// stops the generation too.
+func TestL5GenerationRefusesAVersionTheTwoReadersReadDifferently(t *testing.T) {
+	const id = "20261224_001"
+	version := func(steps string) string {
+		return "migration " + id + " {\n    database sales_core\n    recovery forward-fix\n" + steps + "}\n"
+	}
+	schema := func(sql string) string { return "    schema sql sqlite {\n" + sql + "\n    }\n" }
+	data := func(sql string) string { return "    data sql sqlite {\n" + sql + "\n    }\n" }
+	for _, tc := range []struct{ name, path, body, want string }{
+		{"blank lines, comments and a quoted text on one line", id + "/migration.tei", version(schema("CREATE TABLE o (\n\n    id TEXT, -- it's the key\n    /* a\n       b */ note TEXT DEFAULT 'a  b'\n);") + "    verify sql sqlite expect  0 {\n SELECT 1;\n    }\n"), ""},
+		{"a column named database", id + "/migration.tei", version(schema("CREATE TABLE o (\n    id TEXT,\n    database TEXT,\n    note TEXT\n);")), "same steps"},
+		{"a column named recovery", id + "/migration.tei", version(schema("CREATE TABLE o (\n    id TEXT,\n    recovery TEXT,\n    note TEXT\n);")), "same steps"},
+		{"two spaces in a step header", id + "/migration.tei", version(schema("CREATE TABLE o (id TEXT);") + "    data  sql sqlite {\n        SELECT 1;\n    }\n"), "same steps"},
+		{"two spaces in the only step header", id + "/migration.tei", version("    data  sql sqlite {\n        SELECT 1;\n    }\n"), "same steps"},
+		{"a quoted text over lines", id + "/migration.tei", version(data("        SELECT 'a\n\n          b';")), "same steps"},
+		{"a declared data property", id + "/migration.tei", version("    data sql sqlite idempotent {\n        SELECT 1;\n    }\n"), "same steps"},
+		{"a version one folder deeper", "archive/" + id + "/migration.tei", version(data("SELECT 1;") + data("SELECT 2;")), "TEI does not"},
+		{"a file that only ends in migration.tei", l5MigrationID + "/old-migration.tei", version(data("SELECT 1;")), "TEI does not"},
+		{"a deeper file with the ID of a version", "archive/x/migration.tei", strings.Replace(version(data("SELECT 1;")), id, l5MigrationID, 1), "more than one"},
+		{"a PostgreSQL version one folder deeper", "archive/" + id + "/migration.tei", version("    data sql postgres {\n        SELECT 1;\n    }\n"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := l5SQLiteWorkspace(t)
+			path := filepath.Join(ws, "databases", "sales-core", "migrations", filepath.FromSlash(tc.path))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tc.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := appgen.ExtractModel(ws, l5ApplicationID)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
 // l5HistoryRowsAfterFailedQuery reads the history table of a database that
 // was never migrated. A missing table counts as zero rows.
 func l5HistoryRowsAfterFailedQuery(t *testing.T, dsn string) int {
