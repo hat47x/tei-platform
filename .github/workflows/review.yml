@@ -2,27 +2,21 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  go:
+  undeclared:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_PASSWORD: local_fixture_only}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
+    env: {PGPASSWORD: local_fixture_only}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "82f1a94b263907ebf64d822145ee193d550fb996", fetch-depth: 0}
+        with: {ref: "793bbf547789e2d0a15dd9b35389b97da738290a"}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {path: review}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
-      - shell: bash
-        run: |
-          D=internal/database/migration; T=TestObservedSQLiteHistoryIsNeverChanged; go vet ./$D || exit 1
-          go test -count=1 -v -run $T ./$D | grep -E '^ *--- |^ok|^FAIL|_test.go' ; [ ${PIPESTATUS[0]} = 0 ] || X=1
-          try(){ cp $D/plan.go /tmp/p; python3 - "$2" "$3" <<'P'
-          import sys
-          p="internal/database/migration/plan.go"; b=open(p).read(); assert b.count(sys.argv[1])==1; open(p,"w").write(b.replace(sys.argv[1],sys.argv[2]))
-          P
-          go vet ./$D || { echo "NG $1 does not build"; X=1; }
-          if go test -count=1 -run $T ./$D >/tmp/o; then echo "NG $1 survives"; X=1; else echo "ok $1 detected: $(grep -cE '^ +--- FAIL' /tmp/o)"; fi; cp /tmp/p $D/plan.go; }
-          A='return strings.EqualFold(change.Table, "main."+MigrationHistoryTable)'
-          try "index changes pass" "$A" 'return change.Index == nil && strings.EqualFold(change.Table, "main."+MigrationHistoryTable)'
-          try "unique changes pass" "$A" 'return change.UniqueConstraint == nil && strings.EqualFold(change.Table, "main."+MigrationHistoryTable)'
-          try "column changes pass" "$A" 'return change.Column == nil && strings.EqualFold(change.Table, "main."+MigrationHistoryTable)'
-          try "primary key changes pass" "$A" 'return change.Kind != schemadiff.ChangePrimaryKey && strings.EqualFold(change.Table, "main."+MigrationHistoryTable)'
-          exit ${X:-0}
+      - run: go build -o /tmp/tei ./cmd/tei && python3 review/checks/undeclared.py "$PWD" pr=/tmp/tei
