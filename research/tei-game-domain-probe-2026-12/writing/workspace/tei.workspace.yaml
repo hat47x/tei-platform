@@ -1,9 +1,0 @@
-workspace: tei_writing_domain_probe
-formatVersion: 1
-sources:
-  - semantic
-languages:
-  - tei.authoring/v1
-implementations:
-  - operator: writing.rule.ordinal_within_range
-    use: tei.number.within
