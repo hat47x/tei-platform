@@ -1,0 +1,64 @@
+name: review receipt atomicity
+on:
+  push:
+    branches: [review/03-9438-sqlstate-20261226]
+permissions:
+  contents: read
+concurrency:
+  group: review-03-9438x
+  cancel-in-progress: true
+jobs:
+  check:
+    name: pg${{ matrix.pg }} ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: "log canaries pg14", pg: "14", sha: 20729fac356a0f712790b3b2acc52e6ea1cea916, overlay: "review03t review03u", run: 'go test -count=1 -v -run "^TestReview03[TU]" ./tools/reference-first-web-target'}
+          - {name: "host pg14", pg: "14", sha: 20729fac356a0f712790b3b2acc52e6ea1cea916, overlay: "", run: 'go test -count=1 -v ./tools/reference-first-web-target'}
+          - {name: "log canaries pg18", pg: "18", sha: 20729fac356a0f712790b3b2acc52e6ea1cea916, overlay: "review03t review03u", run: 'go test -count=1 -v -run "^TestReview03[TU]" ./tools/reference-first-web-target'}
+          - {name: "host pg18", pg: "18", sha: 20729fac356a0f712790b3b2acc52e6ea1cea916, overlay: "", run: 'go test -count=1 -v ./tools/reference-first-web-target'}
+          - {name: "tags and packages", pg: "18", sha: 20729fac356a0f712790b3b2acc52e6ea1cea916, overlay: "", run: 'for g in tei_order_only tei_repair_only tei_order_only,tei_api_only; do go vet -tags $g ./tools/reference-first-web-target ./reference/web-composition/... || exit 1; done; go test -count=1 -v ./reference/web-composition/... ./tools/repository-plan-check ./tools/reference-declared-mechanism-wiring'}
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_fixture}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U tei" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      GOTOOLCHAIN: local
+      TEI_TEST_POSTGRES_DSN: postgres://tei:local_fixture_only@localhost:5432/tei_fixture?sslmode=disable
+      TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
+      TEI_COMMAND_STORE_PG_DSN: postgres://tei:local_fixture_only@localhost:5432/tei_command_pg_e2e?sslmode=disable
+      TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED: tei_command_pg_e2e
+      TEI_SAVEUNIT_PG_DSN: postgres://tei:local_fixture_only@localhost:5432/tei_saveunit_e2e?sslmode=disable
+      TEI_SAVEUNIT_PG_CONFIRM_ISOLATED: tei_saveunit_e2e
+      REVIEW_PROPOSAL: "0"
+      TEI_VIEW_BROWSER_BINARY: google-chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {path: review}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: '${{ matrix.sha }}', path: src}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
+      - if: startsWith(matrix.name, 'generated')
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" --no-audit --no-fund --ignore-scripts playwright-core@1.56.1
+          echo "TEI_PLAYWRIGHT_ROOT=$RUNNER_TEMP/pw" >> "$GITHUB_ENV"
+          echo "TEI_BROWSER_BINARY=$(command -v google-chrome)" >> "$GITHUB_ENV"
+      - working-directory: src
+        run: |
+          for d in tei_command_pg_e2e tei_saveunit_e2e; do PGPASSWORD=local_fixture_only psql -h localhost -U tei -d postgres -c "create database $d"; done
+          for f in ${{ matrix.overlay }}; do d=reference-first-web-target; [ $f = review03k ] && d=reference-operation-result-display; cp ../review/checks/${f}_test.go tools/$d/zz_${f}_test.go; done
+      - working-directory: src
+        shell: bash
+        run: |
+          set -o pipefail
+          { ${{ matrix.run }}; } 2>&1 | tee ../out.txt
+      - if: always()
+        run: |
+          for k in PASS FAIL SKIP; do echo "$k $(grep -cE "^ *--- $k" out.txt)"; done
+          grep -E '^ *--- (FAIL|SKIP)|RESULT|AXES|CLAIM' out.txt || true
