@@ -5,6 +5,8 @@ name: TEI 一覧（browse）の実PostgreSQL受入
 # SeedとQueryのSQLから手で決めた行順と値を使う。SKIPは成功とみなさない
 # （DSN未設定なら失敗させる）。
 on:
+  push:
+    branches: [claude06/ci-join-full-20261225]
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize]

@@ -6,6 +6,8 @@ name: TEI 公開ショップのカタログの実PostgreSQL受入
 # 決めた行・価格・在庫・規則の答えで、製品の出力から写していない。SKIPは成功とみなさない
 # （DSN未設定なら失敗させる）。
 on:
+  push:
+    branches: [claude06/ci-join-full-20261225]
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize]
