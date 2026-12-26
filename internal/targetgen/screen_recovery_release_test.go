@@ -60,6 +60,7 @@ func TestGeneratedScreenReleasesAnAttemptOnlyAfterARefusalAndALookup(t *testing.
 	timedOut := refused(400, "TIMEOUT", "")
 	unrecorded := refused(400, "COMMAND_RECORD_FAILED", "")
 	uncertain := answer{502, map[string]string{"status": "unknown", "code": "COMMAND_EFFECT_UNKNOWN"}}
+	entry := refused(503, "HOST_REFUSED", "")
 	invalid := refused(400, "INVALID_REQUEST", "")
 	lost := answer{502, map[string]string{"status": "unknown", "code": "HOST_OUTCOME_UNKNOWN"}}
 	applied := answer{200, map[string]string{"status": "applied"}}
@@ -98,6 +99,8 @@ func TestGeneratedScreenReleasesAnAttemptOnlyAfterARefusalAndALookup(t *testing.
 		{step{Name: "the attempt cannot be verified", Body: approve, Save: refused(403, "ATTEMPT_UNAVAILABLE", ""), Lookup: unavailable}, true, false, true},
 		{step{Name: "the attempt cannot be bound", Body: approve, Save: refused(400, "INVALID_ATTEMPT", ""), Lookup: missing}, true, true, true},
 		{step{Name: "invalid request", Body: approve, Save: invalid}, false, false, false},
+		{step{Name: "the login entry cannot ask the issuer", Body: approve, Save: entry, Lookup: looked(503, "rejected", "HOST_REFUSED")}, true, false, true},
+		{step{Name: "the issuer answers again", Body: approve, Save: entry, Lookup: missing}, true, true, true},
 		{step{Name: "late refusal", Body: approve, Save: unauthorized, Late: true, Lookup: missing}, true, false, true},
 		{step{Name: "storage cleared under an open page", Body: approve, Save: unauthorized, Lookup: confirmed, Cleared: true}, true, false, false},
 		{step{Name: "late confirmation", Body: approve, Save: applied, Late: true}, false, false, false},
