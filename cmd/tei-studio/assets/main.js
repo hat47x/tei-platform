@@ -514,41 +514,51 @@ function renderExecutionControls(output, plan) {
   output.appendChild(result);
 }
 
-// holdToPattern keeps text out that the declared type cannot hold, typed or
-// pasted. After one refused key the rest is refused too, and so is saving, until
-// the reader deletes or taps the field: "1.0" in an integer must not become 10.
+// holdToPattern keeps text out that the declared type cannot hold, typed,
+// dropped or pasted. After one refusal nothing more goes in at the caret and
+// saving is refused, until the reader changes the value: "1.0" in an integer
+// must not become 10, and a click must not turn what is left into the answer.
 // Deleting always works, so an old value that no longer fits can be corrected.
 function holdToPattern(input, pattern) {
   let stopped = false;
-  const stop = () => {
+  let refused = false;
+  let kept = "";
+  const stop = (value) => {
     stopped = true;
-    input.setCustomValidity("この項目に入らない文字があるため、入力を止めました。Backspaceキーを押すか欄を選び直してから、続けてください。");
+    kept = value;
+    input.setCustomValidity("この項目に入らない文字があるため、入力を止めました。残っている値を直してから、続けてください（空の欄ではBackspaceキーを押します）。");
     input.reportValidity();
   };
   const release = () => {
-    if (stopped) input.setCustomValidity("");
     stopped = false;
+    input.setCustomValidity("");
   };
-  input.addEventListener("pointerdown", release);
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Backspace" || event.key === "Delete") release();
-  });
   input.addEventListener("beforeinput", (event) => {
-    if (event.isComposing) return;
-    if (event.data === null || event.inputType === "insertFromPaste") release();
-    if (event.data === null) return;
-    const next = input.value.slice(0, input.selectionStart) + event.data + input.value.slice(input.selectionEnd);
-    if (!stopped && pattern.test(next)) return;
+    refused = false;
+    if (event.isComposing || !event.inputType.startsWith("insert") || event.inputType === "insertLineBreak") return;
+    const {value, selectionStart: start, selectionEnd: end} = input;
+    const typedOn = stopped && start === end && !/^insertFrom/.test(event.inputType);
+    if (!typedOn && event.data !== null && pattern.test(value.slice(0, start) + event.data + value.slice(end))) return;
     event.preventDefault();
-    stop();
+    refused = true;
+    stop(value);
+  });
+  input.addEventListener("input", (event) => {
+    if (!stopped || event.isComposing) return;
+    if (refused) input.value = kept; // a browser may not let the insertion be cancelled
+    else if (input.value !== kept) release();
+  });
+  // Nothing is left to change in an empty field.
+  input.addEventListener("keydown", (event) => {
+    if (stopped && input.value === "" && (event.key === "Backspace" || event.key === "Delete")) release();
   });
   // An IME's text cannot be stopped while it is composed.
   let before = "";
   input.addEventListener("compositionstart", () => { before = input.value; });
   input.addEventListener("compositionend", () => {
-    if (!stopped && pattern.test(input.value)) return;
+    if (input.value === before || (!stopped && pattern.test(input.value))) return;
     input.value = before;
-    stop();
+    stop(before);
   });
 }
 

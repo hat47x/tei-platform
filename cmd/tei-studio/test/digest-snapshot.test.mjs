@@ -172,35 +172,62 @@ test("a refused value is reported at its field until the field is edited", async
   assert.equal(validity, "");
 });
 
-test("text the declared type cannot hold is kept out, and the rest of it cannot make another value", async () => {
+test("text the declared type cannot hold is kept out, and only a changed value can be saved after it", async () => {
   const raw = plan();
   raw.fields[0].typing = "^[0-9\u{1F600}]{0,2}$";
   const {key} = await saveFormWith(raw);
   let said = "";
   key.setCustomValidity = (message) => { said = message; };
   key.reportValidity = () => {};
-  const type = (value, data, inputType = "insertText") => {
+  // As a browser does: an "input" event follows only a change it let through.
+  const edit = (value, data, inputType = "insertText", next = value + data, start = value.length) => {
     let refused = false;
-    Object.assign(key, {value, selectionStart: value.length, selectionEnd: value.length});
+    Object.assign(key, {value, selectionStart: start, selectionEnd: value.length});
     key.emit("beforeinput", {data, inputType, preventDefault() { refused = true; }});
+    if (!refused && next !== value) {
+      key.value = next;
+      key.emit("input", {});
+    }
     return refused;
   };
-  assert.equal(type("1", "\u{1F600}"), false, "a character, not a UTF-16 unit, is counted");
-  assert.equal(type("1", "."), true);
+  assert.equal(edit("1", "\u{1F600}"), false, "a character, not a UTF-16 unit, is counted");
+  assert.equal(edit("1", "."), true);
   assert.notEqual(said, "", "saving is refused and the reason is shown");
-  assert.equal(type("1", "0"), true, "1.0 does not become 10");
-  assert.equal(type("1", "2", "insertFromPaste"), false, "a paste is judged on its own");
-  assert.equal(said, "");
-  assert.equal(type("", "x"), true);
+  assert.equal(edit("1", "0"), true, "1.0 does not become 10");
+  key.emit("pointerdown", {});
   key.emit("keydown", {key: "Backspace"});
-  assert.equal(type("", "5"), false, "an empty field can be released");
-  assert.equal(type("12345", null), false, "an old value that no longer fits can be shortened");
+  edit("1", null, "deleteContentBackward", "1");
+  assert.notEqual(said, "", "a click or a Backspace that deletes nothing is no correction");
+  assert.equal(edit("1", null, "insertFromPaste"), true, "a paste whose text is unknown is refused");
+  assert.equal(edit("1", null, "insertLineBreak", "1"), false, "Enter still submits");
+  assert.notEqual(said, "");
+  key.value = "1.";
+  edit("1", ".");
+  key.value = "1.";
+  key.emit("input", {});
+  assert.equal(key.value, "1", "an insertion that could not be cancelled is taken back");
+  assert.notEqual(said, "");
+  assert.equal(edit("1", null, "deleteContentBackward", ""), false);
+  assert.equal(said, "", "deleting is a correction");
+  edit("1", ".");
+  assert.equal(edit("1", "2", "insertText", "2", 0), false, "so is typing over the selected value");
+  assert.equal(said, "");
+  edit("1", ".");
+  assert.equal(edit("1", "2", "insertFromPaste"), false, "a paste is judged on its own");
+  assert.equal(said, "");
+  assert.equal(edit("", "x"), true);
+  key.emit("keydown", {key: "Backspace"});
+  assert.equal(edit("", "5"), false, "an empty field can be released");
+  assert.equal(edit("12345", null, "deleteContentBackward", "1234"), false, "an old value that no longer fits can be shortened");
   key.value = "12";
   key.emit("compositionstart");
   key.value = "12\u3042";
   key.emit("compositionend");
   assert.equal(key.value, "12");
   assert.notEqual(said, "");
+  key.emit("compositionstart");
+  key.emit("compositionend");
+  assert.notEqual(said, "", "a cancelled composition is no correction");
 });
 
 test("a digest response for an older read is dropped, not written", async () => {
