@@ -106,8 +106,9 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 	if err := conn.PingContext(context.Background()); err != nil {
 		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed, errors.New("connect: cannot reach the configured migration database")), 1)
 	}
+	var recorded migration.AppliedMigration
 	err = migration.ApplyDeclaredStepsInLockedTransaction(context.Background(), definition, loaded.World.Migrations, conn, target.DSN, config.Database,
-		migration.DeclaredApplyPolicy{AllowDestructive: destructiveAllowedFor(cli.allowDestructive, definition.ID)})
+		migration.DeclaredApplyPolicy{AllowDestructive: destructiveAllowedFor(cli.allowDestructive, definition.ID), Recorded: &recorded})
 	if errors.Is(err, migration.ErrDeclarationRefused) {
 		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused, err), 1)
 	}
@@ -116,7 +117,7 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 		return emitResult(out, resultFailureMigrationApply(resultCodeMigrationApplyFailed, err, false, len(result.Statements)), 1)
 	}
 	result.Applied = true
-	comparison, err := migration.CompareWithModel(context.Background(), conn, config.Database, definition.Database, definition.ID, loaded.World.Migrations, func() (physical.SchemaSnapshot, error) {
+	comparison, err := migration.CompareWithModel(context.Background(), conn, config.Database, definition.Database, recorded, loaded.World.Migrations, func() (physical.SchemaSnapshot, error) {
 		mappings := realization.WithSemanticVarcharWidths(loaded.World.Persistence, realization.SemanticAttributeIndex(loaded.World))
 		return realization.RealizeDesired(mappings, string(definition.Database), environment.ProviderPostgres)
 	})
