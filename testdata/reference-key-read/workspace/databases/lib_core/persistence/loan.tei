@@ -1,0 +1,14 @@
+persist lib_core.loan {
+    database lib_core
+    semantic lib.loan
+    table public.loans
+
+    column lib.loan.loan_id -> loan_id storage varchar required
+    column lib.loan.member_id -> member_id storage varchar required
+    column lib.loan.card_code -> card_code storage varchar required
+    column lib.loan.phone_code -> phone_code storage varchar required
+    column lib.loan.copy_branch -> copy_branch storage varchar required
+    column lib.loan.copy_no -> copy_no storage int64 required
+
+    primary-key lib.loan.loan_id
+}
