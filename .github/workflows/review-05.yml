@@ -5,35 +5,18 @@ on:
 permissions:
   contents: read
 jobs:
-  t:
+  docs:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        part: [text-only-guard, guard]
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env: {POSTGRES_USER: tei_browse, POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_fixture}
-        ports: ['5432:5432']
-        options: --health-cmd "pg_isready -U tei_browse" --health-interval 3s --health-timeout 4s --health-retries 20
+        sha: [260b322f9917f6abdc26cf38fb842be696144a3c, 931a123979e0bb41d216f31bf674ef2c21d83672]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false, fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod}
-      - env:
-          PART: ${{ matrix.part }}
-          TEI_TEST_POSTGRES_DSN: ${{ (matrix.part != 'targetgen' && matrix.part != 'web') && 'postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable' || '' }}
-          TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
-        run: |
-          case "$PART" in text-only-*) git checkout d1d5461755b8895faf4b134899da60206f0b6a1d -- internal/targetgen/reader_source.go internal/targetgen/blank_padded_real_db_test.go ;; esac
-          case "$PART" in
-          *blank) go test ./internal/targetgen -count=1 -v -run '^TestABlankPaddedColumnReadsTheSameThroughEveryPath$' ;;
-          text-only-guard) go test ./tools/reference-first-web-target -count=1 -v -run '^TestTheDeclaredDetailGuardComparesFixedLengthText$' ;;
-          guard) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestTheDeclaredDetailGuardComparesFixedLengthText)$' ;;
-          guard2) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestTheDeclaredDetailGuard|TestADeclaredTransition|TestTheDeclaredTransition)' -skip 'ComparesFixedLengthText|ComparesDaysAndMoments' ;;
-          targetgen) go test ./internal/... -count=1 -v ;;
-          web) go test ./tools/reference-first-web-target ./tools/repository-ci-selection/... ./reference/... -count=1 -v ;;
-          esac
+      - run: |
+          git checkout -q ${{ matrix.sha }}
+          go test ./tools/repository-plan-check -count=1 -v
