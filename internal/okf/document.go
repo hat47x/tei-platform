@@ -72,6 +72,7 @@ func scanBody(body string, firstLine int) bodyScan {
 	footnoteUses := map[string]int{}
 	footnoteDefined := map[string]bool{}
 	footnoteLine := map[string]int{}
+	var labels, definitions []string
 
 	lines := splitLines(body)
 	var fence markdownFence
@@ -128,24 +129,22 @@ func scanBody(body string, firstLine int) bodyScan {
 		for _, label := range footnoteReferencesInLine(line) {
 			footnoteUses[label]++
 			if _, ok := footnoteLine[label]; !ok {
+				labels = append(labels, label)
 				footnoteLine[label] = lineNumber
 			}
 		}
-		if label, ok := footnoteDefinition(line); ok {
+		if label, ok := footnoteDefinition(line); ok && !footnoteDefined[label] {
+			definitions = append(definitions, label)
 			footnoteDefined[label] = true
 		}
 	}
 
 	flush()
 
-	labels := make([]string, 0, len(footnoteUses)+len(footnoteDefined))
-	seen := map[string]bool{}
-	for label := range footnoteUses {
-		seen[label] = true
-		labels = append(labels, label)
-	}
-	for label := range footnoteDefined {
-		if !seen[label] {
+	// Keep first-citation order, including ties on a line. Append uncited
+	// definitions in source order rather than exposing map iteration order.
+	for _, label := range definitions {
+		if footnoteUses[label] == 0 {
 			labels = append(labels, label)
 		}
 	}
