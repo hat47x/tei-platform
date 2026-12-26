@@ -9,6 +9,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/ir"
+	"tei/internal/receiptjournal"
 	"tei/internal/saveunit"
 	"tei/internal/semantic"
 	"tei/internal/standardadapter"
@@ -110,6 +111,7 @@ func TestADetailSaveAdvancesTheDeclaredVersions(t *testing.T) {
 		name                       string
 		headerVersion, rowVersion  bool
 		staleDigest                bool
+		read                       any // the header version stated; nil: 3, the stored one
 		rows                       []detailRow
 		wantOutcome                string // empty: the save fails
 		wantHeader, wantDetail     string
@@ -126,6 +128,14 @@ func TestADetailSaveAdvancesTheDeclaredVersions(t *testing.T) {
 			wantOutcome: "saved", wantHeader: "3", wantDetail: "10:a/3 11:b/3"},
 		{name: "a conflict advances nothing", headerVersion: true, rowVersion: true, staleDigest: true, rows: []detailRow{enrollmentRow(10, "new", int64(3))},
 			wantOutcome: "conflict", wantHeader: "3", wantDetail: "10:a/3 11:b/3"},
+		{name: "a header changed after the read is a conflict", headerVersion: true, rowVersion: true, read: "2", rows: []detailRow{enrollmentRow(10, "new", int64(3))},
+			wantOutcome: "conflict", wantHeader: "3", wantDetail: "10:a/3 11:b/3"},
+		{name: "an unchanged set still needs the header that was read", headerVersion: true, read: int64(2), rows: []detailRow{enrollmentRow(10, "a", int64(3)), enrollmentRow(11, "b", int64(3))},
+			wantOutcome: "conflict", wantHeader: "3", wantDetail: "10:a/3 11:b/3"},
+		{name: "a save that does not state the header version is refused", headerVersion: true, read: "unstated", rows: []detailRow{enrollmentRow(10, "new", int64(3))},
+			wantHeader: "3", wantDetail: "10:a/3 11:b/3"},
+		{name: "a header version that is not an integer is refused", headerVersion: true, read: "three", rows: []detailRow{enrollmentRow(10, "new", int64(3))},
+			wantHeader: "3", wantDetail: "10:a/3 11:b/3"},
 		{name: "a failed save advances nothing", headerVersion: true, rowVersion: true, rows: []detailRow{enrollmentRow(10, "new", int64(3)), enrollmentRow(12, "forbidden")},
 			wantHeader: "3", wantDetail: "10:a/3 11:b/3"},
 		{name: "each changed row advances its own version", rowVersion: true, rows: []detailRow{enrollmentRow(10, "new", int64(3)), enrollmentRow(11, "b", int64(3))},
@@ -159,7 +169,14 @@ func TestADetailSaveAdvancesTheDeclaredVersions(t *testing.T) {
 			if test.staleDigest {
 				digest = "read-before-another-save"
 			}
-			result, err := adapter.Invoke(context.Background(), "school.enrollment.save_all_direct", detailInput(digest, test.rows))
+			input := detailInput(digest, test.rows)
+			if test.read == nil {
+				test.read = int64(3)
+			}
+			if test.headerVersion && test.read != "unstated" {
+				input["expectedVersion"] = test.read
+			}
+			result, err := adapter.Invoke(context.Background(), "school.enrollment.save_all_direct", input)
 			if (err != nil) != (test.wantOutcome == "") || string(result.Outcome) != test.wantOutcome {
 				t.Fatalf("outcome=%q err=%v, want %q", result.Outcome, err, test.wantOutcome)
 			}
@@ -177,6 +194,51 @@ func TestADetailSaveAdvancesTheDeclaredVersions(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a repeated request answers its first result after the version advanced", func(t *testing.T) {
+		db, read := openDeclaredVersionDatabase(t,
+			`CREATE TABLE public.ver_courses (course_id bigint PRIMARY KEY, course_name text, revision bigint NOT NULL)`,
+			`CREATE TABLE public.ver_enrollments (enrollment_id bigint PRIMARY KEY, course_id bigint NOT NULL, student_id bigint NOT NULL, status text NOT NULL, revision bigint NOT NULL)`,
+			`INSERT INTO public.ver_courses VALUES (1, 'Algebra', 3)`,
+			`INSERT INTO public.ver_enrollments VALUES (10, 1, 500, 'a', 3)`)
+		receipts, err := receiptjournal.New("public.ver_receipts")
+		if err != nil {
+			t.Fatal(err)
+		}
+		drop := func() { _, _ = db.Exec(`DROP TABLE IF EXISTS public.ver_receipts`) }
+		drop()
+		t.Cleanup(drop)
+		if _, err := db.Exec(receipts.DDL()); err != nil {
+			t.Fatal(err)
+		}
+		w := collectionWorld()
+		w.Semantics[0].Capabilities[0].Receipt = semantic.ReceiptRequired
+		w.Persistence[0].Table, w.Persistence[1].Table = "ver_courses", "ver_enrollments"
+		declareRevision(&w, 0, courseRevision, true)
+		declareRevision(&w, 1, enrollmentRevision, true)
+		adapter, err := standardadapter.NewCollection(w, db, standardadapter.PostgresDialect(), "school_core")
+		if err != nil {
+			t.Fatal(err)
+		}
+		adapter.OutcomeWords, adapter.Receipts = standardadapter.Outcomes{Updated: "saved", Conflict: "conflict"}, receipts
+		digest, err := adapter.StoredDigest(context.Background(), "school.enrollment.save_all_direct", int64(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, send := range []struct {
+			version int64
+			want    string
+		}{{3, "saved"}, {3, "saved"}, {4, "conflict"}} { // the last is another request under the same identity
+			input := detailInput(digest, []detailRow{enrollmentRow(10, "new", int64(3))})
+			input["expectedVersion"], input["operation_id"] = send.version, "op-1"
+			result, err := adapter.Invoke(context.Background(), "school.enrollment.save_all_direct", input)
+			if err != nil || string(result.Outcome) != send.want {
+				t.Fatalf("version %d: outcome=%q err=%v, want %q", send.version, result.Outcome, err, send.want)
+			}
+			if got := read(header); got != "4" {
+				t.Fatalf("parent version=%s, want 4", got)
+			}
+		}
+	})
 }
 
 func TestASingleRowWriteOwnsTheDeclaredVersion(t *testing.T) {
@@ -209,6 +271,12 @@ func TestASingleRowWriteOwnsTheDeclaredVersion(t *testing.T) {
 			save("updated", "1:Ada:70/4", map[string]any{score: int64(70), expected: int64(3)}),
 			save("conflict", "1:Ada:70/4", map[string]any{score: int64(80), expected: int64(3)}),
 			save("updated", "1:Ada:80/5", map[string]any{score: int64(80), expected: "4"}),
+		}},
+		{name: "an update that changes nothing keeps the version", declared: true, writes: []write{
+			save("updated", "1:Ada:50/3", map[string]any{score: int64(50), expected: int64(3)}),
+			save("updated", "1:Ada:50/3", map[string]any{score: "50", expected: int64(3)}),
+			save("conflict", "1:Ada:50/3", map[string]any{score: int64(50), expected: int64(2)}),
+			save("updated", "1:Ada:51/4", map[string]any{score: int64(51), expected: int64(3)}),
 		}},
 		{name: "an update that states no version is refused", declared: true, writes: []write{
 			save("", "1:Ada:50/3", map[string]any{score: int64(70)}),
