@@ -1988,6 +1988,10 @@ func TestOIDCBrowserBindsLoginAndOrigin(t *testing.T) {
 		if w.Code != status {
 			t.Fatal("unexpected POST status", w.Code)
 		}
+		// Nothing was forwarded, so a screen must be able to read a refusal.
+		if w.Body.String() != `{"status":"rejected","code":"HOST_REFUSED"}` || w.Header().Get("Content-Type") != "application/json" {
+			t.Fatal("a refused POST does not say so:", w.Body)
+		}
 	}
 }
 
@@ -2077,6 +2081,14 @@ func TestOIDCBrowserNonceAndForwarding(t *testing.T) {
 		h.ServeHTTP(result, post)
 		if result.Code != 204 {
 			t.Fatal("forwarded status", result.Code)
+		}
+		// Once a request is sent on, a lost answer never becomes a refusal.
+		app.Close()
+		post.Body = http.NoBody
+		result = httptest.NewRecorder()
+		h.ServeHTTP(result, post)
+		if result.Code != 502 || json.Valid(result.Body.Bytes()) {
+			t.Fatal("a lost answer was reported as", result.Code, result.Body)
 		}
 	}
 }
