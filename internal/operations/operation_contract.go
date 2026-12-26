@@ -178,19 +178,31 @@ const contractAuthorityLimit = "contract-is-not-execution-authority"
 // BuildOperationContract derives the contract for one operation of one
 // application from a loaded World. An unknown operation is an error: a consumer
 // must not receive an empty contract that reads like "nothing to declare".
-func BuildOperationContract(world ir.World, applicationID, operationID core.CanonicalID) (OperationContract, error) {
+func BuildOperationContract(world ir.World, applicationID, requested core.CanonicalID) (OperationContract, error) {
 	surface := DeriveOperationSurface(world, string(applicationID))
 	for i := range surface.Operations {
-		if surface.Operations[i].ID == string(operationID) {
+		if surface.Operations[i].ID == string(requested) {
 			return contractForOperation(world, applicationID, surface.Operations[i])
 		}
 	}
 	// An operation belongs to the application the caller selected. Do not
 	// search other applications: that would return a valid-looking contract for
 	// a different selection and could misbind a generated form or navigation.
+	//
+	// The gap that stopped the derivation is part of the answer. The surface
+	// states one gap for create and update, which need the same key.
+	why := ""
+	for _, gap := range surface.Gaps {
+		target := core.CanonicalID(gap.Target)
+		if requested == core.CanonicalID(operationID(applicationID, gap.Kind, target)) ||
+			gap.Kind == "create" && gap.Reason != "conflict" && requested == core.CanonicalID(operationID(applicationID, "update", target)) {
+			why = fmt.Sprintf(" (%s: %s)", gap.Reason, gap.Detail)
+			break
+		}
+	}
 	return OperationContract{}, &ValidationFailure{
 		Stage: StageLoad,
-		Err:   fmt.Errorf("operation %s is not derived for application %s", operationID, applicationID),
+		Err:   fmt.Errorf("operation %s is not derived for application %s%s", requested, applicationID, why),
 	}
 }
 
@@ -238,9 +250,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	// is a different contract. Reading a standard contract for it would make a
 	// design intention look like a derived, typed I/O that this package read
 	// from the World.
-	switch operation.Origin {
-	case "derived", "overridden":
-	default:
+	if !operation.Carried() {
 		return OperationContract{}, &ValidationFailure{
 			Stage: StageLoad,
 			Err: fmt.Errorf(
@@ -260,18 +270,16 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		}
 	}
 
-	data, mapping, aliases, err := mappingForOperation(world, applicationID, core.CanonicalID(operation.Target))
+	data, route, err := mappingForOperation(world, applicationID, operation)
 	if err != nil {
 		return OperationContract{}, err
 	}
-	if err := checkOperationDirection(operation, mapping, aliases); err != nil {
-		return OperationContract{}, err
-	}
+	mapping := route.mapping
 	// A read names every identifying attribute as an input; a list names none.
 	// The contract refuses a read whose inputs do not identify the record, so a
 	// consumer never receives a read that cannot select one row (#8563).
 	if operation.Kind == "read" {
-		keyIDs, err := RecordKey(data, mapping)
+		keyIDs, err := addressableKey(data, mapping)
 		if err != nil {
 			return OperationContract{}, &ValidationFailure{Stage: StageLoad, Err: fmt.Errorf("operation %s: %w", operation.ID, err)}
 		}
@@ -343,8 +351,8 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		}
 		out.Outputs = append(out.Outputs, field)
 	}
-	keyIDs, err := RecordKey(data, mapping)
-	// A list names no row, so an ambiguous key only leaves its contract without
+	keyIDs, err := addressableKey(data, mapping)
+	// A list names no row, so an unusable key only leaves its contract without
 	// a business key; every operation that addresses a row is refused.
 	if err != nil && operation.Kind != "list" {
 		return OperationContract{}, &ValidationFailure{Stage: StageLoad, Err: fmt.Errorf("operation %s: %w", operation.ID, err)}
@@ -368,7 +376,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		if err := refuseAmbiguousUpdate(world, applicationID, operation); err != nil {
 			return OperationContract{}, err
 		}
-		out.UpdateScope = updateScopeFor(world, applicationID, data, mapping)
+		out.UpdateScope = updateScopeFor(world, route.alias, data, mapping)
 		fixedTransition := core.CanonicalID("")
 		if operation.Transition != nil {
 			fixedTransition = operation.Transition.Attribute
@@ -456,18 +464,13 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	return out, nil
 }
 
-// mappingForOperation returns the Data and the ONE persistence mapping the
-// application reaches through its database aliases, together with the aliases
-// that reach that database. The standard contract is built from storage the
-// application can actually reach; a mapping in another database would produce a
-// contract the application cannot execute (#8563).
-//
-// It does not invent a selection among several mappings: more than one reachable
-// mapping is refused, and the F4 multiple-mapping policy is not defined here.
-func mappingForOperation(world ir.World, applicationID, dataID core.CanonicalID) (semantic.Data, persistence.Mapping, []application.DatabaseRequirement, error) {
+// Resolve the same directional path as the surface, retaining the alias
+// whose required contracts define the writable columns.
+func mappingForOperation(world ir.World, applicationID core.CanonicalID, op Operation) (semantic.Data, operationRoute, error) {
+	dataID := core.CanonicalID(op.Target)
 	app, ok := applicationFor(world, applicationID)
 	if !ok {
-		return semantic.Data{}, persistence.Mapping{}, nil, &ValidationFailure{
+		return semantic.Data{}, operationRoute{}, &ValidationFailure{
 			Stage: StageLoad,
 			Err:   fmt.Errorf("application %s is not declared, so no persistence mapping can be resolved", applicationID),
 		}
@@ -483,90 +486,30 @@ func mappingForOperation(world ir.World, applicationID, dataID core.CanonicalID)
 		}
 	}
 	if !declared {
-		return semantic.Data{}, persistence.Mapping{}, nil, &ValidationFailure{
+		return semantic.Data{}, operationRoute{}, &ValidationFailure{
 			Stage: StageLoad,
 			Err:   fmt.Errorf("data %s of the operation target is not declared", dataID),
 		}
 	}
-	var mappings []persistence.Mapping
-	var aliases []application.DatabaseRequirement
-	seenAliases := map[core.LocalName]bool{}
-	for _, alias := range app.Databases {
-		for _, mapping := range persistenceForDatabase(world.Persistence, alias.TargetDatabase) {
-			if mapping.SemanticData != dataID {
-				continue
-			}
-			duplicate := mapping
-			already := false
-			for _, known := range mappings {
-				if known.ID == duplicate.ID {
-					already = true
-					break
-				}
-			}
-			if !already {
-				mappings = append(mappings, duplicate)
-			}
-			if !seenAliases[alias.Alias] {
-				seenAliases[alias.Alias] = true
-				aliases = append(aliases, alias)
-			}
+	for _, g := range applicationRoutes(world, app) {
+		if g.data != dataID {
+			continue
 		}
+		paths := g.writers
+		restriction := "read-only"
+		if op.Kind == "list" || op.Kind == "read" {
+			paths = g.readers
+			restriction = "write-only"
+		}
+		if len(paths) == 0 {
+			return semantic.Data{}, operationRoute{}, &ValidationFailure{Stage: StageLoad, Err: fmt.Errorf("operation %s: every alias for %s is %s", op.ID, dataID, restriction)}
+		}
+		if len(paths) == 1 {
+			return data, paths[0], nil
+		}
+		return semantic.Data{}, operationRoute{}, &ValidationFailure{Stage: StageLoad, Err: fmt.Errorf("operation %s: %s", op.ID, routeGap(dataID, op.Kind, paths).Detail)}
 	}
-	switch {
-	case len(mappings) == 0:
-		return semantic.Data{}, persistence.Mapping{}, nil, &ValidationFailure{
-			Stage: StageLoad,
-			Err:   fmt.Errorf("data %s has no persistence mapping reachable through application %s's database aliases, so the standard contract cannot name storage", dataID, applicationID),
-		}
-	case len(mappings) > 1:
-		return semantic.Data{}, persistence.Mapping{}, nil, &ValidationFailure{
-			Stage: StageLoad,
-			Err:   fmt.Errorf("data %s has more than one persistence mapping reachable through application %s's database aliases, so no contract can choose one", dataID, applicationID),
-		}
-	}
-	return data, mappings[0], aliases, nil
-}
-
-// checkOperationDirection refuses a standard contract whose operation kind does
-// not match the access the application's alias declares. The surface derives
-// only directions the alias allows, so this is a defensive condition: a
-// contract must not describe a read through a write-only alias or a write
-// through a read-only one (#8563).
-func checkOperationDirection(operation Operation, mapping persistence.Mapping, aliases []application.DatabaseRequirement) error {
-	needRead := operation.Kind == "list" || operation.Kind == "read"
-	needWrite := operation.Kind == "create" || operation.Kind == "update" || operation.Kind == "save_collection"
-	if !needRead && !needWrite {
-		return nil
-	}
-	readable, writable := false, false
-	for _, alias := range aliases {
-		if alias.Access != database.AccessWrite {
-			readable = true
-		}
-		if alias.Access != database.AccessRead {
-			writable = true
-		}
-	}
-	switch {
-	case needRead && !readable:
-		return &ValidationFailure{
-			Stage: StageLoad,
-			Err: fmt.Errorf(
-				"operation %s is a %s but every alias of application through database %s is write-only, so the standard contract would describe a read the application cannot perform",
-				operation.ID, operation.Kind, mapping.Database,
-			),
-		}
-	case needWrite && !writable:
-		return &ValidationFailure{
-			Stage: StageLoad,
-			Err: fmt.Errorf(
-				"operation %s is a %s but every alias of application through database %s is read-only, so the standard contract would describe a write the application cannot perform",
-				operation.ID, operation.Kind, mapping.Database,
-			),
-		}
-	}
-	return nil
+	return semantic.Data{}, operationRoute{}, &ValidationFailure{Stage: StageLoad, Err: fmt.Errorf("operation %s has no persistence mapping reachable for %s", op.ID, dataID)}
 }
 
 func fieldFromMapping(data semantic.Data, mapping persistence.Mapping, attributeID core.CanonicalID, requiredDefault, requireStored bool) (ContractField, error) {
@@ -682,6 +625,23 @@ func RecordKey(data semantic.Data, mapping persistence.Mapping) ([]core.Canonica
 	return append([]core.CanonicalID(nil), mapping.PrimaryKey...), nil
 }
 
+// addressableKey is the RecordKey an operation can address a row by: every
+// attribute of it is declared with a type and stored by the mapping. It is the
+// one condition the surface and the contract share, so the surface does not list
+// a row operation whose contract refuses it (#8563).
+func addressableKey(data semantic.Data, mapping persistence.Mapping) ([]core.CanonicalID, error) {
+	ids, err := RecordKey(data, mapping)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if _, err := fieldFromMapping(data, mapping, id, true, true); err != nil {
+			return nil, fmt.Errorf("identity key of data %s cannot address a row: %w", data.ID, err)
+		}
+	}
+	return ids, nil
+}
+
 // ErrAmbiguousRecordKey reports a Data whose identifying key cannot be chosen.
 var ErrAmbiguousRecordKey = errors.New("ambiguous identity key")
 
@@ -694,22 +654,7 @@ var ErrAmbiguousRecordKey = errors.New("ambiguous identity key")
 // declares writes for this Data's attributes. A write for another Data, a
 // missing Contract requirement, or a write attribute the mapping does not store
 // leaves the scope underived with a reason rather than a silent empty scope.
-func updateScopeFor(world ir.World, applicationID core.CanonicalID, data semantic.Data, mapping persistence.Mapping) *UpdateScope {
-	app, ok := applicationFor(world, applicationID)
-	if !ok {
-		return &UpdateScope{Derived: false, Reason: "the application is not declared, so no Contract requirement can be read"}
-	}
-	// The datasource must point at the Database that stores this Data.
-	var datasource *application.DatabaseRequirement
-	for i := range app.Databases {
-		if app.Databases[i].TargetDatabase == mapping.Database {
-			datasource = &app.Databases[i]
-			break
-		}
-	}
-	if datasource == nil {
-		return &UpdateScope{Derived: false, Reason: "the application has no datasource for the Database that stores this Data"}
-	}
+func updateScopeFor(world ir.World, datasource application.DatabaseRequirement, data semantic.Data, mapping persistence.Mapping) *UpdateScope {
 	var writes []core.CanonicalID
 	for _, requirement := range datasource.RequiredContracts {
 		contract, found := contractFor(world, requirement.ContractID)

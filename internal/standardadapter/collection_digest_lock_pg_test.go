@@ -6,8 +6,10 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"tei/internal/standardadapter"
 )
@@ -125,6 +127,101 @@ func TestConcurrentDigestSavesSerializeOnTheParentRow(t *testing.T) {
 	}
 	if (aRows == len(replacementA)) == (bRows == len(replacementB)) {
 		t.Fatalf("stored set is not exactly one replacement: A=%d B=%d", aRows, bRows)
+	}
+
+	for _, level := range []string{"read committed", "repeatable read", "serializable"} {
+		t.Run("a line added while waiting, default "+level, func(t *testing.T) {
+			addedLineIsSeenAfterTheLock(t, dsn, level)
+		})
+	}
+}
+
+// addedLineIsSeenAfterTheLock saves while another writer holds the parent and
+// adds a line. No row is written by both, so at a level that keeps the set from
+// before the lock nothing would fail: both lines would silently be stored.
+func addedLineIsSeenAfterTheLock(t *testing.T, dsn, level string) {
+	ctx := context.Background()
+	config, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatalf("parse the DSN: %v", err)
+	}
+	config.RuntimeParams["default_transaction_isolation"] = level
+	config.RuntimeParams["application_name"] = "collection-save"
+	app := stdlib.OpenDB(*config)
+	t.Cleanup(func() { app.Close() })
+	other, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open the other writer: %v", err)
+	}
+	t.Cleanup(func() { other.Close() })
+	for _, statement := range []string{
+		`DELETE FROM public.enrollments`,
+		`INSERT INTO public.enrollments (enrollment_id, course_id, student_id, status) VALUES (10, 1, 500, 'enrolled')`,
+	} {
+		if _, err := other.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+
+	adapter, err := standardadapter.NewCollection(collectionWorld(), app, standardadapter.PostgresDialect(), "school_core")
+	if err != nil {
+		t.Fatalf("compose collection adapter: %v", err)
+	}
+	adapter.OutcomeWords = standardadapter.Outcomes{Updated: "saved", Conflict: "conflict"}
+	digest, err := adapter.StoredDigest(ctx, "school.enrollment.save_all_direct", int64(1))
+	if err != nil {
+		t.Fatalf("read the stored digest: %v", err)
+	}
+
+	tx, err := other.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		t.Fatalf("begin the other writer: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, statement := range []string{
+		`SELECT 1 FROM public.courses WHERE course_id = 1 FOR UPDATE`,
+		`INSERT INTO public.enrollments (enrollment_id, course_id, student_id, status) VALUES (11, 1, 501, 'enrolled')`,
+	} {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+
+	type attempt struct {
+		outcome string
+		err     error
+	}
+	answered := make(chan attempt, 1)
+	go func() {
+		result, err := adapter.Invoke(ctx, "school.enrollment.save_all_direct", detailInput(digest, []map[string]any{
+			{"school.enrollment.enrollment_id": int64(10), "school.enrollment.student_id": int64(500), "school.enrollment.status": "enrolled"},
+			{"school.enrollment.enrollment_id": int64(12), "school.enrollment.student_id": int64(502), "school.enrollment.status": "enrolled"},
+		}))
+		answered <- attempt{string(result.Outcome), err}
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for waiting := false; !waiting; time.Sleep(20 * time.Millisecond) {
+		if err := other.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = 'collection-save' AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
+			t.Fatalf("read the waiting backends: %v", err)
+		}
+		if !waiting && time.Now().After(deadline) {
+			t.Fatal("the save did not wait for the parent row")
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit the other writer: %v", err)
+	}
+
+	got := <-answered
+	if got.err != nil || got.outcome != "conflict" {
+		t.Errorf("outcome=%q err=%v, want conflict", got.outcome, got.err)
+	}
+	var stored string
+	if err := other.QueryRowContext(ctx, `SELECT string_agg(enrollment_id::text, ',' ORDER BY enrollment_id) FROM public.enrollments`).Scan(&stored); err != nil {
+		t.Fatalf("read the stored lines: %v", err)
+	}
+	if stored != "10,11" {
+		t.Errorf("stored lines=%s, want 10,11 (the refused save wrote nothing)", stored)
 	}
 }
 
