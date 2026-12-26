@@ -13,16 +13,7 @@ on:
       - 'go.mod'
       - 'go.sum'
   push:
-    branches: [main]
-    paths:
-      - 'tools/reference-first-web-two-unit-e1/**'
-      - 'tools/reference-first-web-target/**'
-      - '.github/workflows/tei-browser-json-api-e1-ci.yml'
-      - 'reference/workspace/**'
-      - 'reference/legacy-auth/**'
-      - 'go.mod'
-      - 'go.sum'
-
+    branches: [claude06/ci-9433-min-20261226]
 permissions:
   contents: read
 concurrency:
