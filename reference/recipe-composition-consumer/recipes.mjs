@@ -189,9 +189,9 @@ export function projectRecipes(envelope) {
   requireText(result.rule.version, "result.rule.version");
   requireText(result.rule.fingerprint, "result.rule.fingerprint");
 
-  const compositions = requireArray(result.compositions ?? [], "result.compositions")
+  const compositions = requireArray(result.compositions, "result.compositions")
     .map((entry, i) => readComposition(entry, "result.compositions[" + i + "]"));
-  const unreached = requireArray(result.unreached ?? [], "result.unreached")
+  const unreached = requireArray(result.unreached, "result.unreached")
     .map((entry, i) => readUnreached(entry, "result.unreached[" + i + "]"));
   const limits = requireArray(result.authorityLimits ?? [], "result.authorityLimits");
   for (const limit of limits) requireText(limit, "result.authorityLimits[]");
@@ -218,7 +218,7 @@ export function projectRecipes(envelope) {
       "a report that hides its scope cannot be read as a scope");
   }
   const summaryApplications = result.summary.applications;
-  const proposals = requireArray(result.proposals ?? [], "result.proposals").map((entry, i) => {
+  const proposals = requireArray(result.proposals, "result.proposals").map((entry, i) => {
     const where = "result.proposals[" + i + "]";
     if (!isObject(entry)) fail(where + " must be an object");
     if (!NEXT_KINDS.has(entry.kind)) fail(where + ".kind is not a known declaration kind: " + entry.kind);
