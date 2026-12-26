@@ -370,6 +370,13 @@ func TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget(t *testing.T) {
 	if err := os.WriteFile(appBinary, generated, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// Hold the Host's port before asking for the application's port. Both are
+	// loopback addresses from the same pool; starting the application first
+	// could hand it the Host's address, and its health check would then be the
+	// application answering on both ports.
+	host := exec.Command(hostBinary, f.hostArgs(t, f.root, hostAddress)...)
+	host.Env = append(os.Environ(), "TEI_WEB_READ_PG_DSN="+guardedShelfHostDSN())
+	guardedShelfStart(t, hostAddress, host)
 	appAddress := freeLoopbackAddress(t)
 	app := exec.Command(appBinary, "-serve")
 	app.Env = append(os.Environ(),
@@ -378,9 +385,6 @@ func TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget(t *testing.T) {
 		"TEI_TARGET_HOST_URL=http://"+hostAddress,
 	)
 	guardedShelfStart(t, appAddress, app)
-	host := exec.Command(hostBinary, f.hostArgs(t, f.root, hostAddress)...)
-	host.Env = append(os.Environ(), "TEI_WEB_READ_PG_DSN="+guardedShelfHostDSN())
-	guardedShelfStart(t, hostAddress, host)
 
 	send := func(subject, label, version string) shelfAnswer {
 		return shelfPost(t, "http://"+appAddress+guardedShelfRoute, f.key, f.csrf, subject,

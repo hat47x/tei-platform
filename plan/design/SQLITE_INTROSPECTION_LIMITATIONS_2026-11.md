@@ -1,96 +1,122 @@
 # SQLite introspection の制限と未対応事項
 
-このドキュメントは、TEI の SQLite スキーマ introspection 実装で未対応または
-制限がある事項を整理する。既存 Issue へのリンクと、PoC 段階でのsafe defaultsを記載する。
+このドキュメントは、TEI が SQLite のスキーマを観測し、モデルと比べて計画を作るときに、
+何を読み、何を読まないかを整理する。
 
 ## 1. SQLite の動的型付き列（動的型付き言語的挙動）
 
 SQLite は列の型宣言を「アフィニティ」として扱い、実際の値の型は実行時に決定される。
-TEI の `mapPhysicalType()` は宣言された型名を正規化するが、以下は保証しない:
+観測するのは宣言された型だけで、`INTEGER` 列にTEXTの値が入っているかどうかは見ない。
 
-- `INTEGER` 列に格納された TEXT 値
-- `TEXT` 列に格納された INTEGER 値
-- BLOB 列に格納された任意の型
+`db-introspect -semantic` は、宣言された型を `internal/typemapping` の対応表で `std.*` の意味型の候補に読み替える。
+表にない型は `db.unknown` とし、読めなかったことを残す。実際の値の型の検査は、上位の Validation が行う。
 
-**safe default**: 宣言型を正規化して `db.integer` / `db.text` / `db.decimal` / `db.blob` に写す。
-実行時の値のアフィニティ逸脱は、上位層の Validation で検証する。
+## 2. 観測しないもの
 
-## 2. CHECK 制約のパース
+次の項目は観測に入らない。違いがあっても `plan-migration` は「変更なし」とし、何も知らせない（2026-12-26に実コマンドで確認、#7154）。
+外部キーの `ON UPDATE` は別で、観測はするが比べず、`NO ACTION` 以外なら知らせる（4.2）。
 
-SQLite の CHECK 制約は `sqlite_master.sql` から取得できるが、
-式の構造は複雑で、依存関係のない孤立した式として扱う。
+| DBにあるもの | SQLite | PostgreSQL |
+| --- | --- | --- |
+| `CHECK` 制約 | 観測しない | 同じ |
+| トリガー | 観測しない | 同じ |
+| 生成列の式 | 列は普通の列として読む。式と、生成列であることは読まない | 式を列の既定値として読む。モデルにある列なら、残したと知らせる |
+| 列そのものの照合順序（`COLLATE`） | 観測しない。索引のキーの照合順序は読む | 対象外（ここでは確かめていない） |
 
-**safe default**: CHECK 制約は `UniqueConstraint` / `Index` として観測するが、
-TEI の標準 Candidate Key / Relation には変換しない。診断 `check-constraint-skipped` をemitする。
+- 計画は「モデルと観測した項目が一致する」ことだけを示す。上の項目があるDBで「同じ構造である」ことの証明にはならない。
+  たとえば、生成列と普通の列は、観測も計画も同じになる。
+- TEIの計画がこれらを消すことはない。消えるおそれがある表の作り直しは、3章のとおり断る。
+- 列が観測に出ても、書き込めるとは限らない。`nullable` と、モデルの `required`・`optional` は、NULLを許すかだけを表す。DBは生成列への登録と更新を断る。`db-introspect -semantic-source` は生成列も普通の項目として
+  出す（`NOT NULL` なら `required`）ので、登録と更新の項目からは人が外す。
+- FTS5などの仮想表では、隠し列は観測に出ない。仮想表が内部で使う表は、普通の表として観測に出る。
+- モデルには生成列を書けない。同じモデルから新しいDBを作ると普通の列になり、どんな値でも入る。
+- 観測しないことと、働かないことは違う。`CHECK` とトリガーは計画に出ないが、DBは書き込みのときに実行する。
+  `CHECK` は登録と更新を断ることがあり、トリガーは操作を断ることも、ほかの行を変えることもある。
+- 人が表の作り直しを版に書くときは、`CHECK`、トリガー、`GENERATED ALWAYS AS` も書く。書かなければ失われ、次の計画でも分からない。
+- `CHECK` などを読むには `sqlite_master.sql` の解析が要る。知らせるかどうかを含め、扱いは決めていない。
 
 ## 3. ALTER TABLE の制限
 
-SQLite の `ALTER TABLE` は以下の変更に制限される:
+SQLite の `ALTER TABLE` でできる変更は限られる。型や必須の変更、制約の追加と削除はできず、表の作り直しが要る。
 
-- `RENAME TABLE`
-- `ADD COLUMN`（制限付き）
-- `DROP COLUMN` (3.35.0+)
-- `RENAME COLUMN` (3.25.0+)
-- `ADD CONSTRAINT` / `DROP CONSTRAINT` / `ALTER COLUMN TYPE` は不可
+| `plan-migration` が見つけた違い | 結果 |
+| --- | --- |
+| 表・任意の列・索引の追加、索引の削除 | SQLを出す |
+| 列の型・必須、主キー、一意制約、外部キーの違い | 終了コード2で断る |
 
-**safe default**: TEI の `schemadiff` / `plan-migration` は、
-PostgreSQL の完全な DDL を前提に設計されている。SQLite に対しては、
-変更検出結果を「破壊的変更」として報告し、実際の migration は手動または
-専用の SQLite 移行ツール（例: `golang-migrate` の SQLite 方言）へ委譲する。
+断るのは、作り直した表がモデルに書かれた内容だけになり、残すはずの列や2章の項目が失われるためである。
+作り直しは、人が版にSQLを書いて行う。
 
-## 4. 外部キーの宣言的制約と実行時強制
+## 4. 外部キーと一意制約
 
-SQLite は FK 制約を `PRAGMA foreign_keys = ON` で初めて強制する。
- introspection 時点では、制約が宣言されているか、実行時に有効かは分からない。
+### 4.1 実行時の強制
 
-**safe default**: FK を `Relation` として写すが、`referential-integrity-not-enforced` 診断をemitする。
+SQLite は FK 制約を `PRAGMA foreign_keys = ON` の接続でだけ強制する。設定は接続ごとで、DBには残らない。
+観測するのは宣言だけで、実行時に有効かどうかは分からない。診断も出さない。
+
+### 4.2 何がどこまで伝わるか（Data）
+
+モデルに書いた外部キー・一意制約の各項目が、SQL、観測、比較でどう扱われるかの表である（#7154）。
+「仮決め」は正式な採用ではない。
+
+| 項目 | モデル | SQLiteへ出すSQL | SQLiteからの観測 | 比較 |
+| --- | --- | --- | --- | --- |
+| 外部キーの列、参照先の列 | 書く | 出す | 読める。参照先の列を省いた `REFERENCES o` は、`o` の主キーの列を主キーの順に補う。主キーがない、または列の数が違うときは、表と列の名前を出して観測を止める | 比べる |
+| 参照先の表 | 書く | 表名だけ。`REFERENCES` はスキーマを書けない | 実際の表名とスキーマ `main`。`REFERENCES P` と書いてあっても、表が `p` なら `p`。その名前の表がなければ、書かれた綴りのまま | 比べる。大文字と小文字は区別しない（下の注） |
+| `ON DELETE` | 書ける | 出す | 読める | 比べる。書いていない場合と `NO ACTION` は同じ |
+| `ON UPDATE` | 書けない | 出さない | 読める | 比べず、`NO ACTION` 以外なら知らせる |
+| `DEFERRABLE`、`MATCH` | 書けない | 出さない | 読まない | 比べず、知らせもしない |
+| 制約の名前 | 書ける | 一意制約だけ出す | 読めない。`fk_<表>_<番号>` などの仮の名前を付け、`nameGenerated` を真にする | 比べない（仮決め）。`nameGenerated` の意味と規則の正本は[制約出力の設計](POSTGRES_CONSTRAINT_RENDERING_DESIGN_2026-10.md)の「2番目の仮決め」 |
+| 一意索引の `null-treatment not-distinct` | 書ける | 出せないので断る（仮決め） | 一意索引は常に `distinct` | 計画が断る |
+
+制約の名前は `sqlite_master.sql` の文字列には残っている。読むにはSQLの解析が要り、名前が違っても
+制約の働きは同じなので、読まない。
+
+注：SQLiteは英字（ASCII）の大文字と小文字だけを区別しない。`P` と `p` は同じ表で、`Ä` と `ä` は別の表である。観測はこの規則に従う。
+PostgreSQLの引用符付きの名前では、`"P"` と `p` は別の表になる。比較の処理は両方で共通で、どの文字の大文字と小文字も区別しないため、
+こうした違いは差分に出ない。大文字と小文字だけが違う名前がDBに2つあるときは、どちらを指すか決められないので断る。参照先の列名は、外部キーに書かれた綴りのまま観測する。
+
+### 4.3 操作ごとの結果（Function）
+
+| 操作 | DBとモデルの状態 | 結果 |
+| --- | --- | --- |
+| `desired-schema -format sql` | モデルに外部キーがある | 外部キー付きの `CREATE TABLE` を出す |
+| `plan-migration` | 外部キー・一意制約が同じ | 変更なし |
+| 同上 | 同じだが、DBに `ON UPDATE CASCADE` などがある | 変更なし。`not compared foreign-key-on-update …` と知らせる |
+| 同上 | `ON UPDATE CASCADE` などがある外部キーを、計画が消す・作り直す | PostgreSQLでは、その動作も消えると知らせる。SQLiteは次の行のとおり断る |
+| 同上 | 参照先・列・`ON DELETE` が違う、またはどちらかにしかない | 断る。直すには表の作り直しが要る。ただし、DBだけにある外部キーがモデルにない表や列に関わるときは残す |
+| 同上 | 計画のあとも残る外部キーが参照する一意索引を、モデルから外した | 索引を残し、`kept index …` と知らせる |
+| 同上 | 同じ索引を、同じ名前で別の列へ移した、または一意でなくした | 断る。索引名を出す |
+| 人が版に `DROP` を書く | どの場合も | TEIは版を書き換えない |
+
+`based-on`（計画の元にした観測の指紋）は観測の全項目から作る。SQLiteの観測項目が増えると値が変わるが、
+比べるのはPostgreSQLの適用だけなので、書いてあるSQLiteの版には影響しない。
+以前に保存した観測ファイルは、項目が足りないため差分が残る。`db-introspect` で観測し直す。
 
 ## 5. 部分インデックスと式インデックス
 
 SQLite は `CREATE INDEX ... WHERE ...` と式インデックスをサポートするが、
- introspection で `sqlite_master` から式の内容を取得する方法は限定される。
+`PRAGMA` は条件や式の内容を返さない。
 
-**safe default**: 式インデックスは `Index.Expression` が `nil` として観測される場合、
-診断 `expression-index-skipped` をemitし、TEI の AccessPath としては記録しない。
+**safe default**: どちらかの索引が1つでもあると、`db-introspect` は索引名を出して終了コード1で止まり、
+`-snapshot-out` のファイルに観測の内容を書かない（空のファイルが残ることがある）。読み飛ばして続けると、普通の索引と同じだと誤って扱うおそれがあるためである。
 
-## 6. ビューの依存性追跡
+## 6. ビュー
 
-SQLite のビュー定義は `sqlite_master.sql` に格納されるが、
-ビューが参照するテーブルや他のビューの依存関係は静的に解析する必要がある。
+ビューは、種類が `view` の表として名前だけを観測する。列、定義、参照する表は読まない。
+モデルにないビューは消さず、`kept main.<ビュー名>` と知らせる。
 
-**safe default**: ビューは `TableMeta.Kind == "view"` として観測し、
-物理テーブルと区別して `semantic.Data` に写す。依存関係の深い検証は未実施。
+## 7. 観測中の変更
 
-## 7. トランザクション分離と並行性
+観測は複数の `PRAGMA` を順に読む。途中でほかの接続が構造を変えると、変更前と変更後が混ざることがあり、それを検出しない。
+`capturedAt` は観測した時刻を示すだけで、その時点の構造を固定するものではない。
 
-SQLite のデフォルトは `SERIALIZABLE` だが、WAL モードと `PRAGMA journal_mode`
-で挙動が変わる。 introspection は単一接続で行うため、並行 DDL の検出は不可能。
+## 8. 権限とファイルのエラー
 
-**safe default**: 観測時点のスナップショットを `CapturedAt` で固定する。
-並行変更の検出はアプリケーション層で `contentFingerprint` の比較により
- eventual に検出する。
+SQLite にはファイルシステムの権限しかない。ファイルを開けないときは、`db-introspect` がSQLiteのエラーをそのまま出し、終了コード1で止まる。
 
-## 8. 権限制限
+## 関連する正本
 
-SQLite はファイルシステムレベルの権限のみをサポートし、
-ロールベースのアクセス制御はない。
-
-**safe default**: 権限不足は `os.Open` / `sql.Open` のエラーとして伝播する。
-診断 `permission-denied` をemitする。
-
-## 9. 既存ブランチのブロッカー（この実装とは無関係）
-
-- `internal/query/standard` に import cycle が存在する（PoC 範囲外）
-- `cmd/tei/cli_operations_artifacts.go` の `ReadBuildIdentity` が未定義
-
-これらは SQLite introspection 機能の検証範囲外である。
-別 Issue で個別に修正する。
-
----
-
-## 参照 Issue
-
-- [#3676](https://github.com/hat47x/tei-platform/issues/3676) SQLite introspection の実装
-- [#3681](https://github.com/hat47x/tei-platform/issues/3681) PostgreSQL の row lock・再接続の確認
-- [#3807](https://github.com/hat47x/tei-platform/issues/3807) 共通失敗モデルの provider error code 分類
-- [#2999](https://github.com/hat47x/tei-platform/issues/2999) Command 段階の再起動境界
+- 計画で残す・知らせる・断る規則：[データモデルと物理DBの往復](DATA_MODEL_PHYSICAL_DB_ROUNDTRIP_2026-12.md) の3.1
+- 制約の名前の規則：[制約出力の設計](POSTGRES_CONSTRAINT_RENDERING_DESIGN_2026-10.md)
+- 経緯：[#7154](https://github.com/hat47x/tei-platform/issues/7154)
