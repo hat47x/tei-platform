@@ -138,7 +138,7 @@ ALTER TABLE public.tei_migration_history ADD COLUMN server_identity text NOT NUL
 | `based-on` と今のDBが一致するか | 断る | `based-on` のある版は生成時に断る |
 | `based-on` の無い版で、表があるのに履歴が無い | 断る（[#9396](https://github.com/hat47x/tei-platform/pull/9396)） | 断る（[#9469](https://github.com/hat47x/tei-platform/pull/9469)）。ビューなど、表以外のものも数える |
 | `parent` も `based-on` も無い版が、版名の順に反する | 前の版が未適用か、後の版が適用済みなら断る（[#9404](https://github.com/hat47x/tei-platform/pull/9404)） | 後の版が適用済みなら断る（[#9469](https://github.com/hat47x/tei-platform/pull/9469)）。前の版が未適用なら、先に適用する |
-| 破壊的な文か、分類できない文を含む版を、名指ししたか | 断る。何も無いDBでは求めない | 同じ（[#9469](https://github.com/hat47x/tei-platform/pull/9469)） |
+| 破壊的な文か、分類できない文を含む版を、名指ししたか | 断る。履歴も表も無いDBでは求めない | 同じ（[#9469](https://github.com/hat47x/tei-platform/pull/9469)） |
 | 版の中で、トランザクションを区切っていないか | 断る | 生成時に断る（[#9469](https://github.com/hat47x/tei-platform/pull/9469)） |
 | 履歴にあってSourceに無い版 | なし。上の順序の検査に当たるときだけ断る | 断る（[#9469](https://github.com/hat47x/tei-platform/pull/9469)） |
 | 接続先のサーバーが履歴と同じか | 断る。§5の限界がある | 対象外 |
@@ -147,7 +147,16 @@ ALTER TABLE public.tei_migration_history ADD COLUMN server_identity text NOT NUL
 
 どちらの入口も、一つの版を一つのトランザクションで実行し、失敗した版の履歴を残さない。`tei migration-apply` には、計画のJSONを入力にする `-plan` の経路も残っている。
 
-「なし」のうちADR-0049が求めるものは、まだ実装していない差であり、検査を不要と決めたものではない。進め方は[#7154](https://github.com/hat47x/tei-platform/issues/7154)で扱う。
+**名指しの確認が保証しないこと。** 確認は、版に書かれた文だけを見る。
+
+- 追加と分かる文だけを、名指しなしで通す。`CREATE` で通すのは、表・索引・ビューなど、作るだけでは行が消えないものに限る。トリガーや関数を作る文は、本体を読まずに名指しを求める。
+- 既存のDBで、`INSERT` や `SELECT` が動かすトリガー・関数・`ON CONFLICT` の働きは検査しない。名指しなしで通った版でも、行が消えることはある。
+- 履歴も表も無いDBから始めた実行では、後の版が前の版の行を消しても名指しを求めない。消えるのは、その実行が作ったものだけだからである（ADR-0049の決定3）。
+
+ADR-0049が求めていて、まだ実装していないものは次の二つである。進め方は[#7154](https://github.com/hat47x/tei-platform/issues/7154)で扱う。
+
+- 履歴にあってSourceに無い版を、`tei migration-apply` でも断る（決定2）。
+- すべての版を適用した後に観測し直し、モデルと比べる（決定2）。どちらの入口にも無い。生成アプリの `migrate` が見るのは、版に書いた表と列の有無だけである。
 
 ## 6. 逆解析：候補モデルと、引き継げなかったものの報告
 

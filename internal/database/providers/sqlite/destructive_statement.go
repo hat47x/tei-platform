@@ -72,6 +72,8 @@ func MigrationStatements(block string) ([]MigrationStatement, error) {
 			}
 			words = append(words, "?")
 			i += n + 2
+		case strings.HasPrefix(block[i:], "\ufeff"): // space, unless inside a word
+			i += len("\ufeff")
 		case isWordByte(c):
 			j := i
 			for j < len(block) && isWordByte(block[j]) {
@@ -79,7 +81,7 @@ func MigrationStatements(block string) ([]MigrationStatement, error) {
 			}
 			words = append(words, strings.ToUpper(block[i:j]))
 			i = j
-		case strings.IndexByte(" \t\r\n\f", c) >= 0:
+		case strings.IndexByte(" \t\r\n\f\v", c) >= 0:
 			i++
 		default:
 			words = append(words, string(c))
@@ -105,8 +107,13 @@ func migrationRisk(words []string) string {
 	has := func(word string) bool { return slices.Contains(words, word) }
 	switch words[0] {
 	case "CREATE":
-		// REPLACE is a conflict rule here: a later INSERT would remove rows.
-		if !has("REPLACE") {
+		// Only what is known to add: a trigger can remove rows later. REPLACE is a
+		// conflict rule here, with which a later INSERT removes rows.
+		kind := words[1:]
+		if len(kind) > 0 && (kind[0] == "TEMP" || kind[0] == "TEMPORARY" || kind[0] == "UNIQUE") {
+			kind = kind[1:]
+		}
+		if len(kind) > 0 && slices.Contains([]string{"TABLE", "INDEX", "VIEW"}, kind[0]) && !has("REPLACE") {
 			return ""
 		}
 	case "INSERT":

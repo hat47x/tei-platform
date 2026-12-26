@@ -29,7 +29,12 @@ func TestMigrationStatementsNamesWhatNeedsConsent(t *testing.T) {
 		// comment. Read otherwise, each of these would hide its DROP.
 		{"-- \r/*\nDROP TABLE t; --*/", "d"},
 		{`/* /* */ DROP TABLE t; -- */`, "d"},
-		{`CREATE TRIGGER g AFTER INSERT ON t BEGIN UPDATE t SET c = CASE WHEN 1 THEN 2 END; DELETE FROM u; END; DROP TABLE t;`, "ad"},
+		{`CREATE TRIGGER g AFTER INSERT ON t BEGIN UPDATE t SET c = CASE WHEN 1 THEN 2 END; DELETE FROM u; END; DROP TABLE t;`, "dd"},
+		{`CREATE TEMP TRIGGER g AFTER INSERT ON t BEGIN DELETE FROM t; END; INSERT INTO t VALUES (1);`, "da"},
+		{`CREATE UNIQUE INDEX i ON t (id); CREATE TEMP TABLE u (id); CREATE VIEW v AS SELECT 1;`, "aaa"},
+		{`CREATE VIRTUAL TABLE t USING fts5(a);`, "d"},
+		// SQLite reads a byte order mark between words as space.
+		{"INSERT OR \ufeffREPLACE INTO t VALUES (1); \ufeffDROP TABLE t;", "dd"},
 		{`-- nothing`, ""},
 	} {
 		statements, err := sqlite.MigrationStatements(tc.sql)
@@ -49,7 +54,7 @@ func TestMigrationStatementsNamesWhatNeedsConsent(t *testing.T) {
 			t.Errorf("%s\n got %q, want %q", tc.sql, got, tc.want)
 		}
 	}
-	for _, sql := range []string{`DROP TABLE t; COMMIT;`, `end;`, `SAVEPOINT s`, `SELECT 'open`} {
+	for _, sql := range []string{`DROP TABLE t; COMMIT;`, `end;`, `SAVEPOINT s`, "INSERT INTO t VALUES (1); \ufeffCOMMIT;", "INSERT INTO t VALUES (1); \vCOMMIT;", `SELECT 'open`} {
 		if _, err := sqlite.MigrationStatements(sql); err == nil {
 			t.Errorf("%s was accepted", sql)
 		}

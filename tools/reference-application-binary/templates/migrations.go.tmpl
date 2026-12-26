@@ -202,7 +202,7 @@ func applyMigrations(ctx context.Context, db *sql.DB, allowed map[string]bool) (
 
 	var newlyApplied []string
 	for _, m := range pending {
-		if err := applyOneMigration(ctx, db, m); err != nil {
+		if err := applyOneMigration(ctx, db, m, len(applied)+len(newlyApplied)); err != nil {
 			return newlyApplied, err
 		}
 		newlyApplied = append(newlyApplied, m.ID)
@@ -213,7 +213,9 @@ func applyMigrations(ctx context.Context, db *sql.DB, allowed map[string]bool) (
 // refuseObjectsWithoutHistory refuses a database that holds tables or other
 // objects while its history is empty: nothing shows that the versions were
 // written for them.
-func refuseObjectsWithoutHistory(ctx context.Context, db *sql.DB) error {
+func refuseObjectsWithoutHistory(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) error {
 	var name string
 	err := db.QueryRowContext(ctx, `SELECT name FROM sqlite_master
 		WHERE name <> ? COLLATE NOCASE AND name NOT LIKE 'sqlite\_%' ESCAPE '\' LIMIT 1`, migrationHistoryTable).Scan(&name)
@@ -227,13 +229,32 @@ func refuseObjectsWithoutHistory(ctx context.Context, db *sql.DB) error {
 }
 
 // applyOneMigration runs one version's steps and records it. The history row
-// is written only after every step succeeded, inside one transaction.
-func applyOneMigration(ctx context.Context, db *sql.DB, m generatedMigration) error {
+// is written only after every step succeeded, inside one transaction. recorded is
+// how many versions the history held when this run decided to apply m.
+func applyOneMigration(ctx context.Context, db *sql.DB, m generatedMigration, recorded int) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin migration %s: %w", m.ID, err)
 	}
 	defer tx.Rollback()
+
+	// The checks ran outside this transaction. Take the write lock, which this
+	// UPDATE of no row does, and refuse what another program changed since then.
+	if _, err := tx.ExecContext(ctx, `UPDATE `+migrationHistoryTable+` SET version = version WHERE 0`); err != nil {
+		return fmt.Errorf("lock the database for migration %s: %w", m.ID, err)
+	}
+	var now int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM `+migrationHistoryTable).Scan(&now); err != nil {
+		return fmt.Errorf("read migration history: %w", err)
+	}
+	if now != recorded {
+		return fmt.Errorf("migration %s was not applied: the migration history changed while this migrate ran; run it again", m.ID)
+	}
+	if recorded == 0 {
+		if err := refuseObjectsWithoutHistory(ctx, tx); err != nil {
+			return err
+		}
+	}
 
 	if m.HasSchema {
 		if _, err := tx.ExecContext(ctx, m.SchemaSQL); err != nil {

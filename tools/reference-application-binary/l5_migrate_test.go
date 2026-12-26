@@ -268,7 +268,7 @@ func TestL5GenerationRefusesWhatMigrateCannotCarryOut(t *testing.T) {
 		{"parent", "sales_core", "    parent " + l5MigrationID + "\n" + data, "parent"},
 		{"based-on", "sales_core", "    based-on \"sha256:0\"\n" + data, "based-on"},
 		{"a step that ends the transaction", "sales_core", "    data sql sqlite {\n        DELETE FROM orders; COMMIT;\n    }\n", "COMMIT"},
-		{"the other database of the application", "master_data", data, "one database"},
+		{"a database this Source only observes", "master_data", data, "only observes the database"},
 		{"PostgreSQL", "master_data", "    parent " + l5MigrationID + "\n" + step("data", "postgres") + step("data", "postgres"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -300,6 +300,25 @@ func TestL5GenerationRefusesWhatMigrateCannotCarryOut(t *testing.T) {
 	}
 	if _, err := appgen.ExtractModel(ws, l5ApplicationID); err == nil || !strings.Contains(err.Error(), "does not use this database") {
 		t.Fatalf("a version of a database the application does not use: %v", err)
+	}
+	// The application's other database, once this Source manages it too.
+	ws = l5SQLiteWorkspace(t)
+	other := filepath.Join(ws, "databases", "master-data")
+	source, err = os.ReadFile(filepath.Join(other, "database.tei"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "database.tei"), []byte(strings.Replace(string(source), "external-observed", "managed-here", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(other, "migrations", "20261224_001"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "migrations", "20261224_001", "migration.tei"), []byte("migration 20261224_001 {\n    database master_data\n    recovery forward-fix\n"+data+"}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := appgen.ExtractModel(ws, l5ApplicationID); err == nil || !strings.Contains(err.Error(), "one database") {
+		t.Fatalf("versions of two databases: %v", err)
 	}
 }
 
@@ -617,5 +636,61 @@ func TestL5MigrateStopsBeforeItRunsAnything(t *testing.T) {
 	}
 	if strings.Contains(contents(t, named), "orders:") {
 		t.Fatal("the named version did not remove its table")
+	}
+}
+
+// A trigger removes rows only when a later statement fires it, so the version
+// that makes one has to be named. And a version runs only while the history is
+// what the checks before the run read: the third version writes a history row,
+// as another program could, and the fourth must not run.
+func TestL5MigrateNamesATriggerAndStopsWhenTheHistoryChanged(t *testing.T) {
+	if os.Getenv("GOOS") != "" || os.Getenv("GOARCH") != "" {
+		t.Skip("requires native generated-binary execution")
+	}
+	const trigger = "20261211_002"
+	ws := l5SQLiteWorkspace(t)
+	versions := filepath.Join(ws, "databases", "sales-core", "migrations")
+	l5WriteMigration(t, versions, trigger, `CREATE TRIGGER g AFTER INSERT ON orders BEGIN DELETE FROM orders WHERE id <> NEW.id; END; INSERT INTO orders VALUES ('o2');`)
+	l5WriteMigration(t, versions, "20261211_003", `INSERT INTO tei_migration_history VALUES ('another', 'sha256:0', '', 'native');`)
+	l5WriteMigration(t, versions, "20261211_004", `CREATE TABLE late (id TEXT);`)
+	binary := l5Build(t, ws)
+	dsn := filepath.Join(t.TempDir(), "trigger.db")
+
+	out, err := l5Run(t, binary, dsn, "migrate")
+	if err == nil || !strings.Contains(out, "20261211_004 was not applied") || !strings.Contains(out, "history changed") {
+		t.Fatalf("a version ran after the history changed: %v, %s", err, out)
+	}
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	orders := func() string {
+		t.Helper()
+		var ids string
+		if err := db.QueryRow(`SELECT group_concat(id) FROM orders`).Scan(&ids); err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+	var late int
+	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = 'late'`).Scan(&late); err != nil || late != 0 {
+		t.Fatalf("the fourth version left %d table(s), %v", late, err)
+	}
+
+	// Only the first version is applied, and the table holds a row.
+	for _, statement := range []string{
+		`DROP TRIGGER g`, `DELETE FROM orders`, `INSERT INTO orders VALUES ('o1')`,
+		`DELETE FROM tei_migration_history WHERE version <> '` + l5MigrationID + `'`,
+	} {
+		if _, err := db.Exec(statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	if out, err := l5Run(t, binary, dsn, "migrate"); err == nil || !strings.Contains(out, "-allow-destructive "+trigger) || orders() != "o1" {
+		t.Fatalf("an unnamed trigger version: %v, orders %s, %s", err, orders(), out)
+	}
+	if out, _ := l5Run(t, binary, dsn, "migrate", "-allow-destructive", trigger); !strings.Contains(out, "20261211_004 was not applied") || orders() != "o2" {
+		t.Fatalf("the named trigger version did not run: orders %s, %s", orders(), out)
 	}
 }

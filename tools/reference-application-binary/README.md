@@ -43,6 +43,7 @@ go run ./tools/reference-application-binary/cmd/tei-application-binary \
 - 生成器の読み方がTEI本体と食い違う版（SQLの行が `database` や `recovery` で始まる、手順の見出しの空白が2つ、`migrations/<版>/migration.tei` 以外の場所にある、など）
 - Applicationが使わない `database` の版、または版の `database` が2つ以上あるWorkspace
 - `BEGIN` や `COMMIT` など、トランザクションを自分で区切る文がある版
+- `ownership` が `external-observed` の `database` の版
 
 `tei plan-migration -provider sqlite -write-version` が書く版には `based-on`（計画したときのDBの状態）が付くので、この入口では使えません。`based-on` を確かめてSQLiteの版を適用するコマンドは、まだTEIにありません（`tei migration-apply` はPostgreSQL用です）。行を消しても安全にはならず、DBが計画時と違うことに気づけなくなるだけです。空のDBを新しく作るときは、`tei desired-schema -provider sqlite -format sql` が出すSQLを見て版を書きます。既存のDBを、計画時の状態と照合して変える手段は、SQLiteにはまだありません。
 
@@ -58,7 +59,7 @@ SQLiteの手順がない版は生成を止めません。生成した `migrate` 
 | 表やビューがあるのに、履歴が空 | 空のDBから始める。既存のDBを引き継ぐ手段はまだない |
 | 未適用の版に、データや表を消すか上書きする文、または分類できない文がある | 内容を確かめ、`migrate -allow-destructive <版>` で名指しする。版が複数あれば繰り返す |
 
-最後の行の名指しは、その実行だけに効きます。空のDBから始めるときは要りません。判定は文の種類だけを見ます。追加だけの文でも、DBにあるトリガーが行を消すことまでは分かりません。
+最後の行の名指しは、その実行だけに効きます。空のDBから始めるときは要りません。トリガーを作る文にも名指しが要ります。判定は版に書かれた文だけを見るので、DBにすでにあるトリガーや `ON CONFLICT REPLACE` が、普通の `INSERT` で行を消すことまでは分かりません。
 
 `migrate` が適用後に確かめるのは、版に書いた表と列ができたことだけです。モデルにある列を版に書き忘れても、警告なしに適用済みになります。適用した後のDBを `tei db-introspect -provider sqlite` で観測し、`tei plan-migration -provider sqlite` で比べると見つかります。出たSQLは確認に使うだけで、そのまま流さないでください。
 
