@@ -35,7 +35,7 @@ go run ./tools/reference-application-binary/cmd/tei-application-binary \
 | テンプレート | なし | `templateSha256` |
 | バイナリ | `artifactDigest` | `binarySha256`。`manifestSha256` と対になる |
 
-- `sourceRevision` は、管理対象のSource（`.tei` と、そこから参照する `.sql` など）のパスとバイトから作ります。コメントや改行だけの変更でも変わりますが、`modelRevision` と `modelDigest` は変わりません。`tei.workspace.yaml` は含みません。
+- `sourceRevision` は、管理対象のSource（`.tei` と、そこから参照する `.sql` など）のパスとバイトから作ります。コメントや改行だけの変更でも変わります。`.tei` にコメント行を足しただけなら、`modelRevision` と `modelDigest` は変わりません。`tei.workspace.yaml` は含みません。
 - `sourceRevision` の作り方はモードごとに違い、同じSourceでも値は一致しません。比べるのは、同じモードの値どうしだけにしてください。
 - Sourceと読み取った内容の値は、生成器・テンプレート・Goの版を含みません。値が同じでも、再生成を省いてよいことや、配備してよいことにはなりません。
 - 旧モードのバイナリが `provenance` で示す `buildArtifactDigest` は、いつも `sha256:PLACEHOLDER` です。バイナリの照合には、結果のJSONの `artifactDigest` を使います。
