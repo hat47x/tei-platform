@@ -66,6 +66,22 @@ func immutableColumnIsComparedByValue(t *testing.T) {
 			}
 		})
 	}
+	// The check reads before the write, so only the stated NULL keeps a value
+	// another writer sets in between.
+	t.Run("set by another writer after the check", func(t *testing.T) {
+		change := saveunit.EntityChange{Data: "imm.row", Kind: saveunit.ChangeKindUpdate, Key: blankPaddedKey("imm.row", "id=2"),
+			Fields: saveunit.PatchSet{label: text("mine")}, ExpectedNullState: map[core.CanonicalID]bool{label: true}}
+		if err := store.CheckImmutableChange(change); err != nil {
+			t.Fatal(err)
+		}
+		blankPaddedExec(t, db, `update public.imm_su_row set label = 'theirs' where id = 2`)
+		_, err := blankPaddedApply(t, store, world, change)
+		var conflict *saveunit.ExpectedStateConflict
+		if !errors.As(err, &conflict) {
+			t.Fatalf("err=%v, want ExpectedStateConflict", err)
+		}
+		blankPaddedWant(t, "stored label", blankPaddedRead(t, store, "imm.row", "id=2")[label], "theirs")
+	})
 }
 
 // The stored moment is compared as an instant whatever zone the Host runs in,
