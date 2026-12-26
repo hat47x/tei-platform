@@ -223,3 +223,33 @@ func TestBuildTranscriptionCandidateEvidenceMarksAConditionalRelationship(t *tes
 		})
 	}
 }
+
+// The contract also decides whether the limit is there (#9461): one that names
+// it keeps it without a condition, and one that does not map Relationship gives
+// unmapped evidence without it.
+func TestConditionalRelationshipLimitDependsOnTheContract(t *testing.T) {
+	const limit = "conditional-prose-is-not-executable-constraint"
+	for _, tc := range []struct {
+		name, mapping, condition string
+		status                   rmtevidence.MappingStatus
+		limited                  bool
+	}{
+		{"named by the contract", `"Relationship":{"classification":["unresolved"],"extension":"reference.xead.relational-semantics","authorityLimits":["` + limit + `"]}`, "", rmtevidence.MappingMapped, true},
+		{"not mapped", `"Table":{"classification":["unresolved"]}`, "SENTINEL", rmtevidence.MappingUnmapped, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			contract := []byte(`{"sourceProfiles":{"xead":{"rootKind":"System","supportedFormatVersions":["1.2"]}},"constructMappings":{"xead":{` + tc.mapping + `}}}`)
+			doc, err := Observe(FormatXead, []byte(`<System FormatVersion="1.2"><Relationship ID="R" ExistWhen1="`+tc.condition+`"/></System>`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			evidence, err := BuildTranscriptionCandidateEvidence(FormatXead, doc, contract, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if evidence.MappingStatus != tc.status || slices.Contains(evidence.AuthorityLimits, limit) != tc.limited {
+				t.Fatalf("evidence=%+v, want status %s and the limit: %v", evidence, tc.status, tc.limited)
+			}
+		})
+	}
+}
