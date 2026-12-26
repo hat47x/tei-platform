@@ -77,7 +77,6 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 - **索引の既定値は `Method: "sqlite"`。** PostgreSQL の `"btree"` を既定にすると、Desired と観測が同じ索引でも毎回差が出る。SQLite の索引実装は一つで、別の方法を選ぶ構文も無い。
 - **`NULLS FIRST/LAST` は宣言できない。** 3.46.0 で `CREATE INDEX ... (x NULLS LAST)` は `unsupported use of NULLS LAST` で失敗する。NULL の位置は並び方向に従う（ASC は NULL が先、DESC は後）。その2通りは既定として畳み、表現できない2通り（ASC NULLS LAST / DESC NULLS FIRST）は残して renderer が拒否する。
 - **宣言された名前空間は provider が解決する（`persistence.NamespaceResolutionPolicy`、2026-12-06 追加）。** SQLite のカタログは `main` 固定で、3.46.0 で `CREATE TABLE "public"."t"` は `unknown database "public"` になる（`ATTACH` すれば同名スキーマは作れるが、カタログ読取りが `main` 固定なので attached schema は報告できない）。参照Workspace は `table public.orders` と書く（PostgreSQL 向けの宣言）なので、宣言された名前空間をどう解釈するかを **provider 自身の規則**として決め、SQLite は `main` へ解決する。規則は provider ごとのもので、persistence 層は他 provider の名前を知らない。修飾なしの表名も同じ規則で「provider の既定の名前空間」になる。
-- **宣言された名前空間は provider が解決する（`persistence.NamespaceResolutionPolicy`、2026-12-06 追加）。** 上の `DefaultTableName` は修飾なしの名前の話であり、**修飾あり**の名前の話ではない。参照Workspace は `table public.orders` と書く（PostgreSQL 向け）。SQLite のカタログは `main` 固定で、3.46.0 で `CREATE TABLE "public"."t"` は `unknown database "public"` になる（`ATTACH` すれば同名スキーマは作れるが、カタログ読取りが `main` 固定なので attached schema は報告できない）。そのため SQLite は **宣言された名前空間を持つ将自己的规则**で `main` へ解決する。解決は provider ごとにOwn であり、persistence 層が他 provider の名前を知っているわけではない。
   - **名前空間が 2 つ以上なら拒否する。** 1 つの名前空間は SQLite が持てる 1 つの場所へ写すだけで足りるが、2 つは「表を分けて置きたい」という宣言なので、`main` へ潰すのは宣言を失う。どちらの名前空間だったかを名指しで拒否する（`TestSQLiteRefusesTwoNamespacesItCannotHold`）。
   - 修飾なしの表名は「provider の既定の名前空間」を意味するので、名前空間の衝突件数には数えない（宣言された名前空間だけを数える）。
   - PostgreSQL／Oracle はこのフックを実装しないので、宣言された名前空間をそのまま使う（既存挙動は変わらない）。
@@ -92,12 +91,14 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 | `ADD COLUMN` | 出す | **既定値なしの `NOT NULL` は拒否**する。行のある表では SQLite が失敗し、renderer は行を見られないため |
 | `DROP COLUMN` / `DROP TABLE` | 出す | |
 | `CREATE INDEX` / `DROP INDEX` | 出す | **索引名はスキーマ修飾、`ON` の表名は非修飾**。3.46.0 で `CREATE INDEX i ON "main"."t"(c)` と `ON other.t(c)` は構文誤り、`CREATE INDEX other.i ON t(c)` は通る |
-| `ALTER COLUMN TYPE` / 主キー変更 / UNIQUE・FK の追加削除 / 制約名変更 | **表の再構築**（2026-12-09 実測、`RenderMigrationSQLWithDesired`） | SQLite に増分の構文が無く、唯一の忠実な形は表の再構築。**Desired schema を渡すと再構築シーケンスを出す**: `PRAGMA foreign_keys=OFF` → 旧表を `ALTER TABLE … RENAME TO …_tei_old` で退避 → Desired 定義で新表を作成 → 共通列を `INSERT … SELECT` で写す → 退避した旧表を DROP → 索引を Desired 定義から再作成 → `PRAGMA foreign_key_check` → `PRAGMA foreign_keys=ON`。**再構築は rowid を変える**ので、呼出し側は破壊的な手順として扱う。**新しく追加する列が既定値なしの `NOT NULL` なら拒否**する（写す行がその制約に違反するため）。Desired schema を渡さない呼出し（`migration.Render`）は、増分でできない変更を名指しで拒否する |
+| `ALTER COLUMN TYPE` / 主キー変更 / UNIQUE・FK の追加削除 / 制約名変更 | **表の再構築**（2026-12-09 実測、`RenderMigrationSQLWithDesired`） | SQLite に増分の構文が無く、唯一の忠実な形は表の再構築。**Desired schema を渡すと再構築シーケンスを出す**: `PRAGMA foreign_keys=OFF` → Desired 定義の新表を `…_tei_new` の名前で作成 → 共通列を `INSERT … SELECT` で写す → 旧表を DROP → 新表を元の名前へ RENAME → 索引を Desired 定義から再作成 → `PRAGMA foreign_key_check` → `PRAGMA foreign_keys=ON`。**再構築は rowid を変える**ので、呼出し側は破壊的な手順として扱う。**新しく追加する列が既定値なしの `NOT NULL` なら拒否**する（写す行がその制約に違反するため）。Desired schema を渡さない呼出し（`migration.Render`）は、増分でできない変更を名指しで拒否する。**今のCLIはこの手順を出さない**（下の「CLIが出す範囲」） |
 | `main` 以外のスキーマ修飾 | **拒否** | 3.46.0 で `CREATE TABLE "public"."t"` は `unknown database "public"`。解決されるのは **Desired を作る段階**（§4b の `NamespaceResolutionPolicy`）で、この描画段へ到達する Desired は既に `main` を持つ。手書きで `public` を持つ快照を渡せば拒否する（安全網）。接続時に `ATTACH` すれば同名スキーマは作れる（実測）が、**カタログ読取りが `main` 固定**（`sqlite_master` と `Schema: "main"` 決め打ち）なので `tei db-introspect` は attached schema を報告できず、Desired と観測が一致しない |
 
 **FK の on-delete ポリシーの観測（2026-12-10 実測）**: `PRAGMA foreign_key_list` は `CASCADE`・`RESTRICT`・`NO ACTION`・`SET NULL`・`SET DEFAULT` を返す。カタログはこれを宣言語彙へ正規化して運ぶ: CASCADE→`cascade`、RESTRICT→`restrict`、NO ACTION→空（宣言はポリシー省略で既定を述べる）、**SET NULL と SET DEFAULT は宣言語彙に書込み経路が無いので生値のまま報告する**（`set null`・`set default`）。観測は DB が述べる形のまま残り、宣言を当てたときポリシー差として浮かぶ。**再構築の手順は Method 2**（一時名で新表を作成 → 行を写す → 旧表を DROP → 新表を実名へ RENAME）で、退避リネームでは**参照側の表の REFERENCES 句が書き換わる**ことを実測した（3.46.0、foreign_keys=OFF でも書き換わる。退避名を指した FK は、その後の収束検査で全 FK が「削除＋追加」として浮かぶ）。Method 2 では参照側の句が実名のまま保たれ、宣言された ON DELETE 句も再構築を生き抜く（`TestSQLiteRebuildKeepsTheDeclaredOnDeleteClause`）。宣言語彙の往復は3値（cascade・restrict・無し）が `TestSQLiteOnDeletePolicyRoundTripsThroughIntrospection` で固定され、ポリシー差は沈黙せず drop-and-add のペアとして浮かぶ（`TestSQLiteOnDeletePolicyDifferenceSurfacesAsRebuild`）。**意味の Relation.OnDelete から物理への運搬は #8124 close 後に未統合** — mapping に直接宣言した on-delete が対象で、意味側から自動では運ばれない（属性契約 §8.1 の境界）。
 
 **この描画は `plan-migration` の経路に接續している（2026-12-06 実測）。** `tei plan-migration -workspace reference/workspace -database sales_core -provider sqlite` は `main` を持つ表の `CREATE TABLE` と `CREATE INDEX` を含む文を返す。`tei provider-capabilities` の `sqlite/migration-rendering` も `supported` になった。型変更・制約追加削除・主キー変更という **変更種別ごとの制限**は、この行ではなく描画側の拒否と §4c の表が担う（PostgreSQL の行も同じ扱い）。
+
+**CLIが出す範囲。** 上の表は描画できる文の一覧で、CLIはその一部だけを出す。`plan-migration` は、モデルにない表や列を消す文を計画に入れず、表の作り直しが要る変更は断る。作り直した表にはモデルが宣言したものしか入らず、モデルにない列や、観測しない `CHECK`・トリガーが失われるためである。`desired-schema -format sql` は空のDBと比べるので、作り直しにならない。残す・知らせる・断る規則の正本は[データモデルと物理DBの往復](DATA_MODEL_PHYSICAL_DB_ROUNDTRIP_2026-12.md)の3.1である。
 
 ## 4d. SQLite の Contract Query 実行（2026-12-06 実測）
 
@@ -128,7 +129,7 @@ SQLite が代入しない場所（3.46.0 で実測。リテラルはそのまま
 - `decimal(12,3)` の拒否と、同じ Mapping が PostgreSQL では通ること。
 - 増分変更の拒否（型変更・主キー・制約）と、`ADD COLUMN`／`CREATE INDEX` が実表に適用され読み戻せること。
 
-**主張しないこと**: 本物の業務DBの移行、既存データのある表への破壊的変更、表再構築の実装、SQLite 以外の異種DBとの同値、`plan-migration` の **適用**（文を出すところまで）、複数接続・WAL・同時実行下での適用。
+**主張しないこと**: 本物の業務DBの移行、既存データのある表への破壊的変更、SQLite 以外の異種DBとの同値、`plan-migration` の **適用**（文を出すところまで）、複数接続・WAL・同時実行下での適用。
 
 ## 4e. D1 — 同一業務要件の SQLite・PostgreSQL 比較（2026-12-07 実測）
 
