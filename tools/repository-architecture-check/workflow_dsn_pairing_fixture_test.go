@@ -266,7 +266,7 @@ func TestEveryDSNRunByAScriptStillHasItsScriptAndWorkflow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(source), name) {
+		if !strings.Contains(string(source), `"`+name+`"`) {
 			t.Errorf("%s no longer sets %s", script, name)
 		}
 		if !strings.Contains(string(source), `"./`+pkg+`/"`) {
