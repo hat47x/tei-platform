@@ -3,43 +3,7 @@ name: TEI Studio PoC A Wails Host
 # #1824 PoC A専用。既存全体CI・Gateを置き換えない。
 on:
   push:
-    branches: [main]
-    paths:
-      - .github/workflows/tei-studio-wails-poc-a-ci.yml
-      - cmd/tei-studio/**
-      - go.mod
-      - go.sum
-      # Exact Go production import closure from cmd/tei-studio, studiohost, operations and xeadsource.
-      - internal/application/**
-      - internal/consumerimpact/**
-      - internal/core/**
-      - internal/database/**
-      - internal/dependency/**
-      - internal/deployment/**
-      - internal/environment/**
-      - internal/index/**
-      - internal/ir/**
-      - internal/modelref/**
-      - internal/operations/**
-      - internal/permission/**
-      - internal/plugin/**
-      - internal/query/**
-      - internal/realization/**
-      - internal/releaseplan/**
-      - internal/resource/**
-      - internal/semantic/**
-      - internal/sourceindex/**
-      - internal/stdlib/**
-      - internal/studiohost/**
-      - internal/subject/**
-      - internal/syntax/**
-      - internal/validation/**
-      - internal/workspace/**
-      - internal/xeadsource/**
-      - tools/reference-studio-static-composition/**
-      - reference/tei-studio-*/**
-      - reference/ui-customization/composition/**
-      - reference/workspace/**
+    branches: [claude06/ci-1127-joined]
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review]
