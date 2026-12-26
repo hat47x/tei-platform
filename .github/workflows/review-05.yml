@@ -28,7 +28,7 @@ jobs:
           TEI_TEST_POSTGRES_DSN: ${{ matrix.part == 'http' && 'postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable' || '' }}
           TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
         run: |
-          case "$PART" *) git checkout -q 0892792bbc86c9a01630c652183f0d5023497827 ;; esac
+          git checkout -q 0892792bbc86c9a01630c652183f0d5023497827
           case "$PART" in
           docs) go test ./tools/repository-plan-check -count=1 -v ;;
           http) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp|TestTheNormalHostStartServesADeclaredCreatePage|TestTheDeclaredDetailGuardComparesDaysAndMoments)$' ;;
