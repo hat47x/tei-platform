@@ -73,7 +73,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix: {ref: [2431427ce5661ac940793c441c9cd20b6dd639e2, 264f88f36af46145a3adb75f542e8746dbd69719]}
+      matrix: {ref: [03686ae5966ada63af2b4840a60885da484b75c9, 83fcfe98006aff3c51274aad764f2cb630498dc9]}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false, fetch-depth: 0, ref: "${{ matrix.ref }}"}
@@ -85,7 +85,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix: {ref: [2431427ce5661ac940793c441c9cd20b6dd639e2, 264f88f36af46145a3adb75f542e8746dbd69719], part: [internal, reference, cmd, studio]}
+      matrix: {ref: [03686ae5966ada63af2b4840a60885da484b75c9, 83fcfe98006aff3c51274aad764f2cb630498dc9], part: [internal, reference, cmd, studio]}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false, fetch-depth: 0, ref: "${{ matrix.ref }}"}
@@ -126,7 +126,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: 264f88f36af46145a3adb75f542e8746dbd69719
+          ref: 83fcfe98006aff3c51274aad764f2cb630498dc9
       - name: Go実行環境を準備
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:

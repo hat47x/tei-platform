@@ -19,6 +19,13 @@ func TestADateFieldIsCanonicalizedBeforeTheDateStyleSeesIt(t *testing.T) {
 	if err != nil || got != "2026-11-05" {
 		t.Fatalf("ISO date field value = %#v (%v), want 2026-11-05", got, err)
 	}
+	// The page format is a stored-value rendering, not a writable spelling:
+	// writing stays strict. Only the expectation below compares it as stored.
+	for _, notWritable := range []string{"2026-11-05T00:00:00Z", "10000-01-02T00:00:00Z", "infinity"} {
+		if _, err := postgresFieldValue(dateColumn, notWritable); err == nil {
+			t.Fatalf("a field value outside the writable spelling was accepted: %q", notWritable)
+		}
+	}
 	// The key path deliberately stays as it was; do not silently change the
 	// accepted spelling of a primary-key value.
 	keyValue, err := postgresValue(dateColumn, "05/11/2026")
@@ -32,5 +39,19 @@ func TestADateFieldIsCanonicalizedBeforeTheDateStyleSeesIt(t *testing.T) {
 	gotMoment, err := postgresFieldValue(momentColumn, "2026-11-05T09:00:00Z")
 	if err != nil || gotMoment != "2026-11-05T09:00:00.000000Z" {
 		t.Fatalf("offset moment = %#v (%v), want canonical text", gotMoment, err)
+	}
+
+	// An expectation is compared with the stored day. A day outside the
+	// writable range, and infinity, must still be comparable so that a caller
+	// can correct a row that already holds it; an ambiguous spelling is still
+	// refused before it reaches the connection's DateStyle.
+	for _, comparable := range []string{"2026-11-05", "2026-11-05T00:00:00Z", "10000-01-02T00:00:00Z", "infinity", "-infinity"} {
+		got, err := postgresExpectedValue(dateColumn, comparable)
+		if err != nil || got != comparable {
+			t.Fatalf("stored date expectation %q became %#v (%v), want it compared as sent", comparable, got, err)
+		}
+	}
+	if _, err := postgresExpectedValue(dateColumn, "05/11/2026"); err == nil {
+		t.Fatalf("ambiguous date expectation was accepted")
 	}
 }
