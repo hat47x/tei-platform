@@ -136,6 +136,8 @@ func TestMomentRefusesRoundingAndOutOfRangeInput(t *testing.T) {
 		"offset +24:00":        "2026-11-30T12:00:00+24:00",
 		"offset minute 60":     "2026-11-30T12:00:00+00:60",
 		"input year 0000":      "0000-12-31T23:00:00-02:00",
+		"text before 0001 UTC": "0001-01-01T00:00:00+09:00",
+		"text after 9999 UTC":  "9999-12-31T23:59:59-05:00",
 	}
 	for name, raw := range refused {
 		if _, err := CanonicalValue(momentColumn(), raw); err == nil {
@@ -154,5 +156,26 @@ func TestMomentRefusesRoundingAndOutOfRangeInput(t *testing.T) {
 		if err != nil || canonical == nil {
 			t.Fatalf("%s was refused: %v", name, err)
 		}
+	}
+}
+
+// A stored moment before the years a caller may write still has one text, so the
+// digest compares it, as it does a stored day. One after them is refused: a save
+// may not be able to read it back.
+func TestAStoredMomentBeforeTheWritableYearsIsCompared(t *testing.T) {
+	first := time.Date(1, 1, 1, 0, 0, 0, 0, time.FixedZone("JST", 9*60*60))
+	for want, instant := range map[string]time.Time{
+		"0000-12-31T15:00:00.000000Z":  first,
+		"0000-12-31T15:00:00.000001Z":  first.Add(time.Microsecond),
+		"-0001-01-02T00:00:00.000000Z": time.Date(-1, 1, 2, 0, 0, 0, 0, time.UTC),
+		"9999-12-31T23:59:59.999999Z":  time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC),
+	} {
+		canonical, err := CanonicalValue(momentColumn(), instant)
+		if err != nil || canonical == nil || *canonical != want {
+			t.Errorf("%v became %v (%v), want %s", instant, canonical, err, want)
+		}
+	}
+	if _, err := CanonicalValue(momentColumn(), time.Date(9999, 12, 31, 19, 0, 0, 0, time.FixedZone("-05", -5*60*60))); err == nil {
+		t.Error("a stored moment in the UTC year 10000 was accepted")
 	}
 }
