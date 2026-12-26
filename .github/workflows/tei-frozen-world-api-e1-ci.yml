@@ -5,6 +5,12 @@ on:
   pull_request:
     branches: [main]
     paths:
+      # Include changes to the linked Go sources, not only the reference host.
+      - 'internal/**'
+      - 'core/**'
+      - 'cmd/tei/**'
+      - 'reference/web-composition/go-host/**'
+      - 'tools/internal/postgresdb/**'
       - 'tools/reference-first-web-frozen-world-generate/**'
       - 'tools/reference-first-web-frozen-world-verify/**'
       - 'tools/reference-first-web-two-unit-e1/**'
@@ -17,6 +23,12 @@ on:
   push:
     branches: [main]
     paths:
+      # Include changes to the linked Go sources, not only the reference host.
+      - 'internal/**'
+      - 'core/**'
+      - 'cmd/tei/**'
+      - 'reference/web-composition/go-host/**'
+      - 'tools/internal/postgresdb/**'
       - 'tools/reference-first-web-frozen-world-generate/**'
       - 'tools/reference-first-web-frozen-world-verify/**'
       - 'tools/reference-first-web-two-unit-e1/**'
