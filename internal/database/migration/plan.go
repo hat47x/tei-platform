@@ -83,7 +83,12 @@ func isSQLiteHistory(table physical.Table) bool {
 // indexes on such a column and the foreign keys to such a table or column, and of
 // a mapped column's default. A unique constraint or index a kept foreign key
 // references is kept too: without it SQLite refuses every later write to that
-// key's table. It returns what it kept.
+// key's table. A mapping that replaces such a constraint or index under its own
+// name, without another unique key on the same columns, is refused. It returns
+// what it kept.
+//
+// Do not render the result with RenderWithDesired: a SQLite table rebuild takes
+// only what the mapping declares, so whatever is kept here would be lost.
 //
 // Neither the version Source nor the applied history records which tables and
 // columns TEI created, so "the mapping no longer names it" cannot be told from
@@ -92,7 +97,7 @@ func isSQLiteHistory(table physical.Table) bool {
 //
 // The observation does not list the columns an index expression or predicate
 // reads, so on a table with an unmapped column such an index is kept too.
-func KeepUnmapped(diff schemadiff.Diff, actual physical.SchemaSnapshot) (schemadiff.Diff, []string) {
+func KeepUnmapped(diff schemadiff.Diff, actual physical.SchemaSnapshot) (schemadiff.Diff, []string, error) {
 	key := func(parts ...string) string { return strings.ToLower(strings.Join(parts, "\x1f")) }
 	unmapped, unmappedIn, declared := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	unmappedTable := map[string]bool{}
@@ -131,6 +136,12 @@ func KeepUnmapped(diff schemadiff.Diff, actual physical.SchemaSnapshot) (schemad
 			}
 		}
 	}
+	added := map[string]bool{}
+	for _, change := range diff.Changes {
+		if change.Kind == schemadiff.AddUniqueConstraint || change.Kind == schemadiff.AddIndex {
+			added[uniqueKey(change.Table, uniqueColumns(change))] = true
+		}
+	}
 	var changes []schemadiff.Change
 	var kept []string
 	for _, change := range diff.Changes {
@@ -164,6 +175,9 @@ func KeepUnmapped(diff schemadiff.Diff, actual physical.SchemaSnapshot) (schemad
 				kept = append(kept, item)
 				continue
 			}
+			if referenced := uniqueKey(change.Table, uniqueColumns(change)); referencedByKept[referenced] && !added[referenced] {
+				return schemadiff.Diff{}, nil, fmt.Errorf("%s %s on %s: the mapping replaces it, but a foreign key that is kept references it. Give the mapped index or constraint another name", kind, name, change.Table)
+			}
 		case schemadiff.AlterColumn:
 			// A mapping has no way to state a default, so its absence is not a
 			// request to drop the one the database has.
@@ -180,7 +194,7 @@ func KeepUnmapped(diff schemadiff.Diff, actual physical.SchemaSnapshot) (schemad
 		changes = append(changes, change)
 	}
 	diff.Changes = changes
-	return diff, kept
+	return diff, kept, nil
 }
 
 func referencedTable(table string, fk physical.ForeignKey) string {
