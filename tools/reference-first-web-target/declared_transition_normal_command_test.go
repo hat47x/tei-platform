@@ -1057,12 +1057,12 @@ func theGeneratedPageShowsADayTheOperationAccepts(t *testing.T) {
 			chain := startDetailGuardApp(t, build.generateOperation(t, root, dayFormOperation),
 				detailGuardHost{address: strings.TrimPrefix(server.URL, "http://")})
 			for _, scene := range []struct{ stored, entered, compared, saved string }{
-				{"2026-11-05", "", "", "2026-11-05"},
-				{"2026-11-05", "2026-11-06", "", "2026-11-06"},
+				{"2026-11-05", "", "", "2026-11-05 v1"},
+				{"2026-11-05", "2026-11-06", "", "2026-11-06 v2"},
 				// An application generated before this form keeps stating the moment.
-				{"2026-11-05", "2026-11-06", "2026-11-05T00:00:00Z", "2026-11-06"},
-				{"10000-01-02", "2026-11-06", "", "2026-11-06"},
-				{"infinity", "2026-11-06", "", "2026-11-06"},
+				{"2026-11-05", "2026-11-06", "2026-11-05T00:00:00Z", "2026-11-06 v2"},
+				{"10000-01-02", "2026-11-06", "", "2026-11-06 v2"},
+				{"infinity", "2026-11-06", "", "2026-11-06 v2"},
 			} {
 				detailGuardExec(t, db, `update public.orders set row_version = 1, ordered_on = '`+scene.stored+`' where order_id = 1001`)
 				page := chain.listPage
@@ -1092,7 +1092,7 @@ func theGeneratedPageShowsADayTheOperationAccepts(t *testing.T) {
 				if err := db.QueryRow(`select to_char(ordered_on, 'YYYY-MM-DD') || ' v' || row_version from public.orders where order_id = 1001`).Scan(&saved); err != nil {
 					t.Fatal(err)
 				}
-				if code != http.StatusOK || saved != scene.saved+" v2" {
+				if code != http.StatusOK || saved != scene.saved {
 					t.Fatalf("stored %s, entered %q: %d %+v, the row holds %s", scene.stored, scene.entered, code, answer, saved)
 				}
 			}
