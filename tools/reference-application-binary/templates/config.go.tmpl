@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 )
@@ -69,10 +70,15 @@ func sqlitePath(dsn string) (string, url.Values, error) {
 	return absolute, params, nil
 }
 
+// busyTimeoutPragma is the one caller pragma the schema diagnosis keeps.
+var busyTimeoutPragma = regexp.MustCompile(`(?i)^\s*busy_timeout\s*(=\s*\d+|\(\s*\d+\s*\))\s*$`)
+
 // openExistingSQLite never creates a database. Query uses SQLite mode=ro;
 // command uses mode=rw, which permits writes but still forbids creation.
+// The schema diagnosis also drops the caller's other _pragma values, which the
+// driver runs on open and which can rewrite the file (journal_mode).
 // This is a connection-safety check, not full Schema/History qualification.
-func openExistingSQLite(dsn string, readOnly bool) (*sql.DB, error) {
+func openExistingSQLite(dsn string, readOnly, diagnosis bool) (*sql.DB, error) {
 	absolute, params, err := sqlitePath(dsn)
 	if err != nil {
 		return nil, err
@@ -100,6 +106,15 @@ func openExistingSQLite(dsn string, readOnly bool) (*sql.DB, error) {
 	// Do not trust a caller-supplied mode=memory/rwc or immutable=1.
 	params.Set("mode", mode)
 	params.Del("immutable")
+	if diagnosis {
+		pragmas := params["_pragma"]
+		params.Del("_pragma")
+		for _, pragma := range pragmas {
+			if busyTimeoutPragma.MatchString(pragma) {
+				params.Add("_pragma", pragma)
+			}
+		}
+	}
 	uri.RawQuery = params.Encode()
 
 	db, err := sql.Open("sqlite", uri.String())

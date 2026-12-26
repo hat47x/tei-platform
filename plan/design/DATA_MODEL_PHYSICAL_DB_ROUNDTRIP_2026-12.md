@@ -147,6 +147,10 @@ ALTER TABLE public.tei_migration_history ADD COLUMN server_identity text NOT NUL
 
 **未適用がある DB への通常操作。** `query` と `command` は「未適用の版がある。`<app> migrate` を先に実行せよ」と返して止まる。ただし案内はこの binary が適用できる dialect の版に限る: 参照Workspaceの移行は PostgreSQL 宣言なので、SQLite の生成バイナリでは案内せず、`migrate` 自体が dialect 不一致で拒否する（案内と実行が食い違わない）。
 
+**版が違う DB への通常操作。** `query` と `command` はどちらも、読み取り専用の接続で履歴を比べて閉じ、通ってから本来の接続を開く（`command` はここで初めて書込可能になる）。比較の接続には DSN の `_pragma` を `busy_timeout` 以外渡さない。`journal_mode` などは接続を開くだけでファイルを書き換えるためである。適用済みの版の checksum が binary の定義と違う場合と、binary が持たない版が履歴にある場合も、理由を述べて止まる（#4657）。何も書かないことは、SQLite の DB ディレクトリのファイルが変わらないことで試験する。ただし WAL の DB では、読むだけでも SQLite が `-shm` と空の `-wal` を作る（試験はこの二つを除く）。比べるのは履歴であり、実スキーマの手作業の変更は検出しない。`validate` は DB を開かない。異常終了で hot journal が残った DB は、読み取り専用の比較が復旧できないため `command` も止まる。書込接続で一度開くと復旧する。
+
+**版の ID の重複。** 生成バイナリは全 database の移行をまとめ、履歴を版の ID だけで記録する。このため、重複する ID の一方でも適用対象（SQLite）なら、生成を拒否する。適用しない dialect 同士の重複は拒否しない。
+
 **生成アプリの verify も二つの宣言を区別する。** `expect <count>` は測定値と宣言値を比べ、`violations` は SQL を実行して行が返れば失敗とする（行の有無だけを読み、件数比較と混同しない）。どちらも宣言の無い `verify` は拒否し、0 を推測しない。二つの宣言は checksum に含まれるので、件数だけ・宣言種別だけを変えた定義は別定義として扱う。
 
 **生成アプリは instruction を実行しない。** 散文は呼び出し側の仕事であり、生成バイナリは `migrate` で schema・data・verify だけを扱う。宣言に `instruction` ブロックがあっても生成はそれを読み飛ばし、生成コードへ持ち込まない（生成物に散文が混ざらないことは試験で固定する）。
