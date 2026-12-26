@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"tei/internal/sourceindex"
@@ -365,7 +366,7 @@ func planEdits(s snapshot, ops []Operation) ([]SourceEdit, []Diagnostic) {
 				continue
 			}
 			path = location.File
-		case opSetAttributeRequired:
+		case opSetAttributeRequired, opSetAttributeMaxLength:
 			_, owner, ok := attributeOf(s, op.ID)
 			if !ok {
 				diagnostics = append(diagnostics, Diagnostic{Code: "ATTRIBUTE_NOT_FOUND", Message: fmt.Sprintf("attribute %s is missing", op.ID), Subject: key})
@@ -459,6 +460,20 @@ func planEdits(s snapshot, ops []Operation) ([]SourceEdit, []Diagnostic) {
 				} else {
 					inserted.WriteString("no")
 				}
+				removed.WriteString(removedText)
+				continue
+			}
+			if op.Op == opSetAttributeMaxLength {
+				_, owner, ok := attributeOf(s, op.ID)
+				if !ok {
+					return nil, []Diagnostic{{Code: "ATTRIBUTE_NOT_FOUND", Message: "max-length cell's Data owner disappeared", Subject: operationKey(op)}}
+				}
+				var removedText string
+				content, removedText, err = replaceAttributeMaxLengthCell(content, owner, op)
+				if err != nil {
+					return nil, []Diagnostic{{Code: "ATTRIBUTE_MAX_LENGTH_REPLACEMENT_FAILED", Message: err.Error(), Subject: operationKey(op)}}
+				}
+				inserted.WriteString(strconv.Itoa(*op.MaxLength))
 				removed.WriteString(removedText)
 				continue
 			}
