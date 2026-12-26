@@ -2,7 +2,7 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  unresolved:
+  consent:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
@@ -14,15 +14,14 @@ jobs:
     env: {PGPASSWORD: local_fixture_only}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "a871717bb8d11bcd9975fcc1bbc5f638a7530af5", fetch-depth: 0}
+        with: {ref: "5d8c6857bb2045f9a74964e6f542d62fa2befb65", path: new}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "3f0ebf910a9bb87e6c0c9c6fb18586d81cc2c92d", path: old}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
+        with: {go-version-file: new/go.mod, cache-dependency-path: new/go.sum}
       - shell: bash
         run: |
-          git fetch -q origin fix/7154-sqlite-observation-doc; go build -o /tmp/tei-main ./cmd/tei; git checkout -q 297bdf01fa1ba67c9f1867eb053d745f6a42fed2; go build -o /tmp/tei ./cmd/tei; go vet ./internal/database/providers/sqlite
-          go test -count=1 ./internal/database/... ./internal/adoption/... ./cmd/tei > /tmp/t & T=$!
-          X=0; python3 review/checks/chk.py "$PWD" pr=/tmp/tei main=/tmp/tei-main fix=/tmp/tei || X=1
-          wait $T || X=1; echo "packages $(grep -c '^ok' /tmp/t)"; grep -E '^(FAIL|---| +---|.*_test.go)' /tmp/t | cut -c1-300 || true
-          exit $X
+          (cd new; go build -o /tmp/new ./cmd/tei); (cd old; go build -o /tmp/old ./cmd/tei)
+          python3 review/checks/pgc.py "$PWD/new" /tmp/new /tmp/old
