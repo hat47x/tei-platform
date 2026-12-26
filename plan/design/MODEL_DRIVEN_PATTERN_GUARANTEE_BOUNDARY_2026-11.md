@@ -110,7 +110,7 @@
 | --- | --- | --- | --- |
 | `saveunit`：明細の照合を宣言した保存 | 済み | 済み | — |
 | `saveunit`：照合を宣言しない保存 | **未対応** | **未対応** | 上の行と同じ取引の始め方に統一し、呼び分けをなくす。[#9467](https://github.com/hat47x/tei-platform/issues/9467)の後（[試作](https://github.com/hat47x/tei-platform/issues/9368#issuecomment-8088764528)） |
-| `standardadapter`：明細の一括保存 | 済み | **未対応** | 書込みの接続を開く`OpenPostgres`で、接続ごとに確かめる。`saveunit`の後（[設計](https://github.com/hat47x/tei-platform/issues/9368#issuecomment-8088877106)、未試作） |
+| `standardadapter`：明細の一括保存 | 済み | **未対応** | 書込みの接続を開く`OpenPostgres`で、接続ごとに確かめる。`saveunit`の後（[設計](https://github.com/hat47x/tei-platform/issues/9368#issuecomment-8088877106)、試作は実DBで合格） |
 | `standardadapter`：1行の書込み | **未対応** | **未対応** | 明示を足す。確認は上の行と同じ |
 
 どれも[#9425](https://github.com/hat47x/tei-platform/pull/9425)の統合後に、別々のPRで直す（担当：CLAUDE-01）。直すと、次の動きが変わる。
@@ -118,7 +118,7 @@
 - 既定を上げたDBでは、照合を宣言しないHostも、Studioの書込みも、CLIの一括保存も、起動時に断られる。
 - DBの接続を自分で渡す組み込みのHostは、宣言した更新を使うなら、起動時にDBへつながる必要がある。`standardadapter`に自分で開いた接続を渡すHostは、既定を自分で確かめる。
 
-READ COMMITTEDでも、比較が守るのは比べた行だけである。別々の明細を同時に変えて合計の上限を越える場合は守れない（[#9137](https://github.com/hat47x/tei-platform/issues/9137)）。
+READ COMMITTEDでも、比較が守るのは比べた行だけである。別々の明細を同時に変えて合計の上限を越える場合は守れない（[#9137](https://github.com/hat47x/tei-platform/issues/9137)）。明細1行の更新が見出しをロックするための契約は、[案をレビュー中](https://github.com/hat47x/tei-platform/issues/9137#issuecomment-8094231310)。
 
 ## 4. 保証できない範囲（未対応条件）
 
