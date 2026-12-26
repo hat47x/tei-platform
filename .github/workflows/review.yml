@@ -2,9 +2,9 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  consent:
+  history:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:16
@@ -14,7 +14,7 @@ jobs:
     env: {PGPASSWORD: local_fixture_only}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "5d8c6857bb2045f9a74964e6f542d62fa2befb65", path: new}
+        with: {ref: "9875a4b1aff5367fc9b0d18d3f1122c28aeef57c", path: new}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {ref: "3f0ebf910a9bb87e6c0c9c6fb18586d81cc2c92d", path: old}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -24,4 +24,9 @@ jobs:
       - shell: bash
         run: |
           (cd new; go build -o /tmp/new ./cmd/tei); (cd old; go build -o /tmp/old ./cmd/tei)
-          python3 review/checks/pgc.py "$PWD/new" /tmp/new /tmp/old
+          python3 review/checks/hist.py "$PWD/new" /tmp/new /tmp/old || X=1
+          createdb -h localhost -U postgres tei_fixture; export TEI_TEST_POSTGRES_DSN="postgres://postgres:local_fixture_only@localhost:5432/tei_fixture?sslmode=disable"
+          cd new; go vet ./internal/database/migration || X=1
+          go test -count=1 -v -timeout 18m ./internal/database/migration ./cmd/tei -run 'Migration|Migrate|History|Ancestor|Version|ServerIdentity|Declared|Commit|Instruction|Violation|StockLedger|Reconcile|Apply' > /tmp/t 2>&1 || X=1
+          for k in PASS FAIL SKIP; do echo "count $k $(grep -c "^--- $k" /tmp/t)"; done; grep -E '^(FAIL|--- FAIL|--- SKIP|ok )' /tmp/t | cut -c1-220; grep -B12 -E '^--- FAIL' /tmp/t | cut -c1-500 | head -80
+          exit ${X:-0}
