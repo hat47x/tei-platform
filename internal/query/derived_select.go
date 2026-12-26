@@ -109,11 +109,14 @@ func ValidateDerivedSelect(q EmbeddedSQL, p DerivedSelect, evidence CompleteSour
 	if p.MaxRows < 1 || p.Offset < 0 || (p.HasLimit && p.Limit < 0) || (!p.HasLimit && p.Limit != 0) {
 		return fmt.Errorf("%w: missing bounds or invalid window", ErrDerivedUnsupported)
 	}
-	if p.Rule.ID == "" || !p.Rule.Pure || p.Binding.RuleID != p.Rule.ID ||
+	if p.Rule.ID == "" || !p.Rule.Pure ||
 		p.Binding.Scope != "query" || p.Binding.TargetID == "" ||
 		(p.Rule.Operator != "subtract" && p.Rule.Operator != "multiply") ||
 		len(p.Rule.Inputs) != 2 || len(p.Inputs) != 2 {
 		return fmt.Errorf("%w: unresolved pure derivation binding/operator", ErrDerivedUnsupported)
+	}
+	if err := derivationref.ValidateBinding(p.Rule, p.Binding); err != nil {
+		return fmt.Errorf("%w: %w", ErrDerivedUnsupported, err)
 	}
 	columns := map[core.CanonicalID]bool{}
 	if canRead == nil {
