@@ -137,6 +137,9 @@ func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operation
 	if failure := runnableDerivedOperation(named); failure != nil {
 		return DerivedOperationRunResponse{Failure: failure}
 	}
+	if failure := refuseMalformedVersion(loaded.World, named, inputs); failure != nil {
+		return DerivedOperationRunResponse{Failure: failure}
+	}
 	// A create whose operation form cannot be derived cannot be checked against
 	// the declaration. Do not invoke a write with inputs nobody could check:
 	// refuse it before the service sees it.
@@ -158,9 +161,6 @@ func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operation
 		return DerivedOperationRunResponse{Failure: failure}
 	}
 	inputs = checked
-	if failure := refuseMalformedVersion(loaded.World, named, inputs); failure != nil {
-		return DerivedOperationRunResponse{Failure: failure}
-	}
 
 	result, err := service.Invoke(
 		context.Background(),
