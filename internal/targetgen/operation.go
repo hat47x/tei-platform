@@ -44,7 +44,10 @@ type Operation struct {
 	VersionAttribute core.CanonicalID
 	// FixedInputs are the server-bound inputs (the declared transition). They
 	// are never accepted from the caller; the generated route supplies them.
-	FixedInputs    []operations.FixedInput
+	FixedInputs []operations.FixedInput
+	// DetailRelation is the detail set whose digest the request must state;
+	// empty when the operation declares no detailGuard.
+	DetailRelation core.CanonicalID
 	TransitionFrom string
 	// Revision is the Workspace revision this generation read.
 	Revision string
@@ -117,6 +120,7 @@ func deriveOperation(root string, loaded workspace.Result, operationID, writer s
 		MutableAttributes: make(map[string]core.CanonicalID, len(declared.Mutable)),
 		Versioned:         versioned,
 		VersionAttribute:  versionAttribute,
+		DetailRelation:    declared.DetailRelation,
 		Revision:          sourceindex.ModelRevision(index),
 		Writer:            writer,
 	}
@@ -191,7 +195,11 @@ func operationSource(op Operation) []byte {
 		strconv.Quote(transitionInput), strconv.Quote(transitionFrom), strconv.Quote(transitionTo),
 		strconv.Quote(strconv.Quote(transitionTo)), strconv.Quote(op.Revision))
 	fmt.Fprintf(&b, "var (\n\topKey     = %s\n\topMutable = %s\n)\n\n", quoteList(op.Key), quoteList(op.Mutable))
-	b.WriteString(operationHandlerSource)
+	handler := operationHandlerSource
+	if op.DetailRelation != "" {
+		handler = guardedOperationHandlerSource
+	}
+	b.WriteString(handler)
 	return b.Bytes()
 }
 
@@ -362,7 +370,10 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case parsed && host200.Status == "applied" && response.StatusCode == http.StatusOK:
 		answer(w, http.StatusOK, host200)
-	case parsed && host200.Status == "rejected" && response.StatusCode >= 400 && response.StatusCode < 500:
+	// A 5xx does not say that nothing was written, except this one refusal: the
+	// Host answers it before the change, when the database's isolation differs.
+	case parsed && host200.Status == "rejected" && response.StatusCode >= 400 &&
+		(response.StatusCode < 500 || response.StatusCode == http.StatusServiceUnavailable && host200.Code == "ENVIRONMENT_PREREQUISITE_MISMATCH" && host200.Conflict == ""):
 		answer(w, response.StatusCode, host200)
 	case parsed && host200.Status == "unknown":
 		answer(w, http.StatusBadGateway, host200)

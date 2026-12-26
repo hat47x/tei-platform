@@ -565,8 +565,9 @@ func keyViolationQuery(table RelationIdentity, columns []string, countNullKeys b
 
 // missingReferenceQuery counts rows whose foreign-key columns are all non-NULL
 // and match no referenced row. When the referenced table is created by the
-// same diff it is empty, and every such row is missing its reference.
-func missingReferenceQuery(table RelationIdentity, columns []string, referenced RelationIdentity, referencedColumns []string, referencedEmpty bool) (string, error) {
+// same diff it is empty, and every such row is missing its reference. casts
+// names, by position, the type a foreign-key column is compared as, when not its own.
+func missingReferenceQuery(table RelationIdentity, columns []string, referenced RelationIdentity, referencedColumns []string, referencedEmpty bool, casts []string) (string, error) {
 	if len(columns) == 0 || len(columns) != len(referencedColumns) {
 		return "", fmt.Errorf("foreign key columns and referenced columns differ in number")
 	}
@@ -575,6 +576,9 @@ func missingReferenceQuery(table RelationIdentity, columns []string, referenced 
 	for i, column := range columns {
 		notNull[i] = "child." + quoteIdentifier(column) + " IS NOT NULL"
 		match[i] = "parent." + quoteIdentifier(referencedColumns[i]) + " = child." + quoteIdentifier(column)
+		if i < len(casts) && casts[i] != "" {
+			match[i] += "::" + casts[i]
+		}
 	}
 	relation := quoteIdentifier(table.Schema) + "." + quoteIdentifier(table.Name) + " AS child"
 	if referencedEmpty {
@@ -595,13 +599,51 @@ func (r SQLCatalogReader) CountKeyViolations(ctx context.Context, table Relation
 }
 
 func (r SQLCatalogReader) CountMissingReferences(ctx context.Context, table RelationIdentity, columns []string, referenced RelationIdentity, referencedColumns []string, referencedEmpty bool) (int64, error) {
-	query, err := missingReferenceQuery(table, columns, referenced, referencedColumns, referencedEmpty)
+	var casts []string
+	if !referencedEmpty && len(columns) == len(referencedColumns) {
+		var err error
+		if casts, err = r.referenceCasts(ctx, table, columns, referenced, referencedColumns); err != nil {
+			return 0, err
+		}
+	}
+	query, err := missingReferenceQuery(table, columns, referenced, referencedColumns, referencedEmpty, casts)
 	if err != nil {
 		return 0, err
 	}
 	var missing int64
 	err = r.DB.QueryRowContext(ctx, query).Scan(&missing)
 	return missing, err
+}
+
+// referenceCasts names, by position, the type a character column is compared as
+// when it references a character column of another type. A foreign key compares by
+// the referenced column's type, where a char(n) ignores trailing blanks and a
+// varchar or text does not; a plain comparison of the two does not follow that.
+// The casts carry no length, which would cut a value short.
+func (r SQLCatalogReader) referenceCasts(ctx context.Context, table RelationIdentity, columns []string, referenced RelationIdentity, referencedColumns []string) ([]string, error) {
+	selected := make([]string, 0, 2*len(columns))
+	for i, column := range columns {
+		selected = append(selected, "parent."+quoteIdentifier(referencedColumns[i]), "child."+quoteIdentifier(column))
+	}
+	rows, err := r.DB.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s.%s AS parent, %s.%s AS child LIMIT 0", strings.Join(selected, ", "),
+		quoteIdentifier(referenced.Schema), quoteIdentifier(referenced.Name), quoteIdentifier(table.Schema), quoteIdentifier(table.Name)))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return nil, err
+	}
+	castTo := map[string]string{"BPCHAR": "bpchar", "VARCHAR": "text", "TEXT": "text"}
+	out := make([]string, len(columns))
+	for i := range out {
+		parent, child := types[2*i].DatabaseTypeName(), types[2*i+1].DatabaseTypeName()
+		if parent != child && castTo[child] != "" {
+			out[i] = castTo[parent]
+		}
+	}
+	return out, rows.Err()
 }
 
 const constraintSourceQuery = `

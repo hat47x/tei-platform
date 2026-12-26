@@ -38,6 +38,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"tei/internal/core"
+	"tei/internal/database/blankpadded"
 	"tei/internal/database/persistence"
 	"tei/internal/detaildigest"
 	"tei/internal/ir"
@@ -169,6 +170,14 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 		return capabilityinvoke.BusinessResult{}, err
 	}
 
+	parentVersion, err := versionColumnOf(parentMapping)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	if _, err := versionColumnOf(detailMapping); err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+
 	parentKey, err := parentKeyValue(parentMapping, values)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
@@ -215,7 +224,15 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 		}
 	}
 
-	tx, err := c.Writer.BeginTx(ctx, nil)
+	// READ COMMITTED is stated where the parent row is locked: the set is read
+	// after waiting for that lock, and at a higher level inherited from the
+	// database's default it would still be the set from before the lock (#9423).
+	// SQLite takes no row lock and offers no such level.
+	var options *sql.TxOptions
+	if _, locks := c.Dialect.(rowLockingDialect); locks {
+		options = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	}
+	tx, err := c.Writer.BeginTx(ctx, options)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("begin the save transaction: %w", err)
 	}
@@ -276,6 +293,20 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 
 	if err := c.replaceDetailSet(ctx, tx, detailMapping, detailFK, parentKey, rows); err != nil {
 		return capabilityinvoke.BusinessResult{}, err
+	}
+	// The parent's version covers its detail set: whoever read the parent before
+	// this save must not overwrite it afterwards. A save that left the set as it
+	// was leaves the version alone.
+	if parentVersion != "" {
+		saved, err := c.storedDigest(ctx, tx, detailMapping, detailFK, parentKey)
+		if err != nil {
+			return capabilityinvoke.BusinessResult{}, err
+		}
+		if saved != storedDigest {
+			if err := c.advanceParentVersion(ctx, tx, parentMapping, parentVersion, parentKey); err != nil {
+				return capabilityinvoke.BusinessResult{}, err
+			}
+		}
 	}
 	if receiptRequired {
 		// Same transaction: a record that fails takes the effect with it, so the
@@ -749,8 +780,12 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 			Precision: column.Precision,
 			Scale:     column.Scale,
 		})
-		if column.Storage == persistence.StorageDecimal {
-			selects = append(selects, column.Column+"::text")
+		if detaildigest.TakesExactText(column.Storage) {
+			// The exact text of the value: a decimal would otherwise arrive rounded
+			// to a provider type, a date as a time.Time and a JSON value as bytes,
+			// none of which the canonical form takes. The rule lives in one place so
+			// the digest read and the diff read cannot drift apart.
+			selects = append(selects, "CAST("+column.Column+" AS TEXT)")
 			continue
 		}
 		selects = append(selects, column.Column)
@@ -773,6 +808,10 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 		return "", fmt.Errorf("read the stored detail set: %w", err)
 	}
 	defer rows.Close()
+	padded, err := blankpadded.Columns(rows)
+	if err != nil {
+		return "", fmt.Errorf("read the stored detail column types: %w", err)
+	}
 
 	var digestRows []detaildigest.Row
 	for rows.Next() {
@@ -784,6 +823,7 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 		if err := rows.Scan(pointers...); err != nil {
 			return "", fmt.Errorf("read a detail row: %w", err)
 		}
+		blankpadded.Values(raw, padded)
 		row := make(detaildigest.Row, len(columns))
 		for i, column := range columns {
 			canonical, err := detaildigest.CanonicalValue(column, raw[i])
@@ -814,6 +854,11 @@ func (c *CollectionAdapter) storedDigest(ctx context.Context, tx *sql.Tx, detail
 // rather than silently written as NULL or the old value (owner decision,
 // #8363). A DELETE that a RESTRICT refuses fails the whole transaction: the
 // caller's defer rolls it back, so nothing is applied.
+//
+// A detail row's own declared version belongs to this adapter: it advances with
+// the row's UPDATE and starts at firstVersion. The value a caller sends back is
+// what it read; the digest has already proved that read is current, so the
+// value is neither compared nor written.
 func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentKey any, rows []any) error {
 	var parentColumn persistence.ColumnMapping
 	parentDeclared := false
@@ -841,7 +886,7 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 			Message: "the detail mapping " + string(detail.ID) + " has no column for its primary key " + string(detail.PrimaryKey[0])}
 	}
 
-	stored, err := c.readStoredDetailRows(ctx, tx, detail, detailFK, parentValue, parentCanonical)
+	stored, padded, err := c.readStoredDetailRows(ctx, tx, detail, detailFK, parentValue, parentCanonical)
 	if err != nil {
 		return err
 	}
@@ -854,13 +899,23 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 		if keyErr != nil || keyCanonical == nil {
 			return &CollectionInputError{Code: "COLLECTION_INPUT_KEY_NULL", Message: fmt.Sprintf("detail row %d has no canonical key", i+1)}
 		}
+		if padded[detail.PrimaryKey[0]] {
+			// PostgreSQL ignores these blanks in a char(n) key, so the caller's
+			// "AB" and "AB  " are the same row.
+			trimmed := blankpadded.Text(*keyCanonical)
+			keyCanonical = &trimmed
+		}
+		if seen[*keyCanonical] {
+			return &CollectionInputError{Code: "COLLECTION_INPUT_KEY_DUPLICATE",
+				Message: fmt.Sprintf("detail row %d repeats the key %s=%s; two rows cannot replace the same stored row", i+1, detail.PrimaryKey[0], *keyCanonical)}
+		}
 		seen[*keyCanonical] = true
 
 		if old, exists := stored[*keyCanonical]; exists {
 			// The row is being kept: every non-key, non-parent column must be
 			// stated so the UPDATE means the same final value as an INSERT.
 			for _, column := range detail.Columns {
-				if column.Attribute == detailFK || column.Attribute == detail.PrimaryKey[0] {
+				if column.Attribute == detailFK || column.Attribute == detail.PrimaryKey[0] || column.Attribute == detail.VersionAttribute {
 					continue
 				}
 				if _, present := row[string(column.Attribute)]; !present {
@@ -870,6 +925,9 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 			}
 			changed := false
 			for _, column := range detail.Columns {
+				if column.Attribute == detail.VersionAttribute {
+					continue
+				}
 				expected := old.values[column.Attribute]
 				var actual *string
 				if column.Attribute == detailFK {
@@ -880,6 +938,10 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 					actual, err = detaildigest.CanonicalValue(digestColumnOf(column), row[string(column.Attribute)])
 					if err != nil {
 						return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE", Message: fmt.Sprintf("detail row %d attribute %s: %v", i+1, column.Attribute, err)}
+					}
+					if actual != nil && padded[column.Attribute] {
+						trimmed := blankpadded.Text(*actual)
+						actual = &trimmed
 					}
 				}
 				if !equalCanonical(expected, actual) {
@@ -898,6 +960,10 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 			position := 0
 			for _, column := range detail.Columns {
 				if column.Attribute == detail.PrimaryKey[0] {
+					continue
+				}
+				if column.Attribute == detail.VersionAttribute {
+					assignments = append(assignments, column.Column+" = "+column.Column+" + 1")
 					continue
 				}
 				position++
@@ -957,6 +1023,9 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 				continue
 			}
 			value, present := row[string(column.Attribute)]
+			if column.Attribute == detail.VersionAttribute {
+				value, present = firstVersion, true
+			}
 			if !present {
 				continue
 			}
@@ -1016,32 +1085,49 @@ type storedDetailRow struct {
 // readStoredDetailRows reads the detail set of one parent inside the caller's
 // transaction, in mapping order, and canonicalizes every column. It is the
 // read half the diff compares the caller's rows with; the digest read half
-// keeps its own function.
-func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentValue any, parentCanonical *string) (map[string]storedDetailRow, error) {
+// keeps its own function. It also reports which attributes are char(n) columns,
+// so the caller's values are compared without the blanks too.
+func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx, detail persistence.Mapping, detailFK core.CanonicalID, parentValue any, parentCanonical *string) (map[string]storedDetailRow, map[core.CanonicalID]bool, error) {
 	selects := make([]string, 0, len(detail.Columns))
 	for _, column := range detail.Columns {
+		if detaildigest.TakesExactText(column.Storage) {
+			// Same rule as the digest read: the diff compares canonical values, so
+			// a column whose canonical form is its exact text is read as that text.
+			// Without it a decimal, a date or a JSON value would arrive as the
+			// provider's own type and could not be canonicalized at all.
+			selects = append(selects, "CAST("+column.Column+" AS TEXT)")
+			continue
+		}
 		selects = append(selects, column.Column)
 	}
 	parentColumn, ok := columnMappingForAttribute(detail, detailFK)
 	if !ok {
-		return nil, fmt.Errorf("the detail mapping %s has no column for the parent key", detail.ID)
+		return nil, nil, fmt.Errorf("the detail mapping %s has no column for the parent key", detail.ID)
 	}
 	keyColumn, ok := columnMappingForAttribute(detail, detail.PrimaryKey[0])
 	if !ok {
-		return nil, &CollectionInputError{Code: "COLLECTION_INPUT_KEY_NOT_DECLARED",
+		return nil, nil, &CollectionInputError{Code: "COLLECTION_INPUT_KEY_NOT_DECLARED",
 			Message: "the detail mapping " + string(detail.ID) + " has no column for its primary key " + string(detail.PrimaryKey[0])}
 	}
 	parentPlaceholder, phErr := placeholderAt(c.Dialect, 1)
 	if phErr != nil {
-		return nil, phErr
+		return nil, nil, phErr
 	}
 	query := fmt.Sprintf(`SELECT %s FROM %s WHERE %s = %s ORDER BY %s`,
 		strings.Join(selects, ", "), detail.Table, parentColumn.Column, parentPlaceholder, keyColumn.Column)
 	dbRows, err := tx.QueryContext(ctx, query, parentValue)
 	if err != nil {
-		return nil, fmt.Errorf("read the stored detail set: %w", err)
+		return nil, nil, fmt.Errorf("read the stored detail set: %w", err)
 	}
 	defer dbRows.Close()
+	padded, err := blankpadded.Columns(dbRows)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the stored detail column types: %w", err)
+	}
+	paddedAttributes := map[core.CanonicalID]bool{}
+	for i, column := range detail.Columns {
+		paddedAttributes[column.Attribute] = padded[i]
+	}
 	out := map[string]storedDetailRow{}
 	for dbRows.Next() {
 		raw := make([]any, len(detail.Columns))
@@ -1050,14 +1136,15 @@ func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx
 			pointers[i] = &raw[i]
 		}
 		if err := dbRows.Scan(pointers...); err != nil {
-			return nil, fmt.Errorf("read a detail row: %w", err)
+			return nil, nil, fmt.Errorf("read a detail row: %w", err)
 		}
+		blankpadded.Values(raw, padded)
 		values := make(map[core.CanonicalID]*string, len(detail.Columns))
 		var key *string
 		for i, column := range detail.Columns {
 			canonical, err := detaildigest.CanonicalValue(digestColumnOf(column), raw[i])
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			values[column.Attribute] = canonical
 			if column.Attribute == detail.PrimaryKey[0] {
@@ -1067,7 +1154,7 @@ func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx
 		if key == nil {
 			// A primary key cannot be NULL in the database, so this is a
 			// contradiction between the declaration and the stored schema.
-			return nil, fmt.Errorf("a stored detail row of %s has a null primary key %s; the declaration and the stored rows disagree", detail.ID, detail.PrimaryKey[0])
+			return nil, nil, fmt.Errorf("a stored detail row of %s has a null primary key %s; the declaration and the stored rows disagree", detail.ID, detail.PrimaryKey[0])
 		}
 		// The parent column is not compared from the stored row: the adapter
 		// binds its own resolved parent, and the WHERE already selected that
@@ -1078,9 +1165,9 @@ func (c *CollectionAdapter) readStoredDetailRows(ctx context.Context, tx *sql.Tx
 		out[*key] = storedDetailRow{values: values}
 	}
 	if err := dbRows.Err(); err != nil {
-		return nil, fmt.Errorf("read the detail rows: %w", err)
+		return nil, nil, fmt.Errorf("read the detail rows: %w", err)
 	}
-	return out, nil
+	return out, paddedAttributes, nil
 }
 
 // equalCanonical compares two canonical values, where nil means NULL.
@@ -1207,12 +1294,23 @@ func digestColumnOf(column persistence.ColumnMapping) detaildigest.Column {
 	}
 }
 
+// canonicalInputValue is the canonical text of a value a caller states. A moment
+// is read back as text, because only the text form is held to the years a caller
+// may write; a stored moment outside them is still compared.
+func canonicalInputValue(column persistence.ColumnMapping, raw any) (*string, error) {
+	canonical, err := detaildigest.CanonicalValue(digestColumnOf(column), raw)
+	if err != nil || canonical == nil || column.Storage != persistence.StorageDateTimeTZ {
+		return canonical, err
+	}
+	return detaildigest.CanonicalValue(digestColumnOf(column), *canonical)
+}
+
 // bindDeclaredValue converts a caller's value into the value the statement
 // binds, by way of the declaration's canonical form. A value that has no
 // canonical form for the declared storage type is refused: the caller's JSON
 // number for a decimal is exactly this case (its exact text would be lost).
 func bindDeclaredValue(column persistence.ColumnMapping, raw any) (any, error) {
-	canonical, err := detaildigest.CanonicalValue(digestColumnOf(column), raw)
+	canonical, err := canonicalInputValue(column, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -1317,7 +1415,7 @@ func validateDetailRows(detail persistence.Mapping, detailFK core.CanonicalID, p
 			}
 		}
 		for _, column := range detail.Columns {
-			if column.Attribute == detailFK {
+			if column.Attribute == detailFK || column.Attribute == detail.VersionAttribute {
 				continue
 			}
 			value, present := row[string(column.Attribute)]
@@ -1335,7 +1433,7 @@ func validateDetailRows(detail persistence.Mapping, detailFK core.CanonicalID, p
 				}
 				continue
 			}
-			if _, valueErr := detaildigest.CanonicalValue(digestColumnOf(column), value); valueErr != nil {
+			if _, valueErr := canonicalInputValue(column, value); valueErr != nil {
 				return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE",
 					Message: fmt.Sprintf("detail row %d attribute %s: %v", i+1, column.Attribute, valueErr)}
 			}
