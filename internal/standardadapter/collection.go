@@ -43,6 +43,7 @@ import (
 	"tei/internal/detaildigest"
 	"tei/internal/ir"
 	"tei/internal/receiptjournal"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 )
@@ -944,10 +945,15 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 						actual = &trimmed
 					}
 				}
-				if !equalCanonical(expected, actual) {
-					changed = true
-					break
+				if equalCanonical(expected, actual) {
+					continue
 				}
+				// The rule of PostgresStore.CheckImmutableChange: a stored NULL is
+				// not yet a declared value, so it may be set once.
+				if expected != nil && declaredImmutable(c.World, detail.SemanticData, column.Attribute) {
+					return &saveunit.UnchangedField{Data: detail.SemanticData, Field: column.Attribute, Key: keyColumn.Column + "=" + *keyCanonical}
+				}
+				changed = true
 			}
 			if !changed {
 				continue
@@ -1294,12 +1300,23 @@ func digestColumnOf(column persistence.ColumnMapping) detaildigest.Column {
 	}
 }
 
+// canonicalInputValue is the canonical text of a value a caller states. A moment
+// is read back as text, because only the text form is held to the years a caller
+// may write; a stored moment outside them is still compared.
+func canonicalInputValue(column persistence.ColumnMapping, raw any) (*string, error) {
+	canonical, err := detaildigest.CanonicalValue(digestColumnOf(column), raw)
+	if err != nil || canonical == nil || column.Storage != persistence.StorageDateTimeTZ {
+		return canonical, err
+	}
+	return detaildigest.CanonicalValue(digestColumnOf(column), *canonical)
+}
+
 // bindDeclaredValue converts a caller's value into the value the statement
 // binds, by way of the declaration's canonical form. A value that has no
 // canonical form for the declared storage type is refused: the caller's JSON
 // number for a decimal is exactly this case (its exact text would be lost).
 func bindDeclaredValue(column persistence.ColumnMapping, raw any) (any, error) {
-	canonical, err := detaildigest.CanonicalValue(digestColumnOf(column), raw)
+	canonical, err := canonicalInputValue(column, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -1422,7 +1439,7 @@ func validateDetailRows(detail persistence.Mapping, detailFK core.CanonicalID, p
 				}
 				continue
 			}
-			if _, valueErr := detaildigest.CanonicalValue(digestColumnOf(column), value); valueErr != nil {
+			if _, valueErr := canonicalInputValue(column, value); valueErr != nil {
 				return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE",
 					Message: fmt.Sprintf("detail row %d attribute %s: %v", i+1, column.Attribute, valueErr)}
 			}

@@ -6,7 +6,6 @@ import (
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/ir"
-	"tei/internal/operations"
 	"tei/internal/semantic"
 	"tei/internal/workspace"
 )
@@ -76,12 +75,12 @@ func TestTheStudioCreateEntranceUsesTheSharedCheckForTimeAndTextWidth(t *testing
 	if got := clocked["sales.order.clock"]; got != "09:05" {
 		t.Fatalf("9:05 must be stored as 09:05, got %#v", got)
 	}
-	for _, valid := range []string{"", "12345", "12345 ", "12345  ", "あいうえお"} {
+	for _, valid := range []string{"", "12345", "あいうえお"} {
 		if _, failure := validateDerivedCreateInputs(world, "order_entry", operation, sharedCheckInputs(map[string]any{"sales.order.code": valid})); failure != nil {
 			t.Fatalf("a value within varchar(5) was refused: %q: %+v", valid, failure)
 		}
 	}
-	for _, tooLong := range []string{"123456", "あいうえおか"} {
+	for _, tooLong := range []string{"123456", "12345 ", "12345  ", "あいうえおか"} {
 		failure := func() *Failure {
 			_, f := validateDerivedCreateInputs(world, "order_entry", operation, sharedCheckInputs(map[string]any{"sales.order.code": tooLong}))
 			return f
@@ -92,75 +91,50 @@ func TestTheStudioCreateEntranceUsesTheSharedCheckForTimeAndTextWidth(t *testing
 	}
 }
 
-// TestTheStudioCreateEntranceKeepsTheOldMomentBehaviourUntilTheScreenReportsIt:
-// C05 (8068755203) asked the Studio entrance alone to keep accepting a moment
-// finer than a microsecond and a moment outside the UTC years 1..9999, while
-// the shared check itself stays strict so the generated create does not widen.
-// The time.Parse arm in the Studio validator is that compatibility branch.
-func TestTheStudioCreateEntranceKeepsTheOldMomentBehaviourUntilTheScreenReportsIt(t *testing.T) {
+// TestAStudioCreateRefusalNamesItsInput: the screen reports a refused value at
+// its field, so the refusal says which input it is about.
+func TestAStudioCreateRefusalNamesItsInput(t *testing.T) {
 	loaded, err := workspace.Load(referenceWorkspace(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	const app = "order_entry"
-	id := core.CanonicalID("order_entry.create.sales.order")
-	base := map[string]any{
-		"sales.order.order_id": "1", "sales.order.customer_id": "1", "sales.order.external_id": "",
-		"sales.order.ordered_at": "2026-01-01T00:00:00+09:00", "sales.order.ordered_on": "",
-		"sales.order.status": "open", "sales.order.total": "10.00",
-	}
-	for _, keep := range []string{
-		"2026-12-25T09:00:00.1234567Z", // finer than a microsecond: old Studio rounded it in the database
+	for _, refused := range []string{
+		"2026-12-25T09:00:00",          // no offset
+		"2026-12-25T09:00:00.1234567Z", // finer than a microsecond
 		"9999-12-31T23:59:59-09:00",    // UTC year 10000
 		"0001-01-01T00:00:00+09:00",    // UTC year 0
 	} {
-		inputs := copyInputs(base)
-		inputs["sales.order.ordered_at"] = keep
-		out, failure := validateDerivedCreateInputs(loaded.World, app, id, inputs)
-		if failure != nil {
-			t.Fatalf("C05 decided the Studio entrance keeps %q as before: %+v", keep, failure)
-		}
-		if out["sales.order.ordered_at"] != keep {
-			t.Fatalf("the compatibility arm must pass %q through unchanged: %#v", keep, out["sales.order.ordered_at"])
-		}
-	}
-	for _, refuse := range []string{"2026-12-25T09:00:00", "0000-01-01T00:00:00Z"} {
-		inputs := copyInputs(base)
-		inputs["sales.order.ordered_at"] = refuse
-		if _, failure := validateDerivedCreateInputs(loaded.World, app, id, inputs); failure == nil || failure.Code != "INVALID_COMMAND_INPUT" {
-			t.Fatalf("the shared refusal for %q must stay: %+v", refuse, failure)
-		}
-	}
-	// The shared check itself stays strict: the compatibility is the Studio
-	// entrance's alone, so a generated create does not widen through it.
-	for _, strict := range []string{
-		"2026-12-25T09:00:00.1234567Z", "9999-12-31T23:59:59-09:00", "0001-01-01T00:00:00+09:00",
-	} {
-		if _, refusal := operations.CheckInputValue("std.datetime", nil, false, strict); refusal == nil {
-			t.Fatalf("the shared CheckInputValue must keep refusing %q", strict)
+		_, failure := validateDerivedCreateInputs(loaded.World, "order_entry", "order_entry.create.sales.order", map[string]any{
+			"sales.order.order_id": "1", "sales.order.customer_id": "1", "sales.order.external_id": "",
+			"sales.order.ordered_at": refused, "sales.order.ordered_on": "",
+			"sales.order.status": "open", "sales.order.total": "10.00",
+		})
+		if failure == nil || failure.Code != "INVALID_COMMAND_INPUT" || failure.Input != "sales.order.ordered_at" {
+			t.Fatalf("%q: failure=%+v, want a refusal that names sales.order.ordered_at", refused, failure)
 		}
 	}
 }
 
-// TestTheStudioCompatBranchOnlyOverridesTheMomentRefusal: the exception names
-// the one shared refusal kind it may override (C09 8069449992). A later rule
-// with another Code must not be bypassed by this compatibility arm.
-func TestTheStudioCompatBranchOnlyOverridesTheMomentRefusal(t *testing.T) {
-	const text = "2026-01-01T00:00:00.1234567Z"
-	if !oldStudioMomentCompat(string(persistence.StorageDateTimeTZ), &operations.InputValueRefusal{Code: operations.InputValueNotAMoment, Detail: "x"}, text) {
-		t.Fatal("the known moment refusal is not covered by the Studio compatibility arm")
-	}
-	for _, code := range []operations.InputValueRefusalCode{
-		operations.InputValueNotANumber, operations.InputValueDoesNotFit, operations.InputValueTooLong,
-	} {
-		if oldStudioMomentCompat(string(persistence.StorageDateTimeTZ), &operations.InputValueRefusal{Code: code, Detail: "x"}, text) {
-			t.Fatalf("refusal code %q was overridden by the moment compatibility arm", code)
+// TestAStudioCreateStoresOnlyADeclaredChoice: a value of blanks reads like "no
+// answer" in a dialogue, but this entrance would store the blanks.
+func TestAStudioCreateStoresOnlyADeclaredChoice(t *testing.T) {
+	world, operation := sharedCheckWorld(t)
+	for namespace := range world.Semantics {
+		for data := range world.Semantics[namespace].Data {
+			attributes := world.Semantics[namespace].Data[data].Attributes
+			for i := range attributes {
+				if attributes[i].ID == "sales.order.code" {
+					attributes[i].TypeRef = "sales.rank"
+					world.Semantics[namespace].Types = append(world.Semantics[namespace].Types,
+						semantic.Type{ID: "sales.rank", Symbol: "Rank", Kind: semantic.TypeAlias, Underlying: "std.text", Values: []string{"A", "B"}})
+				}
+			}
 		}
 	}
-	if oldStudioMomentCompat(string(persistence.StorageDecimal), &operations.InputValueRefusal{Code: operations.InputValueNotAMoment, Detail: "x"}, text) {
-		t.Fatal("the compatibility arm must stay on the datetime storage")
-	}
-	if oldStudioMomentCompat(string(persistence.StorageDateTimeTZ), &operations.InputValueRefusal{Code: operations.InputValueNotAMoment, Detail: "x"}, "2026-01-01T00:00:00") {
-		t.Fatal("an offset-less value must not be covered by the compatibility arm")
+	for raw, stored := range map[string]bool{"A": true, "": true, "C": false, " ": false, "  ": false, "A ": false} {
+		_, failure := validateDerivedCreateInputs(world, "order_entry", operation, sharedCheckInputs(map[string]any{"sales.order.code": raw}))
+		if (failure == nil) != stored || failure != nil && failure.Input != "sales.order.code" {
+			t.Errorf("%q: failure %+v, want stored %v", raw, failure, stored)
+		}
 	}
 }

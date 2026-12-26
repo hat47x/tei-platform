@@ -286,9 +286,11 @@ func checkInput(world ir.World, effect *CommandEffect, attributeID, typeRef core
 		// A precondition may use the attribute's local name.
 		read, stated = values["expected:"+string(attributeID[strings.LastIndex(string(attributeID), ".")+1:])]
 	}
-	if !create && stated && read == value {
-		// The row already holds this value, so its column is not asked again.
-		column = nil
+	if !create && stated && read == value && column != nil {
+		// The row already holds this value, so only its spelling is asked, not whether it fits.
+		unbounded := *column
+		unbounded.MaxLength, unbounded.Precision, unbounded.Scale = nil, nil, nil
+		column = &unbounded
 	}
 	stored, refusal := operations.CheckInputValue(primitiveTypeOf(typeRef, types), column, create && required, value)
 	switch {
@@ -358,7 +360,7 @@ func inputColumn(world ir.World, effect *CommandEffect, attributeID core.Canonic
 			found = column
 		}
 	}
-	return found, required
+	return operations.HoldToDeclaredLength(world, found), required
 }
 
 func primitiveTypeOf(typeRef core.CanonicalID, types map[core.CanonicalID]semantic.Type) core.CanonicalID {

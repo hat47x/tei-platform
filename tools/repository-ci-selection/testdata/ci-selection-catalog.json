@@ -123,7 +123,7 @@
     },
     {
       "workflow": "tei-auth-security-postgres-ci.yml",
-      "pattern": "TestPostgresDG01|TestPostgresDG02|TestPostgresDG03|TestPostgresDG04|TestPostgresDG05|TestPostgresDG06|TestPostgresDG07|TestPostgresDG08|TestPostgresDG09|TestPostgresDG10|TestPostgresDG11|TestPostgresDG12|TestPostgresDG13|TestPostgresDG14|TestPostgresPWF01|TestPostgresC5",
+      "pattern": "TestPostgresDG01|TestPostgresDG02|TestPostgresDG03|TestPostgresDG04|TestPostgresDG05|TestPostgresDG06|TestPostgresDG07|TestPostgresDG08|TestPostgresDG09|TestPostgresDG10|TestPostgresDG11|TestPostgresDG12|TestPostgresDG13|TestPostgresDG14|TestPostgresPWF01|^TestPostgresPWF02PolicyRevisionAndMigration$|^TestPostgresPTX02CreditUnknownOutcome$|^TestPostgresPTX03CompensationConverges$|^TestPostgresPMIX02OfflineSyncConflictAndReprice$|^TestPostgresPMIX03OldGenerationTerminal$|TestPostgresC5",
       "tests": [
         "TestPostgresC5ThroughOfflineToCredit",
         "TestPostgresDG01DelegationRefusesAmplification",
@@ -147,7 +147,12 @@
         "TestPostgresDG13bRefusalAuditDistinguishesEmptyFromMissing",
         "TestPostgresDG14DelegationAuditReadsThePrincipalTrail",
         "TestPostgresDG14bRefusesAnEmptyPrincipal",
-        "TestPostgresPWF01ApprovalPinnedToQuoteDigest"
+        "TestPostgresPMIX02OfflineSyncConflictAndReprice",
+        "TestPostgresPMIX03OldGenerationTerminal",
+        "TestPostgresPTX02CreditUnknownOutcome",
+        "TestPostgresPTX03CompensationConverges",
+        "TestPostgresPWF01ApprovalPinnedToQuoteDigest",
+        "TestPostgresPWF02PolicyRevisionAndMigration"
       ]
     },
     {
@@ -679,11 +684,13 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestADetailSaveAdvancesTheDeclaredVersions$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$",
+      "pattern": "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestADetailSaveAdvancesTheDeclaredVersions$|^TestADetailSaveKeepsAnImmutableValue$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestASingleRowUpdateRefusesAnImmutableAttribute$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$",
       "tests": [
         "TestABlankPaddedDetailKeyFindsItsStoredRow",
         "TestADetailSaveAdvancesTheDeclaredVersions",
+        "TestADetailSaveKeepsAnImmutableValue",
         "TestAMomentDigestsTheSameAcrossProvidersAndSessions",
+        "TestASingleRowUpdateRefusesAnImmutableAttribute",
         "TestASingleRowWriteOwnsTheDeclaredVersion",
         "TestConcurrentDigestSavesIncludeAnEmptyReplacement",
         "TestConcurrentDigestSavesOnDifferentParentsBothApply",
@@ -1895,6 +1902,7 @@
       "TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether",
       "TestADestructiveVersionFromAnEmptyDatabaseNeedsNoNaming",
       "TestADetailSaveAdvancesTheDeclaredVersions",
+      "TestADetailSaveKeepsAnImmutableValue",
       "TestADuplicatePersistenceMappingIsRefusedBeforeTheCoverageIsQualified",
       "TestADuplicateRelationStorageDeclarationIsRefusedBeforeTheCoverage",
       "TestADuplicateSQLRealizationIsRefusedAtLoad",
@@ -1959,6 +1967,7 @@
       "TestARowScopedTypedAbsentMappingDecidesRealPostgresRows",
       "TestARowScopedTypedTextRuleDecidesRealPostgresRows",
       "TestASecondRelationStorageBlockIsRefusedAtLoad",
+      "TestASingleRowUpdateRefusesAnImmutableAttribute",
       "TestASingleRowWriteOwnsTheDeclaredVersion",
       "TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath",
       "TestAStorageEntryWithNoComponentsIsRefusedAtParse",
