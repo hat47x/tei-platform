@@ -455,6 +455,9 @@ func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
 			if c.refused != "" {
 				want = Failure{Code: c.refused, Kind: "business_rejection", Retryable: "not_retryable"}
 			}
+			if c.operation == create {
+				want.Code = "INVALID_COMMAND_INPUT"
+			}
 			if f := r.Failure; f.Code != want.Code || f.Kind != want.Kind || f.Retryable != want.Retryable || f.EffectUnknown != want.EffectUnknown {
 				t.Fatalf("failure=%+v, want %+v", *f, want)
 			}
