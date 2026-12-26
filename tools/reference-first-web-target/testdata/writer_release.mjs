@@ -50,6 +50,7 @@ try {
     assert.equal(await price.inputValue(), value);
     assert.equal(JSON.parse(await form.getAttribute("data-body")).expectedVersion, version);
   };
+  const attempts = {};
   await page.goto(url.href);
   for (const c of input.cases) {
     await shows(c.from, c.version);
@@ -59,6 +60,7 @@ try {
     const refused = await click(save, input.route);
     const attempt = refused.request().headers()["x-tei-attempt"];
     assert.match(attempt, /^[0-9a-f]{32}$/);
+    attempts[c.name] = attempt;
     const answer = await refused.json();
     assert.equal(answer.status, c.answer ?? "rejected");
     if (c.answer) assert.equal(answer.code, "COMMAND_EFFECT_UNKNOWN");
@@ -134,6 +136,42 @@ try {
     assert.equal(await form.locator('.operation-answer[data-category="confirmed"]').count(), 0);
     assert.deepEqual(posts, [input.route, input.route + "/result"]);
     await step(c.name + " released");
+    if (c.unlisted) {
+      // The first copy has been written by now. This tab gave the attempt up and
+      // keeps nothing of it, so only the Host's list can still name the save.
+      const panel = page.locator("[data-recovery-list]");
+      const find = async () => {
+        const response = await click(panel.locator("button.operation-discover"), input.route + "/result");
+        assert.equal(response.status(), 200);
+        await panel.locator("button.operation-discover:enabled").waitFor();
+        return (await response.json()).attempts;
+      };
+      assert.deepEqual(await find(), [attempt, attempts[c.unlisted]]);
+      assert.equal(await panel.locator('.operation-answer[data-category="outcome-unknown"]').count(), 2);
+      assert.equal(await page.locator('.operation-answer[data-category="confirmed"]').count(), 0);
+      await step(c.name + " listed");
+      const [ack, confirmed] = await Promise.all([
+        page.waitForResponse(r => r.request().method() === "POST" && r.request().postDataJSON()?.acknowledge === true),
+        click(panel.locator("button.operation-lookup").first(), input.route + "/result"),
+      ]);
+      assert.equal(confirmed.request().headers()["x-tei-attempt"], attempt);
+      assert.deepEqual(confirmed.request().postDataJSON(), { resume: true });
+      assert.equal(confirmed.status(), 200);
+      assert.equal((await confirmed.json()).code, "LOOKUP_CONFIRMED");
+      assert.equal(ack.request().headers()["x-tei-attempt"], attempt);
+      assert.equal((await ack.json()).status, "acknowledged");
+      const shown = panel.locator('.operation-answer[data-category="confirmed"][data-acknowledged="true"]');
+      await shown.waitFor();
+      assert.ok((await shown.textContent()).includes(attempt.slice(-8)));
+      await step(c.name + " confirmed");
+      assert.deepEqual(await find(), [attempts[c.unlisted]]);
+      assert.deepEqual(posts, [input.route, ...Array(5).fill(input.route + "/result")]);
+      await page.reload();
+      await shows(c.old, c.nextVersion);
+      assert.equal(await save.isDisabled(), false);
+      await step(c.name + " left the list");
+      continue;
+    }
     await price.fill(c.next);
     const saved = await click(save, input.route);
     assert.equal(saved.status(), 200);
