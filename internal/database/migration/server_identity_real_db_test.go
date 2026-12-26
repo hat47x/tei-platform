@@ -48,11 +48,12 @@ func tableColumnFor(id string) string {
 	return `"` + strings.ReplaceAll(id, "_", "") + `" text`
 }
 
-// applyServerIdentity runs one version and returns the error it produced.
-func applyServerIdentity(t *testing.T, db *sql.DB, definition migration.Definition) error {
+// applyServerIdentity runs one version, declared together with the earlier ones
+// the database already holds, and returns the error it produced.
+func applyServerIdentity(t *testing.T, db *sql.DB, definition migration.Definition, earlier ...migration.Definition) error {
 	t.Helper()
 	return migration.ApplyDeclaredStepsInLockedTransaction(
-		context.Background(), definition, []migration.Definition{definition}, db, "", currentDatabaseName(t, db), migration.DeclaredApplyPolicy{})
+		context.Background(), definition, append(earlier, definition), db, "", currentDatabaseName(t, db), migration.DeclaredApplyPolicy{})
 }
 
 // historyRows reads the entries of one logical database.
@@ -90,7 +91,7 @@ func TestServerIdentityIsRecordedAndMatchesTheNextApply(t *testing.T) {
 	}
 
 	second := serverIdentityDefinition(t, "20261212_202")
-	if err := applyServerIdentity(t, db, second); err != nil {
+	if err := applyServerIdentity(t, db, second, first); err != nil {
 		t.Fatalf("a second version on the same server was refused: %v", err)
 	}
 	if len(historyRows(t, db)) != 2 {
@@ -103,7 +104,8 @@ func TestServerIdentityIsRecordedAndMatchesTheNextApply(t *testing.T) {
 // server explicitly, the way a swapped credential value looks from the client.
 func TestChangedServerIdentityIsRefused(t *testing.T) {
 	db := throwawayDB(t, realDSN(t))
-	if err := applyServerIdentity(t, db, serverIdentityDefinition(t, "20261212_203")); err != nil {
+	first := serverIdentityDefinition(t, "20261212_203")
+	if err := applyServerIdentity(t, db, first); err != nil {
 		t.Fatalf("the first apply failed: %v", err)
 	}
 	observed, err := migration.ConnectionServerIdentity(context.Background(), db)
@@ -123,7 +125,7 @@ func TestChangedServerIdentityIsRefused(t *testing.T) {
 		t.Fatalf("rewrite the recorded server: %v", err)
 	}
 
-	err = applyServerIdentity(t, db, serverIdentityDefinition(t, "20261212_204"))
+	err = applyServerIdentity(t, db, serverIdentityDefinition(t, "20261212_204"), first)
 	if err == nil {
 		t.Fatal("an apply whose server differed from the recorded one succeeded")
 	}
@@ -140,7 +142,8 @@ func TestChangedServerIdentityIsRefused(t *testing.T) {
 // guessed at, and a role that may only add history can apply the next version.
 func TestUnknownServerIdentityIsNotCompared(t *testing.T) {
 	db := throwawayDB(t, realDSN(t))
-	if err := applyServerIdentity(t, db, serverIdentityDefinition(t, "20261212_205")); err != nil {
+	first := serverIdentityDefinition(t, "20261212_205")
+	if err := applyServerIdentity(t, db, first); err != nil {
 		t.Fatalf("the first apply failed: %v", err)
 	}
 	exec := func(query string) {
@@ -151,7 +154,7 @@ func TestUnknownServerIdentityIsNotCompared(t *testing.T) {
 	}
 	exec(`ALTER TABLE public.tei_migration_history DROP COLUMN server_identity`)
 	next := schemaDefinition(t, "20261212_206", `ALTER TABLE public.server_identity_probe ADD COLUMN added text`)
-	if err := applyServerIdentity(t, db, next); err == nil || !strings.Contains(err.Error(), `column "server_identity" does not exist`) {
+	if err := applyServerIdentity(t, db, next, first); err == nil || !strings.Contains(err.Error(), `column "server_identity" does not exist`) {
 		t.Fatalf("a history table without the column was not refused for it: %v", err)
 	}
 	exec(`ALTER TABLE public.tei_migration_history ADD COLUMN server_identity text NOT NULL DEFAULT ''`)
@@ -172,7 +175,7 @@ func TestUnknownServerIdentityIsNotCompared(t *testing.T) {
 		t.Fatalf("database connection: %v", err)
 	}
 	defer writer.Close()
-	if err := applyServerIdentity(t, writer, next); err != nil {
+	if err := applyServerIdentity(t, writer, next, first); err != nil {
 		t.Fatalf("a history without a recorded server refused the next apply: %v", err)
 	}
 	if got := len(historyRows(t, db)); got != 2 {

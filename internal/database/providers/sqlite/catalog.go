@@ -181,7 +181,8 @@ type tableInfoColumn struct {
 	effectivelyNullable bool
 }
 
-// tableInfo reads PRAGMA table_info once per table and interprets the flags.
+// tableInfo reads PRAGMA table_xinfo once per table and interprets the flags.
+// table_info would leave out generated columns, and a plan would add them again.
 //
 // The interpretation is not a restatement of the pragma: SQLite reports
 // notnull=0 for `x INTEGER PRIMARY KEY` even though the column can never hold
@@ -190,7 +191,7 @@ type tableInfoColumn struct {
 // reader that copied the flag would call both columns nullable and a Desired
 // schema derived from that answer would never converge.
 func (r SQLCatalogReader) tableInfo(ctx context.Context, t TableMeta) ([]tableInfoColumn, error) {
-	rows, err := r.DB.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info(%s)`, quotePragmaArgument(t.Name)))
+	rows, err := r.DB.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_xinfo(%s)`, quotePragmaArgument(t.Name)))
 	if err != nil {
 		return nil, fmt.Errorf("sqlite columns %s: %w", t.Name, err)
 	}
@@ -202,9 +203,12 @@ func (r SQLCatalogReader) tableInfo(ctx context.Context, t TableMeta) ([]tableIn
 		var name, typ string
 		var notnull int
 		var dflt sql.NullString
-		var pk int
-		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+		var pk, hidden int
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk, &hidden); err != nil {
 			return nil, fmt.Errorf("sqlite columns scan %s: %w", t.Name, err)
+		}
+		if hidden == 1 { // a virtual table's own column; 2 and 3 are generated ones
+			continue
 		}
 		out = append(out, tableInfoColumn{
 			// PRAGMA's cid is 0-based, but physical.Column.Ordinal reserves 0
