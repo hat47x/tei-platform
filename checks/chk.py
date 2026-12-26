@@ -106,10 +106,18 @@ for prov,I in (("sqlite","INTEGER"),("postgres","bigint")):
     go(prov,"plain",T%("","",""))
     go(prov,"CHECK",T%(" CHECK (pid > 0)","",""))
     go(prov,"CHECK, column missing","CREATE TABLE o(id "+I+" NOT NULL, note TEXT CHECK (length(note)>1), PRIMARY KEY(id));"+X)
-    go(prov,"generated column",T%("","",", twice "+I+" GENERATED ALWAYS AS (pid*2) STORED") if prov=="sqlite" else "CREATE TABLE o(id bigint NOT NULL, pid bigint, note TEXT, twice bigint GENERATED ALWAYS AS (pid*2) STORED, PRIMARY KEY(id));"+X)
+    go(prov,"generated column","CREATE TABLE o(id "+I+" NOT NULL, pid "+I+", note TEXT, twice "+I+" GENERATED ALWAYS AS (pid*2) STORED, PRIMARY KEY(id));"+X)
     go(prov,"mapped column is generated","CREATE TABLE o(id "+I+" NOT NULL, pid "+I+" GENERATED ALWAYS AS (id*2) STORED, note TEXT, PRIMARY KEY(id));"+X)
     go(prov,"view",T%("","","")+"CREATE VIEW v AS SELECT id FROM o;")
     go(prov,"trigger",T%("","","")+("CREATE TRIGGER trg AFTER INSERT ON o BEGIN UPDATE o SET note='x' WHERE id=new.id; END;" if prov=="sqlite" else "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'; CREATE TRIGGER trg BEFORE INSERT ON o FOR EACH ROW EXECUTE FUNCTION f();"))
 go("sqlite","column COLLATE NOCASE","CREATE TABLE o(id INTEGER NOT NULL, pid INTEGER, note TEXT COLLATE NOCASE, PRIMARY KEY(id)); CREATE UNIQUE INDEX u ON o(note COLLATE BINARY);")
 go("sqlite","virtual generated","CREATE TABLE o(id INTEGER NOT NULL, pid INTEGER AS (id*2) VIRTUAL, note TEXT, PRIMARY KEY(id)); CREATE UNIQUE INDEX u ON o(note);")
+# Changes that need a table rebuild in SQLite, on a table with what the reader does not report.
+FULL="CREATE TABLE o(id INTEGER NOT NULL, pid %s CHECK (pid > 0), note TEXT%s, twice INTEGER GENERATED ALWAYS AS (pid*2) STORED, PRIMARY KEY(id)); INSERT INTO o(id,pid,note) VALUES(7,1,'k'); CREATE UNIQUE INDEX u ON o(note); CREATE TABLE log(n); CREATE TRIGGER trg AFTER INSERT ON o BEGIN INSERT INTO log VALUES(new.id); END;"
+for label,x in (("type differs",("TEXT","")),("nullability differs",("INTEGER NOT NULL","")),("extra unique constraint",("INTEGER"," UNIQUE"))):
+    ddl=FULL%x; go("sqlite","rebuild: "+label,ddl)
+    p=db2(ddl); w=iws("unique-index u on s.o.note"); g=plan2("sqlite",w[0],p)
+    if g[0]==0 and g[1]:
+        c=sqlite3.connect(p); q="select type,name,sql from sqlite_master where tbl_name='o' order by 1,2"; c.executescript("\n".join(g[1])); print("rec    after applying it:",c.execute(q).fetchall()); c.close()
+    r=subprocess.run([B,"plan-migration","-workspace",w[0],"-database","sales_core","-provider","sqlite","-actual",w[0]+"/actual.json","-version",V(1),"-write-version"],capture_output=True,text=True); print("rec    -write-version:",r.returncode,r.stderr.strip()[-300:])
 r=subprocess.run([B,"db-introspect","-provider","sqlite","-dsn","/nonexistent/dir/x.db","-database","sales_core"],capture_output=True,text=True); print("rec missing file =>",r.returncode,r.stdout[:200],r.stderr.strip()[-250:])
