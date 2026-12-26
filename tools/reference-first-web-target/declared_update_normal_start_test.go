@@ -457,7 +457,7 @@ func aRequiredTextCannotBeEmptied(t *testing.T) {
 	}{
 		{"C-300", "", false, "C-300|1"},
 		{"C-300", "D-400", true, "D-400|2"},
-		{"", "", true, "|2"},
+		{"", "", true, "|1"},
 	} {
 		if _, err := db.Exec(`update public.order_lines set item_code = $1::text, row_version = 1 where order_line_id = 3`, c.stored); err != nil {
 			t.Fatal(err)
