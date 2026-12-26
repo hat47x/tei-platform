@@ -1,5 +1,7 @@
 # `StageUnknown`からの復帰をCLIから実行する経路（2026-11-17）
 
+> 2026-12-26追記：その後、引継ぎは、もう一度実行しても二重に書かない部品だけに限った。CLIの`-postgres-store`と`-reference-store`では`COMMAND_LIFECYCLE_REFUSED`になり、記録は`unknown`のまま残る。下の実測は、何も保存しない参照実行のもので、変わらない。規則は[共通の失敗モデル 2.4](../design/UNIFIED_FAILURE_MODEL_2026-11.md#24-書いていないと言えるのは取引の全体を知る層だけ)にある。
+
 ## 対象
 
 - 実装: `cmd/tei/cli_view.go`（`-lifecycle-takeover`）、`cmd/tei/cli_flag_contract.go`、`cmd/tei/cli_contract.go`

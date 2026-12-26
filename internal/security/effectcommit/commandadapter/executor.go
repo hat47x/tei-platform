@@ -93,6 +93,28 @@ func (e Executor) Execute(ctx context.Context, request command.Request) (command
 	}
 }
 
+// RefusalCode names the refusals that end the one transaction before its Commit.
+// An executor that embeds this one may write elsewhere first, so only an Executor
+// held as it is proves anything.
+func (Executor) RefusalCode(held command.Executor, err error) string {
+	if _, own := held.(Executor); !own {
+		return ""
+	}
+	switch err {
+	case effectcommit.ErrBusinessDenied:
+		return "COMMAND_BUSINESS_DENIED"
+	case effectcommit.ErrResourceConflict:
+		return "COMMAND_RESOURCE_CONFLICT"
+	}
+	return ""
+}
+
+// AnswersRepeat holds because the receipt is found before anything is written.
+func (Executor) AnswersRepeat(held command.Executor) bool {
+	_, own := held.(Executor)
+	return own
+}
+
 // Observe performs the optional independent read that the Command boundary
 // asks for after a successful Commit. It re-runs the same authorized receipt
 // lookup with the same OperationID and payload. A replayed receipt proves the

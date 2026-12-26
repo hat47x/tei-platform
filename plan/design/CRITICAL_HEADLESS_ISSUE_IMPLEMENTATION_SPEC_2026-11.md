@@ -113,7 +113,7 @@ Command ID、OperationID、Stageのowner/generationの対応は、呼出し側�
 
 Storeに `DispatchPrepared` を追加し、metadata INSERTと既存Dispatchの段階更新を同じSQLite Txで確定してから外部Executeを呼ぶ。同Command IDの既存metadataは不変とし、異bytesは拒否、同bytesでも既存Dispatch規則が拒否すれば実行しない。既存Dispatch経路は変えず、回復対応を広告する構成だけがこの新経路を使う。起動時は同じDBの `LoadPrepared` からbytesを読み、hash・schema・Command IDとの対応を検査し、不在/破損ならExecuteしない。SQLite準備記録とPG Effectは別Txであり、この記録だけではPGの結果を証明しない。
 
-既存 `LifecycleInvoker.Invoke(Takeover=true)` はtakeover後そのままInvokerへ進む。新しい回復対応構成はこの入口を直接呼ばず、専用の回復関数へ接続する。元Stageごとの処理は次のとおりとする。
+既存 `LifecycleInvoker.Invoke(Takeover=true)` はtakeover後そのままInvokerへ進む。そのため、もう一度実行しても二重に書かないと分かる部品だけに許し、ほかは段階を変えずに断る（[共通の失敗モデル 2.4](UNIFIED_FAILURE_MODEL_2026-11.md#24-書いていないと言えるのは取引の全体を知る層だけ)）。新しい回復対応構成はこの入口を直接呼ばず、専用の回復関数へ接続する。元Stageごとの処理は次のとおりとする。
 
 - **unknown**: `LoadPrepared → Lifecycle.Takeover → Runner.Lookup`。Replayedなら現owner/generationを条件にObserveへ進む。NotRecorded/Denied/errorなら、引継ぎでdispatchedになった同owner/generationをMarkUnknownへ戻して元操作の不明状態を維持する。段階保存が失敗してもReceiptの観測を回復Reportに保持し、Unknownを返す。
 - **dispatched**: Execute後にMarkUnknown前でProcessが停止した場合も含む。既存TakeoverはこのStageを拒否するため、owner/generationを変更せず、現在の認可を経て**read-only Lookupだけ**を許可する。結果は回復Reportへ返し、Stage更新・Takeover・Executeを行わない。Replayedを読めても自動的に段階記録が復旧したとは表示しない。

@@ -161,6 +161,14 @@ func (e *sequentialExecutor) Execute(context.Context, Request) (Result, error) {
 	return Result{}, nil
 }
 
+type receiptSequence struct{ *sequentialExecutor }
+
+func (receiptSequence) RefusalCode(Executor, error) string { return "" }
+func (receiptSequence) AnswersRepeat(held Executor) bool {
+	_, own := held.(receiptSequence)
+	return own
+}
+
 func submittedResult() Result {
 	return Result{Outcome: &semantic.Outcome{Name: "submitted", Payload: "sales.order"}}
 }
@@ -190,7 +198,7 @@ func TestLifecycleInvokerRecordsObservedSuccess(t *testing.T) {
 	}
 }
 
-func TestLifecycleInvokerRecordsRejectedExecution(t *testing.T) {
+func TestLifecycleInvokerMarksAFailureItCannotProveUnknown(t *testing.T) {
 	lifecycle := NewLifecycle()
 	transaction := &fakeTransaction{}
 	invoker := LifecycleInvoker{
@@ -198,7 +206,7 @@ func TestLifecycleInvokerRecordsRejectedExecution(t *testing.T) {
 		Invoker: Invoker{
 			Authorizer: ReferenceAuthorizer{},
 			World:      commandWorld(),
-			Executor:   fakeExecutor{err: errors.New("validation stopped the command")},
+			Executor:   fakeExecutor{err: errors.New("the executor stopped")},
 			UnitOfWork: fakeUnitOfWork{transaction: transaction},
 		},
 	}
@@ -209,7 +217,7 @@ func TestLifecycleInvokerRecordsRejectedExecution(t *testing.T) {
 		t.Fatalf("code=%s", code)
 	}
 	attempt, _ := lifecycle.Attempt("cmd-1")
-	if attempt.Stage != StageObserved || attempt.Outcome != OutcomeRejected {
+	if attempt.Stage != StageUnknown {
 		t.Fatalf("attempt=%+v", attempt)
 	}
 	if transaction.rollbacks != 1 {
@@ -253,9 +261,19 @@ func TestLifecycleInvokerMarksCommitFailureUnknown(t *testing.T) {
 		t.Fatalf("refused replay changed the stage to %s", attempt.Stage)
 	}
 
-	// A new owner takes over with a higher generation and observes the outcome.
+	// Running it again could write twice, so a takeover leaves it unknown.
 	transaction.commitErr = nil
 	takeover := DispatchOptions{CommandID: "cmd-1", Owner: "owner-b", Generation: 2, Takeover: true}
+	_, err = invoker.Invoke(context.Background(), request(), takeover)
+	if code := executionCode(t, err); code != "COMMAND_LIFECYCLE_REFUSED" || executor.calls != 1 {
+		t.Fatalf("takeover code=%s calls=%d, want a refusal and one call", code, executor.calls)
+	}
+	if attempt, _ := lifecycle.Attempt("cmd-1"); attempt.Stage != StageUnknown || attempt.Owner != "owner-a" {
+		t.Fatalf("refused takeover changed the attempt: %+v", attempt)
+	}
+
+	// A new owner observes the outcome through an executor that keeps receipts.
+	invoker.Invoker.Executor = receiptSequence{executor}
 	result, err := invoker.Invoke(context.Background(), request(), takeover)
 	if err != nil {
 		t.Fatal(err)
@@ -318,8 +336,9 @@ func TestInvokeMarksRollbackFailureUnknown(t *testing.T) {
 		UnitOfWork: fakeUnitOfWork{transaction: &fakeTransaction{}}, // rollback succeeds
 	}
 	_, err := invoker.Invoke(context.Background(), request())
-	if EffectMayBeUnknown(err) {
-		t.Fatal("a successful rollback was treated as an unknown effect")
+	// The Executor need not have used that transaction.
+	if !EffectMayBeUnknown(err) {
+		t.Fatal("a successful rollback was taken as proof that nothing was written")
 	}
 
 	failing := Invoker{

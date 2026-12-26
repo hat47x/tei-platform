@@ -62,7 +62,7 @@ Command境界は「宣言」と「実行」の間に立つ。これまでは、�
 | 失敗 | Lifecycleの段階 | 再送 |
 | --- | --- | --- |
 | 入力不正・宣言なし・認可拒否・期間拒否 | observed / rejected | 同じowner/generationでは再送しない |
-| `EffectUnknown`付きの失敗（commit失敗・rollback失敗・宣言外の効果） | unknown | 同じowner/generationでは再送しない。別owner・高いgenerationでtakeover |
+| `EffectUnknown`付きの失敗（commit失敗・rollback失敗・宣言外の効果） | unknown | 同じowner/generationでは再送しない。別owner・高いgenerationでtakeover。引継ぎは再実行なので、二重に書かないと分かる部品だけに許す（[共通の失敗モデル 2.4](UNIFIED_FAILURE_MODEL_2026-11.md#24-書いていないと言えるのは取引の全体を知る層だけ)） |
 
 ## 4. 具体例
 
