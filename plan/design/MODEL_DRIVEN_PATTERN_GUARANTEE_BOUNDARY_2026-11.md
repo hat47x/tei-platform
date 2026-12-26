@@ -90,7 +90,14 @@
 | READ COMMITTED | `conflict` | `conflict` |
 | REPEATABLE READ、SERIALIZABLE | **`40001`（実行時失敗）** | `conflict` |
 
-分かれるのは、READ COMMITTEDのUPDATEだけが、確定後の行で条件を調べ直すからである。2件を同時に出す`TestExpectedStateUpdateUnderOtherIsolationLevels`は、並び方によって、右の列しか観測しない。左の列は、並びを固定した`TestExpectedStateUnderRepeatableReadSurfacesTheConcurrentChange`と、参照HostへのHTTP（[実行](https://github.com/hat47x/tei-platform/actions/runs/51917820096)、PostgreSQL 16）で観測した。そのHostは、`40001`を409ではなく400で答えた。
+分かれるのは、READ COMMITTEDのUPDATEだけが、確定後の行で条件を調べ直すからである。2件を同時に出す`TestExpectedStateUpdateUnderOtherIsolationLevels`は、並び方によって、右の列しか観測しない。左の列は、並びを固定した`TestExpectedStateUnderRepeatableReadSurfacesTheConcurrentChange`と、参照HostへのHTTP（[実行](https://github.com/hat47x/tei-platform/actions/runs/51917820096)、PostgreSQL 16）で観測した。同じ結果は、PostgreSQL 17.12でも別の担当が[独立に確かめた](https://github.com/hat47x/tei-platform/pull/9479#issuecomment-8088972704)。
+
+参照HostのHTTPの答えは次のとおり。どちらも書込みは確定しない。`40001`の400は入力の誤りではなく、読み直してやり直せる失敗である。
+
+| 失敗 | HTTP | 符号 |
+| --- | --- | --- |
+| `conflict` | 409 | `SAVE_EXPECTED_STATE_CONFLICT` |
+| `40001` | 400 | `COMMAND_EXECUTION_FAILED`（文面に`SAVE_PG_WRITE_FAILED`とSQLのエラー） |
 
 **決めたこと（2026-12-26、[#9368](https://github.com/hat47x/tei-platform/issues/9368#issuecomment-8088203796)）。** TEIの保存は、接続の既定によらず同じ答えを返す。次の二つを必ず一緒に行う。
 
@@ -99,12 +106,17 @@
 
 1だけでは、SERIALIZABLEに頼るTEIの外の処理との食い違いを、DBが検出しなくなる。明示した取引は、その検出に加わらないからである。既定を上げたDBでは、運用者がTEIの接続のロールの既定だけを下げて、加わらないことを承知する。
 
-| 保存の経路 | 明示 | 既定の確認 |
-| --- | --- | --- |
-| `saveunit`：明細の照合を宣言した保存 | 済み | 済み |
-| `saveunit`：照合を宣言しない保存 | **未対応**（[#9425](https://github.com/hat47x/tei-platform/pull/9425)の統合後に直す） | **未対応**（同じ） |
-| `standardadapter`：明細の一括保存 | 済み | **未対応** |
-| `standardadapter`：1行の書込み | **未対応** | **未対応** |
+| 保存の経路 | 明示 | 既定の確認 | 直し方と順番 |
+| --- | --- | --- | --- |
+| `saveunit`：明細の照合を宣言した保存 | 済み | 済み | — |
+| `saveunit`：照合を宣言しない保存 | **未対応** | **未対応** | 上の行と同じ取引の始め方に統一し、呼び分けをなくす。[#9467](https://github.com/hat47x/tei-platform/issues/9467)の後（[試作](https://github.com/hat47x/tei-platform/issues/9368#issuecomment-8088764528)） |
+| `standardadapter`：明細の一括保存 | 済み | **未対応** | 書込みの接続を開く`OpenPostgres`で、接続ごとに確かめる。`saveunit`の後（[設計](https://github.com/hat47x/tei-platform/issues/9368#issuecomment-8088877106)、未試作） |
+| `standardadapter`：1行の書込み | **未対応** | **未対応** | 明示を足す。確認は上の行と同じ |
+
+どれも[#9425](https://github.com/hat47x/tei-platform/pull/9425)の統合後に、別々のPRで直す（担当：CLAUDE-01）。直すと、次の動きが変わる。
+
+- 既定を上げたDBでは、照合を宣言しないHostも、Studioの書込みも、CLIの一括保存も、起動時に断られる。
+- DBの接続を自分で渡す組み込みのHostは、宣言した更新を使うなら、起動時にDBへつながる必要がある。`standardadapter`に自分で開いた接続を渡すHostは、既定を自分で確かめる。
 
 READ COMMITTEDでも、比較が守るのは比べた行だけである。別々の明細を同時に変えて合計の上限を越える場合は守れない（[#9137](https://github.com/hat47x/tei-platform/issues/9137)）。
 
