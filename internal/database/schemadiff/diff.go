@@ -359,7 +359,7 @@ func diffUniqueConstraints(table string, desired, actual []physical.UniqueConstr
 			drops = append(drops, Change{Kind: DropUniqueConstraint, Table: table, UniqueConstraint: &uc})
 		}
 		for _, p := range pairs {
-			if nameDeclaredDifferently(p.desired.Name, p.desired.NameGenerated, p.actual.Name) {
+			if nameDeclaredDifferently(p.desired.Name, p.desired.NameGenerated || p.actual.NameGenerated, p.actual.Name) {
 				uc := p.desired
 				renames = append(renames, Change{Kind: RenameConstraint, Table: table, UniqueConstraint: &uc, BeforeName: strings.TrimSpace(p.actual.Name)})
 			}
@@ -446,7 +446,7 @@ func diffForeignKeys(table string, desired, actual []physical.ForeignKey) ([]Cha
 				adds = append(adds, Change{Kind: AddForeignKey, Table: table, ForeignKey: &declared})
 				continue
 			}
-			if nameDeclaredDifferently(p.desired.Name, p.desired.NameGenerated, p.actual.Name) {
+			if nameDeclaredDifferently(p.desired.Name, p.desired.NameGenerated || p.actual.NameGenerated, p.actual.Name) {
 				fk := p.desired
 				renames = append(renames, Change{Kind: RenameConstraint, Table: table, ForeignKey: &fk, BeforeName: strings.TrimSpace(p.actual.Name)})
 			}

@@ -487,12 +487,9 @@ func renderForeignKeyClause(table string, fk physical.ForeignKey) (string, error
 		return "", fmt.Errorf("foreign key %s on %s states on-delete %q, which an enforcing foreign key cannot carry: preserve requires keeping the referencing rows while the key enforces their existence; state cascade or restrict, or omit the policy",
 			fk.Name, table, fk.OnDelete)
 	}
-	referenced := strings.TrimSpace(fk.ReferencedTable)
-	if strings.TrimSpace(fk.ReferencedSchema) != "" {
-		referenced = fk.ReferencedSchema + "." + referenced
-	}
+	// SQLite's REFERENCES takes no schema: the parent is in the child's own.
 	return fmt.Sprintf("FOREIGN KEY (%s) REFERENCES %s (%s)%s",
-		joinIdentifiers(fk.Columns), quoteQualifiedName(referenced), joinIdentifiers(fk.ReferencedColumns), action), nil
+		joinIdentifiers(fk.Columns), quoteIdentifier(strings.TrimSpace(fk.ReferencedTable)), joinIdentifiers(fk.ReferencedColumns), action), nil
 }
 
 // splitSchema splits a possibly schema-qualified table name.
