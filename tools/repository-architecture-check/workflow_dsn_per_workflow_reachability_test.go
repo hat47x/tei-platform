@@ -222,7 +222,9 @@ func reachedDSNVars(name string, start dsnFunc, funcs map[string][]dsnFunc) []st
 	}
 	var vars []string
 	for v := range found {
-		vars = append(vars, v)
+		if dsnRunByScript[v] == "" {
+			vars = append(vars, v)
+		}
 	}
 	sort.Strings(vars)
 	return vars

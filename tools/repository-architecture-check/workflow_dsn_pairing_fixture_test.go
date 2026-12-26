@@ -227,6 +227,52 @@ func TestAPostgresDSNNameIsSetOnlyByAWorkflowThatNamesIt(t *testing.T) {
 	}
 }
 
+// A DSN name needs no registration to be seen, whatever comes before _DSN.
+func TestADSNNameOfAnyShapeGatesUnlessAScriptRunsIt(t *testing.T) {
+	for name, want := range map[string]int{"TEI_X_DSN": 1, "TEI_X_ADMIN_DSN": 1, "TEI_ORHC_ADMIN_DSN": 0} {
+		root := writePairingRepo(t, "      - run: |\n          true\n",
+			map[string]string{"pkgA/target_test.go": strings.ReplaceAll(gatedTestSource(), "TEI_X_PG_DSN", name)})
+		gates, err := gatedTestsWithDSN(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(gates) != want {
+			t.Errorf("%s: want %d gates, got %+v", name, want, gates)
+		}
+	}
+}
+
+// An exception holds only while its script sets the DSN and a workflow runs it.
+func TestEveryDSNRunByAScriptStillHasItsScriptAndWorkflow(t *testing.T) {
+	root := filepath.Join("..", "..")
+	workflows, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, script := range dsnRunByScript {
+		source, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(script)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(source), name) {
+			t.Errorf("%s no longer sets %s", script, name)
+		}
+		runs := 0
+		for _, path := range workflows {
+			text, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(text), "python3 "+script) {
+				runs++
+			}
+		}
+		if runs == 0 {
+			t.Errorf("no workflow runs %s, so the tests that read %s run nowhere", script, name)
+		}
+	}
+}
+
 // Each case is one way the recorded gaps and their plan can disagree with the
 // scan; want holds one fragment for each problem that must be reported.
 func TestBaselineProblems(t *testing.T) {
