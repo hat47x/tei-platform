@@ -20,8 +20,8 @@ go run ./tools/reference-concern-chain -read -subject subject-order-viewer -acti
 | 認可 | 合成した`command.ReferenceAuthorizer`が`reference-allow-all`を返し、その結果が`authorizationMode`に残る |
 | 取引 | 取引は既存Invokerの認可・期間検査の**後**に開き、Commitは1回だけ |
 | 記録 | 全貢献ぶんの記録を返し、未実行は`not-reached`として残る |
-| 失敗 | Guard拒否は`COMMAND_EXECUTION_FAILED`の原因に`CONCERN_GUARD_REFUSED`として残る（既存境界の包み方を変えない） |
-| 観測失敗 | Commit後のObserver失敗はCommitを取り消さず、`CONCERN_OBSERVER_FAILED`として`lookup_first`で返る |
+| 失敗 | Guard拒否は`COMMAND_EXECUTION_FAILED`の原因に`CONCERN_GUARD_REFUSED`として残る（既存境界の包み方を変えない）。境界には、効果の前の拒否だと分からないので、外側は効果不明・`lookup_first`になる |
+| 観測失敗 | Commit後のObserver失敗はCommitを取り消さず、`CONCERN_OBSERVER_FAILED`として`lookup_first`で返る。外側も`lookup_first`になる。確定は分かっているので、効果不明の印は付かない |
 | 読取境界（`-read`） | 取引を宣言しない。認証Guardが読取の前に走り、監査・計測Observerが後に走る。既存境界が包まないため、拒否コードは`CONCERN_GUARD_REFUSED`のまま（`COMMAND_EXECUTION_FAILED`の外皮が付かない） |
 | 既存認証adapterの再利用（`-read`） | 認証Guardは既存の`internal/security/legacyauth` Adapterへ判断を委譲する。正しい合成Credentialは`authenticated`、誤りは`CONCERN_AUTHENTICATION_DENIED`（adapterの理由`credential_mismatch`付き）、ロック済みaccountは`account_locked`を保持する。fixtureは`reference/legacy-auth`の合成値で本番Credentialではない |
 | 既存認可adapterの再利用（`-read`） | 認可Guardは既存の`internal/security/legacyauthorization` Adapter（fixture rule）へ判断を委譲する。`-subject`/`-action`/`-resource`で提示し、viewerのbrowseは`allowed`、viewerのexecuteは`CONCERN_AUTHORIZATION_DENIED`（理由`not_authorized`）。主体の真正性は認証層の責務であり、このツールはsubjectをフラグで提示する参照実装である |

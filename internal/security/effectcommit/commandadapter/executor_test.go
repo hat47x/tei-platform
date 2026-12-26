@@ -66,6 +66,12 @@ type fakeProvider struct {
 	// read fail. nil resource means "not found".
 	resource    []byte
 	resourceErr error
+	// guarantee is the level this provider declares.
+	guarantee effectcommit.GuaranteeLevel
+}
+
+func (p fakeProvider) Guarantee() effectcommit.Guarantee {
+	return effectcommit.Guarantee{Level: p.guarantee}
 }
 
 func (p fakeProvider) Begin(context.Context) (effectcommit.Transaction, error) {
@@ -395,7 +401,8 @@ func TestExecutorResourceReadMismatchIsNotObserved(t *testing.T) {
 }
 
 // A denial and a conflict roll the only transaction back. An executor that embeds
-// the adapter inherits its methods, but may have written before it.
+// the adapter inherits its methods, but may have written before it, and a Provider
+// that declares it is not atomic may have committed a part.
 func TestOnlyTheAdapterItselfProvesARefusal(t *testing.T) {
 	type wrapper struct{ Executor }
 	for code, provider := range map[string]fakeProvider{
@@ -403,6 +410,9 @@ func TestOnlyTheAdapterItselfProvesARefusal(t *testing.T) {
 		"COMMAND_RESOURCE_CONFLICT": {allowed: true, conflict: true},
 	} {
 		adapter := Executor{Runner: effectcommit.Runner{Provider: provider}, Grant: grant(), OperationID: "op-1"}
+		split := adapter
+		provider.guarantee = effectcommit.GuaranteeNotAtomic
+		split.Runner.Provider = provider
 		for _, run := range []struct {
 			executor command.Executor
 			code     string
@@ -410,6 +420,7 @@ func TestOnlyTheAdapterItselfProvesARefusal(t *testing.T) {
 		}{
 			{adapter, code, command.StageObserved},
 			{wrapper{adapter}, "COMMAND_EXECUTION_FAILED", command.StageUnknown},
+			{split, "COMMAND_EXECUTION_FAILED", command.StageUnknown},
 		} {
 			lifecycle := command.NewLifecycle()
 			invoker := command.LifecycleInvoker{Lifecycle: lifecycle, Invoker: command.Invoker{
@@ -424,8 +435,10 @@ func TestOnlyTheAdapterItselfProvesARefusal(t *testing.T) {
 				t.Errorf("%T %s: stage=%s, want %s", run.executor, code, attempt.Stage, run.stage)
 			}
 		}
-		if adapter.AnswersRepeat(wrapper{adapter}) {
-			t.Error("a wrapper was trusted to repeat an operation")
+		for _, held := range []command.Executor{wrapper{adapter}, split} {
+			if adapter.AnswersRepeat(held) {
+				t.Errorf("%T was trusted to repeat an operation", held)
+			}
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"tei/internal/failure"
 	"tei/internal/semantic"
 )
 
@@ -261,15 +262,19 @@ func TestLifecycleInvokerMarksCommitFailureUnknown(t *testing.T) {
 		t.Fatalf("refused replay changed the stage to %s", attempt.Stage)
 	}
 
-	// Running it again could write twice, so a takeover leaves it unknown.
+	// Running it again could write twice, and a run that writes nothing would
+	// report a success nobody checked. A takeover leaves it unknown.
 	transaction.commitErr = nil
 	takeover := DispatchOptions{CommandID: "cmd-1", Owner: "owner-b", Generation: 2, Takeover: true}
-	_, err = invoker.Invoke(context.Background(), request(), takeover)
-	if code := executionCode(t, err); code != "COMMAND_LIFECYCLE_REFUSED" || executor.calls != 1 {
-		t.Fatalf("takeover code=%s calls=%d, want a refusal and one call", code, executor.calls)
-	}
-	if attempt, _ := lifecycle.Attempt("cmd-1"); attempt.Stage != StageUnknown || attempt.Owner != "owner-a" {
-		t.Fatalf("refused takeover changed the attempt: %+v", attempt)
+	for _, repeat := range []Executor{executor, ReferenceExecutor{World: commandWorld()}} {
+		invoker.Invoker.Executor = repeat
+		_, err = invoker.Invoke(context.Background(), request(), takeover)
+		if code := executionCode(t, err); code != "COMMAND_LIFECYCLE_REFUSED" || executor.calls != 1 {
+			t.Fatalf("%T: takeover code=%s calls=%d, want a refusal and one call", repeat, code, executor.calls)
+		}
+		if attempt, _ := lifecycle.Attempt("cmd-1"); attempt.Stage != StageUnknown || attempt.Owner != "owner-a" {
+			t.Fatalf("%T: refused takeover changed the attempt: %+v", repeat, attempt)
+		}
 	}
 
 	// A new owner observes the outcome through an executor that keeps receipts.
@@ -309,6 +314,32 @@ func TestLifecycleInvokerMarksProviderUnknown(t *testing.T) {
 	attempt, _ := lifecycle.Attempt("cmd-1")
 	if attempt.Stage != StageUnknown {
 		t.Fatalf("stage=%s, want unknown", attempt.Stage)
+	}
+}
+
+// committedUnrecorded is what a wrapper reports when a required record could not
+// be stored after the commit.
+type committedUnrecorded struct{}
+
+func (committedUnrecorded) Error() string                  { return "RECORD_FAILED: the save is committed" }
+func (committedUnrecorded) FailureCode() string            { return "RECORD_FAILED" }
+func (committedUnrecorded) FailureMessage() string         { return "the save is committed" }
+func (committedUnrecorded) FailureCause() error            { return nil }
+func (committedUnrecorded) Kind() failure.Kind             { return failure.TechnicalFailure }
+func (committedUnrecorded) Retryable() failure.RetryPolicy { return failure.LookupFirst }
+func (committedUnrecorded) HasEffectUnknown() bool         { return false }
+
+func TestAKnownEffectIsNeitherUnknownNorRejected(t *testing.T) {
+	lifecycle := NewLifecycle()
+	_, err := LifecycleInvoker{Lifecycle: lifecycle, Invoker: Invoker{
+		Authorizer: ReferenceAuthorizer{}, World: commandWorld(), Executor: fakeExecutor{err: committedUnrecorded{}},
+	}}.Invoke(context.Background(), request(), DispatchOptions{CommandID: "cmd-1", Owner: "owner-a", Generation: 1})
+	var got *ExecutionError
+	if !errors.As(err, &got) || EffectMayBeUnknown(err) || got.Retryable() != failure.LookupFirst {
+		t.Fatalf("%v: want a known effect to look up first", err)
+	}
+	if attempt, _ := lifecycle.Attempt("cmd-1"); attempt.Stage != StageUnknown {
+		t.Fatalf("a committed save was recorded as %+v", attempt)
 	}
 }
 

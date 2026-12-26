@@ -250,6 +250,10 @@ func TestTheCapstoneKeepsTheCommittedRowWhenTheRequiredAuditRecordCannotBeStored
 	if failure.EffectMayBeUnknown(runErr) {
 		t.Fatal("EffectMayBeUnknown = true, want false: the transaction committed")
 	}
+	// A resend would write the committed row twice.
+	if classified.Retryable() != failure.LookupFirst {
+		t.Fatalf("retryable = %q, want %q", classified.Retryable(), failure.LookupFirst)
+	}
 	if count := capstoneRowCount(t, reader, "committed-unaudited"); count != 1 {
 		t.Fatalf("an independent connection sees %d rows, want the committed row even though the record was not stored", count)
 	}

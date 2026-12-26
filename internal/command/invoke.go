@@ -224,7 +224,7 @@ func (e *ExecutionError) Retryable() failure.RetryPolicy {
 	default:
 		base = failure.NotRetryable
 	}
-	if e.EffectUnknown {
+	if e.EffectUnknown || knownEffect(e.Cause) {
 		return failure.LookupFirst
 	}
 	return base
@@ -249,6 +249,14 @@ func NewUnknownExecutionError(code, message string, cause error) *ExecutionError
 // どれか一つでも不明を告げるならtrueにする。
 func EffectMayBeUnknown(err error) bool {
 	return errorChainMayHaveUnknownEffect(err, 0)
+}
+
+// knownEffect reports whether err asks for a lookup although its effect is known,
+// such as a required record that could not be stored after the commit. It is not
+// an unknown effect, and it must not be sent again either.
+func knownEffect(err error) bool {
+	classified, ok := failure.AsFailure(err)
+	return ok && classified.Retryable() == failure.LookupFirst && !EffectMayBeUnknown(err)
 }
 
 func errorChainMayHaveUnknownEffect(err error, depth int) bool {
@@ -530,12 +538,10 @@ func (i Invoker) receiptRefusalCode(err error) string {
 	return ""
 }
 
-// mayRepeat reports whether running an operation whose outcome is unknown cannot
-// apply it twice.
+// mayRepeat reports whether running an operation whose outcome is unknown settles
+// it without applying it twice. An Executor that writes nothing does not: its
+// success says nothing about the earlier attempt.
 func (i Invoker) mayRepeat() bool {
-	if _, writesNothing := i.Executor.(ReferenceExecutor); writesNothing {
-		return true
-	}
 	executor, ok := i.Executor.(receiptExecutor)
 	return ok && executor.AnswersRepeat(i.Executor)
 }
@@ -625,7 +631,7 @@ func (i Invoker) execute(ctx context.Context, request Request, plan applicationv
 			Code:          "COMMAND_EXECUTION_FAILED",
 			Message:       err.Error(),
 			Cause:         err,
-			EffectUnknown: !nothingWritten,
+			EffectUnknown: !nothingWritten && !knownEffect(err),
 		}
 	}
 	if result.Effect != nil {

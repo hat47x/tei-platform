@@ -1,6 +1,6 @@
 # `StageUnknown`からの復帰をCLIから実行する経路（2026-11-17）
 
-> 2026-12-26追記：その後、引継ぎは、もう一度実行しても二重に書かない部品だけに限った。CLIの`-postgres-store`と`-reference-store`では`COMMAND_LIFECYCLE_REFUSED`になり、記録は`unknown`のまま残る。下の実測は、何も保存しない参照実行のもので、変わらない。規則は[共通の失敗モデル 2.4](../design/UNIFIED_FAILURE_MODEL_2026-11.md#24-書いていないと言えるのは取引の全体を知る層だけ)にある。
+> 2026-12-26追記：その後、引継ぎは、前の試行の受取記録を探せる部品だけに限った。CLIの実行部品はどれも受取記録を持たないので、`-lifecycle-takeover`はいつも`COMMAND_LIFECYCLE_REFUSED`になり、記録は`unknown`のまま残る。下の実測は変更前のもので、「成功」の行は、いまは断られる。試験`TestLifecycleTakeoverRecoversAnUnknownOutcome`は、断ることを確かめる`TestLifecycleTakeoverLeavesAnUnknownOutcomeUnknown`に替えた。規則は[共通の失敗モデル 2.4](../design/UNIFIED_FAILURE_MODEL_2026-11.md#24-書いていないと言えるのは取引の全体を知る層だけ)にある。
 
 ## 対象
 
