@@ -22,19 +22,7 @@ on:
       - 'go.sum'
       - '.github/workflows/tei-writer-pair-postgres-ci.yml'
   push:
-    branches: [main]
-    paths:
-      - 'tools/reference-first-web-target/**'
-      - 'internal/operations/**'
-      - 'internal/targetgen/**'
-      - 'internal/saveunit/**'
-      - 'internal/security/identitylink/**'
-      - 'internal/workspace/**'
-      - 'reference/web-composition/go-host/**'
-      - 'go.mod'
-      - 'go.sum'
-      - '.github/workflows/tei-writer-pair-postgres-ci.yml'
-
+    branches: [claude06/ci-9433p-pair]
 permissions:
   contents: read
 
