@@ -21,7 +21,7 @@ import (
 // invocation was moved into gobuilder.BuildPackage in PR #1525.
 // The runner binaries are compiled independently from different Git trees,
 // but must both build the same current source revision and exact Go toolchain.
-const historicalPluginGoBuildRunnerRevision = "5726a3475d8930e49f41c907ecfd352c9936192f"
+const historicalPluginGoBuildRunnerRevision = "69087253e13630199f071cc7c8682274afd26c69"
 
 func TestHistoricalProcessPluginRunnerEvidenceParity(t *testing.T) {
 	goPath, err := exec.LookPath("go")
@@ -172,7 +172,7 @@ func TestHistoricalProcessPluginRunnerEvidenceParity(t *testing.T) {
 	// The pinned old runner predates Query input declarations. Restore only
 	// this exact pre-RA-0 Query source in the isolated frozen comparison tree,
 	// never in current reference/workspace or its current Golden World.
-	const preRA0QueryRevision = "e888bb8f21367b721f0984953530da9627e2634d"
+	const preRA0QueryRevision = "a3061fabf18ee04cf92b073948f932b6328167c5"
 	const preRA0QuerySHA256 = "a7c1c4f6fc55bf93ba775c444c1b2576cc2e979e4e0d93aeeecbe508c61fe3ac"
 	queryPath := filepath.Join("reference", "workspace", "applications", "order-entry", "queries", "recent_orders.tei")
 	oldQueryCommand := exec.Command("git", "-C", repo, "show", preRA0QueryRevision+":"+filepath.ToSlash(queryPath))
@@ -199,7 +199,7 @@ func TestHistoricalProcessPluginRunnerEvidenceParity(t *testing.T) {
 	// The historic parser predates header-detail coverage. Restore the raw
 	// pre-covers declaration from a pinned commit in the isolated frozen tree,
 	// after confirming that this one line is the entire Source difference.
-	const preCoversBindingRevision = "69e93f6e718cd32bd594c99bd16f31e0ab80f549"
+	const preCoversBindingRevision = "ed198b26e46015b6ca8e54e45bd2b7c5a4c44434"
 	bindingPath := filepath.Join("reference", "workspace", "applications", "order-entry", "realizations", "header-detail", "order-lines.tei")
 	oldBindingCommand := exec.Command("git", "-C", repo, "show", preCoversBindingRevision+":"+filepath.ToSlash(bindingPath))
 	oldBinding, err := oldBindingCommand.Output()
@@ -223,7 +223,7 @@ func TestHistoricalProcessPluginRunnerEvidenceParity(t *testing.T) {
 	// Restoring it here keeps the live Workspace on the day type; the frozen
 	// comparison is a historical runner, not an acceptance of the current
 	// storage vocabulary (#1920, decision section 7).
-	const preDateStorageRevision = "18b5f4b2414"
+	const preDateStorageRevision = "abf3c9b3fdf"
 	persistencePath := filepath.Join("reference", "workspace", "databases", "sales-core", "persistence", "order-line.tei")
 	oldPersistenceCommand := exec.Command("git", "-C", repo, "show", preDateStorageRevision+":"+filepath.ToSlash(persistencePath))
 	oldPersistence, err := oldPersistenceCommand.Output()
@@ -255,7 +255,7 @@ func TestHistoricalProcessPluginRunnerEvidenceParity(t *testing.T) {
 	// day, and the day-query contract realizations. Remove the files this
 	// change added and restore the three it edited, so the frozen comparison
 	// stays the historical acceptance it is (#1920, decision section 7).
-	const preDayQueryRevision = "1d2254d4aa3"
+	const preDayQueryRevision = "81b23e0a517"
 	dayQueryAdded := []string{
 		"reference/workspace/applications/order-entry/patterns/order-lines-from-day.tei",
 		"reference/workspace/applications/order-entry/realizations/header-detail/order-lines-from-day.tei",
@@ -287,7 +287,7 @@ func TestHistoricalProcessPluginRunnerEvidenceParity(t *testing.T) {
 	// ignored (TEI_MD_PARSER_UNBOUND). The frozen comparison therefore drops the
 	// predicate declarations and restores the manifest that pre-dates them, so
 	// the comparison stays the historical acceptance it is (#1920).
-	const prePredicateRevision = "da6edd89992"
+	const prePredicateRevision = "2ae01c01427"
 	predicateAdded := "reference/workspace/semantic/sales/predicates.tei.md"
 	if err := os.Remove(filepath.Join(frozenTree, filepath.FromSlash(predicateAdded))); err != nil {
 		t.Fatalf("remove %s from the frozen worktree: %v", predicateAdded, err)
