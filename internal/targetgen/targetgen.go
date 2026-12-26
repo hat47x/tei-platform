@@ -40,6 +40,7 @@ import (
 	"tei/internal/codegen/record"
 	"tei/internal/core"
 	"tei/internal/semantic"
+	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
 
@@ -98,6 +99,8 @@ type Options struct {
 	// own declared route, key, mutable inputs, fixed values and version. Empty
 	// keeps the single OperationID behaviour unchanged.
 	OperationIDs []string
+	// Writer binds one update to environment/alias/mapping at generation time.
+	Writer string
 	// InitialFilterPattern explicitly binds a browse Application Pattern's
 	// Filter initial values to the primary reader's screen inputs. It is the
 	// explicit screen binding (#6070): a Filter.Parameter matches
@@ -1330,6 +1333,13 @@ func Generate(opts Options) (Application, error) {
 	}
 	if reader != nil {
 		recordOptions.Target.Reader = reader.ID
+		if opts.Writer != "" {
+			// Record the generation-time selection alongside the reader without
+			// extending the input record schema or recording any deployment secrets.
+			recordOptions.ExternalInputs = append(recordOptions.ExternalInputs, record.ExternalInput{
+				ID: "tei.target.update-writer", Digest: sourceindex.Fingerprint([]byte(opts.Writer)),
+			})
+		}
 	}
 	recordOptions.ExternalInputs = append(recordOptions.ExternalInputs, standardInputs...)
 	// The built-in path knows its identity, but has not observed its own
@@ -1348,6 +1358,9 @@ func Generate(opts Options) (Application, error) {
 	if len(operationIDs) == 0 && opts.OperationID != "" {
 		operationIDs = []string{opts.OperationID}
 	}
+	if opts.Writer != "" && (len(operationIDs) != 1 || reader == nil) {
+		return Application{}, fmt.Errorf("an explicit writer requires one operation and a reader")
+	}
 	var operationFiles []record.FileContent
 	if len(operationIDs) > 0 {
 		seenIDs := map[string]bool{}
@@ -1357,7 +1370,7 @@ func Generate(opts Options) (Application, error) {
 				return Application{}, fmt.Errorf("operation %s is requested more than once", operationID)
 			}
 			seenIDs[operationID] = true
-			derived, err := deriveOperation(opts.Root, loaded, operationID)
+			derived, err := deriveOperation(opts.Root, loaded, operationID, opts.Writer, reader)
 			if err != nil {
 				return Application{}, fmt.Errorf("derive operation %s: %w", operationID, err)
 			}
