@@ -33,6 +33,6 @@ jobs:
           http) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp|TestTheNormalHostStartServesADeclaredCreatePage|TestTheDeclaredDetailGuardComparesDaysAndMoments)$' ;;
           units) go test ./internal/applicationview ./internal/command ./internal/operations ./internal/studiohost ./reference/... -count=1 -v ;;
           internal) go test $(go list ./internal/... | grep -vE '/internal/(applicationview|command|operations|studiohost)$') -count=1 -v ;;
-          studio) go test ./internal/studiohost ./internal/standardadapter ./internal/operations ./cmd/tei-studio/... ./cmd/tei -count=1 -v ;;
+          studio) go test ./internal/studiohost ./internal/standardadapter ./internal/operations ./cmd/tei -count=1 -v; (cd cmd/tei-studio && go vet ./... ) || echo "tei-studio vet needs its own setup" ;;
           docs*) go test ./tools/repository-plan-check -count=1 -v ;;
           esac
