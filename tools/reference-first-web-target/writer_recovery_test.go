@@ -285,27 +285,41 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	}
 	if p.oidc != nil {
 		p.target.Store(p.selectedHost)
+		rejectSessions := func(phase string) {
+			t.Helper()
+			send(phase)
+			read(phase)
+			if len(p.lookupResults) != 0 {
+				t.Fatalf("%s: revoked request reached Host", phase)
+			}
+			expect(p.selectedDB, true)
+			expect(p.otherDB, false)
+			t.Logf("Keycloak %s: pending, resume and acknowledge each returned 401; no Host lookup, both DBs unchanged", phase)
+		}
 		for _, action := range []string{"logout", "disable", "enable"} {
 			if action != "enable" {
 				phase := action + "-ready"
 				send(phase)
 				read(phase)
-				for i := 0; i < 3; i++ {
+				count := 3
+				if action == "disable" {
+					count += 3 // Keep the second group idle until after re-enabling the account.
+				}
+				for i := 0; i < count; i++ {
 					checkHost(phase, "200 pending")
+				}
+				if len(p.lookupResults) != 0 {
+					t.Fatalf("%s: extra Host lookup", phase)
 				}
 				expect(p.selectedDB, true)
 				expect(p.otherDB, false)
+				t.Logf("Keycloak %s: %d independent owner sessions listed the same attempt", phase, count)
 			}
 			p.changeAccount(t, action)
-			send(action)
-			read(action)
-			if len(p.lookupResults) != 0 {
-				t.Fatal("revoked request reached Host")
-			}
-			expect(p.selectedDB, true)
-			expect(p.otherDB, false)
-			t.Logf("Keycloak %s: pending, resume and acknowledge each returned 401 on existing cookies; no Host lookup, both DBs unchanged", action)
+			rejectSessions(action)
 		}
+		rejectSessions("dormant")
+		t.Log("Keycloak: three owner contexts made zero requests during disable; first requests after enable sent their original cookies")
 	}
 	refuse("peer", p.selectedHost, "200 pending", "409 LOOKUP_NOT_RECORDED", false)
 	refuse("wrong", p.otherHost, "409 WRITER_MISMATCH", "409 WRITER_MISMATCH", false)

@@ -100,6 +100,9 @@ func changeKeycloakAccount(t *testing.T, action, secret string) {
 		}
 		call(http.MethodPost, editor+"/logout", "", http.StatusNoContent, nil)
 	case "disable", "enable":
+		if action == "disable" && count < 6 {
+			t.Fatal("expected three active and three dormant sessions before disabling")
+		}
 		if enabled == (action == "enable") {
 			t.Fatalf("editor already in requested state for %s", action)
 		}
@@ -120,7 +123,7 @@ func changeKeycloakAccount(t *testing.T, action, secret string) {
 		if after != enabled || remaining != 0 {
 			t.Fatal("logout did not clear editor sessions while preserving account state")
 		}
-	} else if after == enabled || remaining > count {
-		t.Fatalf("%s did not change account state or added a session", action)
+	} else if after == enabled || remaining != 0 {
+		t.Fatalf("%s did not change account state or retained old sessions", action)
 	}
 }

@@ -19,8 +19,8 @@ with socket.socket() as s:
 PY
 )
 export TEI_OIDC_EDITOR_PASSWORD TEI_OIDC_VIEWER_PASSWORD TEI_OIDC_REDIRECT_URI
-# Keycloak 26.2.5
-cid=$(docker create --rm -p 127.0.0.1::8080 quay.io/keycloak/keycloak@sha256:4883630ef9db14031cde3e60700c9a9a8eaf1b5c24db1589d6a2d43de38ba2a9 \
+image=$(docker build --quiet ./keycloak)
+cid=$(docker create --rm -p 127.0.0.1::8080 "$image" \
     start-dev --cache=local --import-realm)
 trap 'docker rm -fv "$cid" >/dev/null 2>&1 || true' EXIT
 # Stream a per-run realm into the disposable container. Never write credentials
@@ -63,7 +63,7 @@ local = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 def get(url):
     with local.open(url, timeout=3) as response:
         return json.load(response)
-for _ in range(120):
+for _ in range(300):
     try:
         discovery = get(issuer + "/.well-known/openid-configuration")
         break
