@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -81,6 +82,7 @@ func TestPostgresDataExecutorAgainstIsolatedPostgres(t *testing.T) {
 		t.Fatalf("build the PostgreSQL store: %v", err)
 	}
 	executor := command.PostgresDataExecutor{World: world, Store: store}
+	open := "open" // the status the updates below read
 
 	t.Run("a declared create is applied to the real database", func(t *testing.T) {
 		result, err := executor.Execute(ctx, command.Request{
@@ -123,6 +125,7 @@ func TestPostgresDataExecutorAgainstIsolatedPostgres(t *testing.T) {
 				"orderId": "100",
 				"status":  "confirmed",
 			},
+			ExpectedState: map[string]*string{"status": &open},
 		}); err != nil {
 			t.Fatalf("execute the declared update: %v", err)
 		}
@@ -139,6 +142,27 @@ func TestPostgresDataExecutorAgainstIsolatedPostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("an update that does not state what it read changes nothing", func(t *testing.T) {
+		text := func(value string) *string { return &value }
+		for name, expected := range map[string]map[string]*string{
+			"nothing":           nil,
+			"another attribute": {"customer": text("C-100")},
+		} {
+			_, err := executor.Execute(ctx, command.Request{
+				Application: "orders", Pattern: "orders.order_status", Capability: "orders.order.update_status",
+				Inputs:        map[string]string{"orderId": "100", "status": "mine"},
+				ExpectedState: expected,
+			})
+			if err == nil || !strings.Contains(err.Error(), "does not state the value read for orders.order.status") {
+				t.Errorf("%s: err=%v", name, err)
+			}
+			var status string
+			if err := db.QueryRowContext(ctx, `select status from public.pg_exec_orders where order_id = 100`).Scan(&status); err != nil || status != "confirmed" {
+				t.Errorf("%s: stored status=%q err=%v, want confirmed", name, status, err)
+			}
+		}
+	})
+
 	t.Run("an update that addresses no row is refused", func(t *testing.T) {
 		_, err := executor.Execute(ctx, command.Request{
 			Application: "orders",
@@ -148,13 +172,15 @@ func TestPostgresDataExecutorAgainstIsolatedPostgres(t *testing.T) {
 				"orderId": "404",
 				"status":  "confirmed",
 			},
+			ExpectedState: map[string]*string{"status": &open},
 		})
 		if err == nil {
 			t.Fatal("an update that matched no row was accepted")
 		}
-		var reference *saveunit.ReferenceFailure
-		if !errorsAs(err, &reference) || reference.Code != saveunit.ReferenceRecordMissing {
-			t.Fatalf("err=%v, expected the RECORD_MISSING refusal", err)
+		// The caller stated a value it read, so the row must have gone since.
+		var conflict *saveunit.ExpectedStateConflict
+		if !errors.As(err, &conflict) || !conflict.Missing {
+			t.Fatalf("err=%v, expected the refusal that the row is no longer stored", err)
 		}
 	})
 
