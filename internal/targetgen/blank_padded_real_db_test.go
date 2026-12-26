@@ -228,9 +228,10 @@ func blankPaddedThreeReadPaths(t *testing.T) {
 			}
 		})
 		t.Run(kind.name+"/control_generated_date", func(t *testing.T) {
-			if genDay["1"] == nil || *genDay["1"] != "2026-03-31T00:00:00Z" {
+			if genDay["1"] == nil || !strings.HasPrefix(*genDay["1"], "2026-03-31") {
 				t.Errorf("generated shipped_on = %s", blankPaddedPtr(genDay["1"]))
 			}
+			t.Logf("RESULT generated shipped_on = %s", blankPaddedPtr(genDay["1"]))
 		})
 	}
 

@@ -1,15 +1,15 @@
 name: Stored moments outside the writable years (test only)
 on:
   push:
-    branches: ['review/01-9466-join-20261226']
+    branches: ['review/01-9466-9397-control-20261226']
 permissions:
   contents: read
 concurrency:
-  group: evidence-01-moment
+  group: evidence-01-control
   cancel-in-progress: true
 jobs:
   moment:
-    strategy: {fail-fast: false, matrix: {code: [page, reads]}}
+    strategy: {fail-fast: false, matrix: {code: [joined, alone]}}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -39,14 +39,8 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with: {go-version-file: go.mod}
       - run: createdb -h localhost -U tei tei_saveunit_e2e && createdb -h localhost -U tei tei_command_pg_e2e && createdb -h localhost -U tei tei_adapter_e2e && createdb -h localhost -U tei tei_concurrent_e2e && createdb -h localhost -U tei tei_create_e2e
-      - name: The page, the update and the condition tests of all three
-        if: matrix.code == 'page'
+      - name: The blank padded reads with an order-independent day control
         run: |
-          TZ=Asia/Tokyo go test ./tools/reference-first-web-target -run 'TestTheDeclaredDetailGuard|TestTheDeclaredTransitionGuard|BlankGuard|TestABlankInstruction|TestTheNormalReferenceHost' -count=1 -v > /tmp/a.log 2>&1 && R=0 || R=1
-          grep -E '^ *--- |^ok|^FAIL|_test[.]go:|^# ' /tmp/a.log | cut -c1-400; exit $R
-      - name: Generated reads and saves
-        if: matrix.code == 'reads'
-        run: |
-          go vet ./internal/targetgen ./tools/reference-first-web-target
-          go test ./internal/targetgen ./internal/saveunit ./internal/standardadapter ./internal/command ./internal/driver/queryruntime/postgres ./reference/web-composition/... -count=1 -p 2 -v > /tmp/b.log 2>&1 && R=0 || R=1
-          grep -E '^ok|^FAIL|^ *--- FAIL|^# |Blank' /tmp/b.log | cut -c1-300; grep -c '^--- SKIP' /tmp/b.log || true; grep '^--- SKIP' /tmp/b.log | head -30; exit $R
+          if [ '${{ matrix.code }}' = alone ]; then cp zz_reader.txt internal/targetgen/reader_source.go; cp zz_guard.txt internal/targetgen/detail_guard.go; fi
+          go test ./internal/targetgen -run 'TestABlankPadded' -count=1 -v > /tmp/b.log 2>&1 && R=0 || R=1
+          grep -E 'RESULT|--- (FAIL|SKIP)|^--- |^ok|^FAIL|^# ' /tmp/b.log | cut -c1-300; exit $R
