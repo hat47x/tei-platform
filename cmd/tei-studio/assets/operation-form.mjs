@@ -30,6 +30,14 @@ export const CONTROL_KINDS = Object.freeze([
 // FIELD_ROLES is the closed set of non-plain roles a field can carry.
 export const FIELD_ROLES = Object.freeze(["detail-set", "detail-digest"]);
 
+// REQUIRED_SOURCES is the closed set of reasons the attribute contract gives
+// for a required attribute. "operation-input" asks for the request item (the
+// API required array names every create input); "attribute" and "business-key"
+// ask for a value that cannot be empty. A source outside this set is reported
+// instead of silently counting as one of the two.
+export const REQUIRED_SOURCES = Object.freeze(["attribute", "operation-input", "business-key"]);
+const REQUIRED_SOURCE_SET = new Set(REQUIRED_SOURCES);
+
 // FACET_STATES is the closed set of attribute-contract states the Go derivation
 // emits. "not-declared" means no declaration exists; it is never "forbidden" and
 // must not be rendered as an empty value or a false flag.
@@ -497,6 +505,9 @@ export function planOperationForm(form) {
     // present one value for many rows.
     if (role === "detail-set" && control !== "detail-set") problems.push(`DETAIL_SET_AS_SCALAR:${name}`);
     const values = strings(raw.values);
+    // On a create the flat flag says the value cannot be empty; it is true
+    // only for an attribute or business-key requirement. On every other kind
+    // it still agrees with the facet's required flag.
     const required = raw.required === true;
     const readOnly = raw.readOnly === true;
     const key = raw.key === true;
@@ -506,7 +517,17 @@ export function planOperationForm(form) {
       if (facet.selectionRange.values.length && JSON.stringify(facet.selectionRange.values) !== JSON.stringify(values)) {
         problems.push(`FACET_VALUES_MISMATCH:${name}`);
       }
-      if (facet.required.required !== required) problems.push(`FACET_REQUIRED_MISMATCH:${name}`);
+      if (kind === "create") {
+        for (const source of facet.required.sources) {
+          if (!REQUIRED_SOURCE_SET.has(source)) problems.push(`UNKNOWN_REQUIRED_SOURCE:${name}:${source}`);
+        }
+        const anySource = facet.required.sources.length > 0;
+        const valueRequired = facet.required.sources.includes("attribute") || facet.required.sources.includes("business-key");
+        if (facet.required.required !== anySource) problems.push(`FACET_REQUIRED_MISMATCH:${name}`);
+        if (required !== valueRequired) problems.push(`FACET_REQUIRED_MISMATCH:${name}`);
+      } else if (facet.required.required !== required) {
+        problems.push(`FACET_REQUIRED_MISMATCH:${name}`);
+      }
     }
     // Required applies to the entire detail set, not to a scalar widget.
     fields.push({
@@ -534,6 +555,7 @@ export function planOperationForm(form) {
       // 初期値 column says.
       initialValueDisplay: initialValueDisplayFor(kind, facet),
       maxLength: facet ? facet.selectionRange.maxLength : null,
+      typing: valueOf(raw.typing),
       checkIds: facet ? facet.checks.rules.map((rule) => rule.id) : [],
       editableReasons: facet ? facet.editable.reasons : [],
       editableReasonCodes: facet ? facet.editable.reasonCodes : [],
@@ -582,6 +604,9 @@ export function planOperationForm(form) {
   // it and writes the next one, so its attribute is never offered as a value.
   const version = (Array.isArray(form.readPreconditions) ? form.readPreconditions : [])
     .find((precondition) => precondition && precondition.role === "read-version");
+  // Without a version, the save compares the value read for each edited field.
+  const readState = (Array.isArray(form.readPreconditions) ? form.readPreconditions : [])
+    .some((precondition) => precondition && precondition.role === "read-state" && precondition.required === true);
 
   return {
     ok: problems.length === 0,
@@ -605,6 +630,7 @@ export function planOperationForm(form) {
     editFields: fields.filter((field) => !field.readOnly && field.role !== "detail-set" &&
       !(version && field.attribute === valueOf(version.attribute))),
     versionInput: version ? valueOf(version.name) : "",
+    asksReadValues: kind === "update" && readState && !version,
     readOnlyFields: fields.filter((field) => field.readOnly),
     actions,
     rules,
@@ -733,6 +759,7 @@ export function planDerivedRun(response) {
         kind: valueOf(failure.kind),
         retryable: valueOf(failure.retryable),
         effectUnknown: failure.effectUnknown === true,
+        input: valueOf(failure.input),
       },
     };
   }

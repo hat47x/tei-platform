@@ -265,7 +265,7 @@ func BuildOperationAPI(world ir.World, applicationID, operationID core.Canonical
 	if err != nil {
 		return OperationAPI{}, err
 	}
-	return apiForContract(world, contract)
+	return apiForContract(world, applicationID, contract)
 }
 
 // OperationAPIWorkspace reads a Workspace root and derives one operation's API
@@ -299,7 +299,7 @@ func OperationAPIWorkspace(root, applicationID, operationID string) (OperationAP
 	return out, nil
 }
 
-func apiForContract(world ir.World, contract OperationContract) (OperationAPI, error) {
+func apiForContract(world ir.World, applicationID core.CanonicalID, contract OperationContract) (OperationAPI, error) {
 	types := semanticTypeIndex(world)
 	values := typeValueIndex(world)
 	attributeFacets := attributeContractFacets(contract)
@@ -354,7 +354,7 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 	// external caller reaches it. When it does, the route, verb and body format
 	// stop being not-derived, and the secret name becomes the document's
 	// security statement — the value stays in the environment that declares it.
-	if bound := httpBindingForCapability(world, contract.Binding, routeBasis(contract.Basis, contract.OverriddenBy)); bound != nil {
+	if bound := httpBindingForCapability(world, applicationID, contract.Binding, routeBasis(contract.Basis, contract.OverriddenBy)); bound != nil {
 		out.XTeiTransport = APITransport{
 			Binding:  bound.Entry,
 			Reason:   "the interaction command of the pattern that drives this capability declares this route, verb and body format",
@@ -482,14 +482,14 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 		if contract.Transition == nil {
 			requestRequired = append(requestRequired, DeclaredUpdateExpectedField)
 		}
-		if operationDeclaresVersion(world, core.CanonicalID(contract.Target)) {
-			requestProperties[DeclaredUpdateExpectedVersionField] = map[string]any{
-				"type":        "string",
-				"description": "the business row version read before this update",
-				"x-tei-role":  "read-version",
-			}
-			requestRequired = append(requestRequired, DeclaredUpdateExpectedVersionField)
+	}
+	if (contract.Kind == "update" || contract.Kind == "save_collection") && operationDeclaresVersion(world, core.CanonicalID(contract.Target)) {
+		requestProperties[DeclaredUpdateExpectedVersionField] = map[string]any{
+			"type":        "string",
+			"description": "the business row version read before this update",
+			"x-tei-role":  "read-version",
 		}
+		requestRequired = append(requestRequired, DeclaredUpdateExpectedVersionField)
 	}
 	// A declared digest guard is a required input the contract names without
 	// making it an attribute. It travels as a string so a caller cannot send a
@@ -552,15 +552,23 @@ func routeBasis(basis, overriddenBy string) string {
 //
 // A named operation is one Pattern (basis "declared:<pattern>"). Several
 // operations, in one or more applications, may run the same capability, so only
-// that Pattern's binding is the operation's route. A basis that names no
-// declared Pattern keeps the capability-level lookup: there is no operation
-// identity to narrow it to.
-func httpBindingForCapability(world ir.World, capabilityID, basis string) *application.InteractionBinding {
+// that Pattern's binding is the operation's route. A derived operation has no
+// Pattern identity of its own: its route must be the single http-api binding
+// for the capability in its own application. A binding in another application
+// is not borrowed, and more than one local binding is not chosen by iteration
+// order; both cases return nil. An empty applicationID is the capability-level
+// view of an execution profile rather than an operation's route.
+func httpBindingForCapability(world ir.World, applicationID core.CanonicalID, capabilityID, basis string) *application.InteractionBinding {
 	if capabilityID == "" {
 		return nil
 	}
 	declaredBy := patternIDFromDeclaredBasis(basis)
+	var found *application.InteractionBinding
+	matches := 0
 	for i := range world.Applications {
+		if applicationID != "" && world.Applications[i].ID != applicationID {
+			continue
+		}
 		for j := range world.Applications[i].Patterns {
 			pattern := &world.Applications[i].Patterns[j]
 			if pattern.Kind != application.PatternCommand || string(pattern.Capability) != capabilityID {
@@ -578,14 +586,22 @@ func httpBindingForCapability(world ir.World, capabilityID, basis string) *appli
 				}
 				for _, binding := range pattern.Interaction.Commands[k].Bindings {
 					if binding.Entry == "http-api" {
-						found := binding
-						return &found
+						matches++
+						copied := binding
+						found = &copied
 					}
 				}
 			}
 		}
 	}
-	return nil
+	if matches != 1 {
+		// Zero means no route is declared. More than one means the operation
+		// has no declared basis that could choose between the candidate routes;
+		// return no route instead of taking whichever Pattern happened to be
+		// first.
+		return nil
+	}
+	return found
 }
 
 // transportSecurityFor states the document's security claim. The name is the
@@ -874,7 +890,7 @@ func primitiveSchema(primitive core.CanonicalID) map[string]any {
 	case "std.boolean":
 		return map[string]any{"type": "boolean"}
 	case "std.integer":
-		return map[string]any{"type": "integer"}
+		return map[string]any{"type": "string", "pattern": "^[+-]?[0-9]+$"}
 	case "std.decimal", "std.money":
 		return map[string]any{
 			"type":    "string",

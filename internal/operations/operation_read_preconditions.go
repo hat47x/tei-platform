@@ -1,9 +1,11 @@
 package operations
 
 import (
+	"slices"
 	"sort"
 
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/ir"
 )
 
@@ -22,14 +24,20 @@ type ReadPrecondition struct {
 	Fields    []core.LocalName `json:"fields,omitempty"`
 }
 
-// readPreconditionsFor projects the reserved read-time inputs of an update.
+// readPreconditionsFor projects the reserved read-time inputs of an update, and
+// the version of the header a save_collection saves under: that save replaces
+// the header's detail set, so it states the header version it read as well.
 // They are not new writable fields: the screen supplies the displayed values
 // instead of treating them as free caller edits. The list mirrors the API's
 // expected/expectedVersion properties (names, requiredness and x-tei-role),
 // including the transition case where expected is optional because the fixed
 // state is bound by the declaration.
 func readPreconditionsFor(world ir.World, contract OperationContract) []ReadPrecondition {
-	if contract.Kind != "update" {
+	switch contract.Kind {
+	case "update":
+	case "save_collection":
+		return versionPreconditionsFor(world, contract)
+	default:
 		return nil
 	}
 	fixed := map[core.CanonicalID]bool{}
@@ -72,15 +80,20 @@ func readPreconditionsFor(world ir.World, contract OperationContract) []ReadPrec
 		Required: contract.Transition == nil,
 		Fields:   mutable,
 	}}
-	if attribute := operationVersionAttribute(world, core.CanonicalID(contract.Target)); attribute != "" {
-		out = append(out, ReadPrecondition{
-			Name:      DeclaredUpdateExpectedVersionField,
-			Role:      "read-version",
-			Required:  true,
-			Attribute: attribute,
-		})
+	return append(out, versionPreconditionsFor(world, contract)...)
+}
+
+func versionPreconditionsFor(world ir.World, contract OperationContract) []ReadPrecondition {
+	attribute := operationVersionAttribute(world, core.CanonicalID(contract.Target))
+	if attribute == "" {
+		return nil
 	}
-	return out
+	return []ReadPrecondition{{
+		Name:      DeclaredUpdateExpectedVersionField,
+		Role:      "read-version",
+		Required:  true,
+		Attribute: attribute,
+	}}
 }
 
 // operationVersionAttribute is the mapped version attribute of the target, or
@@ -93,4 +106,25 @@ func operationVersionAttribute(world ir.World, target core.CanonicalID) core.Can
 		}
 	}
 	return ""
+}
+
+// UnstatedReads lists, sorted, the written attributes of one update whose
+// read-time value the caller did not state. Writing any of them could overwrite
+// another writer's change unnoticed, so an entrance refuses the update. The
+// caller passes the attributes the update writes, without the key.
+//
+// It is empty for a mapping that declares a version: the version covers the
+// whole row, and the writer already requires it.
+func UnstatedReads(mapping persistence.Mapping, written []core.CanonicalID, stated func(core.CanonicalID) bool) []core.CanonicalID {
+	if mapping.VersionAttribute != "" {
+		return nil
+	}
+	var missing []core.CanonicalID
+	for _, attribute := range written {
+		if !stated(attribute) {
+			missing = append(missing, attribute)
+		}
+	}
+	slices.Sort(missing)
+	return missing
 }

@@ -391,7 +391,8 @@ function renderExecutionControls(output, plan) {
     if (field.required) input.required = true;
     // The declared width is a contract of the value, not a widget preference:
     // render it as the input's maxlength so a longer value cannot be typed.
-    if (field.maxLength) input.maxLength = field.maxLength;
+    if (field.typing) holdToPattern(input, new RegExp(field.typing, "u"));
+    else if (field.maxLength) input.maxLength = field.maxLength;
     // An initial value is a SUGGESTION for a new record. It goes into the
     // placeholder, never into input.value: pre-filling the control would submit a
     // value the caller never entered as if it were their input.
@@ -401,6 +402,7 @@ function renderExecutionControls(output, plan) {
     label.appendChild(input);
     form.appendChild(label);
     inputs.push(input);
+    if (plan.asksReadValues) renderReadValue(form, field, inputs);
   }
   // The business key identifies the row a write changes. It is not part of the
   // update scope (a key names a row; the scope names what may change), so it is
@@ -420,7 +422,8 @@ function renderExecutionControls(output, plan) {
     input.name = field.attribute;
     input.setAttribute("data-attribute", field.attribute);
     input.required = true;
-    if (field.maxLength) input.maxLength = field.maxLength;
+    if (field.typing) holdToPattern(input, new RegExp(field.typing, "u"));
+    else if (field.maxLength) input.maxLength = field.maxLength;
     label.appendChild(input);
     form.appendChild(label);
     inputs.push(input);
@@ -526,6 +529,89 @@ function renderExecutionControls(output, plan) {
   output.appendChild(result);
 }
 
+// holdToPattern keeps text out that the declared type cannot hold, typed,
+// dropped or pasted. After one refusal nothing more goes in at the caret and
+// saving is refused, until the reader changes the value: "1.0" in an integer
+// must not become 10, and a click must not turn what is left into the answer.
+// Deleting always works, so an old value that no longer fits can be corrected.
+function holdToPattern(input, pattern) {
+  let stopped = false;
+  let refused = false;
+  let kept = "";
+  const stop = (value) => {
+    stopped = true;
+    kept = value;
+    input.setCustomValidity("この項目に入らない文字があるため、入力を止めました。残っている値を直してから、続けてください（空の欄ではBackspaceキーを押します）。");
+    input.reportValidity();
+  };
+  const release = () => {
+    stopped = false;
+    input.setCustomValidity("");
+  };
+  input.addEventListener("beforeinput", (event) => {
+    refused = false;
+    if (event.isComposing || !event.inputType.startsWith("insert") || event.inputType === "insertLineBreak") return;
+    const {value, selectionStart: start, selectionEnd: end} = input;
+    const typedOn = stopped && start === end && !/^insertFrom/.test(event.inputType);
+    if (!typedOn && event.data !== null && pattern.test(value.slice(0, start) + event.data + value.slice(end))) return;
+    event.preventDefault();
+    refused = true;
+    stop(value);
+  });
+  input.addEventListener("input", (event) => {
+    if (!stopped || event.isComposing) return;
+    if (refused) input.value = kept; // a browser may not let the insertion be cancelled
+    else if (input.value !== kept) release();
+  });
+  // Nothing is left to change in an empty field.
+  input.addEventListener("keydown", (event) => {
+    if (stopped && input.value === "" && (event.key === "Backspace" || event.key === "Delete")) release();
+  });
+  // An IME's text cannot be stopped while it is composed.
+  let before = "";
+  input.addEventListener("compositionstart", () => { before = input.value; });
+  input.addEventListener("compositionend", () => {
+    if (input.value === before || (!stopped && pattern.test(input.value))) return;
+    input.value = before;
+    stop(before);
+  });
+}
+
+// renderReadValue asks for the value the caller read before the edit. The save
+// compares it, so another writer's change is answered as a conflict instead of
+// being overwritten. A box left untouched says nothing and is not sent, so the
+// Host refuses the update. An empty text and no value are each said by a check.
+function renderReadValue(form, field, inputs) {
+  const name = field.label || field.name;
+  const label = document.createElement("label");
+  text(label, "span", name + "（読んだときの値）");
+  const input = document.createElement("input");
+  input.type = "text";
+  input.name = "expected:" + field.attribute;
+  input.setAttribute("data-attribute", "expected:" + field.attribute);
+  label.appendChild(input);
+  form.appendChild(label);
+  inputs.push(input);
+  const boxes = [];
+  const offer = (marker, words) => {
+    const line = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.setAttribute(marker, "expected:" + field.attribute);
+    box.addEventListener("change", () => {
+      for (const other of boxes) if (box.checked && other !== box) other.checked = false;
+      input.disabled = boxes.some((each) => each.checked);
+    });
+    boxes.push(box);
+    line.appendChild(box);
+    text(line, "span", name + words);
+    form.appendChild(line);
+  };
+  offer("data-read-null", "は、読んだときに値がなかった（NULL）");
+  // A number or a date has no empty text to have been read.
+  if (field.control === "text") offer("data-read-empty", "は、読んだときに空の文字だった");
+}
+
 // runDerivedOperation sends the entered values to the Host and shows what came
 // back.
 //
@@ -535,7 +621,15 @@ function renderExecutionControls(output, plan) {
 async function runDerivedOperation(output, plan, form) {
   const inputs = {};
   for (const input of form.querySelectorAll("input[data-attribute]")) {
-    inputs[input.getAttribute("data-attribute")] = input.value;
+    const name = input.getAttribute("data-attribute");
+    if (name.startsWith("expected:") && input.value === "") continue;
+    inputs[name] = input.value;
+  }
+  for (const box of form.querySelectorAll("input[data-read-null]")) {
+    if (box.checked) inputs[box.getAttribute("data-read-null")] = null;
+  }
+  for (const box of form.querySelectorAll("input[data-read-empty]")) {
+    if (box.checked) inputs[box.getAttribute("data-read-empty")] = "";
   }
   // A detail set arrives as JSON the caller typed into its textarea. It is
   // parsed here rather than sent as a string, because the Host reads a set of
@@ -606,6 +700,13 @@ async function runDerivedOperation(output, plan, form) {
     // next: an unknown effect must be looked up, not resent.
     const unknown = ran.effectUnknown ? "（効果は不明：再送せず照会してください）" : "";
     if (result) result.textContent = "実行できず: " + ran.code + " / " + ran.message + unknown;
+    const refused = ran.input && form.querySelector('[data-attribute="' + ran.input + '"]');
+    if (refused) {
+      refused.setCustomValidity(ran.message);
+      refused.reportValidity();
+      // A field left invalid would block the next submit.
+      refused.addEventListener("input", () => refused.setCustomValidity(""), {once: true});
+    }
     return;
   }
   if (result) result.textContent = "結果: " + ran.outcome + "（binding: " + ran.binding + "）";
