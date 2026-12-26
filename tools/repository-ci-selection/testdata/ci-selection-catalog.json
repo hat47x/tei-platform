@@ -1085,6 +1085,18 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres$|^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$|^TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues$",
+      "tests": [
+        "TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres",
+        "TestThePostgresExecutorRefusesADuplicateCandidateKey",
+        "TestThePostgresExecutorRefusesAnImmutableChange",
+        "TestThePostgresExecutorRefusesAnOutOfDomainValue",
+        "TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues"
+      ],
+      "package": "internal/command"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestExpectedStateAllowsTheSecondWriterAfterAReRead$|^TestExpectedStateStopsTheSecondWriter$|^TestExpectedStateSurvivesADisconnectedWriter$|^TestExpectedStateThreeWritersFromTheSameRead$|^TestExpectedStateUnderRepeatableReadSurfacesTheConcurrentChange$|^TestExpectedStateUnderSerializableSurfacesTheConcurrentChange$|^TestRepeatableReadReaderSeesTheSnapshotConsistentPast$",
       "tests": [
         "TestExpectedStateAllowsTheSecondWriterAfterAReRead",
@@ -1381,18 +1393,6 @@
         "TestTheDigestReadAnswersForAGuardedCapability",
         "TestTheDigestReadRefusesAnUnguardedCapability"
       ]
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$|^TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues$|^TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres$",
-      "tests": [
-        "TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres",
-        "TestThePostgresExecutorRefusesADuplicateCandidateKey",
-        "TestThePostgresExecutorRefusesAnImmutableChange",
-        "TestThePostgresExecutorRefusesAnOutOfDomainValue",
-        "TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues"
-      ],
-      "package": "internal/command"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
