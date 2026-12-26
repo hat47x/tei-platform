@@ -38,6 +38,20 @@
 
 **Mapping から物理の表を作るのは一か所だけである。** 差分の両側は、同じ一つの実現から作る。目標側は `persistence.RealizeDesired` が mapping 集合から作り、比較対象（artifact の表定義が含む形も、観測したスナップショットも）はその実現と同じ形で揃える。`internal/artifact` の表定義スナップショットは独自の組み立てを持たず、`RealizeDesired` を呼んで対象の表を取り出すだけにした。二つの組み立てがあると、宣言どおりのデータベースに対して「同じはずの両側が違う」差分を出す。これは #7154 の受入7 が求めた形であり、`internal/artifact` に `physical.Table` の組み立てが残っていないことを試験で固定している。委譲で表に出た事実は三つ: 索引は方針の既定（方法・unique の NULL 扱い）を伴う、無名の unique 制約は方針の命名規則で名前を持つ、名前空間はプロバイダの規則が決める（PostgreSQL では宣言どおり）。foreign key の参照先 mapping を呼び出し側が持たない場合に限り、参照先の表と列を宣言の識別子からそのまま述べる（解決したふりをしない）。
 
+### 3.1. 比べる前に断る入力と、変更にせず知らせる差
+
+比較は、名前の大文字と小文字を区別しない。そのため、同じ名前が2つあると、どちらを指すか決められない。片方を選んで進めると、もう片方の列を消す計画になり得るので、比べる前に断る。
+
+| 入力 | 扱い | 判定する場所 | PR |
+| --- | --- | --- | --- |
+| 宣言した名前に、大文字と小文字だけが違うDBの表・列・索引が2つ以上当たる | 断る | `refuseNamesDifferingOnlyInCase` | [#9354](https://github.com/hat47x/tei-platform/pull/9354) |
+| 同じ名前の表、または同じ表の同じ名前の列・索引を、2回宣言している | 断る | `refuseRepeatedDeclarations` | [#9359](https://github.com/hat47x/tei-platform/pull/9359) |
+| 同じ表名を、スキーマ付きとスキーマなしの両方で宣言している | 断る。どのスキーマかは接続で決まり、同じ表かもしれないため | `refuseUncertainSchema` | [#9359](https://github.com/hat47x/tei-platform/pull/9359) |
+| 値の意味が同じか決められない差（`Unresolved`） | 比較の結果に残す。SQLにする時点で、対象の名前と両方の値を出して断る | `RequireResolved` | [#9458](https://github.com/hat47x/tei-platform/pull/9458) |
+| DBにあるが、宣言では書けない動作（`Undeclared`。今は外部キーの更新時の動作） | 変更にせず、知らせる。ほかの変更は止めない | `diffTable` | [#9465](https://github.com/hat47x/tei-platform/pull/9465) |
+
+上の3つは`schemadiff.Compare`の中で断るので、これを使う`schema-diff`、`change-classification`、`plan-migration`、`database-reconcile`、`desired-schema -format sql`に同じように効く。
+
 ## 4. 変更の分類：段階とデータの必要を別々に答える
 
 `changeclass.Classify`は変更ごとに三つを返す。
@@ -115,7 +129,9 @@ ALTER TABLE public.tei_migration_history ADD COLUMN server_identity text NOT NUL
 
 **履歴は生成物自身が持つ。** バイナリは `tei_migration_history`（version・checksum・applied_at・tool）を持ち、checksum は宣言の steps（dialect と各SQL、`expect`の件数）を正規化したハッシュである。同じ版IDでも steps が変われば別の定義として扱う。
 
-**適用の規則。** 未適用の版だけを宣言順に適用する。1版を1トランザクションで実行し、schema step・data step・verify step（`expect <count>` を測って照合）の後、宣言した表と宣言した列が実スキーマにあることを同じトランザクションで確かめてから履歴行を書く。失敗した版は履歴行を残さない。適用済みの版の checksum が違えば再適用せず拒否し、step 間で dialect が混在する版・この binary が適用できない dialect の版は**何も実行する前に**拒否する。
+**適用の規則。** 未適用の版だけをフォルダー名の順に適用する。1版を1トランザクションで実行し、schema step・data step・verify step（`expect <count>` を測って照合）の後、宣言した表と宣言した列が実スキーマにあることを同じトランザクションで確かめてから履歴行を書く。失敗した版は履歴行を残さない。適用済みの版の checksum が違えば再適用せず拒否し、step 間で dialect が混在する版・この binary が適用できない dialect の版は**何も実行する前に**拒否する。
+
+**宣言どおりに扱えない版は、生成の時点で断る。** 生成する `migrate` は `parent` と `based-on` を確かめず、`schema`・`data`・`verify` を1つずつこの順に実行する。それと違う意味を持つSQLiteの版があれば、ファイルを書く前にエラーにする。断る条件の一覧と、生成の途中で失敗したときの出力先の状態は[生成器のREADME](../../tools/reference-application-binary/README.md)が正本である。
 
 **未適用がある DB への通常操作。** `query` と `command` は「未適用の版がある。`<app> migrate` を先に実行せよ」と返して止まる。ただし案内はこの binary が適用できる dialect の版に限る: 参照Workspaceの移行は PostgreSQL 宣言なので、SQLite の生成バイナリでは案内せず、`migrate` 自体が dialect 不一致で拒否する（案内と実行が食い違わない）。
 
@@ -124,6 +140,48 @@ ALTER TABLE public.tei_migration_history ADD COLUMN server_identity text NOT NUL
 **生成アプリは instruction を実行しない。** 散文は呼び出し側の仕事であり、生成バイナリは `migrate` で schema・data・verify だけを扱う。宣言に `instruction` ブロックがあっても生成はそれを読み飛ばし、生成コードへ持ち込まない（生成物に散文が混ざらないことは試験で固定する）。
 
 **生成物は TEI を import しない。** 履歴と判定はテンプレートに埋め込まれたコードで閉じる。L5 の検収（生成バイナリが独立に適用すること）と verify の検収は別々に記録する。
+
+### 5.2. `plan-migration` が残すもの、知らせるもの、断るもの
+
+**DBにあって写像に無いものは、消さない。** 版にも履歴にも「TEIが作った表・列」の記録はない。写像に無いことが「写像から外した」のか「はじめからTEIのものでない」のかは、区別できない。区別できないものを消すとデータを失うので、残して知らせる。消すときは、人が版に `DROP` を書く。
+
+`plan-migration` は次の順に判定する。版や計画のファイルを書くのは最後なので、途中で断ったときは何も書かない。
+
+| 順 | 判定 | 結果 | 判定する場所 | PR |
+| --- | --- | --- | --- | --- |
+| 1 | DBの `ownership` が `external-observed` | 断る。`database-reconcile` も同じ | `managedDatabaseOrExit` | [#9328](https://github.com/hat47x/tei-platform/pull/9328) |
+| 2 | 差分に移行の履歴表が入る | PostgreSQLは `public.tei_migration_history` を予約名とし、比較から外す。この名前の表を宣言すれば断る。SQLiteに予約名はない。生成アプリの履歴表と同じ名前と列を持つ表だけを外し、写像がその表を違う形で宣言していれば断る | `CompareApplicationSchema` | [#8925](https://github.com/hat47x/tei-platform/pull/8925)、[#9424](https://github.com/hat47x/tei-platform/pull/9424)、[#9435](https://github.com/hat47x/tei-platform/pull/9435)、[#9440](https://github.com/hat47x/tei-platform/pull/9440)、[#9443](https://github.com/hat47x/tei-platform/pull/9443) |
+| 3 | §3.1の入力 | 断る、または知らせる | `schemadiff.Compare` | §3.1 |
+| 4 | 写像に無い表・ビュー・列、それに付く制約・索引、写像で書けない既定値 | 残して `kept …` と知らせる | `KeepUnmapped` | [#9446](https://github.com/hat47x/tei-platform/pull/9446) |
+| 5 | 残す外部キーが参照する一意制約・一意索引 | 写像に無ければ残す。写像が同じ名前の別のものに置き換えるなら断る。参照先の列の一意キーを、照合順序を書かずに、または元と同じ照合順序で同じ計画が足すときは通す | `KeepUnmapped` | [#9449](https://github.com/hat47x/tei-platform/pull/9449)、[#9454](https://github.com/hat47x/tei-platform/pull/9454) |
+| 6 | 外部キーの両側の型（PostgreSQL） | 組にならなければ断る。規則は§5の「型が組にならない外部キー」 | `RefuseForeignKeyTypes` | [#9366](https://github.com/hat47x/tei-platform/pull/9366)、[#9373](https://github.com/hat47x/tei-platform/pull/9373) |
+| 7 | 差分をSQLにできない | 断る。PostgreSQLの表の削除はパーティションの観測が無ければ断る。SQLiteで断る変更は[方言の制限](SQL_DIALECT_LIMITATIONS_2026-11.md)の§4cと、[SQLiteの制限](SQLITE_INTROSPECTION_LIMITATIONS_2026-11.md)の§4 | `migration.Render` | [#9459](https://github.com/hat47x/tei-platform/pull/9459)、[#9460](https://github.com/hat47x/tei-platform/pull/9460) |
+| 8 | 同じIDの版がすでにある（`-write-version`） | 断る。上書きしない | `plan-migration` | ADR-0049の決定1 |
+
+順4で残す対象の一覧は[既存データベースから少しずつTEIへ寄せる](../../docs/adopting-an-existing-database.md)の§0が正本である。`database-reconcile` は順4と順5を行わず、写像に無い表や列も差分として返す。見つけるための道具であり、消す文を作らないためである。
+
+残したものがある差分を、表の作り直し（`RenderWithDesired`）でSQLにしてはならない。作り直した表は写像が宣言した列だけを持つので、残すはずの列が消える。
+
+### 5.3. 版を適用する入口ごとの検査
+
+[ADR-0049](../adr/0049-native-versioned-migration-and-deployment-scope.md)は適用の本体を一つにすると決めたが、2026-12-26の時点では入口が二つあり、確かめることが違う。「なし」は、その入口では検査せずに進むことを表す。
+
+| 確かめること | `tei migration-apply -version`（PostgreSQL） | 生成アプリの `migrate`（SQLite） |
+| --- | --- | --- |
+| 同じ版を、違う内容で適用していないか | 断る | 断る |
+| `parent` がすべて適用済みか | 断る | `parent` のある版は生成時に断る |
+| `based-on` と今のDBが一致するか | 断る | `based-on` のある版は生成時に断る |
+| `based-on` の無い版で、表があるのに履歴が無い（[#9396](https://github.com/hat47x/tei-platform/pull/9396)） | 断る | なし |
+| `parent` も `based-on` も無い版が、版名の順に反する（[#9404](https://github.com/hat47x/tei-platform/pull/9404)） | 断る | なし。未適用の版をフォルダー名の順にすべて適用する |
+| 破壊的な文を含む版を、名指ししたか | 断る。履歴も表も無いDBでは求めない | なし |
+| 履歴にあってSourceに無い版 | なし。上の順序の検査に当たるときだけ断る | なし |
+| 接続先のサーバーが履歴と同じか | 断る。§5の限界がある | 対象外 |
+| `verify` の宣言と測定値 | 断る | 断る |
+| 適用した後のDBの形 | なし | 版に書いた表と列があるかだけ |
+
+どちらの入口も、一つの版を一つのトランザクションで実行し、失敗した版の履歴を残さない。`tei migration-apply` には、計画のJSONを入力にする `-plan` の経路も残っている。
+
+「なし」のうちADR-0049の決定1〜3が求めるものは、まだ実装していない差であり、検査を不要と決めたものではない。進め方は[#7154](https://github.com/hat47x/tei-platform/issues/7154)で扱う。
 
 ## 6. 逆解析：候補モデルと、引き継げなかったものの報告
 
@@ -160,7 +218,7 @@ ALTER TABLE public.tei_migration_history ADD COLUMN server_identity text NOT NUL
 - **実データでの検証。** 実装した入口のうち、実PostgreSQLで通したのは既存の参照Workspaceと既存の試験範囲である。`ApplyDataSteps`と`AssessCoverage`の実DB経路は、本書では合成試験で固定した範囲を超えない。
 - **古い利用側の実在。** 互換性検査は「古い利用側がいたら壊れる」までを言う。実際に誰が読んでいるかは読まない。
 - **ビュー・トリガー・CHECK制約。** カタログ投影が読む範囲の外にある。逆解析のギャップとして数えていない。
-- **PostgreSQL以外。** 分類の規則は提供元に依存しないが、SQL化・適用・観測はPostgreSQLの実装だけを持つ。
+- **PostgreSQL以外。** 分類の規則は提供元に依存しない。SQLiteは観測とSQL化を持つが、既存行の件数の観測は持たない。SQLiteの版を適用するのは生成アプリの `migrate` だけで、`based-on` を確かめて適用する手段は無い（§5.3）。ほかのDBへの移行の適用は持たない。
 - **本番CDC、異種DB、Ownerによる意味受理。** [#4125](https://github.com/hat47x/tei-platform/issues/4125)のG3〜G5は未実施である。
 - **移行の完了。** データ手順が通りverifyが合格したことは、業務上の移行完了の証明ではない。移行後の独立した再読取とOwnerの判断が別に要る。
 - **同名DBを持つ2台での検収。** サーバー同一性の記録（§5）は、同じクラスタ上で記録値を書き換えて「別サーバーの履歴」を作る実DB試験で確かめた。**実2台の同名DBへの適用**は、CIに2台目のサーバーが無いため未実施である（試験環境で2台を用意した検収は別途、実施した担当の記録に従う）。
