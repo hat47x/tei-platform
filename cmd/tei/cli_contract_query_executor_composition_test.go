@@ -155,6 +155,38 @@ func TestComposeContractQueryExecutorRefusesTheProcedureForm(t *testing.T) {
 	}
 }
 
+// TestComposeContractQueryExecutorRefusesTheFunctionFormOnOtherProviders pins
+// the guard the composition needs: the database-function call is built with
+// PostgreSQL's own rules, so composing it around another provider's runner
+// would send a statement that provider never asked for and report whatever the
+// database said. The refusal names the provider instead of letting a database
+// error stand as the answer.
+func TestComposeContractQueryExecutorRefusesTheFunctionFormOnOtherProviders(t *testing.T) {
+	for _, provider := range []environment.DatabaseProvider{
+		environment.ProviderSQLite,
+		environment.ProviderOracle,
+		environment.ProviderMySQL,
+	} {
+		t.Run(string(provider), func(t *testing.T) {
+			_, err := composeContractQueryExecutor(
+				compositionWorld(),
+				compositionBinding(realization.DBExecutionFormDatabaseFunction),
+				provider,
+				&recordingCompositionRunner{},
+			)
+			if err == nil {
+				t.Fatalf("the database-function form was composed for provider %q", provider)
+			}
+			if !strings.Contains(err.Error(), "database-function form") {
+				t.Fatalf("the refusal does not name the form: %v", err)
+			}
+			if !strings.Contains(err.Error(), string(provider)) {
+				t.Fatalf("the refusal does not name the provider %q: %v", provider, err)
+			}
+		})
+	}
+}
+
 // The composed executor reports the provider it was composed for; the
 // environment runtime compares that with the selected instance provider.
 func TestComposeContractQueryExecutorKeepsTheProviderBinding(t *testing.T) {
