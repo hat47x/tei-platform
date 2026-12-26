@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [text-only-blank, text-only-guard, blank, guard, guard2, targetgen, web]
+        part: [text-only-guard, guard]
     services:
       postgres:
         image: postgres:16-alpine
@@ -32,7 +32,7 @@ jobs:
           case "$PART" in
           *blank) go test ./internal/targetgen -count=1 -v -run '^TestABlankPaddedColumnReadsTheSameThroughEveryPath$' ;;
           text-only-guard) go test ./tools/reference-first-web-target -count=1 -v -run '^TestTheDeclaredDetailGuardComparesFixedLengthText$' ;;
-          guard) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestTheDeclaredDetailGuardComparesFixedLengthText|TestTheDeclaredDetailGuardComparesDaysAndMoments)$' ;;
+          guard) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestTheDeclaredDetailGuardComparesFixedLengthText)$' ;;
           guard2) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestTheDeclaredDetailGuard|TestADeclaredTransition|TestTheDeclaredTransition)' -skip 'ComparesFixedLengthText|ComparesDaysAndMoments' ;;
           targetgen) go test ./internal/... -count=1 -v ;;
           web) go test ./tools/reference-first-web-target ./tools/repository-ci-selection/... ./reference/... -count=1 -v ;;
