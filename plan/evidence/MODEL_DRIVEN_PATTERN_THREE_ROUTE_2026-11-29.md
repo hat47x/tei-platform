@@ -303,7 +303,7 @@ level repeatable-read: saved=1 conflict=1 execution-failure=0 final status="susp
 level serializable:    saved=1 conflict=1 execution-failure=0 final status="suspended"
 ```
 
-**期待状態の比較を持つ更新は、測った4水準すべてで同じ業務結果になった。** `saved`1件・`conflict`1件で、行は片方の状態になる。分離水準はこの操作の**業務結果**を変えない。
+**期待状態の比較を持つ更新は、測った4水準すべてで同じ業務結果になった。** `saved`1件・`conflict`1件で、行は片方の状態になる。分離水準はこの操作の**業務結果**を変えない。（訂正：これは、この回の並び方での結果である。先の書込みの確定より前に読み始めると、REPEATABLE READ以上では`40001`になる。[保証境界 3.1](../design/MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md#31-同時更新の断り方と分離水準)）
 
 反対側（期待状態の比較を**持たない**更新）は水準で変わる。
 
@@ -313,7 +313,7 @@ level serializable:    saved=1 conflict=1 execution-failure=0 final status="susp
 | repeatable-read | 1件commit・1件が`40001`（`could not serialize access due to concurrent update`） | `suspended` |
 | serializable | 実行のたびに「両方commit」または「1件が`40001`」に分かれる | `suspended` |
 
-**ここから言えること。** 期待状態の比較は、分離水準に依存しない業務結果を与える。比較を持たない更新は、低い水準では**失われた更新**になり、高い水準では**呼出し側が再試行すべき実行時失敗**になる。後者の分割はスケジュール依存なので、分離水準を上げるだけでは安定した業務結果にならない。
+**ここから言えること。** 期待状態の比較は、分離水準によらず、先の書込みを黙って上書きしない。比較を持たない更新は、低い水準では**失われた更新**になり、高い水準では**呼出し側が再試行すべき実行時失敗**になる。後者の分割はスケジュール依存なので、分離水準を上げるだけでは安定した業務結果にならない。
 
 **言えないこと。** これは既定の`concurrency: expected-state`の適用限界を示すものであり、他の分離水準で新しい保証が増えたわけではない。`read-committed`でも期待状態の比較が効くのは、比較が単一文の`WHERE`にあるためであり、複数文にまたがる判断は同じようには守られない。
 
