@@ -304,6 +304,15 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	}
 
 	versionAttribute := operationVersionAttribute(world, core.CanonicalID(operation.Target))
+	// A create offers only what the record pattern running it binds, because its
+	// Host takes nothing else; the database fills the other columns.
+	bound := map[core.CanonicalID]bool{}
+	if operation.Kind == "create" {
+		_, bindings, _ := recordPatternRunning(world, applicationID, core.CanonicalID(operation.ID), APIOperationRef{Target: core.CanonicalID(operation.Target), Binding: operation.Binding})
+		for _, binding := range bindings {
+			bound[binding.Attribute] = true
+		}
+	}
 	for _, attributeID := range operation.Inputs {
 		if operation.Kind == "create" && core.CanonicalID(attributeID) == versionAttribute {
 			// The first business version is owned by the store (it starts at 1).
@@ -322,6 +331,9 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 				Required:  true,
 				Role:      "detail-set",
 			})
+			continue
+		}
+		if len(bound) > 0 && !bound[core.CanonicalID(attributeID)] {
 			continue
 		}
 		field, err := fieldFromMapping(data, mapping, core.CanonicalID(attributeID), true, true)
