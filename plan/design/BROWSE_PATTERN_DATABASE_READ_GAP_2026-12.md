@@ -42,7 +42,7 @@ $ TEI_VIEW_PG_DSN=<隔離DB> TEI_VIEW_PG_CONFIRM_ISOLATED=<DB名> \
 
 | 返すもの | 内容 |
 | --- | --- |
-| `coverage` | **常に `partial`**。browse の Query は WHERE・LIMIT・ORDER BY を持ち得るので、関係の全件を読んだとは言えない。**`coverageWhy` が理由を述べる** |
+| `coverage` | **常に `partial`**。browse の Query は WHERE・LIMIT・ORDER BY を持ち得るので、関係の全件を読んだとは言えない。**`coverageWhy` が理由を述べる**。これは読めたときの値である。`VIEW_EXECUTION_FAILED` で終わったときは、応答の最上位が `unestablished` になる（[CLIの出力契約](CLI_JSON_OUTPUT_CONTRACT_2026-10.md)の `view`） |
 | `rows` | **Query が選んだ行**（関係の全件ではない） |
 | `perRow` | **行に属する規則だけ**を答える |
 | `notAsked` | **他の Data についての規則**を、答えずに理由付きで並べる（ページの行で答えると、関係について答えたように読まれるため） |
