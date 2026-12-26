@@ -563,8 +563,7 @@ func TestL5MigrateStopsBeforeItRunsAnything(t *testing.T) {
 		t.Helper()
 		dsn := filepath.Join(t.TempDir(), "guard.db")
 		if migrated {
-			// A database that starts empty needs no version named.
-			if out, err := l5Run(t, binary, dsn, "migrate"); err != nil {
+			if out, err := l5Run(t, binary, dsn, "migrate", "-allow-destructive", drop); err != nil {
 				t.Fatalf("migrate an empty database: %v, %s", err, out)
 			}
 		}
@@ -589,7 +588,7 @@ func TestL5MigrateStopsBeforeItRunsAnything(t *testing.T) {
 		}
 		defer db.Close()
 		var all string
-		if err := db.QueryRow(`SELECT group_concat(name || ':' || coalesce(sql, ''), char(10)) FROM (SELECT * FROM sqlite_master ORDER BY name)`).Scan(&all); err != nil {
+		if err := db.QueryRow(`SELECT coalesce(group_concat(name || ':' || coalesce(sql, ''), char(10)), '') FROM (SELECT * FROM sqlite_master ORDER BY name)`).Scan(&all); err != nil {
 			t.Fatal(err)
 		}
 		if strings.Contains(all, "tei_migration_history") {
@@ -612,6 +611,7 @@ func TestL5MigrateStopsBeforeItRunsAnything(t *testing.T) {
 		{"tables without history", database(t, false, `CREATE TABLE legacy (id TEXT)`), nil, "legacy"},
 		{"a view without history", database(t, false, `CREATE VIEW v AS SELECT 1 AS one`), nil, "no migration history"},
 		{"tables without history, even when named", database(t, false, `CREATE TABLE legacy (id TEXT)`), []string{"-allow-destructive", drop}, "legacy"},
+		{"destructive and not named, from an empty database", database(t, false), nil, "-allow-destructive " + drop},
 		{"destructive and not named", database(t, true, beforeDrop...), nil, "-allow-destructive " + drop},
 		{"another version named", database(t, true, beforeDrop...), []string{"-allow-destructive", first}, "-allow-destructive " + drop},
 		{"a later version is applied", database(t, true, `DELETE FROM tei_migration_history WHERE version = '`+first+`'`), nil, first + " is not applied"},
@@ -650,13 +650,15 @@ func TestL5MigrateNamesATriggerAndStopsWhenTheHistoryChanged(t *testing.T) {
 	const trigger = "20261211_002"
 	ws := l5SQLiteWorkspace(t)
 	versions := filepath.Join(ws, "databases", "sales-core", "migrations")
+	// The first version of an empty database needs no name, even a destructive one.
+	l5WriteMigration(t, versions, l5MigrationID, `CREATE TABLE orders (id TEXT PRIMARY KEY); DELETE FROM orders;`)
 	l5WriteMigration(t, versions, trigger, `CREATE TRIGGER g AFTER INSERT ON orders BEGIN DELETE FROM orders WHERE id <> NEW.id; END; INSERT INTO orders VALUES ('o2');`)
 	l5WriteMigration(t, versions, "20261211_003", `INSERT INTO tei_migration_history VALUES ('another', 'sha256:0', '', 'native');`)
 	l5WriteMigration(t, versions, "20261211_004", `CREATE TABLE late (id TEXT);`)
 	binary := l5Build(t, ws)
 	dsn := filepath.Join(t.TempDir(), "trigger.db")
 
-	out, err := l5Run(t, binary, dsn, "migrate")
+	out, err := l5Run(t, binary, dsn, "migrate", "-allow-destructive", trigger)
 	if err == nil || !strings.Contains(out, "20261211_004 was not applied") || !strings.Contains(out, "history changed") {
 		t.Fatalf("a version ran after the history changed: %v, %s", err, out)
 	}

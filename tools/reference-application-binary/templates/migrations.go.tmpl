@@ -180,21 +180,20 @@ func applyMigrations(ctx context.Context, db *sql.DB, allowed map[string]bool) (
 		return nil, nil
 	}
 	if len(applied) == 0 {
-		// A database that starts empty holds nothing a version could destroy but
-		// what this run made, so no version has to be named.
 		if err := refuseObjectsWithoutHistory(ctx, db); err != nil {
 			return nil, err
 		}
-	} else {
-		var unnamed []string
-		for _, m := range pending {
-			if m.Destructive != "" && !allowed[m.ID] {
-				unnamed = append(unnamed, "-allow-destructive "+m.ID+"\n"+m.Destructive)
-			}
+	}
+	var unnamed []string
+	for i, m := range pending {
+		// Only the first version of an empty database needs no name. Once it is
+		// committed, another program may have written rows a later one removes.
+		if len(applied)+i > 0 && m.Destructive != "" && !allowed[m.ID] {
+			unnamed = append(unnamed, "-allow-destructive "+m.ID+"\n"+m.Destructive)
 		}
-		if len(unnamed) != 0 {
-			return nil, fmt.Errorf("nothing was applied: a version removes or overwrites what the database holds, or cannot be classified. To run it, name it:\n%s", strings.Join(unnamed, "\n"))
-		}
+	}
+	if len(unnamed) != 0 {
+		return nil, fmt.Errorf("nothing was applied: a version may remove or overwrite data, or cannot be classified. To run it, name it:\n%s", strings.Join(unnamed, "\n"))
 	}
 	if err := ensureMigrationHistory(ctx, db); err != nil {
 		return nil, err
