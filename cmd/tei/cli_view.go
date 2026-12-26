@@ -644,7 +644,11 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 				}
 				return writeReadMedium(out, document, *root, *format, layout, *reportIssuedAt, reportmedia.XLSXTemplatePlace(*reportTemplatePlace))
 			}
-			return writeBrowseReadText(out, browse)
+			// The text writer returns a byte count, not an exit status.
+			if _, err := writeBrowseReadText(out, browse); err != nil {
+				return 2, err
+			}
+			return 0, nil
 		}
 		result, err := readEnvironmentRowsWithDecisionTables(
 			loaded, core.CanonicalID(*applicationID), core.CanonicalID(*patternID),
