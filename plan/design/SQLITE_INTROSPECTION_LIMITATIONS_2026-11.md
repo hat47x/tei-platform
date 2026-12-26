@@ -71,6 +71,7 @@ SQLite は FK 制約を `PRAGMA foreign_keys = ON` で初めて強制する。
 | `desired-schema -format sql` | モデルに外部キーがある | 外部キー付きの `CREATE TABLE` を出す |
 | `plan-migration` | 外部キー・一意制約が同じ | 変更なし |
 | 同上 | 同じだが、DBに `ON UPDATE CASCADE` などがある | 変更なし。`not compared foreign-key-on-update …` と知らせる |
+| 同上 | `ON UPDATE CASCADE` などがある外部キーを、計画が消す・作り直す | PostgreSQLでは、その動作も消えると知らせる。SQLiteは次の行のとおり断る |
 | 同上 | 参照先・列・`ON DELETE` が違う、またはどちらかにしかない | 断る。直すには表の作り直しが要る |
 | 同上 | 計画のあとも残る外部キーが参照する一意索引を、モデルから外した | 索引を残し、`kept index …` と知らせる |
 | 同上 | 同じ索引を、同じ名前で別の列へ移した、または一意でなくした | 断る。索引名を出す |
