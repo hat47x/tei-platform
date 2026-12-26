@@ -130,6 +130,12 @@ for who,x in (("alone",FKB),("composed",B)):
     try: c.execute("INSERT INTO o VALUES(8,6,NULL)"); e="accepted"
     except sqlite3.Error as z: e=str(z)
     c.close(); ck("the key is enforced: "+who,e=="FOREIGN KEY constraint failed",e)
+def uws():
+    w=fkws(); q=w[0]+"/databases/sales-core/persistence/o.tei"; t=open(q).read(); assert t.count("    foreign-key f_same")==1; open(q,"w").write(t.replace("    foreign-key f_same","    unique once {\n        attribute s.o.note\n    }\n\n    foreign-key f_same")); return w
+for who,x in (("main",M),("alone",FKB)):
+    r=subprocess.run([x,"desired-schema","-workspace",uws()[0],"-database","sales_core","-provider","sqlite","-format","sql"],capture_output=True,text=True); assert r.returncode==0,r.stderr
+    g=plan2("sqlite",uws()[0],db2(r.stdout.replace('"main"."p" (','"p" (')),b=x); ck("a named unique constraint: "+who,(g[0]==2 and "table rebuild" in g[2]) if who=="main" else (g[0]==0 and g[1]==[]),g)
+g=plan2("sqlite",uws()[0],db2(DB%(", note TEXT","(id)",",NULL")),b=FKB); ck("a missing unique constraint is still a difference",g[0]==2 and "table rebuild" in g[2],g)
 print("## #9453 composed: a key without its columns plans like one that names them")
 def pair(label,make,w,want):
     r=[]
