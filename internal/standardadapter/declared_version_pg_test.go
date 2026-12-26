@@ -231,7 +231,7 @@ func TestASingleRowWriteOwnsTheDeclaredVersion(t *testing.T) {
 				register("", "1:Ada:50/3", nil),
 			}},
 		{name: "no declared version is written as before", writes: []write{
-			save("updated", "1:Ada:70/3", map[string]any{score: int64(70)}),
+			save("updated", "1:Ada:70/3", map[string]any{score: int64(70), "expected:" + score: int64(50)}),
 			register("created", "1:Ada:70/3 2:Bob:60/9", map[string]any{revision: int64(9)}),
 		}},
 	} {

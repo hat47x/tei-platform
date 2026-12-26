@@ -462,3 +462,36 @@ func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
 		})
 	}
 }
+
+// TestAnUpdateWithoutTheReadValueNeverReachesTheWriter fixes N-1127-03 at the
+// Studio entrance: the refusal says that nothing was written, which an error
+// from the writer could not.
+func TestAnUpdateWithoutTheReadValueNeverReachesTheWriter(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		read map[string]any
+		ran  bool
+	}{
+		{"nothing stated", nil, false},
+		{"another attribute stated", map[string]any{"expected:sales.order.order_id": "1"}, false},
+		{"the read value stated", map[string]any{"expected:sales.order.status": "open"}, true},
+		{"no value was read", map[string]any{"expected:sales.order.status": nil}, true},
+	} {
+		service := &recordingExecution{result: capabilityinvoke.BusinessResult{
+			Capability: "sales.order.cancel", Mode: capabilityinvoke.ResultOutcome, Outcome: "cancelled",
+		}}
+		inputs := map[string]any{"sales.order.order_id": "1", "sales.order.status": "cancelled"}
+		for name, value := range c.read {
+			inputs[name] = value
+		}
+		r := hostWithExecution(t, service).ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order", inputs)
+		if service.ran != c.ran || r.OK != c.ran {
+			t.Errorf("%s: writer ran=%v ok=%v failure=%+v, want ran=%v", c.name, service.ran, r.OK, r.Failure, c.ran)
+			continue
+		}
+		if !c.ran && (r.Failure.Code != "PRECONDITION_REQUIRED" || r.Failure.Kind != "business_rejection" || r.Failure.EffectUnknown ||
+			!strings.Contains(r.Failure.Message, "sales.order.status")) {
+			t.Errorf("%s: failure=%+v", c.name, r.Failure)
+		}
+	}
+}

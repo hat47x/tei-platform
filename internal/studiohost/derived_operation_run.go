@@ -3,6 +3,7 @@ package studiohost
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -161,6 +162,9 @@ func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operation
 	if failure := refuseMalformedVersion(loaded.World, named, inputs); failure != nil {
 		return DerivedOperationRunResponse{Failure: failure}
 	}
+	if failure := refuseUnstatedReads(loaded.World, named, inputs); failure != nil {
+		return DerivedOperationRunResponse{Failure: failure}
+	}
 
 	result, err := service.Invoke(
 		context.Background(),
@@ -245,6 +249,35 @@ func refuseMalformedVersion(world ir.World, operation *operations.Operation, inp
 		if _, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64); err != nil {
 			return businessRejection("INVALID_ARGUMENT", fmt.Sprintf(
 				"%s（読んだときの版）は整数で入力してください（受け取った値: %q）。何も書き込んでいません", name, text))
+		}
+	}
+	return nil
+}
+
+// refuseUnstatedReads refuses an update that names a value to write without the
+// value the caller read for it. The writer refuses it too, but an error from the
+// service cannot say that nothing was written; here it can.
+func refuseUnstatedReads(world ir.World, operation *operations.Operation, inputs map[string]any) *Failure {
+	if operation.Kind != "update" {
+		return nil
+	}
+	for _, mapping := range world.Persistence {
+		if string(mapping.SemanticData) != operation.Target {
+			continue
+		}
+		var written []core.CanonicalID
+		for _, column := range mapping.Columns {
+			if _, named := inputs[string(column.Attribute)]; named && !slices.Contains(mapping.PrimaryKey, column.Attribute) {
+				written = append(written, column.Attribute)
+			}
+		}
+		missing := operations.UnstatedReads(mapping, written, func(attribute core.CanonicalID) bool {
+			_, stated := inputs["expected:"+string(attribute)]
+			return stated
+		})
+		if len(missing) > 0 {
+			return businessRejection("PRECONDITION_REQUIRED", fmt.Sprintf(
+				"%s を読んだときの値がありません。読んだ値を expected:%s に入れてください（値がなかったときはnull）。何も書き込んでいません", missing[0], missing[0]))
 		}
 	}
 	return nil

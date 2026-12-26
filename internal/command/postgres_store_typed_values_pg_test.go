@@ -215,7 +215,13 @@ func TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues(t *testing.T) {
 	// The truth the caller read decides whether the update applies.
 	change := typedValueRequest(update, "1", "false", "2026-12-24", "2027-01-31", "12.50", "0", "x")
 	truth := "false"
-	change.ExpectedState = map[string]*string{"active": &truth}
+	change.ExpectedState = map[string]*string{}
+	for name, value := range change.Inputs { // every other value is the stored one
+		if name != "contact_id" {
+			change.ExpectedState[name] = &value
+		}
+	}
+	change.ExpectedState["active"] = &truth
 	var conflict *saveunit.ExpectedStateConflict
 	if _, err := invoker.Invoke(ctx, change); !errors.As(err, &conflict) {
 		t.Fatalf("err=%v, want the expected-state conflict", err)
