@@ -1,6 +1,10 @@
 package applicationview
 
-import "testing"
+import (
+	"testing"
+
+	"tei/internal/core"
+)
 
 // The Owner decision for a moment (#8981) accepts only an RFC3339 instant with
 // an offset. The command input check now states the same rule as the digest,
@@ -17,6 +21,27 @@ func TestCheckCommandValueRequiresAnOffsetForStdDatetime(t *testing.T) {
 	for _, value := range refused {
 		if err := checkCommandValue("std.datetime", value, nil); err == nil {
 			t.Fatalf("%q has no offset and was accepted by the input check", value)
+		}
+	}
+}
+
+// Go parses these, but no number or day of the calendar is written this way.
+func TestCheckCommandValueRefusesWhatOnlyGoReads(t *testing.T) {
+	for typ, values := range map[core.CanonicalID][2][]string{
+		"std.decimal":  {{"0", "-1.50", "1e3"}, {"NaN", "nan", "Inf", "-Infinity"}},
+		"std.money":    {{"0"}, {"NaN"}},
+		"std.date":     {{"0001-01-01", "9999-12-31"}, {"0000-12-31"}},
+		"std.datetime": {{"0001-01-01T00:00:00Z"}, {"0000-12-31T23:59:59Z", "0001-01-01T00:00:00+09:00"}},
+	} {
+		for _, value := range values[0] {
+			if err := checkCommandValue(typ, value, nil); err != nil {
+				t.Errorf("%s %s: %v", typ, value, err)
+			}
+		}
+		for _, value := range values[1] {
+			if err := checkCommandValue(typ, value, nil); err == nil {
+				t.Errorf("%s accepted %s", typ, value)
+			}
 		}
 	}
 }
