@@ -174,6 +174,50 @@ func TestTargetVerificationRequiresABuildAndAGoTarget(t *testing.T) {
 	}
 }
 
+// A repeated JSON member must not change either the record or the caller's
+// expectation, and the invalid case file must be refused before build output.
+func TestTargetVerificationRefusesRepeatedJSONMembersBeforeBuild(t *testing.T) {
+	workspaceRoot := referenceWorkspaceForVerification(t)
+	const prefix = `{"schemaVersion":"tei.cli.target-verification/v0","cases":[{"name":"a",`
+	const quantity = "sales.order_line.quantity"
+	const rule = "sales.order_line.quantity_positive"
+	for _, one := range []struct {
+		name string
+		raw  string
+	}{
+		{"record", prefix + `"record":{"` + quantity + `":"0","` + quantity + `":"5"},"expect":{"` + rule + `":"satisfied"}}]}`},
+		{"expect", prefix + `"record":{"` + quantity + `":"5"},"expect":{"` + rule + `":"not-satisfied","` + rule + `":"satisfied"}}]}`},
+		{"expect alias", prefix + `"record":{"` + quantity + `":"5"},"expect":{"` + rule + `":"not-satisfied"},"EXPECT":{"` + rule + `":"satisfied"}}]}`},
+		{"escaped record member", prefix + `"record":{"` + quantity + `":"0","sales.order_line.\u0071uantity":"5"},"expect":{"` + rule + `":"satisfied"}}]}`},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			casesPath := writeVerificationCases(t, one.raw)
+			outParent := filepath.Join(t.TempDir(), "not-created")
+			outDir := filepath.Join(outParent, "app")
+			code, envelope := runTargetFailure(t,
+				"-workspace", workspaceRoot,
+				"-out", outDir,
+				"-module", "example.com/verified",
+				"-build", "-no-checkout",
+				"-rule", rule,
+				"-verify", casesPath,
+			)
+			if code != 2 || envelope.OK || envelope.Error == nil || envelope.Error.Code != resultCodeInvalidArgument {
+				t.Fatalf("code=%d error=%+v, want invalid argument", code, envelope.Error)
+			}
+			if !strings.Contains(envelope.Error.Message, "declared more than once") {
+				t.Fatalf("unexpected refusal: %q", envelope.Error.Message)
+			}
+			if envelope.Result.Verification != nil {
+				t.Fatal("a refused case file produced a verification report")
+			}
+			if _, err := os.Stat(outParent); !os.IsNotExist(err) {
+				t.Fatalf("a refused case file created the output parent: %v", err)
+			}
+		})
+	}
+}
+
 // A case that expects an answer of a Rule this run did not lower is the caller's
 // wrong subject, and is refused before the build.
 func TestTargetVerificationRefusesAnExpectationThisRunDidNotLower(t *testing.T) {
