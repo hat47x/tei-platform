@@ -29,6 +29,7 @@ from urllib.parse import urlparse
 
 
 OPERATION = "roster.create.school.student"
+UPDATE = "roster.update.school.student"
 
 
 def runtime_call(request):
@@ -46,8 +47,8 @@ def runtime_call(request):
     return method, call.get("args")
 
 
-def open_operation_form(browser, base_url):
-    """Drive the real form panel to the bound create and return the page with
+def open_operation_form(browser, base_url, operation=OPERATION):
+    """Drive the real form panel to one bound write and return the page with
     its execution controls visible."""
     calls = []
     page = browser.new_page()
@@ -65,7 +66,7 @@ def open_operation_form(browser, base_url):
     )
 
     page.locator("#application-id").fill("roster")
-    page.locator("#operation-id").fill(OPERATION)
+    page.locator("#operation-id").fill(operation)
     page.wait_for_function(
         "!document.querySelector('#view-operation-form').disabled",
         timeout=10_000,
@@ -78,25 +79,25 @@ def open_operation_form(browser, base_url):
     # The form panel itself ran through the real bridge.
     assert (
         "main.StudioBridge.ViewOperationForm",
-        ["workspace-1", "roster", OPERATION],
+        ["workspace-1", "roster", operation],
     ) in calls, calls[-5:]
-    page.wait_for_selector(f'[data-execute-operation="{OPERATION}"]', timeout=10_000)
+    page.wait_for_selector(f'[data-execute-operation="{operation}"]', timeout=10_000)
     return page
 
 
-def fill_execute(page, values):
+def fill_execute(page, values, operation=OPERATION):
     """Fill the real inputs and press the real submit button, then read the
     rendered result line once the panel stops saying 実行中."""
     for attribute, value in values.items():
         page.locator(f'input[data-attribute="{attribute}"]').fill(value)
-    page.locator(f'button[data-execute-operation="{OPERATION}"]').click()
+    page.locator(f'button[data-execute-operation="{operation}"]').click()
     page.wait_for_function(
         "() => { const el = document.querySelector("
-        f"'[data-execute-result=\"{OPERATION}\"]');"
+        f"'[data-execute-result=\"{operation}\"]');"
         " return el && el.textContent && !el.textContent.includes('実行中…'); }",
         timeout=15_000,
     )
-    return page.locator(f'[data-execute-result="{OPERATION}"]').inner_text()
+    return page.locator(f'[data-execute-result="{operation}"]').inner_text()
 
 
 def unique_object(pairs):
@@ -195,10 +196,36 @@ def main() -> None:
             print(f"Duplicate result DOM: {result!r}")
             assert read_snapshot(reader_exe, dsn) == expected, "duplicate changed snapshot"
             page.close()
+
+            # -4- Two windows read the same row. The one that saves second still
+            # states the old value, so it must not overwrite the first save.
+            status, read = "school.student.status", "expected:school.student.status"
+            first, second = (open_operation_form(browser, base_url, UPDATE) for _ in range(2))
+            save = lambda window, new, old: fill_execute(window, {
+                "school.student.student_id": "1", status: new, read: old}, UPDATE)
+            for window, new, old, word, stored in (
+                (first, "suspended", "enrolled", "saved", "suspended"),
+                (second, "graduated", "enrolled", "conflict", "suspended"),
+                (second, "graduated", "", "conflict", "suspended"),
+                (second, "graduated", "suspended", "saved", "graduated"),
+            ):
+                result = save(window, new, old)
+                assert word in result, (new, old, result)
+                expected["1"]["status"] = stored
+                assert read_snapshot(reader_exe, dsn) == expected, (new, old, result)
+                print(f"Update {old!r} -> {new!r}: {result!r}")
+            none = second.locator(f'input[data-read-null="{read}"]')
+            none.check()
+            assert second.locator(f'input[data-attribute="{read}"]').is_disabled()
+            second.locator(f'button[data-execute-operation="{UPDATE}"]').click()
+            second.wait_for_function(
+                "() => document.querySelector("
+                f"'[data-execute-result=\"{UPDATE}\"]').textContent.includes('conflict')", timeout=15_000)
+            assert read_snapshot(reader_exe, dsn) == expected, "a NULL read value overwrote the row"
         finally:
             browser.close()
 
-    print("Independent snapshots: create and duplicate boundaries verified")
+    print("Independent snapshots: create, duplicate and stale update boundaries verified")
 
 
 if __name__ == "__main__":

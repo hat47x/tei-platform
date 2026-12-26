@@ -1,33 +1,4 @@
-# Data-first から標準CRUD・検索・保守画面までの導
-**実ブラウザー計測での追加実測（2026-12-07）。** 業務キーの入力欄をrendererの実行UIへ足した後、update を実Chromiumから実行すると、Host合成が語彙を設定していないため次の拒否で止まることを実測した。
-
-```
-capability school.student.save does not declare outcome "updated";
-its declared outcomes are conflict, saved (set Outcomes on this adapter or fix the declaration)
-```
-
-これはAdapterの宣言照合が**正しく働いている**証拠である（宣言外の語で書いたふりをしない）。したがって、update実行の残りの阻害要因は1点に絞られた。**Host合成（`-write-dsn`）が契約の語を設定していない**ことである。選べる道と意味は次のとおりで、判断は #1127 の Owner のもの。**私は採用を決めていない。**
-**複数mappingの作業領域は、語彙の前に契約導出が拒む（2026-12-09 実測）。** `reference/standard-crud/workspace` の update（`ledger.update.sales.order` → `sales.order.cancel`、宣言語は `cancelled`/`conflict`）を実行経路に載せようとして、語彙に届く前に次の拒否を実測した。
-
-```
-data sales.order has more than one persistence mapping, so no contract can choose one
-```
-
-この作業領域は負例を固定するために `sales-core`（読書き）と `sales-archive`（書込み専用）の2つの保存先を持ち、`sales.order` に2つの persistence mapping がある。契約導出はあいまいさを選ばない（`operation_contract.go` の複数mapping拒否）ので、**操作面は出ても契約が出ず、実行UIは動かない**。実Chromiumで formパネルを開くと `OPERATION_NOT_DERIVED` が返ることを実測した。
-
-したがって、語彙導出の一般性を実測できるのは**単一mappingの作業領域だけ**である（`reference/model-driven-pattern/workspace` の `roster` がそれ）。複数mappingの作業領域で導出書込みを実行可能にするには、**別名を指定して契約を選ぶ**仕組みが要る。これは「どの保存先に書くか」を意味として決める判断であり、#1127 の Owner のものである。**私は採用を決めていない。**
-**実験の結果（2026-12-08、選択肢1を実装して実測）。** 業務キーの入力欄を足した renderer（#7563）と、宣言から語彙を導出する合成（規則: 拒否語は create なら `duplicate`・update なら `conflict`、成功語は宣言順で最初の非拒否語）で、update を実Chromium＋実PostgreSQL 17.12 で実行した。
-
-| 手順 | 実測 |
-| --- | --- |
-| `roster.update.school.student` を `student_id=1`・`status=active` で実行 | 結果DOMに **`結果: saved（binding: school.student.save）`** |
-| 独立読取 | `full_name=Ada Lovelace status=active` — **status列だけが pending→active**、full_name は無傷 |
-
-**選択肢1は実在Fixtureに対して動いた。** ただし採用は未決のままである。位置規則（宣言順の最初の非拒否語を成功語とする）が業務として正しいかは Owner の判断であり、この実験は「動くこと」を示しただけで、意味の正しさを述べていない。過程で renderer の閉じた語彙リストが宣言語（`saved`）を拒否する逆説も見つけ、語の形だけを検査する形へ直した（宣言語の照合は capabilityinvoke が既に担う）。
-
-1. **Host合成が、bindingが指すCapabilityの宣言から成功語を読んで設定する。** 汎用で、Workspaceを変えても動く。ただし「成功語が1つ」を仮定する規則（例: `conflict` 以外の最初の語）を導入することになる。宣言だけではどれが成功語かは読めない（`saved` も `cancelled` も宣言に書かれた語で、意味はOwnerのもの）。
-2. **Host合成が、起動時に語彙を引数で受ける。** 意味の判断をHostの運用者に残す。Workspaceごとに設定が要る。
-3. **Adapterを、能力IDごとの語彙で設定できる形に広げる。** 1と2の中間。合成は既定を持ち、運用が上書きする。出（設計候補）
+# Data-first から標準CRUD・検索・保守画面までの導出（設計候補）
 
 - 状態: **提案中（未採用）**
 - 対応課題: [#1127](https://github.com/hat47x/tei-platform/issues/1127)（Critical Product Gap: Data-first から標準CRUD/検索/保守画面までの即時実行）
@@ -220,10 +191,26 @@ sequenceDiagram
 | --- | --- | --- |
 | N-1127-01 | 主キーも候補キーも無いデータ | `read` と `update` が `missing-semantics` の gap になり、操作面に現れない |
 | N-1127-02 | 読み取り専用のデータソースに `record` パターンがある | `create`・`update` が `conflict` になり、受理を止める |
-| N-1127-03 | 期待状態を伴わない更新要求 | 拒否し、後勝ちで上書きしない（仮説H1） |
+| N-1127-03 | 期待状態を伴わない更新要求 | 拒否し、後勝ちで上書きしない（仮説H1）。規則は下記 |
 | N-1127-04 | 他データから参照されているデータの削除 | `conflict`。状態遷移による廃止だけを候補にする |
 | N-1127-05 | `validation` に違反する入力 | 業務結果（拒否）として返し、実行エラーにしない（ADR-0020） |
-| N-1127-06 | 意味を変更した後に、古い操作面で実行する | `OPERATION_SURFACE_STALE` で停止し、暗黙に最新の意味で実行しない |
+| N-1127-06 | 意味を変更した後に、古い操作面で実行する | `OPERATION_SURFACE_STALE` で停止し、暗黙に最新の意味で実行しない。書込みの入口はまだ満たさない（下記） |
+
+**N-1127-03 の規則。** 版を宣言していないデータの更新は、変える項目ごとに、読んだときの値を必要とする。一つでも欠けていれば書かずに断る。別の項目の値では代わりにならない。版を宣言したデータでは版が行全体を守るので、版が必須で、項目ごとの値は任意である。必須かどうかは、操作フォームの `readPreconditions` が示すものと同じである。書込み側の判定は `operations.UnstatedReads` 一つに置き、次の2つの保存が使う。
+
+| 入口 | 読んだ値の渡し方 | 欠けているときの答え |
+| --- | --- | --- |
+| Studio | 画面が、変える項目ごとに「読んだときの値」と「値がなかった（NULL）」を尋ね、`expected:<属性>` で送る | `PRECONDITION_REQUIRED`。書込みサービスを呼ばない（7.1の7）。標準アダプター（`internal/standardadapter`）も同じ規則で断る |
+| CLI（`tei view -command … -execute -postgres-store`、`tei run-plan -store-dsn`） | `-input expected:<属性>=値`。値がなかったときは `-input expected_null:<属性>=` | `INVALID_COMMAND_INPUT`。何も書かない（`PostgresDataExecutor`） |
+| 生成したWeb画面とHostの保存入口 | 要求の `expected` | `PRECONDITION_REQUIRED`（`reference/web-composition/go-host/declared_update.go`） |
+
+- **NULL**：値がなかったことも、読んだ値である。空の文字とは別に扱い、保存済みの値がNULLの行だけに一致させる。生成したWeb画面のHostは、比べる値としてのNULLをまだ受け取らない。
+- **行がもうないとき**：読んだ値を述べた更新なので、保存は「読んだ後に行がなくなった」という衝突（`ExpectedStateConflict` の `Missing`）として答える。
+- **状態遷移**：元の状態は宣言から決まり、Hostがそれを読んだ値として渡す。
+- **CLIの予約名**：`expected_null:` は `expected:` と同じく前提の名前で、業務の入力名には使えない。値を付けた場合と、同じ属性に `expected:` も付けた場合は断る。
+- **まだ守れないこと**：Studioの画面は行を読まない。「読んだときの値」は利用者が入力するので、見ずに今の値を入れた場合までは区別できない。無人の実行計画も、読んだ値を入力として受け取る。実行の直前に読み直した値を渡すと、この守りは働かない。
+
+**N-1127-06 の現状（2026-12-26 コード確認）。** Studioの書込み要求は、画面がどのモデルから作られたかを運ばない。入口が比べるのは、要求を受けたときに読んだモデルと、書込みサービスのモデルである（7.1の2）。モデルとサービスを両方とも新しくした後に、開いたままの古い画面から同じ操作IDで送ると、この比較は一致する。直すときの最小の反例は「古い画面で読む → モデルとサービスを新しくする → 古い画面から送る → 書込みサービスの呼出しが0回」である。
 
 ### 5.3 検証コマンド
 
@@ -325,6 +312,36 @@ W7 の「束縛ありの create・update が能力呼出しを通る」は `inte
 
 いずれも**この文書の停止条件**（操作面を実行可否の判定に使わない・`update` の `concurrency` を落とさない）を守れる。判断は #1127 の Owner が行い、本節はその材料として実測値を残す。**私は採用を決めていない。**
 
+**実ブラウザー計測での追加実測（2026-12-07）。** 業務キーの入力欄をrendererの実行UIへ足した後、update を実Chromiumから実行すると、Host合成が語彙を設定していないため次の拒否で止まることを実測した。
+
+```
+capability school.student.save does not declare outcome "updated";
+its declared outcomes are conflict, saved (set Outcomes on this adapter or fix the declaration)
+```
+
+これはAdapterの宣言照合が**正しく働いている**証拠である（宣言外の語で書いたふりをしない）。したがって、update実行の残りの阻害要因は1点に絞られた。**Host合成（`-write-dsn`）が契約の語を設定していない**ことである。選べる道と意味は次のとおりで、判断は #1127 の Owner のもの。**私は採用を決めていない。**
+**複数mappingの作業領域は、語彙の前に契約導出が拒む（2026-12-09 実測）。** `reference/standard-crud/workspace` の update（`ledger.update.sales.order` → `sales.order.cancel`、宣言語は `cancelled`/`conflict`）を実行経路に載せようとして、語彙に届く前に次の拒否を実測した。
+
+```
+data sales.order has more than one persistence mapping, so no contract can choose one
+```
+
+この作業領域は負例を固定するために `sales-core`（読書き）と `sales-archive`（書込み専用）の2つの保存先を持ち、`sales.order` に2つの persistence mapping がある。契約導出はあいまいさを選ばない（`operation_contract.go` の複数mapping拒否）ので、**操作面は出ても契約が出ず、実行UIは動かない**。実Chromiumで formパネルを開くと `OPERATION_NOT_DERIVED` が返ることを実測した。
+
+したがって、語彙導出の一般性を実測できるのは**単一mappingの作業領域だけ**である（`reference/model-driven-pattern/workspace` の `roster` がそれ）。複数mappingの作業領域で導出書込みを実行可能にするには、**別名を指定して契約を選ぶ**仕組みが要る。これは「どの保存先に書くか」を意味として決める判断であり、#1127 の Owner のものである。**私は採用を決めていない。**
+**実験の結果（2026-12-08、選択肢1を実装して実測）。** 業務キーの入力欄を足した renderer（#7563）と、宣言から語彙を導出する合成（規則: 拒否語は create なら `duplicate`・update なら `conflict`、成功語は宣言順で最初の非拒否語）で、update を実Chromium＋実PostgreSQL 17.12 で実行した。
+
+| 手順 | 実測 |
+| --- | --- |
+| `roster.update.school.student` を `student_id=1`・`status=active` で実行 | 結果DOMに **`結果: saved（binding: school.student.save）`** |
+| 独立読取 | `full_name=Ada Lovelace status=active` — **status列だけが pending→active**、full_name は無傷 |
+
+**選択肢1は実在Fixtureに対して動いた。** ただし採用は未決のままである。位置規則（宣言順の最初の非拒否語を成功語とする）が業務として正しいかは Owner の判断であり、この実験は「動くこと」を示しただけで、意味の正しさを述べていない。過程で renderer の閉じた語彙リストが宣言語（`saved`）を拒否する逆説も見つけ、語の形だけを検査する形へ直した（宣言語の照合は capabilityinvoke が既に担う）。
+
+1. **Host合成が、bindingが指すCapabilityの宣言から成功語を読んで設定する。** 汎用で、Workspaceを変えても動く。ただし「成功語が1つ」を仮定する規則（例: `conflict` 以外の最初の語）を導入することになる。宣言だけではどれが成功語かは読めない（`saved` も `cancelled` も宣言に書かれた語で、意味はOwnerのもの）。
+2. **Host合成が、起動時に語彙を引数で受ける。** 意味の判断をHostの運用者に残す。Workspaceごとに設定が要る。
+3. **Adapterを、能力IDごとの語彙で設定できる形に広げる。** 1と2の中間。合成は既定を持ち、運用が上書きする。
+
 ### 選択肢1の実装状況（2026-12-05 実測）
 
 Owner 判断を待たずに確かめられる部分から着手し、**汎用 Adapter を実装した**。ただし実測の結果、**結末の語彙が契約ごとに違う**という、実装だけでは閉じない問題が出た。以下は「実装が適合しているか」の記録であり、**意味受理ではない**。
@@ -396,7 +413,22 @@ Adapter は**宣言外の語を拒否する**（黙って別の語を返さな�
 
 操作面（`operations.DeriveOperationSurface`）は、**表示と識別**にだけ使う。具体的には、呼び手が名指した operation ID から、その操作の種別・binding・origin を解決するために読む。これは「この画面に何が出ていたか」を実行側でも同じ identity にするための読みであり、権限判断ではない。
 
-実行可否は操作面以外が決める。順に、Workspace allowlist、実行サービスの合成（未合成なら `EXECUTION_UNSERVICEABLE`）、derived operation の binding 解決（未解決なら `OPERATION_UNBOUND`）、効果・ガード（digest 照合など）、Grant が判断する。**digest の取得に成功したことや `usable` の表示は、実行権限ではない。** 読取り専用の投影は書込み入口では `OPERATION_NOT_WRITE` として拒否し、これは「操作面が read と分類した」事実の反映であって、read に書込み許可を与える判断ではない。
+実行可否は操作面以外が決める。Studioの実行入口（`internal/studiohost/derived_operation_run.go`）は次の順に確かめ、最初に合わないところで止まる。1〜7で止まった要求は、実行サービスへ届かない。
+
+| 順 | 確かめること | 合わないときの答え |
+| --- | --- | --- |
+| 1 | 許可されたWorkspaceか、書込みサービスが合成されているか、IDが空でないか、Workspaceを読めるか | 入口の拒否、`EXECUTION_UNSERVICEABLE`、`INVALID_ARGUMENT`、読込みの失敗 |
+| 2 | 要求を受けて読んだモデルと、書込みサービスを合成したモデルが同じか（サービスが合成元のモデルを示す場合）。画面が古いかどうかは分からない（5.2のN-1127-06） | `EXECUTION_WORLD_MISMATCH` |
+| 3 | 導出された書込み操作で、実行先が結線されているか | `OPERATION_NOT_DERIVED`、`OPERATION_NOT_WRITE`、`OPERATION_UNBOUND` |
+| 4 | 登録：入力を照合するフォームを導出できるか | `OPERATION_NOT_DERIVED` |
+| 5 | 登録：入力が操作のフォームに合うか。`expectedVersion` のように登録が受け取らない入力も断る。明細集合を持つ登録は、ここでは照合しない。値の規則は[属性操作契約](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)の3.2 | `INVALID_COMMAND_INPUT` |
+| 6 | 更新：版の宣言があり、版が文字列で送られた場合、整数として読めるか（版がない要求は8で断る） | `INVALID_ARGUMENT` |
+| 7 | 更新：版の宣言がない場合、変える項目ごとに読んだ値があるか（5.2のN-1127-03） | `PRECONDITION_REQUIRED` |
+| 8 | 書込み側：更新の可否、値、前提と版、効果・ガード。書く値の規則は[属性操作契約](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)の3.2、比べる値と調べる順は3.3 | 業務結果（`conflict` など）、または失敗 |
+
+1の「書込みサービスが合成されているか」には、まだ決めていない点がある。Workspaceごとにサービスを組み立てるHostが、あるWorkspaceに書込みサービスを渡さなかったとき、Host全体の書込みサービスがあれば、入口はそれを使う。「このWorkspaceは読取り専用」と「設定していないので全体のものを使う」を区別できない。`TestAReadOnlyRootRefusesItsOwnWrites` は、Host全体の書込みサービスがない構成だけを見ている。区別を加えるなら、全体の書込みサービスもある構成の負例と、正しく許可される対照を足す。
+
+4・5は登録、6・7は更新だけを見るので、4・5と6・7の順を入れ替えても結果は変わらない。8で失敗した場合、入口は書き込まれたかを判断できないので、結果不明として返す。実行可否にはGrantの判断も要るが、この経路にはまだ無い（2026-12-26 コード確認）。**digest の取得に成功したことや `usable` の表示は、実行権限ではない。** 読取り専用の投影は書込み入口では `OPERATION_NOT_WRITE` として拒否し、これは「操作面が read と分類した」事実の反映であって、read に書込み許可を与える判断ではない。
 
 この境界は、入口の試験 `internal/studiohost/derived_operation_run_test.go` が固定する。Surface が出さなかった operation は `OPERATION_NOT_DERIVED`、read は `OPERATION_NOT_WRITE`、binding 未解決の write は `OPERATION_UNBOUND` として理由を区別し、いずれも実行サービスへ到達しないことを確かめる。refactor はこの記録の上で再判断し、本Issueでは行わない。
 

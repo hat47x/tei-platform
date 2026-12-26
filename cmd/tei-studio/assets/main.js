@@ -402,6 +402,7 @@ function renderExecutionControls(output, plan) {
     label.appendChild(input);
     form.appendChild(label);
     inputs.push(input);
+    if (plan.asksReadValues) renderReadValue(form, field, inputs);
   }
   // The business key identifies the row a write changes. It is not part of the
   // update scope (a key names a row; the scope names what may change), so it is
@@ -576,6 +577,31 @@ function holdToPattern(input, pattern) {
   });
 }
 
+// renderReadValue asks for the value the caller read before the edit. The save
+// compares it, so another writer's change is answered as a conflict instead of
+// being overwritten. An empty box is an empty text; no value is said separately.
+function renderReadValue(form, field, inputs) {
+  const name = field.label || field.name;
+  const label = document.createElement("label");
+  text(label, "span", name + "（読んだときの値）");
+  const input = document.createElement("input");
+  input.type = "text";
+  input.name = "expected:" + field.attribute;
+  input.setAttribute("data-attribute", "expected:" + field.attribute);
+  label.appendChild(input);
+  form.appendChild(label);
+  inputs.push(input);
+  const none = document.createElement("label");
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.setAttribute("data-read-null", "expected:" + field.attribute);
+  box.addEventListener("change", () => { input.disabled = box.checked; });
+  none.appendChild(box);
+  text(none, "span", name + "は、読んだときに値がなかった（NULL）");
+  form.appendChild(none);
+}
+
+
 // runDerivedOperation sends the entered values to the Host and shows what came
 // back.
 //
@@ -586,6 +612,9 @@ async function runDerivedOperation(output, plan, form) {
   const inputs = {};
   for (const input of form.querySelectorAll("input[data-attribute]")) {
     inputs[input.getAttribute("data-attribute")] = input.value;
+  }
+  for (const box of form.querySelectorAll("input[data-read-null]")) {
+    if (box.checked) inputs[box.getAttribute("data-read-null")] = null;
   }
   // A detail set arrives as JSON the caller typed into its textarea. It is
   // parsed here rather than sent as a string, because the Host reads a set of

@@ -251,8 +251,9 @@ func TestUpdateChangesTheNamedColumnAndIsObserved(t *testing.T) {
 	// declares `write school.student.status`. The expectation comes from that
 	// declaration, not from what the adapter happens to accept.
 	result, err := adapter.Invoke(context.Background(), "school.student.save", map[string]any{
-		"school.student.student_id": int64(1),
-		"school.student.status":     "active",
+		"school.student.student_id":      int64(1),
+		"school.student.status":          "active",
+		"expected:school.student.status": nil,
 	})
 	if err != nil {
 		t.Fatalf("update must complete: %v", err)
@@ -491,8 +492,9 @@ func TestUpdateWithExpectedStateRefusesAStaleCaller(t *testing.T) {
 
 	// A second writer moves the writable value.
 	if _, err := adapter.Invoke(context.Background(), "school.student.save", map[string]any{
-		"school.student.student_id": int64(1),
-		"school.student.status":     "active",
+		"school.student.student_id":      int64(1),
+		"school.student.status":          "active",
+		"expected:school.student.status": nil,
 	}); err != nil {
 		t.Fatalf("second writer: %v", err)
 	}
@@ -578,5 +580,56 @@ func TestCreateWithNoStorableColumnIsRefused(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("a create whose input the mapping does not store must be refused")
+	}
+}
+
+// TestUpdateWithoutTheReadValueChangesNothing is N-1127-03: a caller that does
+// not say what it read cannot be told from a stale one.
+func TestUpdateWithoutTheReadValueChangesNothing(t *testing.T) {
+	writer, reader, _ := openTestDatabase(t)
+	adapter := newAdapter(t, writer)
+	if _, err := writer.Exec(`INSERT INTO students (student_id, full_name, status) VALUES (1, 'Ada', 'theirs'), (2, 'Bob', NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	status := func(id int) string {
+		t.Helper()
+		var got sql.NullString
+		if err := reader.QueryRow(`SELECT status FROM students WHERE student_id = ?`, id).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if !got.Valid {
+			return "NULL"
+		}
+		return got.String
+	}
+	const attribute, expected = "school.student.status", "expected:school.student.status"
+	for _, c := range []struct {
+		name    string
+		id      int
+		read    map[string]any
+		outcome core.LocalName
+		want    string
+	}{
+		{"nothing stated", 1, nil, "", "theirs"},
+		{"another attribute stated", 1, map[string]any{"expected:school.student.full_name": "Ada"}, "", "theirs"},
+		{"no value stated for a stored one", 1, map[string]any{expected: nil}, standardadapter.OutcomeConflict, "theirs"},
+		{"a value stated for none", 2, map[string]any{expected: ""}, standardadapter.OutcomeConflict, "NULL"},
+		{"none stated for none", 2, map[string]any{expected: nil}, standardadapter.OutcomeUpdated, "mine"},
+		{"the stored value stated", 1, map[string]any{expected: "theirs"}, standardadapter.OutcomeUpdated, "mine"},
+	} {
+		inputs := map[string]any{"school.student.student_id": int64(c.id), attribute: "mine"}
+		for name, value := range c.read {
+			inputs[name] = value
+		}
+		result, err := adapter.Invoke(context.Background(), "school.student.save", inputs)
+		if refused := c.outcome == ""; refused != (err != nil) || result.Outcome != c.outcome {
+			t.Errorf("%s: outcome=%q err=%v, want %q", c.name, result.Outcome, err, c.outcome)
+		}
+		if err != nil && !strings.Contains(err.Error(), "does not state the value read for "+attribute) {
+			t.Errorf("%s: refused for another reason: %v", c.name, err)
+		}
+		if got := status(c.id); got != c.want {
+			t.Errorf("%s: stored status=%s, want %s", c.name, got, c.want)
+		}
 	}
 }
