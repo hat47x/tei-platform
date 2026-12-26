@@ -97,6 +97,7 @@ sequenceDiagram
 
 `TypingPattern` は②が受ける値をすべて通すので、`typing` がある欄では、画面だけで断られる値はない。打つ途中では決められないもの（実在する日か、UTCで何年か）は②で断る。
 
+- **必須と更新**：「値が必須の項目」は、属性の `required` で決まる。列が `NOT NULL` であることとは別で、`required` でない文字の項目は `NOT NULL` の列にも空文字を保存できる。更新では、**変えた値**が空なら断る。保存済みの空文字をそのまま送り返す更新は通す（ほかの項目を直せるように）。同じ値かどうかは、送られた `expected:` と文字が同じかで見る。
 - **値の集合**は `CheckInputValue` の外で検査する。Studioは入口（`validateDerivedCreateInputs`）、宣言した作成は `checkValueDomains`。任意の文字の項目の空は、この節の「空」の行に従う。宣言した作成は今、それも集合の外として断るので、そろえる。
 - **残る重複**：対話の `dialoguePrimitiveRefusal` は、数と真偽を自分で読む。Studioの作成はこの節の検査も通すので、広く受けることはない。ただし、値が必須の文字の項目に空白だけを入れると、`CheckInputValue` は受けるが、対話の検査が断る（宣言した作成は受ける）。対話だけの入口では、桁・日付・日時を見ない。
 - **API文書（`operation-api`）の投影**：#1127 で「入口は変えず、文書を入口に合わせる」と決めた（2026-12-26、DSH-05・MIMO-06も同意）。値の規則はこの節 §3.2 を正本とする。作成・更新の**項目と必須**は操作の導出の設計 `DERIVED_CRUD_OPERATION_DESIGN` §2 の**束ねた入力（`Command.Inputs`）**が正本（API文書は束ねていないDB列の `written_by` などを必須に出さない）。`expected` は §3.3、`expectedVersion` は §2.1、`workspaceRevision` は §2 に置き、この属性契約には置かない。`expected` は比較の文字列スナップショットであり、整数・真偽の入力の型統一でJSONの数・真偽へ変えない（MIMO-06 8088111320）。段1＝項目・必須を束ねた入力へ（C05 48096e00be試作、#9369/#9399後）、段2＝整数・真偽をJSON文字列、小数は `.5`・`5.`・`+1`、時刻は `HH:MM`、任意項目は空に `""`（`null` ではなく）、とAPI文書の型・空・時刻を入口にそろえる。**実行入口はJSONの数・真偽・`null` を受けず、受ける値を広げない。** 今の差の表は [作成](https://github.com/hat47x/tei-platform/issues/1127#issuecomment-8087079059)・[更新](https://github.com/hat47x/tei-platform/issues/1127#issuecomment-8087550716)。文書への反映は段2のDraftと一緒（C05）。
