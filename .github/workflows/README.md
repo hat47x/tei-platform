@@ -89,6 +89,7 @@
 | [`tei-reference-project-advice-lit-browser-ci.yml`](tei-reference-project-advice-lit-browser-ci.yml) | TEI 案件Lit実Chrome参照検証 | `pull_request` | はい |
 | [`tei-reference-project-advice-lit-ci.yml`](tei-reference-project-advice-lit-ci.yml) | TEI 案件Go・Lit補助参照テスト | `pull_request` | はい |
 | [`tei-reference-regulation-governance-ci.yml`](tei-reference-regulation-governance-ci.yml) | TEI regulation governance reference | `pull_request`, `push` | はい |
+| [`tei-reference-tools-postgres-ci.yml`](tei-reference-tools-postgres-ci.yml) | TEI 参照ツールの未実行だった実PostgreSQL試験 | `pull_request`, `push`, `schedule`, `workflow_dispatch` | はい |
 | [`tei-reference-xtea-model-cli-ci.yml`](tei-reference-xtea-model-cli-ci.yml) | X-TEAモデルCLIの検査 | `pull_request`, `push` | はい |
 | [`tei-regulation-governance-postgres-ci.yml`](tei-regulation-governance-postgres-ci.yml) | TEI 規程ガバナンスの実PostgreSQL受入 | `pull_request` | はい |
 | [`tei-remote-supply-buyer-postgres-ci.yml`](tei-remote-supply-buyer-postgres-ci.yml) | TEI remote-supply buyer handoff against disposable PostgreSQL | `pull_request`, `push` | はい |
