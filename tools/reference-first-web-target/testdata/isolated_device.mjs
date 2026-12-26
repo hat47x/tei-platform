@@ -3,7 +3,7 @@
 // the workspace, browser profile, credentials or host network namespace.
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readlinkSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -31,6 +31,9 @@ const namespace = name => readlinkSync("/proc/self/ns/" + name);
 // Run as the unprivileged entrypoint. Application origins stay unchanged:
 // guest loopback connects to two specific Unix sockets, not a general proxy.
 async function guest() {
+  const cg = f => { try { return readFileSync("/sys/fs/cgroup/" + f, "utf8").trim().replace(/\n/g, " "); } catch (e) { return e.code; } };
+  let seen = "";
+  setInterval(() => { const now = "pids peak=" + cg("pids.peak") + " events=" + cg("pids.events"); if (now !== seen) { seen = now; console.error("PROBE current=" + cg("pids.current") + " " + now); } }, 200);
   process.stdin.on("end", () => process.exit(0)).resume();
   for (const port of process.argv.slice(3)) {
     await listen(loopback(Number(port)), socket => bridge(socket, createConnection("/links/" + port)));
@@ -97,7 +100,7 @@ export async function launchDevice({ ports, chromium }) {
     child = spawn("docker", [
       "run", "--pull=never", "--rm", "-i", "--init", "--name", name,
       "--network", name, "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-      "--user", process.getuid() + ":" + process.getgid(), "--pids-limit=192",
+      "--user", process.getuid() + ":" + process.getgid(), "--pids-limit=1024",
       "--tmpfs", "/tmp:rw,nosuid,nodev,size=384m,mode=1777", "--env", "HOME=/tmp",
       ...mount(links, "/links"), ...mount(fileURLToPath(import.meta.url), "/guest.mjs"),
       ...mount(process.execPath, "/node"), ...mount(root, "/chromium"),

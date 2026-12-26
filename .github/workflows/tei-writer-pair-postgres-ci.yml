@@ -88,7 +88,7 @@ jobs:
           TEI_BROWSER_BINARY="$(command -v google-chrome)"
           export TEI_BROWSER_BINARY
           # 使い捨てのKeycloakにログインし、別の端末から照会する。
-          for n in 1 2 3 4 5 6 7 8; do bash tools/reference-first-web-target/run-oidc-writer.sh >"$RUNNER_TEMP/o" 2>&1 && echo "run $n ok" || { echo "run $n FAILED"; grep -vE "independent DB|normal Host reply" "$RUNNER_TEMP/o" | tail -25; bad=1; }; done; [[ -z "${bad:-}" ]]
+          for n in 1 2 3 4 5 6 7 8 9 10; do bash tools/reference-first-web-target/run-oidc-writer.sh >"$RUNNER_TEMP/o" 2>&1 && echo "run $n ok" || { echo "run $n FAILED"; grep -E "did not finish|--- FAIL|rror" "$RUNNER_TEMP/o" | tail -8; bad=1; }; echo "run $n pids: $(grep PROBE "$RUNNER_TEMP/o" | sort -t= -k3 -n | tail -1) refused: $(grep PROBE "$RUNNER_TEMP/o" | grep -vc "max 0")"; done; [[ -z "${bad:-}" ]]
       - name: 検証後の対象版と作業領域を確認
         if: always()
         shell: bash
