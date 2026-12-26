@@ -26,7 +26,7 @@ database sales_core {
 - この手順の `db-introspect`・`adoption-plan`・`validate` は、どちらでも同じように使えます。ただし `-aspect overview` は、`external-observed` のDBを `unmanaged` として合計から除きます。
 - `managed-here` へ切り替えるのは、残す列と制約をすべて写像に書き、`adoption-plan` の `unmappedInMapping` が空になってからです。写像に無い外部キー・一意制約・索引と、列の既定値は `unmappedInMapping` に出ません。切り替えた直後に `database-reconcile` の差分を読み、意図しない `drop-*` と `alter-column` が無いことを確かめます。
 - 差分が無くても、DBが宣言と同じとは限りません。`CHECK` 制約とトリガーは観測せず、差分にも通知にも出ません。書き込みのときには働くので、DBの定義を別に確かめます。計画の規則は[データモデルと物理DBの往復](../plan/design/DATA_MODEL_PHYSICAL_DB_ROUNDTRIP_2026-12.md)の3.1に、扱わない項目は同じ文書の§8に、SQLiteで観測しない項目は[SQLiteの制限](../plan/design/SQLITE_INTROSPECTION_LIMITATIONS_2026-11.md)の2章にあります。
-- 破壊的な文は `-allow-destructive <版ID>` で名指したときだけ実行されます。名指しは「消してよい」という指示です。写像の書き漏らしかどうかは検査しません。
+- 破壊的な文は `-allow-destructive <版ID>` で名指したときだけ実行されます（履歴も表も無いDBに最初に適用する版だけは、名指しは要りません）。名指しは「消してよい」という指示です。写像の書き漏らしかどうかは検査しません。
 
 ## 1. 既存DBを観測する
 
