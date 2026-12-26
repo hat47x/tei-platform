@@ -66,7 +66,7 @@
 | 日付 | `YYYY-MM-DD`。0001〜9999年 | 実在しない日 | 同じ日 |
 | 日時 | 時差つき。秒の小数は6桁まで（7桁目から先が0だけなら受ける）。UTCで0001〜9999年 | 時差なし、7桁以上の秒 | 同じ瞬間（UTC） |
 | 時刻 | 時と分 | `24:00` | `HH:MM`（`9:05` は `09:05`） |
-| 値の集合がある型 | 宣言した値だけ（§3の5） | 集合にない値 | そのまま |
+| 値の集合がある型 | 宣言した値（§3の5）と、下の「空」の行の空 | 集合にない値 | そのまま |
 | 空 | 文字は、空文字のまま保存する。文字以外は、列がNULLを許せばNULL | 値が必須の項目。文字以外で、列がNULLを許さない項目 | 左のとおり |
 
 `max-length` は意味の上限、`varchar(n)` は保存先の幅であり、別の事実である。列が幅を書かなければ、DDLは `max-length` から幅を作る（`WithSemanticVarcharWidths`）。`text` の列は幅を持てないので、DBは `max-length` を守らない。どちらの場合も、入口が同じ上限で断る。
@@ -84,7 +84,7 @@ sequenceDiagram
   画面->>入口: 作成
   Note over 入口: ②保存の前：CheckInputValue。断れば0行で、項目名と理由を返す
   入口->>DB: 1行を書く
-  Note over 入口,DB: ③書く直前：Adapterが日付・日時などの正準形を確かめる
+  Note over 入口,DB: ③書く直前：Adapterが日付・日時の正準形を確かめる
 ```
 
 | 時点 | Studioの作成 | 宣言した作成ページ（生成Web） | 更新 |
@@ -93,11 +93,11 @@ sequenceDiagram
 | ②保存の前 | `CheckInputValue`。数の前後の空白と `TRUE` などは、この入口で読み替えてから渡す | [#9399](https://github.com/hat47x/tei-platform/pull/9399) は自前の検査を持つ。#9442 の後に `CheckInputValue` へ置き換える | 宣言した更新は、置き換えの後、**変えた項目だけ**を検査する。Studioの更新は③だけ |
 | ③書く直前 | [#9425](https://github.com/hat47x/tei-platform/pull/9425) | `saveunit` が型だけを確かめる（長さと桁は見ない） | #9425。比べる値（`expected:`）は、保存済みの範囲外の日時とも比べられる |
 
-`TypingPattern` は②が受ける値をすべて通すので、画面だけで断られる値はない。打つ途中では決められないもの（実在する日か、UTCで何年か）は②で断る。
+`TypingPattern` は②が受ける値をすべて通すので、`typing` がある欄では、画面だけで断られる値はない。打つ途中では決められないもの（実在する日か、UTCで何年か）は②で断る。
 
-- **値の集合**は `CheckInputValue` の外で検査する。Studioは `BuildDialogueBinding`、宣言した作成は `checkValueDomains`。
-- **残る重複**：対話の `dialoguePrimitiveRefusal` は、数と真偽を自分で読む。Studioの作成はこの節の検査も通すので、広く受けることはない。対話だけの入口では、桁・日付・日時を見ない。
-- **対象外**：`json` の列、PostgreSQL以外のDB、明細の集合。
+- **値の集合**は `CheckInputValue` の外で検査する。Studioは入口（`validateDerivedCreateInputs`）、宣言した作成は `checkValueDomains`。任意の文字の項目の空は、この節の「空」の行に従う。宣言した作成は今、それも集合の外として断るので、そろえる。
+- **残る重複**：対話の `dialoguePrimitiveRefusal` は、数と真偽を自分で読む。Studioの作成はこの節の検査も通すので、広く受けることはない。ただし、値が必須の文字の項目に空白だけを入れると、`CheckInputValue` は受けるが、対話の検査が断る（宣言した作成は受ける）。対話だけの入口では、桁・日付・日時を見ない。
+- **対象外**：`json` の列（画面は従来どおり `maxlength` で止めるので、絵文字などを短く数える）、文字の列に置いた数や時刻の長さ（DBが断る）、PostgreSQL以外のDB、明細の集合。
 - **試験**：`TestTheSharedValueCheck`（値ごとの期待。①が②より狭くないことも見る）、`TestAnInputIsHeldToTheDeclaredLengthOfItsAttribute`（2つの長さ）。
 
 ## 4. 消費者の適用
