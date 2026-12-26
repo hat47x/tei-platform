@@ -398,10 +398,13 @@ resume_request 列には、対象行のキーと、検査済みの要求全体�
 
 ~~~sql
 UPDATE public.tei_update_receipts SET resume_request = NULL, pending_owner = NULL
-WHERE resume_request IS NOT NULL AND recorded_at < now() - interval '30 days';
+WHERE (resume_request IS NOT NULL OR pending_owner IS NOT NULL)
+  AND recorded_at < now() - interval '30 days';
 ~~~
 
 空にした後は、「未確認の保存を探す」に出ず、別のタブからの照会は `LOOKUP_NOT_RECORDED` になり、画面は結果不明のままにする。未実施とは答えない。元のタブからの照会は元の本文を送るので、記録の行が残っていれば確定を確かめられる。結果不明のまま元のタブを閉じた保存は、その後にこの列を空にすると、確定していた場合でも、同じブラウザではその行を保存できなくなる。ブラウザの目印を消すか、画面を生成し直すまで続く。日数は、結果不明の保存を確かめ終えるのに十分な長さにする。行ごと消すと、どちらの照会でも確定できず、元のタブでも試行を閉じられない。この操作はバックアップの中の値を消さない。
+
+`resume_request` に元の本文を残していた開発中の版で書いた記録は、試行の持ち主の計算が違うため、この版では元のタブからも別のタブからも照会できず、結果不明のまま残る。記録には値の平文も残る。その版を使ったDBでは、切り替える前に、結果不明の保存を元の版で確かめ、日数を待たずに2つの列を空にする。
 
 - 保存は POST <操作経路> に X-Tei-Attempt（小文字16進32桁）を指定する。照会は POST <操作経路>/result に同じIDと元の本文を渡し、X-Tei-Lookup を 1 にする。再開時は本文の代わりに `{"resume":true}` だけを送り、Hostが当該DBの記録からキーと要約値を読み、試行の持ち主と照合する。経路とヘッダを両方検査し、照会では更新を実行しない。
 - Hostはその時点のセッション、CSRF、操作権限、業務対象の範囲を確認する。試行ID、認証主体、業務主体、操作、入力と事前条件（明細を照合する操作では、読んだ明細の `detail_digest` も含む）、Workspace版、Writer、クラスタ識別子とDB名を既存の記録のownerに結び付け、記録の更新対象も照合する。試行IDだけでは開示しない。

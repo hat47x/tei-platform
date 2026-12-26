@@ -2514,6 +2514,10 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		alter("{requestDigest}", strings.Repeat("0", 64))
 		ask(resume, http.StatusBadGateway, "409 LOOKUP_NOT_RECORDED")
 		restore()
+		readme, err := os.ReadFile("README.md")
+		if err != nil {
+			t.Fatal(err)
+		}
 		// Clearing the column after a retention period ends the lookup from another
 		// tab. It never says that the save did not happen, and the original request
 		// still confirms it from the rest of the receipt.
@@ -2546,6 +2550,39 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 			}
 		}
 		list()
+		// The documented cleanup leaves a recent row alone. It also finishes a row
+		// whose request alone was cleared before, and keeps the rest of the receipt.
+		_, cleanup, _ := strings.Cut(string(readme), "~~~sql\nUPDATE public.tei_update_receipts SET resume_request")
+		cleanup, _, documented := strings.Cut(cleanup, "~~~")
+		if !documented {
+			t.Fatal("README.md does not state the cleanup")
+		}
+		clean := func(want int64) {
+			t.Helper()
+			done, err := p.selectedDB.Exec("UPDATE public.tei_update_receipts SET resume_request" + cleanup)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := done.RowsAffected(); err != nil || n != want {
+				t.Fatalf("documented cleanup changed %d rows, want %d: %v", n, want, err)
+			}
+		}
+		clean(0)
+		if _, err := p.selectedDB.Exec("update public.tei_update_receipts set recorded_at=recorded_at-interval '31 days' where operation_id=$1", attempt); err != nil {
+			t.Fatal(err)
+		}
+		clean(1)
+		clean(0)
+		var kept bool
+		if err := p.selectedDB.QueryRow(`select to_jsonb(r)-'recorded_at' = ($2::jsonb-'recorded_at') || '{"resume_request":null,"pending_owner":null}'
+			from public.tei_update_receipts r where operation_id=$1`, attempt, saved).Scan(&kept); err != nil || !kept {
+			t.Fatalf("documented cleanup must empty the two columns and nothing else: %v", err)
+		}
+		ask(stated(), http.StatusOK, "200 LOOKUP_CONFIRMED")
+		if _, err := p.selectedDB.Exec(`update public.tei_update_receipts r set recorded_at=s.recorded_at, pending_owner=s.pending_owner
+			from jsonb_populate_record(null::public.tei_update_receipts,$2::jsonb) s where r.operation_id=$1`, attempt, saved); err != nil {
+			t.Fatal(err)
+		}
 		restore()
 		list(attempt)
 		ask(resume, http.StatusOK, "200 LOOKUP_CONFIRMED")
