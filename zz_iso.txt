@@ -1,0 +1,164 @@
+//go:build !tei_order_only && !tei_repair_only
+
+package main
+
+import (
+	"context"
+	"database/sql"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestReview01LocalLineWiring(t *testing.T) {
+	db, err := sql.Open("pgx", "postgres://x:x@127.0.0.1:1/x?connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := buildGuardWiring(t, normalStartWorkspace(t), normalStartOperationID, normalStartHostAction, db, nil)
+	t.Logf("LOCAL %v", host.update.Mutable)
+}
+
+type isoAnswer struct {
+	code          int
+	refusal, text string
+}
+
+// sendWhile starts the save, reports whether it ended or waited for a lock, then runs release and returns the answer.
+func sendWhile(t *testing.T, db *sql.DB, host guardWiringFixture, base string, body map[string]any, release func()) (bool, isoAnswer) {
+	done := make(chan isoAnswer, 1)
+	go func() {
+		code, answer := host.send(t, base, body)
+		done <- isoAnswer{code, answer.Code, answer.Message}
+	}()
+	for end := time.Now().Add(8 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		select {
+		case got := <-done:
+			release()
+			return false, got
+		default:
+		}
+		var waited bool
+		if err := db.QueryRow(`select exists(select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock')`).Scan(&waited); err != nil {
+			t.Fatal(err)
+		}
+		if waited {
+			release()
+			return true, <-done
+		}
+	}
+	t.Fatal("the save neither ended nor waited")
+	return false, isoAnswer{}
+}
+
+// Does an ordinary TEI update of one line wait for a session that holds the header FOR UPDATE?
+func TestReview01LineUpdateAndTheHeaderLock(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	host := buildGuardWiring(t, normalStartWorkspace(t), normalStartOperationID, normalStartHostAction, db, nil)
+	server := httptest.NewServer(host.wiring.Handler)
+	t.Cleanup(server.Close)
+	var order, price string
+	if err := db.QueryRow(`select order_id::text, unit_price::text from public.order_lines where order_line_id=3`).Scan(&order, &price); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback()
+	if _, err := holder.Exec(`select 1 from public.orders where order_id=` + order + ` for update`); err != nil {
+		t.Fatal(err)
+	}
+	waited, got := sendWhile(t, db, host, server.URL, map[string]any{"order_line_id": "3", "unit_price": "777", "expected": map[string]string{"unit_price": price}, "expectedVersion": "1", "workspaceRevision": host.revision}, func() {})
+	var line, header string
+	if err := db.QueryRow(`select unit_price::text||' v'||row_version, (select 'v'||row_version from public.orders where order_id=`+order+`) from public.order_lines where order_line_id=3`).Scan(&line, &header); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("RESULT line-update while header %s is locked: waited=%v %d %s %s | line %s -> %s, header %s", order, waited, got.code, got.refusal, got.text, price, line, header)
+}
+
+func TestReview01DefaultIsolation(t *testing.T) {
+	admin := normalStartDB(t)
+	normalStartLineTables(t, admin)
+	if _, err := admin.Exec(`create table if not exists public.zz_batch (note text)`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = admin.Exec(`alter database tei_fixture reset default_transaction_isolation`)
+		_, _ = admin.Exec(`drop table if exists public.zz_batch`)
+	})
+	root := dayFormWorkspace(t, false)
+	for _, level := range []string{"read committed", "repeatable read", "serializable"} {
+		if _, err := admin.Exec(`alter database tei_fixture set default_transaction_isolation = '` + level + `'`); err != nil {
+			t.Fatal(err)
+		}
+		db := normalStartDB(t)
+		host := buildGuardWiring(t, root, dayFormOperation, normalStartTransitionAction, db, nil)
+		server := httptest.NewServer(host.wiring.Handler)
+		body := func() map[string]any {
+			return map[string]any{"order_id": "1001", "ordered_on": "2026-11-06", "expected": map[string]string{"ordered_on": "2026-11-05"}, "expectedVersion": "1", "workspaceRevision": host.revision}
+		}
+		row := func() (out string) {
+			if err := admin.QueryRow(`select to_char(ordered_on,'YYYY-MM-DD')||' v'||row_version||' '||coalesce(external_id,'-') from public.orders where order_id=1001`).Scan(&out); err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+		reset := func() {
+			detailGuardExec(t, admin, `update public.orders set row_version=1, ordered_on='2026-11-05', external_id=null where order_id=1001`, `delete from public.zz_batch`)
+		}
+		for _, scene := range []struct{ name, change string }{
+			{"alone", ""},
+			{"version moved while waiting", `update public.orders set row_version=2, ordered_on='2026-11-07' where order_id=1001`},
+			{"undeclared column changed while waiting", `update public.orders set external_id='x' where order_id=1001`},
+		} {
+			reset()
+			if scene.change == "" {
+				code, answer := host.send(t, server.URL, body())
+				t.Logf("RESULT default=%s %s: %d %s %s | row %s", level, scene.name, code, answer.Code, answer.Message, row())
+				continue
+			}
+			other, err := admin.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := other.Exec(scene.change); err != nil {
+				t.Fatal(err)
+			}
+			waited, got := sendWhile(t, admin, host, server.URL, body(), func() {
+				if err := other.Commit(); err != nil {
+					t.Error(err)
+				}
+			})
+			t.Logf("RESULT default=%s %s: waited=%v %d %s %s | row %s", level, scene.name, waited, got.code, got.refusal, got.text, row())
+		}
+		// A closing job and a report outside TEI rely on SERIALIZABLE. The job reads the order, TEI changes it,
+		// the report sees the change but no closing row, and then the job writes the value it read.
+		reset()
+		ctx := context.Background()
+		serial := func() *sql.Tx {
+			tx, err := admin.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return tx
+		}
+		job := serial()
+		var read, seen string
+		if err := job.QueryRow(`select ordered_on::text from public.orders where order_id=1001`).Scan(&read); err != nil {
+			t.Fatal(err)
+		}
+		code, answer := host.send(t, server.URL, body())
+		report := serial()
+		var closed int
+		first := report.QueryRow(`select ordered_on::text from public.orders where order_id=1001`).Scan(&seen)
+		second := report.QueryRow(`select count(*) from public.zz_batch`).Scan(&closed)
+		third := report.Commit()
+		_, writeErr := job.Exec(`insert into public.zz_batch values ('closed at ' || $1::text)`, read)
+		commitErr := job.Commit()
+		t.Logf("RESULT default=%s outside serializable job: TEI %d %s | report saw %s, closed rows %d (%v %v %v) | job write=%v commit=%v", level, code, answer.Code, seen, closed, first, second, third, writeErr, commitErr)
+		server.Close()
+		_ = db.Close()
+	}
+}
