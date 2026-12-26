@@ -831,7 +831,11 @@ func TestDeclaredReceiptOwnerBindsOriginalAttempt(t *testing.T) {
 	principal := webcomposition.Principal{Issuer: "test", Subject: "user"}
 	req := command.Request{Application: "order_entry", Pattern: "edit", Capability: "update",
 		Inputs: map[string]string{"line": "3", "price": "35", "expected:price": "25", "expected_version": "2"}}
-	owner := func() string { return declaredReceiptOwner(cfg, principal, "linked", "attempt", "rev1", req) }
+	update := operations.DeclaredUpdate{Key: []string{"line"}}
+	bind := func(subject, id, revision string) string {
+		return declaredReceiptOwner(cfg, principal, subject, id, revision, req, *keepDeclaredAttempt(id, update, req))
+	}
+	owner := func() string { return bind("linked", "attempt", "rev1") }
 	original := owner()
 	for label, field := range map[string]*string{
 		"database": &cfg.WriterDatabase, "cluster": &cfg.WriterSystemID, "writer": &cfg.Writer,
@@ -881,7 +885,7 @@ func TestDeclaredReceiptOwnerBindsOriginalAttempt(t *testing.T) {
 		t.Fatal("same attempt did not reproduce its identity")
 	}
 	for _, parts := range [][3]string{{"other", "attempt", "rev1"}, {"linked", "next", "rev1"}, {"linked", "attempt", "rev2"}} {
-		if declaredReceiptOwner(cfg, principal, parts[0], parts[1], parts[2], req) == original {
+		if bind(parts[0], parts[1], parts[2]) == original {
 			t.Errorf("ignored subject, attempt or revision change: %v", parts)
 		}
 	}
@@ -956,7 +960,7 @@ func TestBindingAnAttemptKeepsTheCallAndEveryPrecondition(t *testing.T) {
 			Authorize:  func(context.Context, webcomposition.Principal, string) (bool, error) { return true, nil },
 			Audit:      func(webcomposition.AuditRecord) {},
 			Invoke: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				bound, ok := bindDeclaredAttempt(w, r, lookup, declaredUpdateStartupConfig{Writer: "w"}, update, "rev", "subject", call)
+				bound, ok := bindDeclaredAttempt(w, r, lookup, declaredUpdateStartupConfig{Writer: "w"}, update, "rev", "subject", call, nil)
 				if !ok {
 					return
 				}
@@ -1090,37 +1094,61 @@ func TestResumeRequiresExplicitWriterAndAttempt(t *testing.T) {
 func TestDeclaredResumeChecksOwnerBeforeScope(t *testing.T) {
 	cfg := declaredUpdateStartupConfig{Writer: "primary", WriterDatabase: "sales"}
 	principal := webcomposition.Principal{Subject: "user"}
-	update := operations.DeclaredUpdate{Application: "order_entry", Pattern: "edit", Capability: "update", Key: []string{"id"}, Mutable: map[string]string{"price": "line.price"}, Versioned: true}
-	req := command.Request{Application: "order_entry", Pattern: "edit", Capability: "update", Inputs: map[string]string{"id": "3", "price": "35", "expected:line.price": "25", "expected_version": "2"}}
-	owner := declaredReceiptOwner(cfg, principal, "linked", "attempt", "rev1", req)
-	material := []byte(`{"id":"3","price":"35","expected":{"price":"25"},"expectedVersion":"2","workspaceRevision":"rev1"}`)
-	valid := func() bool {
-		return matchesDeclaredMaterial(material, owner, cfg, principal, "linked", "attempt", "rev1", update)
+	update := operations.DeclaredUpdate{Application: "order_entry", Pattern: "edit", Capability: "update", Key: []string{"id", "line"}, Mutable: map[string]string{"price": "line.price"}, Versioned: true}
+	req := command.Request{Application: "order_entry", Pattern: "edit", Capability: "update", DetailDigest: "DETAIL",
+		Inputs: map[string]string{"id": "3", "line": "4", "price": "NEW-VALUE", "expected:line.price": "OLD-VALUE", "expected_version": "VERSION"}}
+	kept := keepDeclaredAttempt("attempt", update, req)
+	owner := declaredReceiptOwner(cfg, principal, "linked", "attempt", "rev1", req, *kept)
+	raw, err := json.Marshal(kept)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !valid() {
-		t.Fatal("a matching receipt did not restore the original request")
+	material := string(raw)
+	// The key and a digest, and nothing else a person entered or was shown.
+	if want := `{"key":{"id":"3","line":"4"},"inputs":"` + kept.Inputs + `"}`; material != want || len(kept.Inputs) != 64 {
+		t.Fatalf("kept %s, want %s", material, want)
+	}
+	valid := func(material string) bool {
+		_, ok := matchesDeclaredMaterial([]byte(material), owner, cfg, principal, "linked", "attempt", "rev1", update)
+		return ok
+	}
+	if !valid(material) {
+		t.Fatal("a matching receipt did not restore the original key")
 	}
 	cfg.WriterDatabase = "other"
-	if valid() {
+	if valid(material) {
 		t.Fatal("accepted a copy on another database")
 	}
 	cfg.WriterDatabase = "sales"
 	principal.Subject = "stranger"
-	if valid() {
+	if valid(material) {
 		t.Fatal("accepted a different principal")
 	}
 	principal.Subject = "user"
-	digest := "sha256:" + strings.Repeat("ab", 32)
-	req.DetailDigest, update.DetailRelation = digest, "order_line"
-	owner = declaredReceiptOwner(cfg, principal, "linked", "attempt", "rev1", req)
-	material = []byte(`{"id":"3","price":"35","expected":{"price":"25"},"expectedVersion":"2","workspaceRevision":"rev1","` + operations.DeclaredUpdateDetailDigestField + `":"` + digest + `"}`)
-	if !valid() {
-		t.Fatal("the detail set that was read is not part of the restored request")
+	for name, changed := range map[string]string{
+		"another row":     strings.Replace(material, `"id":"3"`, `"id":"5"`, 1),
+		"another digest":  strings.Replace(material, kept.Inputs, strings.Repeat("0", 64), 1),
+		"a missing key":   strings.Replace(material, `,"line":"4"`, "", 1),
+		"an empty key":    strings.Replace(material, `"line":"4"`, `"line":""`, 1),
+		"a further key":   strings.Replace(material, `"line":"4"`, `"line":"4","x":"1"`, 1),
+		"the whole input": `{"id":"3","line":"4","price":"NEW-VALUE","expected":{"price":"OLD-VALUE"},"expectedVersion":"VERSION","workspaceRevision":"rev1"}`,
+		"nothing":         "", "not JSON": "x",
+	} {
+		if changed == material || valid(changed) {
+			t.Errorf("accepted %s: %s", name, changed)
+		}
 	}
-	req.DetailDigest, update.DetailRelation = "", ""
-	owner = declaredReceiptOwner(cfg, principal, "linked", "attempt", "rev1", req)
-	material = []byte(`{"id":"3","price":"36","expected":{"price":"25"},"expectedVersion":"2","workspaceRevision":"rev1"}`)
-	if valid() {
-		t.Fatal("accepted changed input")
+	// Every submitted value reaches the owner through the digest.
+	for name := range req.Inputs {
+		saved := req.Inputs[name]
+		req.Inputs[name] = saved + "1"
+		if keepDeclaredAttempt("attempt", update, req).Inputs == kept.Inputs {
+			t.Errorf("input %s is not in the digest", name)
+		}
+		req.Inputs[name] = saved
+	}
+	req.DetailDigest = "OTHER"
+	if keepDeclaredAttempt("attempt", update, req).Inputs == kept.Inputs {
+		t.Error("the detail set that was read is not in the digest")
 	}
 }

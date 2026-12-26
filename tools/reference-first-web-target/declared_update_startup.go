@@ -399,9 +399,13 @@ func buildDeclaredUpdateWiring(
 				refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_ATTEMPT", "a resumable save requires a bound attempt")
 				return
 			}
+			var kept *declaredKept
 			if lookup {
 				subjectID, ok := subject()
-				if !ok || !restoreDeclaredAttempt(w, r, config, update, revision, subjectID, store) {
+				if !ok {
+					return
+				}
+				if kept, ok = restoreDeclaredAttempt(w, r, config, update, revision, subjectID, store); !ok {
 					return
 				}
 			}
@@ -417,7 +421,7 @@ func buildDeclaredUpdateWiring(
 					refuseDeclaredUpdate(w, http.StatusForbidden, "ATTEMPT_UNAVAILABLE", "this Host cannot verify the attempt")
 					return call, false
 				}
-				return bindDeclaredAttempt(w, r, lookup, config, update, revision, subjectID, call)
+				return bindDeclaredAttempt(w, r, lookup, config, update, revision, subjectID, call, kept)
 			}
 			if !orderScoped {
 				subjectID, ok := subject()

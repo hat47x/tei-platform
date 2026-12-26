@@ -25,7 +25,7 @@ const declaredReceipts saveunit.ReceiptTable = "public.tei_update_receipts"
 // bindDeclaredAttempt runs behind the same Host session, CSRF and action as
 // the write. The lookup path never returns a runnable command. In particular,
 // the current price and version are neither evidence nor inputs to a lookup.
-func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, call command.Invoker) (command.Invoker, bool) {
+func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, call command.Invoker, kept *declaredKept) (command.Invoker, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	var stop command.Invoker
 	id, ok := declaredAttemptID(r.Header)
@@ -33,21 +33,28 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 		refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_ATTEMPT", "a single operation identity is required")
 		return stop, false
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16+1))
-	var body map[string]json.RawMessage
-	if err != nil || len(raw) > 1<<16 || json.Unmarshal(raw, &body) != nil {
-		refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_REQUEST", "the original request is required")
-		return stop, false
-	}
-	r.Body = io.NopCloser(bytes.NewReader(raw))
-	input, status, invalid := webcomposition.ValidateDeclaredUpdateRequest(update, revision, body)
-	if invalid != nil {
-		refuseDeclaredUpdate(w, status, invalid.Code, invalid.Message)
-		return stop, false
-	}
 	request := command.Request{
 		Application: core.CanonicalID(update.Application), Pattern: core.CanonicalID(update.Pattern),
-		Capability: core.CanonicalID(update.Capability), Inputs: input.Inputs, DetailDigest: input.DetailDigest,
+		Capability: core.CanonicalID(update.Capability),
+	}
+	if kept != nil {
+		// A resume knows the key only, which is all a lookup reads.
+		request.Inputs = kept.Key
+	} else {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16+1))
+		var body map[string]json.RawMessage
+		if err != nil || len(raw) > 1<<16 || json.Unmarshal(raw, &body) != nil {
+			refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_REQUEST", "the original request is required")
+			return stop, false
+		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		input, status, invalid := webcomposition.ValidateDeclaredUpdateRequest(update, revision, body)
+		if invalid != nil {
+			refuseDeclaredUpdate(w, status, invalid.Code, invalid.Message)
+			return stop, false
+		}
+		request.Inputs, request.DetailDigest = input.Inputs, input.DetailDigest
+		kept = keepDeclaredAttempt(id, update, request)
 	}
 	principal, ok := webcomposition.PrincipalFromContext(r.Context())
 	var denied error
@@ -65,7 +72,7 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 	// The owner is an opaque binding for this attempt, not a bearer credential.
 	// Include the complete source revision and the independently verified writer
 	// identity so moving an intact receipt to another database cannot confirm it.
-	owner := declaredReceiptOwner(config, principal, subjectID, id, revision, request)
+	owner := declaredReceiptOwner(config, principal, subjectID, id, revision, request, *kept)
 	// Bind the Executor the call already carries: it asks for the permission
 	// again inside the save. Another copy would drop that check.
 	executor, ok := call.Executor.(command.PostgresDataExecutor)
@@ -80,13 +87,8 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 	}
 	if !lookup {
 		if r.Header.Get("X-Tei-Resume-Required") == "1" {
-			// Keep only the validated business document. Never retain transport
-			// credentials, session headers or browser state.
-			material, encodeErr := json.Marshal(body)
-			if encodeErr != nil || len(material) > 1<<16 {
-				refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_REQUEST", "the original request cannot be retained")
-				return stop, false
-			}
+			// The receipt already names the row, so this adds no business value.
+			material, _ := json.Marshal(kept)
 			executor.Store, err = journal.ForResumableAttempt(r.Context(), id, owner, 1, material)
 			if err != nil {
 				refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "RECEIPT_UNAVAILABLE", "this journal does not support resumption")
@@ -119,12 +121,31 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 	return stop, false
 }
 
-func declaredReceiptOwner(config declaredUpdateStartupConfig, principal webcomposition.Principal, subjectID, id, revision string, request command.Request) string {
+// declaredKept is what a later lookup needs of a save: the row it named, which
+// decides scope and permission, and a digest that ties it to every submitted
+// value and precondition without holding them. The digest is a check, not a
+// secret: whoever can read the table can test a guess against it.
+type declaredKept struct {
+	Key    map[string]string `json:"key"`
+	Inputs string            `json:"inputs"`
+}
+
+func keepDeclaredAttempt(id string, update operations.DeclaredUpdate, request command.Request) *declaredKept {
+	kept := &declaredKept{Key: map[string]string{}}
+	for _, name := range update.Key {
+		kept.Key[name] = request.Inputs[name]
+	}
+	submitted, _ := json.Marshal([]any{id, request.Inputs, request.DetailDigest})
+	kept.Inputs = fmt.Sprintf("%x", sha256.Sum256(submitted))
+	return kept
+}
+
+func declaredReceiptOwner(config declaredUpdateStartupConfig, principal webcomposition.Principal, subjectID, id, revision string, request command.Request, kept declaredKept) string {
 	// All fields are strings or maps of strings, with deterministic JSON key order.
 	binding, _ := json.Marshal([]any{
-		"declared-update/v1", id, principal, subjectID, config.Session.ClientID, config.ActionID, config.ScopeOrderID,
+		"declared-update/v2", id, principal, subjectID, config.Session.ClientID, config.ActionID, config.ScopeOrderID,
 		config.Writer, config.WriterSystemID, config.WriterDatabase,
-		revision, config.OperationID, request.Application, request.Pattern, request.Capability, request.Inputs, request.DetailDigest,
+		revision, config.OperationID, request.Application, request.Pattern, request.Capability, kept.Key, kept.Inputs,
 	})
 	return fmt.Sprintf("%x", sha256.Sum256(binding))
 }
@@ -173,20 +194,20 @@ func validResumeMode(h http.Header, lookup bool, writer string) bool {
 	return !lookup && writer != "" && len(values) == 1 && values[0] == "1" && valid
 }
 
-// A resume envelope never supplies a business key. Reconstruct the original
-// request privately and check its binding before any target-specific read.
+// A resume envelope never supplies a business key. Take the key from the
+// receipt and check its binding before any target-specific read.
 // Normal scope, live permissions and receipt verification still run afterward.
-func restoreDeclaredAttempt(w http.ResponseWriter, r *http.Request, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, store *saveunit.PostgresStore) bool {
+func restoreDeclaredAttempt(w http.ResponseWriter, r *http.Request, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, store *saveunit.PostgresStore) (*declaredKept, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16+1))
 	var body map[string]json.RawMessage
 	if err != nil || len(raw) > 1<<16 || json.Unmarshal(raw, &body) != nil {
 		refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid lookup")
-		return false
+		return nil, false
 	}
 	if string(body["resume"]) != "true" {
 		r.Body = io.NopCloser(bytes.NewReader(raw))
-		return true
+		return nil, true
 	}
 	id, valid := declaredAttemptID(r.Header)
 	principal, ok := webcomposition.PrincipalFromContext(r.Context())
@@ -194,41 +215,45 @@ func restoreDeclaredAttempt(w http.ResponseWriter, r *http.Request, config decla
 	if !valid || !ok || subjectID == "" || config.Writer == "" || len(body) != 2 ||
 		json.Unmarshal(body[operations.DeclaredUpdateWorkspaceRevisionField], &generation) != nil || generation == "" || generation != revision {
 		refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_ATTEMPT", "invalid resume request")
-		return false
+		return nil, false
 	}
 	journal, err := store.WithReceipts(declaredReceipts)
 	if err != nil {
 		refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "LOOKUP_UNAVAILABLE", "no receipt journal")
-		return false
+		return nil, false
 	}
 	owner, material, err := journal.ResumeRequest(r.Context(), id, 1<<16)
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "unknown", Code: "LOOKUP_UNAVAILABLE"})
-		return false
+		return nil, false
 	}
-	if !matchesDeclaredMaterial(material, owner, config, principal, subjectID, id, revision, update) {
+	kept, matches := matchesDeclaredMaterial(material, owner, config, principal, subjectID, id, revision, update)
+	if !matches {
 		w.WriteHeader(http.StatusConflict)
 		_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "unknown", Code: "LOOKUP_NOT_RECORDED"})
-		return false
+		return nil, false
 	}
-	r.Body = io.NopCloser(bytes.NewReader(material))
-	return true
+	// The scope check reads the key from the body, as it does for a save.
+	key, _ := json.Marshal(kept.Key)
+	r.Body = io.NopCloser(bytes.NewReader(key))
+	return &kept, true
 }
 
-func matchesDeclaredMaterial(material []byte, owner string, config declaredUpdateStartupConfig, principal webcomposition.Principal, subjectID, id, revision string, update operations.DeclaredUpdate) bool {
-	var body map[string]json.RawMessage
-	if json.Unmarshal(material, &body) != nil {
-		return false
+func matchesDeclaredMaterial(material []byte, owner string, config declaredUpdateStartupConfig, principal webcomposition.Principal, subjectID, id, revision string, update operations.DeclaredUpdate) (declaredKept, bool) {
+	var kept declaredKept
+	if json.Unmarshal(material, &kept) != nil || len(kept.Key) != len(update.Key) {
+		return kept, false
 	}
-	input, _, invalid := webcomposition.ValidateDeclaredUpdateRequest(update, revision, body)
-	if invalid != nil {
-		return false
+	for _, name := range update.Key {
+		if kept.Key[name] == "" {
+			return kept, false
+		}
 	}
 	request := command.Request{
 		Application: core.CanonicalID(update.Application), Pattern: core.CanonicalID(update.Pattern),
-		Capability: core.CanonicalID(update.Capability), Inputs: input.Inputs, DetailDigest: input.DetailDigest,
+		Capability: core.CanonicalID(update.Capability),
 	}
-	return declaredReceiptOwner(config, principal, subjectID, id, revision, request) == owner
+	return kept, declaredReceiptOwner(config, principal, subjectID, id, revision, request, kept) == owner
 }

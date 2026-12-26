@@ -1574,15 +1574,20 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	lookup("missing", "409 LOOKUP_NOT_RECORDED", false, true)
 	insert(p.selectedDB)
 	remove(p.otherDB)
-	// Preserve the stored identity, owner and result. Only the request used
-	// to recover the original input is changed to another valid unit price.
-	const alterPrice = `update public.tei_update_receipts r
+	var held string
+	if err := p.selectedDB.QueryRow(`select convert_from(resume_request,'UTF8') from public.tei_update_receipts where operation_id=$1`, attempt).Scan(&held); err != nil ||
+		!regexp.MustCompile(`^\{"key":\{"[a-z_]+":"3"\},"inputs":"[0-9a-f]{64}"\}$`).MatchString(held) {
+		t.Fatalf("the receipt keeps more than the key and a digest: %s, %v", held, err)
+	}
+	// Preserve the stored identity, owner and result. Only the digest of the
+	// original input is changed.
+	const alterInputs = `update public.tei_update_receipts r
 		set resume_request=convert_to(jsonb_set(convert_from(resume_request,'UTF8')::jsonb,
-			'{unit_price}', '"36"'::jsonb, false)::text,'UTF8')
-		where operation_id=$1 and convert_from(resume_request,'UTF8')::jsonb->>'unit_price'='35'
+			'{inputs}', to_jsonb(repeat('0',64)), false)::text,'UTF8')
+		where operation_id=$1
 		returning to_jsonb(r)::text`
-	if err := p.selectedDB.QueryRow(alterPrice, attempt).Scan(&expectedReceipt); err != nil || expectedReceipt == saved {
-		t.Fatalf("could not change the stored unit price: %v", err)
+	if err := p.selectedDB.QueryRow(alterInputs, attempt).Scan(&expectedReceipt); err != nil || expectedReceipt == saved {
+		t.Fatalf("could not change the stored digest: %v", err)
 	}
 	lookup("altered", "409 LOOKUP_NOT_RECORDED", true, false)
 	if _, err := p.selectedDB.Exec(`update public.tei_update_receipts
