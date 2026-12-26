@@ -145,4 +145,13 @@ for act,named in (("",0),(" ON UPDATE CASCADE",1)):
     q="CREATE TABLE p(id bigint PRIMARY KEY); CREATE TABLE o(id bigint PRIMARY KEY, pid bigint NOT NULL, note text, CONSTRAINT f_same FOREIGN KEY(pid) REFERENCES p(id)"+act+");"
     for who,x in AB.items():
         g=plan2("postgres",fkws()[0],dsn(pg(q)),b=x); ck(who+": "+(act or "(nothing stated)"),g[0]==0 and g[1]==[] and ("foreign-key-on-update f_same" in g[2])==bool(named and who!="main"),g)
+print("## postgres: the plan drops the key, or keeps it for another reason")
+def nofk():
+    w=fkws(); a=w[0]+"/databases/sales-core/persistence/o.tei"; t=open(a).read(); i=t.index("    foreign-key"); open(a,"w").write(t[:i].rstrip()+"\n}\n"); return w
+G="this plan drops the foreign key"; Q="CREATE TABLE p(id bigint PRIMARY KEY); CREATE TABLE q(id bigint PRIMARY KEY); CREATE TABLE o(id bigint PRIMARY KEY, pid bigint NOT NULL, note text, CONSTRAINT f_same FOREIGN KEY(pid) REFERENCES %s(id) ON UPDATE CASCADE%s);"
+for who,x in list(AB.items())[1:]:
+    g=plan2("postgres",nofk()[0],dsn(pg(Q%("p",""))),b=x); ck(who+": the mapping has no key",g[0]==0 and "DROP CONSTRAINT" in " ".join(g[1]) and G in g[2] and "neither rewrites" not in g[2],g)
+    g=plan2("postgres",nofk()[0],dsn(pg(Q%("q",""))),b=x); ck(who+": kept, it references an unmapped table",g[0]==0 and g[1]==[] and G not in g[2] and "kept foreign key f_same" in g[2] and "neither rewrites" in g[2],g)
+    g=plan2("postgres",fkws()[0],dsn(pg(Q%("p"," ON DELETE CASCADE"))),b=x); ck(who+": on-delete differs too",G in g[2] and "neither rewrites" not in g[2],g)
+    g=plan2("sqlite",fkws()[0],db2(DB%(", note TEXT","(id) ON UPDATE CASCADE",",NULL")),b=x); ck(who+": sqlite names the column","fk_o_0 on main.o (pid)" in g[2],g)
 print("NG:",bad); sys.exit(bool(bad))
