@@ -139,6 +139,7 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup, acknowl
 		kept, _ := json.Marshal(material)
 		pending := declaredPendingOwner(config, principal, subjectID, revision, update)
 		if ok, err := journal.AcknowledgeReceipt(r.Context(), receipt, kept, pending); err != nil || !ok {
+			log.Printf("declared update lookup could not acknowledge its receipt: %q", webcomposition.LogReason(err))
 			lookupUnavailable(w)
 			return stop, false
 		}

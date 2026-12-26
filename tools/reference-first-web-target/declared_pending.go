@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 
 	"tei/internal/operations"
@@ -54,6 +55,7 @@ func listDeclaredPending(w http.ResponseWriter, r *http.Request, config declared
 		return verifyPendingAttempt(r, protectedLookup, revision, id)
 	})
 	if err != nil {
+		log.Printf("declared update could not list its pending receipts: %q", webcomposition.LogReason(err))
 		lookupUnavailable(w)
 		return
 	}
