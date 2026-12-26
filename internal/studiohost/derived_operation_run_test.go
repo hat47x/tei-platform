@@ -431,7 +431,7 @@ func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
 		{"an integer", versioned, update, "3", false},
 		{"an integer with spaces", versioned, update, " 3 ", false},
 		{"not stated", versioned, update, nil, false},
-		{"a create has no version to compare", versioned, create, "abc", false},
+		{"a create takes no version", versioned, create, "abc", true},
 		{"no declared version", standardCRDWorkspace(t), update, "abc", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -452,6 +452,9 @@ func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
 			want := Failure{Code: "DERIVED_OPERATION_EXECUTION_FAILED", Kind: "technical_failure", Retryable: "lookup_first", EffectUnknown: true}
 			if c.refused {
 				want = Failure{Code: "INVALID_ARGUMENT", Kind: "business_rejection", Retryable: "not_retryable"}
+			}
+			if c.operation == create {
+				want.Code = "INVALID_COMMAND_INPUT"
 			}
 			if f := r.Failure; f.Code != want.Code || f.Kind != want.Kind || f.Retryable != want.Retryable || f.EffectUnknown != want.EffectUnknown {
 				t.Fatalf("failure=%+v, want %+v", *f, want)
