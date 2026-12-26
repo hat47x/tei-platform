@@ -173,6 +173,7 @@ try {
       const remaining = await discover();
       assert.equal(remaining.length, 1);
       assert.ok(!remaining.includes(attempt));
+      assert.deepEqual(posts, [input.route, ...Array(5).fill(input.route + "/result")]);
       await step(c.name + " cleared");
       await page.reload();
       continue;
