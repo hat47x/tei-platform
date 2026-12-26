@@ -1,0 +1,51 @@
+//go:build !tei_order_only && !tei_repair_only
+
+package main
+
+import (
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestReview01ConditionOverADay(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	if _, err := db.Exec(`alter table public.orders add column delivered_on date`); err != nil {
+		t.Fatal(err)
+	}
+	root := normalStartGuardedWorkspace(t, true)
+	for path, edit := range map[string][2]string{
+		"semantic/sales/order.tei":                   {"    attribute payment_instruction_no type std.code\n", "    attribute payment_instruction_no type std.code\n    attribute delivered_on type std.date\n"},
+		"databases/sales-core/persistence/order.tei": {"    column sales.order.ordered_on -> ordered_on storage date optional\n", "    column sales.order.ordered_on -> ordered_on storage date optional\n    column sales.order.delivered_on -> delivered_on storage date optional\n"},
+		"semantic/sales/order-guard.tei.md":          {"  sales.order.payment_instruction_no is sales.line_is_absent\n", "  sales.order.ordered_on is not after sales.order.delivered_on\n"},
+	} {
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), edit[0]) != 1 {
+			t.Fatalf("%s lacks %q", path, edit[0])
+		}
+		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), edit[0], edit[1], 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancel := buildGuardWiring(t, root, guardCancelOperation, guardCancelAction, db, nil)
+	server := httptest.NewServer(cancel.wiring.Handler)
+	t.Cleanup(server.Close)
+	for _, scene := range [][3]string{{"2026-11-01", "2026-11-30", "satisfied"}, {"2026-12-01", "2026-11-30", "not satisfied"}} {
+		if _, err := db.Exec(`update public.orders set status='approved', row_version=1, ordered_on=$1::text::date, delivered_on=$2::text::date where order_id=1001`, scene[0], scene[1]); err != nil {
+			t.Fatal(err)
+		}
+		code, answer := cancel.send(t, server.URL, map[string]any{"order_id": "1001", "expectedVersion": "1", "workspaceRevision": cancel.revision})
+		var status string
+		if err := db.QueryRow(`select status from public.orders where order_id=1001`).Scan(&status); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("RESULT condition over a day, should be %s: %d %s %s | row %s", scene[2], code, answer.Code, answer.Message, status)
+	}
+}

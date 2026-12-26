@@ -1,0 +1,81 @@
+//go:build !tei_order_only && !tei_repair_only
+
+package main
+
+import (
+	"encoding/json"
+	"html"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestReview01MomentFromThePage(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	build := buildDetailGuardBinaries(t)
+	for name, guard := range map[string]bool{"list row": false, "guarded header": true} {
+		t.Run(name, func(t *testing.T) {
+			root := dayFormWorkspace(t, guard)
+			review01Moment(t, root)
+			host := buildGuardWiring(t, root, dayFormOperation, normalStartTransitionAction, db, nil)
+			server := httptest.NewServer(host.wiring.Handler)
+			t.Cleanup(server.Close)
+			chain := startDetailGuardApp(t, build.generateOperation(t, root, dayFormOperation),
+				detailGuardHost{address: strings.TrimPrefix(server.URL, "http://")})
+			for _, scene := range []struct{ stored, entered string }{
+				{"2026-11-05 00:00+00", ""}, {"2026-11-05 00:00+00", "2026-11-06T00:00:00Z"},
+				{"9999-12-31 23:59:59+00", ""}, {"9999-12-31 23:59:59+00", "2026-11-06T00:00:00Z"},
+				{"10000-01-02 00:00+00", "2026-11-06T00:00:00Z"}, {"infinity", "2026-11-06T00:00:00Z"},
+				{"0001-01-01 00:00+00", "2026-11-06T00:00:00Z"}, {"0001-01-01 00:00+09", "2026-11-06T00:00:00Z"},
+			} {
+				detailGuardExec(t, db, `update public.orders set row_version = 1, ordered_at = '`+scene.stored+`' where order_id = 1001`)
+				page := chain.listPage
+				if guard {
+					page = chain.detailPage
+				}
+				form := detailGuardFormBody.FindStringSubmatch(page(t))
+				if form == nil {
+					t.Logf("RESULT stored=%s | the page offers no form", scene.stored)
+					continue
+				}
+				var body map[string]any
+				if err := json.Unmarshal([]byte(html.UnescapeString(form[1])), &body); err != nil {
+					t.Fatal(err)
+				}
+				if scene.entered != "" {
+					body["ordered_at"] = scene.entered
+				}
+				code, answer := host.send(t, chain.appURL, body)
+				var saved string
+				if err := db.QueryRow(`select (ordered_at at time zone 'UTC')::text || ' v' || row_version from public.orders where order_id = 1001`).Scan(&saved); err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("RESULT stored=%s entered=%q | page %v | %d %s %s | row %s", scene.stored, scene.entered, body["expected"], code, answer.Code, answer.Message, saved)
+			}
+		})
+	}
+}
+
+func review01Moment(t *testing.T, root string) {
+	t.Helper()
+	for path, edit := range map[string][2]string{
+		"semantic/sales/order-approval-actions.tei":                     {"ordered_on std.date", "ordered_at std.datetime"},
+		"applications/order-entry/patterns/order-transition-record.tei": {"ordered_on", "ordered_at"},
+		"applications/order-entry/patterns/approve-order-reference.tei": {"ordered_on", "ordered_at"},
+		"databases/sales-core/contracts/order.tei":                      {"write sales.order.ordered_on", "write sales.order.ordered_at"},
+		"databases/sales-core/query-realizations/order-find-by-id.sql":  {"ordered_on", "ordered_at"},
+		"databases/sales-core/query-realizations/order-find-by-id.tei":  {"ordered_on", "ordered_at"},
+	} {
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(strings.ReplaceAll(string(raw), edit[0], edit[1])), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
