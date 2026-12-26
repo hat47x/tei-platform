@@ -45,7 +45,7 @@ database sales_core {
 ./tei adoption-plan -workspace ./adopted -observed observed.json -aspect tables -format text
 ```
 
-`-format text` は `-aspect tables`・`relations`・`next-actions` の3つで使えます。表・外部キー・次の一手ごとに1行、その下に説明が必要な事実（`missing in catalog:` など）を出します。担当（`owner`）や理由（`why`）がすべての対象で同じなら、先頭に対象の件数と一緒に一度だけ出し、一つでも違えば対象ごとに出します。担当や理由の無い対象は、この件数に入りません。他のaspectは、行の意味がfield名にあるためJSONのままです（`-format text` を渡すとその旨の引数エラーになります）。
+`-format text` は `-aspect tables`・`relations`・`next-actions` の3つで使えます。表・外部キー・次の一手ごとに1行、その下に説明が必要な事実（`missing in catalog:` など）を出します。`tables` と `next-actions` では、担当（`owner`）がすべての対象で同じなら、先頭に対象の件数と一緒に一度だけ出し、一つでも違えば対象ごとに出します。`next-actions` の理由（`why`）も同じです。担当や理由の無い対象は、この件数に入りません。`relations` の担当は、常に関係ごとに出します。他のaspectは、行の意味がfield名にあるためJSONのままです（`-format text` を渡すとその旨の引数エラーになります）。
 
 `-workspace` は、既存DBへ寄せたい宣言を置くTEIの作業領域です。まだ何も宣言していない場合は、観測した表がすべて `candidate-only` になります（`no-accepted-mapping-claims-this-table`）。状態は4つです。
 
