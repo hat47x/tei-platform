@@ -230,6 +230,13 @@
       ]
     },
     {
+      "workflow": "tei-browse-read-postgres-ci.yml",
+      "pattern": "^TestViewReferenceHonoursResultCardinalityOnRealPostgreSQL$",
+      "tests": [
+        "TestViewReferenceHonoursResultCardinalityOnRealPostgreSQL"
+      ]
+    },
+    {
       "workflow": "tei-composition-go-node-integration.yml",
       "pattern": "^TestE(22|24|26|33|37)",
       "tests": [

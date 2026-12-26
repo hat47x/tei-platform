@@ -1,0 +1,16 @@
+persist lib_core.member {
+    database lib_core
+    semantic lib.member
+    table public.members
+
+    column lib.member.member_id -> member_id storage varchar required
+    column lib.member.card_code -> card_code storage varchar required
+    column lib.member.phone_code -> phone_code storage varchar required
+    column lib.member.display_name -> display_name storage varchar required
+    column lib.member.memo -> memo storage varchar optional
+
+    primary-key lib.member.member_id
+    unique members_card_code_key {
+        attribute lib.member.card_code
+    }
+}

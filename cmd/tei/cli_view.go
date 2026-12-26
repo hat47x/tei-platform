@@ -610,6 +610,28 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return fail("VIEW_FAILED", err.Error(), 1)
 		}
+		if kind == application.PatternReference {
+			if *format != "text" && *format != "json" {
+				return fail("INVALID_ARGUMENT",
+					fmt.Sprintf("view -environment on a reference Pattern supports -format text or json, not %q", *format), 2)
+			}
+			read, err := readReferenceRows(
+				loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID),
+				core.CanonicalID(*environmentID), values,
+			)
+			if errors.Is(err, errViewEnvironmentInput) {
+				return fail("INVALID_ARGUMENT", err.Error(), 2)
+			}
+			if err != nil {
+				return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+			}
+			report.OK = true
+			report.Result = read
+			if *format == "json" {
+				return writeViewReport(out, report, 0)
+			}
+			return writeReferenceReadText(out, read)
+		}
 		if kind == application.PatternBrowse {
 			browse, err := readBrowseRows(
 				loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID),

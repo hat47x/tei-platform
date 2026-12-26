@@ -134,7 +134,7 @@ def build(name, components, alt_unique=None, relation_keys=True, contract_query=
     wr(d, c["contract"], ct.replace(base_in.group(0), "".join(f"        input {x[3]} type {c['type_id']}\n" for x in comps)))
     rt = rd(d, c["real_tei"])
     rin = re.search(r"    input (\w+) -> (\w+)\n", rt)
-    wr(d, c["real_tei"], rt.replace(rin.group(0), "".join(f"    input {x[3]} -> {x[1]}\n" for x in comps)))
+    wr(d, c["real_tei"], rt.replace(rin.group(0), "".join(f"    input {x[3]} -> {x[3]}\n" for x in comps)))
     sq = rd(d, c["real_sql"])
     where = re.search(r"WHERE [^\n]+", sq)
     wr(d, c["real_sql"], sq.replace(where.group(0), "WHERE " + " AND ".join(f"{x[1]} = :{x[3]}" for x in comps)))
