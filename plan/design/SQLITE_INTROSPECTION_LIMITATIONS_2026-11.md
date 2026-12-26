@@ -57,7 +57,7 @@ SQLite は FK 制約を `PRAGMA foreign_keys = ON` の接続でだけ強制す�
 | `ON DELETE` | 書ける | 出す | 読める | 比べる。書いていない場合と `NO ACTION` は同じ |
 | `ON UPDATE` | 書けない | 出さない | 読める | 比べず、`NO ACTION` 以外なら知らせる |
 | `DEFERRABLE`、`MATCH` | 書けない | 出さない | 読まない | 比べず、知らせもしない |
-| 制約の名前 | 書ける | 一意制約だけ出す | 読めない。`fk_<表>_<番号>` などの仮の名前を付け、`nameGenerated` を真にする | 比べない（仮決め。規則の正本は[制約出力の設計](POSTGRES_CONSTRAINT_RENDERING_DESIGN_2026-10.md)の「2番目の仮決め」） |
+| 制約の名前 | 書ける | 一意制約だけ出す | 読めない。`fk_<表>_<番号>` などの仮の名前を付け、`nameGenerated` を真にする | 比べない（仮決め）。`nameGenerated` の意味と規則の正本は[制約出力の設計](POSTGRES_CONSTRAINT_RENDERING_DESIGN_2026-10.md)の「2番目の仮決め」 |
 | 一意索引の `null-treatment not-distinct` | 書ける | 出せないので断る（仮決め） | 一意索引は常に `distinct` | 計画が断る |
 
 制約の名前は `sqlite_master.sql` の文字列には残っている。読むにはSQLの解析が要り、名前が違っても
@@ -75,7 +75,7 @@ PostgreSQLの引用符付きの名前では、`"P"` と `p` は別の表にな�
 | `plan-migration` | 外部キー・一意制約が同じ | 変更なし |
 | 同上 | 同じだが、DBに `ON UPDATE CASCADE` などがある | 変更なし。`not compared foreign-key-on-update …` と知らせる |
 | 同上 | `ON UPDATE CASCADE` などがある外部キーを、計画が消す・作り直す | PostgreSQLでは、その動作も消えると知らせる。SQLiteは次の行のとおり断る |
-| 同上 | 参照先・列・`ON DELETE` が違う、またはどちらかにしかない | 断る。直すには表の作り直しが要る |
+| 同上 | 参照先・列・`ON DELETE` が違う、またはどちらかにしかない | 断る。直すには表の作り直しが要る。ただし、DBだけにある外部キーがモデルにない表や列に関わるときは残す |
 | 同上 | 計画のあとも残る外部キーが参照する一意索引を、モデルから外した | 索引を残し、`kept index …` と知らせる |
 | 同上 | 同じ索引を、同じ名前で別の列へ移した、または一意でなくした | 断る。索引名を出す |
 | 人が版に `DROP` を書く | どの場合も | TEIは版を書き換えない |
