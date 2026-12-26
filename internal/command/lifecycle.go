@@ -214,12 +214,21 @@ type DispatchOptions struct {
 //
 // 適用有無が確定しないExecutionError（commit失敗など）はunknownとして記録し、
 // 同じowner/generationの再送を拒否する。TakeoverはObserveを経るまで成功に
-// ならない。
+// ならない。前の試行の受取記録を探せないExecutorでは、Takeoverを断り、
+// 記録をunknownのまま残す。
 func (l LifecycleInvoker) Invoke(ctx context.Context, request Request, options DispatchOptions) (Result, error) {
 	if l.Lifecycle == nil {
 		return Result{}, &ExecutionError{
 			Code:    "COMMAND_LIFECYCLE_UNAVAILABLE",
 			Message: "no command lifecycle is configured for this command boundary",
+		}
+	}
+	// A takeover runs the command again. Refuse before claiming the attempt, so
+	// that it stays unknown and can still be looked up.
+	if options.Takeover && !l.Invoker.mayRepeat() {
+		return Result{}, &ExecutionError{
+			Code:    "COMMAND_LIFECYCLE_REFUSED",
+			Message: "a takeover runs the command again, and this executor keeps no receipt that says whether the earlier attempt was applied; the recorded stage is unchanged, so look up the outcome, or read the current state and decide on a new command",
 		}
 	}
 	var err error
@@ -238,7 +247,19 @@ func (l LifecycleInvoker) Invoke(ctx context.Context, request Request, options D
 
 	result, invokeErr := l.Invoker.Invoke(ctx, request)
 	if invokeErr != nil {
-		if EffectMayBeUnknown(invokeErr) {
+		if options.Takeover && !EffectMayBeUnknown(invokeErr) {
+			// This answers only the repeat, such as a permission revoked since:
+			// the attempt it took over may still have been committed.
+			invokeErr = &ExecutionError{
+				Code:          "COMMAND_EXECUTION_FAILED",
+				Message:       invokeErr.Error(),
+				Cause:         invokeErr,
+				EffectUnknown: true,
+			}
+		}
+		// The stage has no value for "applied, but a record is missing". That is
+		// not a rejection, so it waits for a lookup too.
+		if EffectMayBeUnknown(invokeErr) || knownEffect(invokeErr) {
 			if markErr := l.Lifecycle.MarkUnknown(options.CommandID, options.Owner, options.Generation, invokeErr.Error()); markErr != nil {
 				return result, lifecycleRecordError(markErr, invokeErr)
 			}

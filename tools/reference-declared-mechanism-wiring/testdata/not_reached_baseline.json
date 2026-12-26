@@ -132,7 +132,7 @@
   "internal/saveunit": 62,
   "internal/security/consumerownrow/postgres": 6,
   "internal/security/effectcommit": 14,
-  "internal/security/effectcommit/commandadapter": 3,
+  "internal/security/effectcommit/commandadapter": 5,
   "internal/security/effectcommit/postgres": 11,
   "internal/security/effectcommit/submit": 9,
   "internal/security/identitylink": 9,
