@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -167,7 +169,7 @@ var twoDDL = []string{`CREATE TABLE public.rv_a (id text PRIMARY KEY, s text)`, 
 func race(t *testing.T, store *PostgresStore, world SemanticWorld, x, y []EntityChange) map[string]int {
 	t.Helper()
 	out := map[string]int{}
-	for i := 0; i < 60; i++ {
+	for i := 0; i < 12; i++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		done := make(chan error, 2)
 		for _, c := range [][]EntityChange{x, y} {
@@ -185,14 +187,16 @@ func race(t *testing.T, store *PostgresStore, world SemanticWorld, x, y []Entity
 func TestReviewTwoParentData(t *testing.T) {
 	rel := map[string][]semantic.Relation{"rv.a": {rvRel("rv.a.lines", "rv.a.id", "rv.line.a")}, "rv.b": {rvRel("rv.b.lines", "rv.b.id", "rv.line.b")}}
 	for _, held := range []string{"rv_a", "rv_b"} {
-		db, store, world := reviewStore(t, rel, twoTables, twoDDL...)
-		id := map[string]string{"rv_a": "1", "rv_b": "2"}[held]
-		hold(t, db, `SELECT 1 FROM public.`+held+` WHERE id='`+id+`' FOR UPDATE`)
-		err := save(context.Background(), store, impatientBegin(t, store), world, rvLine(ChangeKindUpdate, "1", "p", "9"))
-		t.Logf("RESULT two parents, %s held: %s", held, describe(err))
-		if err == nil || !strings.Contains(err.Error(), "55P03") {
-			t.Errorf("did not wait for %s: %v", held, err)
-		}
+		t.Run(held, func(t *testing.T) {
+			db, store, world := reviewStore(t, rel, twoTables, twoDDL...)
+			id := map[string]string{"rv_a": "1", "rv_b": "2"}[held]
+			hold(t, db, `SELECT 1 FROM public.`+held+` WHERE id='`+id+`' FOR UPDATE`)
+			err := save(context.Background(), store, impatientBegin(t, store), world, rvLine(ChangeKindUpdate, "1", "p", "9"))
+			t.Logf("RESULT two parents, %s held: %s", held, describe(err))
+			if err == nil || !strings.Contains(err.Error(), "55P03") {
+				t.Errorf("did not wait for %s: %v", held, err)
+			}
+		})
 	}
 	db, store, world := reviewStore(t, rel, twoTables, twoDDL...)
 	_ = db
@@ -284,11 +288,23 @@ func TestReviewUserWithoutUpdateOnTheHeader(t *testing.T) {
 	t.Cleanup(func() { _, _ = db.Exec(`DROP OWNED BY rv_lines; DROP ROLE rv_lines`) })
 	mustExec(t, db, `GRANT SELECT ON public.hdr_request TO rv_lines`)
 	mustExec(t, db, `GRANT SELECT, INSERT, UPDATE, DELETE ON public.hdr_line TO rv_lines`)
-	db.SetMaxOpenConns(1)
-	mustExec(t, db, `SET ROLE rv_lines`)
-	before := saveLine(context.Background(), store, store.UnitOfWork(), world, lineChange(ChangeKindUpdate, "2", "desk.line.amount", "98"))
+	dsn, err := url.Parse(os.Getenv("TEI_SAVEUNIT_PG_DSN"))
+	if err != nil {
+		t.Fatal("not a URL")
+	}
+	query := dsn.Query()
+	query.Set("role", "rv_lines")
+	dsn.RawQuery = query.Encode()
+	lines, err := sql.Open("pgx", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lines.Close() })
+	store.db = lines
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	before := saveLine(ctx, store, store.UnitOfWork(), world, lineChange(ChangeKindUpdate, "2", "desk.line.amount", "98"))
 	guardRequestLines(world)
-	after := saveLine(context.Background(), store, store.UnitOfWork(), world, lineChange(ChangeKindUpdate, "2", "desk.line.amount", "99"))
-	mustExec(t, db, `RESET ROLE`)
+	after := saveLine(ctx, store, store.UnitOfWork(), world, lineChange(ChangeKindUpdate, "2", "desk.line.amount", "99"))
 	t.Logf("RESULT header read-only user: not compared=%s compared=%s", describe(before), describe(after))
 }

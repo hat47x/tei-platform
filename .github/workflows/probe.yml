@@ -40,5 +40,5 @@ jobs:
       - run: createdb -h localhost -U tei tei_saveunit_e2e && createdb -h localhost -U tei tei_command_pg_e2e && createdb -h localhost -U tei tei_adapter_e2e && createdb -h localhost -U tei tei_concurrent_e2e && createdb -h localhost -U tei tei_create_e2e
       - name: Counterexamples for the header lock
         run: |
-          go test ./internal/saveunit ./internal/standardadapter -p 1 -count=1 -run 'TestReview' -v > /tmp/a.log 2>&1 && R=0 || R=1
+          go test ./internal/saveunit ./internal/standardadapter -p 1 -count=1 -timeout 5m -run 'TestReview' -v > /tmp/a.log 2>&1 && R=0 || R=1
           grep -E 'RESULT|^ *--- |_pg_test.go:|^ok|^FAIL|^# |panic:' /tmp/a.log | cut -c1-600; exit $R
