@@ -144,9 +144,12 @@ flowchart TD
 - 人が待つのをやめて新しい操作として決め直すときは、読み直した版を前提にし、前の操作は不明のまま残す。この手順は[#9474](https://github.com/hat47x/tei-platform/pull/9474)で「業務操作と確定後の効果」の5章に提案しており、まだ`main`にない。版を比べられない作成や外部への送信は、読み直しても二重を防げない。
 - **不明を引き継ぐ者も、実行せずに照会する。** 手順は[#2564の仕様](CRITICAL_HEADLESS_ISSUE_IMPLEMENTATION_SPEC_2026-11.md)の`unknown`の回復が正本である。`LifecycleInvoker`の引継ぎは、照会ではなく再実行なので、もう一度実行すると前の試行の結果が分かり、二重にも書かない部品だけに許す。いまは、書込みと同じ取引に受取記録を残し、書く前にそれを探す部品（`effectcommit`）だけである。ほかの部品では引継ぎを断り、記録を`unknown`のまま残す。何も保存しない参照実行も断る。二重には書かないが、その成功は前の試行が確定したかを示さず、照会していない保存を成功と記録してしまうためである。標準のPostgreSQL保存も断る。版を比べる更新は二重にならないが、確定済みの更新を再実行すると「競合」になり、拒否と記録してしまうためである。許した引継ぎが失敗したときも、理由によらず`unknown`のまま残す。権限の取消しなどは今回の実行の答えで、前の試行の確定を否定しない。
 - **`effectcommit`の引継ぎが二重に書かないのは、前と同じOperationIDを渡したときだけである。** 段階の記録はCommand IDしか持たず、OperationIDを新しくして読み直した版を渡すと、受取記録が見つからずにもう一度書く。Invokerはこれを検査しない。OperationIDを変えないことは、呼び出す側の責任である（[#2564の仕様](CRITICAL_HEADLESS_ISSUE_IMPLEMENTATION_SPEC_2026-11.md)）。
-- **確定したと分かっている失敗は、不明と分ける。** 保存は確定したが、必須の監査記録を残せなかった、などである。包んだ部品が「照会が先・効果不明ではない」と返したら、境界もそのまま答える。再送可にも、拒否にも変えない。段階の記録にはこれを表す値がないので、`unknown`として照会を待つ。
 - 引継ぎを断った答えには、効果不明の印を付けない。印は「この呼出しが書いたかもしれない」という意味で、断った呼出しは何も実行していない。前の試行は不明のままなので、段階の記録を見る。
 - 払う費用は、包んだ部品が何もしないうちに断った場合も不明になることである。印がないことを「書く前だった」の証明には使わない。証明できる部品は、契約で示してから上の表に足す。
+- **「確定したと分かっている」失敗は、不明とも拒否とも区別し、照会が先と答える。** 取引を確定した後で、必須の監査の記録だけが保存できなかった場合がこれに当たる。監査を付ける層は確定を見届けているので、「効果不明ではない・照会が先」と答える（[横断関心の連鎖](CROSS_CUTTING_CONCERN_CHAIN_2026-12.md)）。Invokerはそれを包むとき、二つとも保つ。「照会が先」を落とすと再送可になり、確定した行が二重になる。
+  - 証明できない部品から受け取ってよいのは、このように部品自身が「照会が先」とはっきり答えた場合だけである。何も述べていない失敗や「再送可」は、今までどおり効果不明にする。どちらに転んでも、送り直しは促さない。
+  - 受け取る側は、効果不明の印だけで分けない。印がなくても「照会が先」なら、拒否と記録したり表示したりしない。段階の記録では`unknown`に残し、照会で閉じる。
+  - 入口が外へ返すコードは、効果不明と同じ`COMMAND_EFFECT_UNKNOWN`にする。コードだけを受け取る側は、ほかのコードでは再送可か拒否と読んでしまう。確定していることは、文面と境界の答えに残す。
 - 何度送っても通らないのに「再送可」と答える失敗がある。桁あふれと、保存の前に見つかる必須の欠落・NULL・型の違いである。一覧にないものを業務の拒否へ倒すと、本当の障害を「要求が悪い」と伝えるため、一覧にないものは障害に倒す。後の三つは一覧に足せば直せる。
 
 標準の保存で、COMMITより前に返った`40001`と`40P01`（デッドロック）は、書いていないと証明できるので再送可とする。COMMITが返したものと、証明できない部品のものは、効果不明である。「競合」と答える案と、決めた回数だけ内部でやり直す案（[#9391のコメント](https://github.com/hat47x/tei-platform/pull/9391#issuecomment-8088382336)）は、まだ採否を決めていない。内部のやり直しはない。
@@ -169,7 +172,7 @@ flowchart TD
 | 何も書かない実行で引き継ぐ | 照会していない保存を、成功と記録する | `TestLifecycleInvokerMarksCommitFailureUnknown`、`TestLifecycleTakeoverLeavesAnUnknownOutcomeUnknown` |
 | 引継ぎが断られたら、前の試行も拒否と記録する | 確定した保存を、未実施と読む | `TestARefusedTakeoverStaysUnknown` |
 | 証明できる部品を包んだ部品も、同じに信用する | 包んだ部品が先に書いた行を、「書いていない」と報告する | `TestOnlyTheAdapterItselfProvesARefusal` |
-| 確定した後に必須の記録が残せなかった失敗を、「再送可」か拒否と答える | 確定した行が、再送で二重になる。または未実施と読む | `TestTheCapstoneKeepsTheCommittedRowWhenTheRequiredAuditRecordCannotBeStored`、`TestAKnownEffectIsNeitherUnknownNorRejected` |
+| 確定した後に必須の記録が残せなかった失敗を、「再送可」か拒否と答える | 確定した行が、再送で二重になる。または未実施と読む | `TestTheCapstoneKeepsTheCommittedRowWhenTheRequiredAuditRecordCannotBeStored`、`TestAKnownEffectIsNeitherUnknownNorRejected`、`TestAdaptersAgreeOnWhyAnOperationFailed`、`TestTheHostNeverCallsACommittedSaveRefused` |
 | 効果不明より先に、拒否の種類を見る | 成否の分からないCOMMITを、拒否と報告する | `TestAnUnknownEffectIsNeverProvenUnwritten` |
 
 ### 2.5 畳む側は分類を落とさない

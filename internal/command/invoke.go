@@ -143,7 +143,9 @@ func ReportedFailure(err error) (string, string, bool) {
 	// it changes what the caller must do: a blind retry can apply the change
 	// twice. Any ExecutionError can carry the flag, and so can a wrapped error
 	// whose cause does, so this is checked before the code is reported.
-	if EffectMayBeUnknown(err) {
+	// A known effect is answered the same way: a caller that reads only the code
+	// would otherwise resend a committed save, or call it refused.
+	if EffectMayBeUnknown(err) || knownEffect(err) {
 		return "COMMAND_EFFECT_UNKNOWN", err.Error(), true
 	}
 	var execution *ExecutionError
