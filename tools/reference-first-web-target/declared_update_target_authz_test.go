@@ -1862,6 +1862,16 @@ func TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone(t *testing.T) {
 	if _, err := db.Exec(`grant update (pending_owner) on public.tei_update_receipts to ` + role); err != nil {
 		t.Fatal(err)
 	}
+	// The row no longer matches once the acknowledgement reaches it.
+	if _, err := db.Exec(`create function public.tei_skip_row() returns trigger language plpgsql as 'begin return null; end'; create trigger tei_skip before update on public.tei_update_receipts for each row execute function public.tei_skip_row()`); err != nil {
+		t.Fatal(err)
+	}
+	if got, logged := result("editor", "acknowledge"); got.answer.Code != "LOOKUP_UNAVAILABLE" || !strings.Contains(logged, `"the receipt changed after it was read"`) || receipt() != unconfirmed {
+		t.Errorf("acknowledgement of a changed receipt: status=%d body=%s log=%q", got.status, got.raw, logged)
+	}
+	if _, err := db.Exec(`drop function public.tei_skip_row() cascade`); err != nil {
+		t.Fatal(err)
+	}
 	var acknowledged string
 	if err := db.QueryRow(`select (to_jsonb(r) || '{"pending_owner":null}')::text from public.tei_update_receipts r`).Scan(&acknowledged); err != nil {
 		t.Fatal(err)
