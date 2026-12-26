@@ -48,7 +48,7 @@ func review05(t *testing.T, null string) {
 			t.Fatal(err)
 		}
 	}
-	edit("semantic/school/student.tei", "    attribute status type std.code\n", "    attribute status type std.code\n    attribute heldOn type std.date\n    attribute seenAt type std.datetime\n    attribute active type std.boolean\n    attribute weight type std.decimal\n    attribute ratio type std.decimal\n    attribute clock type std.time\n")
+	edit("semantic/school/student.tei", "    attribute status type std.code\n", "    attribute status type std.code\n    attribute heldOn type std.date\n    attribute seenAt type std.datetime\n    attribute active type std.boolean\n    attribute weight type std.decimal\n    attribute ratio type std.decimal\n    attribute clock type std.time\n    attribute memo type std.text max-length 3\n    attribute note type std.text max-length 3\n")
 	edit("databases/school-core/persistence/student.tei",
 		"class_id -> class_id storage int64 required", "class_id -> class_id storage int64 "+null,
 		"full_name -> full_name storage varchar required", "full_name -> full_name storage varchar(5) required",
@@ -59,7 +59,7 @@ func review05(t *testing.T, null string) {
 			"    column school.student.active -> active storage boolean "+null+"\n"+
 			"    column school.student.weight -> weight storage decimal(12,3) "+null+"\n"+
 			"    column school.student.ratio -> ratio storage decimal "+null+"\n"+
-			"    column school.student.clock -> clock storage varchar "+null+"\n")
+			"    column school.student.clock -> clock storage varchar "+null+"\n    column school.student.memo -> memo storage varchar "+null+"\n    column school.student.note -> note storage text "+null+"\n")
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func review05(t *testing.T, null string) {
 	if _, err := db.Exec(`DROP TABLE IF EXISTS public.school_students`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`CREATE TABLE public.school_students (student_id bigint PRIMARY KEY, class_id bigint` + not + `, full_name varchar(5) NOT NULL, score numeric` + not + `, status text` + not + `, held_on date` + not + `, seen_at timestamptz` + not + `, active boolean` + not + `, weight numeric(12,3)` + not + `, ratio numeric` + not + `, clock text` + not + `)`); err != nil {
+	if _, err := db.Exec(`CREATE TABLE public.school_students (student_id bigint PRIMARY KEY, class_id bigint` + not + `, full_name varchar(5) NOT NULL, score numeric` + not + `, status text` + not + `, held_on date` + not + `, seen_at timestamptz` + not + `, active boolean` + not + `, weight numeric(12,3)` + not + `, ratio numeric` + not + `, clock text` + not + `, memo varchar(3)` + not + `, note text` + not + `)`); err != nil {
 		t.Fatal(err)
 	}
 	adapter, err := standardadapter.New(loaded.World, db, standardadapter.PostgresDialect(), "school_core")
@@ -115,7 +115,7 @@ func review05(t *testing.T, null string) {
 			t.Fatal(err)
 		}
 		sent := map[string]any{}
-		for k, v := range map[string]string{"student_id": "1", "class_id": "3", "full_name": "A", "score": "5", "status": "open", "held_on": "2026-12-25", "seen_at": "2026-12-25T09:00:00+09:00", "active": "true", "weight": "1.5", "ratio": "1", "clock": "10:00"} {
+		for k, v := range map[string]string{"student_id": "1", "class_id": "3", "full_name": "A", "score": "5", "status": "open", "held_on": "2026-12-25", "seen_at": "2026-12-25T09:00:00+09:00", "active": "true", "weight": "1.5", "ratio": "1", "clock": "10:00", "memo": "A", "note": "A"} {
 			sent["school.student."+k] = v
 		}
 		sent["school.student."+c.column] = c.raw
@@ -212,4 +212,8 @@ var review05Rows = []struct{ null, column, raw, want, held string }{
 	{"", "clock", "", "NULL", ""},
 	{"", "clock", "9:05", "[09:05]", ""},
 	{"", "clock", "24:00", "refused", ""},
+	{"", "memo", "あいう", "[あいう]", ""},
+	{"", "memo", "あいうえ", "refused", ""},
+	{"", "note", "あいう", "[あいう]", ""},
+	{"", "note", "あいうえ", "refused", ""},
 }

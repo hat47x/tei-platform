@@ -10,8 +10,8 @@ src = open(rows_go, encoding="utf-8").read().split("var review05Rows", 1)[1]
 lit = r'"((?:[^"\\]|\\.)*)"'
 un = lambda s: json.loads('"' + re.sub(r"\\U0001F600", "\U0001F600", s) + '"')
 rows = [tuple(map(un, m)) for m in re.findall(r"\{" + ", ".join([lit] * 5) + r"\}", src)]
-assert len(rows) == 56, len(rows)
-good = {"student_id": "1", "class_id": "3", "full_name": "A", "score": "5", "status": "open", "held_on": "2026-12-25", "seen_at": "2026-12-25T09:00:00+09:00", "active": "true", "weight": "1.5", "ratio": "1", "clock": "10:00"}
+assert len(rows) == 60, len(rows)
+good = {"student_id": "1", "class_id": "3", "full_name": "A", "score": "5", "status": "open", "held_on": "2026-12-25", "seen_at": "2026-12-25T09:00:00+09:00", "active": "true", "weight": "1.5", "ratio": "1", "clock": "10:00", "memo": "A", "note": "A"}
 bad = 0
 with sync_playwright() as p:
     b = p.chromium.launch(channel="chrome"); c = b.new_context(permissions=["clipboard-read", "clipboard-write"]); page = c.new_page()

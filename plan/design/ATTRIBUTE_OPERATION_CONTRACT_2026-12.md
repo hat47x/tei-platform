@@ -51,12 +51,60 @@
 
 コードを足す・改名するときは、その表と独立Expectedを**同じ変更**で更新する。追加のみなら `attribute-contract/v0` のままとし、`state` の `not-declared` の意味は変えない。
 
+### 3.2 作成の入力値：型ごとの規則と、入口ごとの現状（2026-12-26）
+
+入力欄は、人が業務の値（数量・金額・日付など）を打つ欄である。**宣言の中の値は保存でき、同じ値が読み戻せる。宣言の外の値は、書き込む前に項目の所で断る。** 黙って丸めたり、切り詰めたり、空へ変えたりしない。
+
+規則の正本はこの節の1つ目の表、実装は `internal/operations/input_value.go` の `CheckInputValue` だけである。作成の入口はこの関数の答えを使い、型ごとの読み方を自分で持たない。まだ従っていない入口は、下の「時点」の表に書く。
+
+| 宣言 | 受ける値 | 断る値の例 | 保存する値 |
+| --- | --- | --- | --- |
+| 文字（保存先が `varchar`・`text`） | `max-length` と列の `varchar(n)` のうち、**宣言のある方、両方あれば短い方**まで。文字数は符号位置で数え、末尾の空白も数える | 長さの超過 | そのまま |
+| 整数 | 符号と数字。64ビットの範囲 | `1.0`、範囲外 | 同じ数 |
+| 小数・金額 | 符号・数字・小数点。列に桁の宣言があれば、その整数部と小数部に収まる値。はみ出した桁が0だけなら受ける | `1e3`、`1_000`、`NaN`、宣言の桁を超える値 | 同じ数 |
+| 真偽 | `true`、`false` | `maybe` | 同じ真偽 |
+| 日付 | `YYYY-MM-DD`。0001〜9999年 | 実在しない日 | 同じ日 |
+| 日時 | 時差つき。秒の小数は6桁まで（7桁目から先が0だけなら受ける）。UTCで0001〜9999年 | 時差なし、7桁以上の秒 | 同じ瞬間（UTC） |
+| 時刻 | 時と分 | `24:00` | `HH:MM`（`9:05` は `09:05`） |
+| 値の集合がある型 | 宣言した値だけ（§3の5） | 集合にない値 | そのまま |
+| 空 | 文字は、空文字のまま保存する。文字以外は、列がNULLを許せばNULL | 値が必須の項目。文字以外で、列がNULLを許さない項目 | 左のとおり |
+
+`max-length` は意味の上限、`varchar(n)` は保存先の幅であり、別の事実である。列が幅を書かなければ、DDLは `max-length` から幅を作る（`WithSemanticVarcharWidths`）。`text` の列は幅を持てないので、DBは `max-length` を守らない。どちらの場合も、入口が同じ上限で断る。
+
+断る時点は3つあり、後ろの2つは画面を通らない値への備えである。
+
+```mermaid
+sequenceDiagram
+  actor 人
+  participant 画面
+  participant 入口 as 入口（Host）
+  participant DB
+  人->>画面: 値を打つ
+  Note over 画面: ①打つ時：TypingPattern に合わない文字を入れない。直すまで保存を止める
+  画面->>入口: 作成
+  Note over 入口: ②保存の前：CheckInputValue。断れば0行で、項目名と理由を返す
+  入口->>DB: 1行を書く
+  Note over 入口,DB: ③書く直前：Adapterが日付・日時などの正準形を確かめる
+```
+
+| 時点 | Studioの作成 | 宣言した作成ページ（生成Web） | 更新 |
+| --- | --- | --- | --- |
+| ①打つ時 | `FormField.typing` を使う | 止めない（別の変更。[設計](https://github.com/hat47x/tei-platform/pull/9399#issuecomment-8081522124)） | 止めない。保存済みの古い値が、今の宣言に収まらないことがある |
+| ②保存の前 | `CheckInputValue`。数の前後の空白と `TRUE` などは、この入口で読み替えてから渡す | [#9399](https://github.com/hat47x/tei-platform/pull/9399) は自前の検査を持つ。#9442 の後に `CheckInputValue` へ置き換える | 宣言した更新は、置き換えの後、**変えた項目だけ**を検査する。Studioの更新は③だけ |
+| ③書く直前 | [#9425](https://github.com/hat47x/tei-platform/pull/9425) | `saveunit` が型だけを確かめる（長さと桁は見ない） | #9425。比べる値（`expected:`）は、保存済みの範囲外の日時とも比べられる |
+
+`TypingPattern` は②が受ける値をすべて通すので、画面だけで断られる値はない。打つ途中では決められないもの（実在する日か、UTCで何年か）は②で断る。
+
+- **値の集合**は `CheckInputValue` の外で検査する。Studioは `BuildDialogueBinding`、宣言した作成は `checkValueDomains`。
+- **残る重複**：対話の `dialoguePrimitiveRefusal` は、数と真偽を自分で読む。Studioの作成はこの節の検査も通すので、広く受けることはない。対話だけの入口では、桁・日付・日時を見ない。
+- **対象外**：`json` の列、PostgreSQL以外のDB、明細の集合。
+- **試験**：`TestTheSharedValueCheck`（値ごとの期待。①が②より狭くないことも見る）、`TestAnInputIsHeldToTheDeclaredLengthOfItsAttribute`（2つの長さ）。
 
 ## 4. 消費者の適用
 
 | 消費者 | どのように読むか | 適用規則 |
 | --- | --- | --- |
-| GUI（操作フォーム） | `FormField.attributeContract` に**契約のfacetをそのまま**載せる。Studioの描画計画（`cmd/tei-studio/assets/operation-form.mjs`）は、初期値・最大長・検査・編集可否の理由・関連削除の宣言状態をfacetから写し、`main.js` は初期値を **placeholder（入力候補）** で示し、`maxlength` を入力の上限として設定する。画面はラベル・部品・必須・読み取り専用を従来どおり使いつつ、初期値・選択範囲・検査・関連削除を自前で導出しない | `readOnly` は「書き込み可」の否定ではなく、**書き込み操作（create/update/save_collection）で編集不可のとき**だけ立てる。read のキーは入力可能なまま。初期値を `input.value` に入れない（送信値として黙って補完しない） |
+| GUI（操作フォーム） | `FormField.attributeContract` に**契約のfacetをそのまま**載せる。Studioの描画計画（`cmd/tei-studio/assets/operation-form.mjs`）は、初期値・最大長・検査・編集可否の理由・関連削除の宣言状態をfacetから写し、`main.js` は初期値を **placeholder（入力候補）** で示し、入力の上限は、作成では `typing`（§3.2）、それ以外では `maxlength` で設定する。画面はラベル・部品・必須・読み取り専用を従来どおり使いつつ、初期値・選択範囲・検査・関連削除を自前で導出しない | `readOnly` は「書き込み可」の否定ではなく、**書き込み操作（create/update/save_collection）で編集不可のとき**だけ立てる。read のキーは入力可能なまま。初期値を `input.value` に入れない（送信値として黙って補完しない） |
 | CLI | `tei operation-form`（フォームJSON）・`tei operation-contract`（契約JSON）・`tei operation-api`（API文書）が、いずれも同じ契約値を出力する | CLIは新しい導出を持たない。`operation-form` のフィールドは契約のfacetを重複して運ぶが、**値は契約と同一**（一致を試験で固定） |
 | API | JSON Schemaの `default`（初期値・createのみ）・`enum`（選択範囲）・`maxLength`（最大長）と、標準キーワードに無いものの `x-tei-editable`／`x-tei-editability-reason`／`x-tei-checks`／`x-tei-on-delete` 拡張。加えて `x-tei-operation.attributeContract` に**契約のfacetをそのまま**（由来と同じ `state`・`reasonCode(s)` で）載せる | **`readOnly` を使わない**：OpenAPIの要求側の `readOnly` は「呼び手が送ってはならない」の意味になり、「この操作は書かない」と混ざるため。整数の初期値はJSON numberへ変換し、変換できない値は `x-tei-initial-value` と `unresolved` に分ける。**update/readの要求に初期値を提案しない**（初期値は新規レコードの値だから） |
 | 対話チャネル | `DialogueSlot` に `default`・`initialValueState`・`maxLength`・`checks`・`onDelete` と、`attributeContract`（契約のfacetをそのまま）を載せる | 宣言がある項目だけをスロットへ出す（`not-declared` を全スロットへ繰り返さない）。初期値は create のスロットだけに出す。Consumerは `attributeContract` の理由コードで分岐する |
