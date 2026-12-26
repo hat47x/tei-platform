@@ -3,7 +3,9 @@ package studiohost
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"tei/internal/core"
@@ -22,14 +24,27 @@ import (
 //	realize sales.order.register with custom go
 //	realize sales.order.cancel   with custom go
 //
-// and the derivation names those capabilities as the bindings of
+// and after selecting the single-writer fixture the derivation names those capabilities as the bindings of
 // ledger.create.sales.order and ledger.update.sales.order.
 
 // standardCRDWorkspace locates the bound fixture.
 func standardCRDWorkspace(t *testing.T) string {
 	t.Helper()
-	root, err := filepath.Abs(filepath.Join("..", "..", "reference", "standard-crud", "workspace"))
+	root := t.TempDir()
+	if err := os.CopyFS(root, os.DirFS("../../reference/standard-crud/workspace")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "applications", "ledger", "application.tei")
+	raw, err := os.ReadFile(path)
 	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	const archive = "    database archive {\n        target sales_archive\n        access write\n    }\n"
+	if strings.Count(text, archive) != 1 {
+		t.Fatal("expected one archive requirement")
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(text, archive, "", 1)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	return root
