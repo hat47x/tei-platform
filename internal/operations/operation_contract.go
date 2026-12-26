@@ -3,7 +3,6 @@ package operations
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
@@ -305,15 +304,13 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	}
 
 	versionAttribute := operationVersionAttribute(world, core.CanonicalID(operation.Target))
-	// A create offers what its bound Capability takes, as an update does; the
+	// A create offers only what its command binds, the items its Host takes; the
 	// database fills the other columns.
-	var offered *UpdateScope
+	bound := map[core.CanonicalID]bool{}
 	if operation.Kind == "create" {
-		offered = &UpdateScope{Derived: true}
-		for _, attributeID := range operation.Inputs {
-			offered.Attributes = append(offered.Attributes, core.CanonicalID(attributeID))
+		for _, binding := range updateInputBindingsForOperation(world, applicationID, operation, operation.Binding) {
+			bound[binding.Attribute] = true
 		}
-		offered = updateScopeForCapabilityInputs(world, applicationID, operation, operation.Binding, offered, "")
 	}
 	for _, attributeID := range operation.Inputs {
 		if operation.Kind == "create" && core.CanonicalID(attributeID) == versionAttribute {
@@ -335,7 +332,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 			})
 			continue
 		}
-		if offered != nil && !slices.Contains(offered.Attributes, core.CanonicalID(attributeID)) {
+		if len(bound) > 0 && !bound[core.CanonicalID(attributeID)] {
 			continue
 		}
 		field, err := fieldFromMapping(data, mapping, core.CanonicalID(attributeID), true, true)
