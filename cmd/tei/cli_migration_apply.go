@@ -70,6 +70,9 @@ type migrationApplyResult struct {
 	Statements []string `json:"statements"`
 	// Applied is true only when the statements ran.
 	Applied bool `json:"applied"`
+	// Model compares the database with the model after a declared version ran. It
+	// is absent when the comparison could not be made.
+	Model *migration.ModelComparison `json:"model,omitempty"`
 	// Boundary states what this result does not claim.
 	Boundary string `json:"boundary"`
 }
