@@ -28,6 +28,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2305,4 +2306,129 @@ func TestOIDCBrowserNonceAndForwarding(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The answer about a session can come late: after five seconds, after the ID
+// token ended, or after another request already ended the session. None of
+// these requests may reach the application.
+func TestOIDCBrowserRejectsASessionThatEndsWhileItIsChecked(t *testing.T) {
+	const origin = "https://app.example"
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := base64.RawURLEncoding.EncodeToString
+	var cfg declaredUpdateStartupConfig
+	cfg.Session.HeaderName, cfg.Session.KeyID, cfg.Session.ProviderID = "X-Session", "fixture", "fixture"
+	cfg.Session.ClientID, cfg.Session.PrincipalPrefix = "browser", "principal-"
+	cfg.Session.PublicKey, cfg.CSRFKey = encode(pub), browserRandom()
+	var nonce, info atomic.Value
+	var life, forwarded atomic.Int64
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/userinfo") {
+			info.Load().(func(http.ResponseWriter, *http.Request))(w, r)
+			return
+		}
+		now := time.Now()
+		payload, _ := json.Marshal(map[string]any{"iss": "http://" + r.Host, "sub": "owner", "azp": "browser", "aud": "browser", "iat": now.Unix(), "exp": now.Unix() + life.Load(), "nonce": nonce.Load()})
+		data := encode([]byte(`{"alg":"EdDSA","kid":"fixture","typ":"JWT"}`)) + "." + encode(payload)
+		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "live", "id_token": data + "." + encode(ed25519.Sign(priv, []byte(data)))})
+	}))
+	defer issuer.Close()
+	cfg.Session.Issuer = issuer.URL
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		forwarded.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer app.Close()
+	h, err := newOIDCBrowser(cfg, origin, app.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := func(w http.ResponseWriter) { _, _ = w.Write([]byte(`{"sub":"owner"}`)) }
+	signIn := func(seconds int64) func() (int, string) {
+		t.Helper()
+		life.Store(seconds)
+		login := httptest.NewRecorder()
+		h.ServeHTTP(login, httptest.NewRequest("GET", origin+"/", nil))
+		to, err := url.Parse(login.Header().Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		nonce.Store(to.Query().Get("nonce"))
+		callback := httptest.NewRequest("GET", origin+"/callback?code=valid&state="+to.Query().Get("state"), nil)
+		callback.AddCookie(login.Result().Cookies()[0])
+		done := httptest.NewRecorder()
+		h.ServeHTTP(done, callback)
+		if done.Code != http.StatusSeeOther {
+			t.Fatal("login failed", done.Code)
+		}
+		return func() (int, string) {
+			post := httptest.NewRequest("POST", origin+"/save/result", nil)
+			for _, c := range done.Result().Cookies() {
+				if c.Name == "tei_session" {
+					post.AddCookie(c)
+				}
+			}
+			post.Header.Set("Content-Type", "application/json")
+			post.Header.Set("Origin", origin)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, post)
+			return w.Code, w.Body.String()
+		}
+	}
+	const refused = `{"status":"rejected","code":"HOST_REFUSED"}`
+	expect := func(name string, code int, body string, want int, sent int64) {
+		t.Helper()
+		if code != want || (want != http.StatusNoContent && body != refused) || forwarded.Load() != sent {
+			t.Fatalf("%s: %d %s, forwarded %d; want %d, forwarded %d", name, code, body, forwarded.Load(), want, sent)
+		}
+	}
+
+	// A check without an answer ends, and it does not end the session.
+	post := signIn(60)
+	info.Store(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	began := time.Now()
+	code, body := post()
+	expect("no answer", code, body, http.StatusServiceUnavailable, 0)
+	if took := time.Since(began); took < 4*time.Second || took > 9*time.Second {
+		t.Fatal("the check ended after", took)
+	}
+	info.Store(func(w http.ResponseWriter, _ *http.Request) { owner(w) })
+	code, body = post()
+	expect("answer again", code, body, http.StatusNoContent, 1)
+
+	// Another request ends the session while the first one waits for its yes.
+	asked, release := make(chan struct{}), make(chan struct{})
+	var first atomic.Bool
+	info.Store(func(w http.ResponseWriter, _ *http.Request) {
+		if first.CompareAndSwap(false, true) {
+			close(asked)
+			<-release
+			owner(w)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	type result struct {
+		code int
+		body string
+	}
+	waiting := make(chan result, 1)
+	go func() { c, b := post(); waiting <- result{c, b} }()
+	<-asked
+	code, body = post()
+	close(release)
+	expect("logged out", code, body, http.StatusUnauthorized, 1)
+	late := <-waiting
+	expect("answered before the logout", late.code, late.body, http.StatusUnauthorized, 1)
+
+	// The ID token ends while the issuer still says yes.
+	post = signIn(2)
+	info.Store(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(2100 * time.Millisecond)
+		owner(w)
+	})
+	code, body = post()
+	expect("expired", code, body, http.StatusUnauthorized, 1)
 }
