@@ -14,7 +14,7 @@ jobs:
     env: {PGPASSWORD: local_fixture_only}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "bf3923776ff3679216e41d52566faa18acdc8691", path: new}
+        with: {ref: "3c6891016ba444c91339c52094391dc207cef428", path: new}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {ref: "6d8a3e9a57008d5d3e3208570856bde9f6393325", path: old}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -25,5 +25,9 @@ jobs:
         run: |
           createdb -h localhost -U postgres tei_stock_ledger_e2e
           export TEI_VIEW_PG_DSN="postgres://postgres:local_fixture_only@localhost:5432/tei_stock_ledger_e2e?sslmode=disable" TEI_VIEW_PG_CONFIRM_ISOLATED=tei_stock_ledger_e2e; export TEI_DATABASE_CREDENTIAL="$TEI_VIEW_PG_DSN"
-          cd new; X=0; go test -count=1 -v -timeout 15m -run '^TestStockLedgerSixStageCycleThroughTheProductCLI$' ./cmd/tei > /tmp/t 2>&1 || X=1
-          for k in PASS FAIL SKIP; do echo "count $k $(grep -c -- "--- $k" /tmp/t)"; done; tail -40 /tmp/t | cut -c1-900; exit $X
+          createdb -h localhost -U postgres tei_fixture; export TEI_TEST_POSTGRES_DSN="postgres://postgres:local_fixture_only@localhost:5432/tei_fixture?sslmode=disable" TEI_TEST_POSTGRES_CONFIRM_ISOLATED=tei_fixture
+          cd new; X=0; go vet ./internal/database/migration ./cmd/tei || X=1
+          go test -count=1 -v -timeout 18m ./internal/database/migration ./cmd/tei -run 'Migration|Migrate|Ancestor|Version|ServerIdentity|DeclaredVerify|AccountFor|Commit|Instruction|Violation|DatabaseReconcile|StatesNoOrder|ModelStates|Recipes|ResultCode|StockLedgerSixStage' > /tmp/t 2>&1 || X=1
+          for k in PASS FAIL SKIP; do echo "count $k $(grep -c "^--- $k" /tmp/t)"; done; grep -E '^(ok |FAIL|--- (FAIL|SKIP)|--- PASS: (TestStockLedgerSix|TestTheMigrationRole))' /tmp/t | cut -c1-200 || true
+          grep -B25 -E '^--- FAIL' /tmp/t | cut -c1-900 | head -90 || true
+          exit $X
