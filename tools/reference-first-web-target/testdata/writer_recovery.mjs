@@ -55,6 +55,8 @@ try {
     const context = await browser.newContext({ extraHTTPHeaders: headers });
     if (!input.oidc) await context.addCookies(Object.entries(cookies).map(([name, value]) => ({ name, value, url: url.origin })));
     context.setDefaultTimeout(10000);
+    // The first navigation can include cold Keycloak initialization.
+    if (input.oidc) context.setDefaultNavigationTimeout(45000);
     context.on("page", tab => tab.on("pageerror", error => errors.push(error.message)));
     context.on("request", request => {
       if (request.method() === "POST" && new URL(request.url()).origin === url.origin) posts.push(new URL(request.url()).pathname);
@@ -250,21 +252,38 @@ try {
   };
   let revokedPosts = 0;
   if (input.oidc) {
+    const sessionCookie = async context =>
+      (await context.cookies(url.origin)).find(cookie => cookie.name === "tei_session")?.value;
     for (const action of ["logout", "disable"]) {
       assert.equal(await receive(), action + "-ready");
-      const active = [];
-      // Make each operation the first request on a different live session.
-      for (const body of [{pending:true}, {resume:true}, {acknowledge:true}]) {
-        await fresh(input.relogin);
-        await discover([attempt]);
-        revokedPosts++;
-        active.push({context, page, body});
-        context = null;
+      const active = [], dormant = [];
+      // Each probe has a separate real login. Only the active group makes
+      // requests during disable, so the other cookies cannot be invalidated
+      // as a side effect of a failed request during that interval.
+      for (const group of action === "disable" ? [active, dormant] : [active]) {
+        for (const body of [{pending:true}, {resume:true}, {acknowledge:true}]) {
+          await fresh(input.relogin);
+          await discover([attempt]);
+          revokedPosts++;
+          const cookie = await sessionCookie(context);
+          assert.ok(cookie && sessions.has(cookie));
+          const session = {context, page, body, cookie, requests: 0};
+          context.on("request", () => { session.requests++; });
+          group.push(session);
+          context = null;
+        }
       }
       checkpoint(action + "-ready");
-      const rejectAll = async phase => {
+      const assertDormant = async session => {
+        assert.ok((await sessionCookie(session.context)) === session.cookie);
+        assert.equal(session.requests, 0);
+      };
+      const rejectAll = async (phase, group) => {
         assert.equal(await receive(), phase);
-        for (const session of active) {
+        for (const session of group) {
+          if (group === dormant) await assertDormant(session);
+          const observed = session.page.waitForRequest(r =>
+            r.method() === "POST" && r.url() === url.origin + endpoint);
           const result = await session.page.evaluate(async ({ endpoint, attempt, body }) => {
             const headers = { "Content-Type": "application/json", "X-Tei-Lookup": "1" };
             if (!body.pending) headers["X-Tei-Attempt"] = attempt;
@@ -275,14 +294,26 @@ try {
             return {status: response.status, answer: await response.json()};
           }, {endpoint, attempt, body: session.body});
           assert.deepEqual(result, {status: 401, answer: {status: "rejected", code: "HOST_REFUSED"}});
+          const request = await observed;
+          if (group === dormant) {
+            assert.equal(session.requests, 1);
+            assert.deepEqual(request.postDataJSON(), session.body);
+            const cookies = (await request.headerValue("cookie") || "").split(/;\s*/);
+            assert.ok(cookies.includes("tei_session=" + session.cookie));
+          }
           revokedPosts++;
         }
+        if (group === active) for (const session of dormant) await assertDormant(session);
         checkpoint(phase);
       };
-      await rejectAll(action);
-      if (action === "disable") await rejectAll("enable");
-      for (const session of active) await session.context.close();
+      await rejectAll(action, active);
+      if (action === "disable") {
+        await rejectAll("enable", active);
+        await rejectAll("dormant", dormant);
+      }
+      for (const session of [...active, ...dormant]) await session.context.close();
     }
+    assert.equal(revokedPosts, 21);
   }
   const refused = ["peer", "wrong", "copied", ...(input.rebound ? ["moved"] : []), "denied"];
   for (const phase of refused) {
@@ -349,7 +380,7 @@ try {
   // Playwright diagnostics can contain authorization URLs and form values.
   // Print it now: closing the device can fail too and would replace this error.
   if (input.oidc) {
-    const failure = Error("OIDC browser failure at " + (error.stack?.split("\n").find(line => line.includes("writer_recovery.mjs:"))?.match(/mjs:\d+/)?.[0] || "unknown step"));
+    const failure = Error("OIDC browser failure (" + (error.message?.match(/net::ERR_[A-Z_]+/)?.[0] || error.name) + ") at " + (error.stack?.split("\n").find(line => line.includes("writer_recovery.mjs:"))?.match(/mjs:\d+/)?.[0] || "unknown step"));
     console.error(failure.message);
     throw failure;
   }

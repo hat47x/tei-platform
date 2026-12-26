@@ -1,5 +1,6 @@
 {
   "realm": "writer",
+  "eventsListeners": ["jboss-logging", "tei-end-disabled-sessions"],
   "enabled": true,
   "sslRequired": "none",
   "registrationAllowed": false,
