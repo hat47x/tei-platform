@@ -1,0 +1,58 @@
+--- a/internal/saveunit/postgres.go
++++ b/internal/saveunit/postgres.go
+@@ -10,6 +10,7 @@
+ 	"sort"
+ 	"strconv"
+ 	"strings"
++	"time"
+ 
+ 	"github.com/jackc/pgx/v5/pgconn"
+ 
+@@ -682,18 +683,43 @@
+ 		if !held || old == nil {
+ 			continue
+ 		}
+-		value := *patch.Value
++		value, same := *patch.Value, false
+ 		for i, column := range entry.Mapping.Columns {
+-			if column.Attribute == attribute && padded[i] {
++			if column.Attribute != attribute {
++				continue
++			}
++			if padded[i] {
+ 				// The blanks the caller sends are no change to a char(n) column.
+ 				value = blankpadded.Text(value)
+ 			}
+-		}
+-		if *old != value {
++			same = sameStoredValue(column, *old, value)
++		}
++		if !same {
+ 			return &UnchangedField{Data: change.Data, Field: attribute, Key: KeyText(change.Key)}
+ 		}
+ 	}
+ 	return nil
++}
++
++// sameStoredValue reports whether sent is the value a column holds. One day,
++// moment or number has several spellings, and database/sql hands a day or a
++// moment over as RFC3339 text in the Host's zone.
++func sameStoredValue(column persistence.ColumnMapping, stored, sent string) bool {
++	if stored == sent {
++		return true
++	}
++	var held any = stored
++	if column.Storage == persistence.StorageDate || column.Storage == persistence.StorageDateTimeTZ {
++		at, err := time.Parse(time.RFC3339Nano, stored)
++		if err != nil {
++			return false
++		}
++		held = at
++	}
++	form := detaildigest.Column{Attribute: string(column.Attribute), Storage: column.Storage}
++	old, oldErr := detaildigest.CanonicalValue(form, held)
++	now, nowErr := detaildigest.CanonicalValue(form, sent)
++	return oldErr == nil && nowErr == nil && old != nil && now != nil && *old == *now
+ }
+ 
+ // immutableAttributes collects the attributes of one Data that the meaning

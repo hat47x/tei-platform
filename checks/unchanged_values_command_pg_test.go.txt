@@ -1,0 +1,175 @@
+package command_test
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+
+	"tei/internal/application"
+	"tei/internal/command"
+	"tei/internal/core"
+	"tei/internal/database/persistence"
+	"tei/internal/ir"
+	"tei/internal/saveunit"
+	"tei/internal/semantic"
+)
+
+type r09col struct{ name, typ, storage string }
+
+var r09cols = []r09col{
+	{"amount", "std.decimal", "decimal"}, {"note", "std.text", "varchar"}, {"due", "std.date", "date"}, {"seen", "std.datetime", "datetime-tz"},
+}
+
+// r09World is one record updated by a Capability that takes every column in
+// names; fixed names the one declared immutable.
+func r09World(names []string, fixed string) ir.World {
+	p, s, n := 12, 3, 5
+	inputs := []semantic.Parameter{{Name: "id", Type: "std.integer"}}
+	binds := []application.CommandInputBinding{{Name: "id", Attribute: "r.row.id"}}
+	attrs := []semantic.Attribute{{ID: "r.row.id", Symbol: "id", TypeRef: "std.integer", Required: true}, {ID: "r.row.ver", Symbol: "ver", TypeRef: "std.integer"}}
+	cols := []persistence.ColumnMapping{
+		{Attribute: "r.row.id", Column: "id", Storage: persistence.StorageInt64, Nullability: persistence.Required},
+		{Attribute: "r.row.ver", Column: "ver", Storage: persistence.StorageInt64, Nullability: persistence.Required}}
+	for _, c := range r09cols {
+		id := core.CanonicalID("r.row." + c.name)
+		attrs = append(attrs, semantic.Attribute{ID: id, Symbol: c.name, TypeRef: core.CanonicalID(c.typ), Immutable: c.name == fixed})
+		m := persistence.ColumnMapping{Attribute: id, Column: c.name, Storage: persistence.StorageType(c.storage), Nullability: persistence.Optional}
+		if c.name == "amount" {
+			m.Precision, m.Scale = &p, &s
+		}
+		if c.name == "note" {
+			m.MaxLength = &n
+		}
+		cols = append(cols, m)
+		for _, want := range names {
+			if want == c.name {
+				inputs = append(inputs, semantic.Parameter{Name: core.LocalName(c.name), Type: core.CanonicalID(c.typ)})
+				binds = append(binds, application.CommandInputBinding{Name: c.name, Attribute: id})
+			}
+		}
+	}
+	return ir.World{
+		Applications: []application.Application{{ID: "r", SemanticUses: []core.CanonicalID{"r"}, Patterns: []application.Pattern{{
+			ID: "r.change", Kind: application.PatternCommand, Data: "r.row", Query: "r.change", Capability: "r.row.change",
+			Interaction: &application.Interaction{Commands: []application.InteractionCommand{{Capability: "r.row.change", Inputs: binds}}}}}}},
+		Semantics: []semantic.Namespace{{ID: "r", Data: []semantic.Data{{ID: "r.row", Attributes: attrs}},
+			Capabilities: []semantic.Capability{{ID: "r.row.change", Inputs: inputs, Effect: &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: "r.row"}}}}},
+		Persistence: []persistence.Mapping{{ID: "r.row", Database: "r_core", SemanticData: "r.row", Table: "public.r09_row", Columns: cols,
+			PrimaryKey: []core.CanonicalID{"r.row.id"}, VersionAttribute: "r.row.ver"}},
+	}
+}
+
+func TestReview09UnchangedValuesOnTheCommandPath(t *testing.T) {
+	dsn := os.Getenv("TEI_COMMAND_STORE_PG_DSN")
+	if dsn == "" || os.Getenv("TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED") != "tei_command_pg_e2e" {
+		t.Skip("no disposable database")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`drop table if exists r09_row, r09_log`)
+	exec(`create table r09_row(id bigint primary key, ver bigint not null, amount numeric, note text, due date, seen timestamptz)`)
+	exec(`create table r09_log(col text)`)
+	exec(`create or replace function r09_note() returns trigger language plpgsql as $$ begin insert into r09_log values (tg_argv[0]); return new; end $$`)
+	for _, c := range r09cols {
+		exec(fmt.Sprintf(`create trigger r09_%s before update of %s on r09_row for each row execute function r09_note('%s')`, c.name, c.name, c.name))
+	}
+	type kv = map[string]string
+	const A, N, D, S = "1.2345", "ABCDEFG", "2026-12-01", "2026-12-01T00:00:00Z"
+	cases := []struct {
+		name, amount, note, due, seen string
+		fixed                         string
+		send                          kv
+		noExpected                    bool
+		expect                        kv
+	}{
+		{name: "01 all equal, expected", send: kv{"amount": A, "note": N, "due": D, "seen": S}},
+		{name: "02 all equal, no expected", send: kv{"amount": A, "note": N, "due": D, "seen": S}, noExpected: true},
+		{name: "03 due changed, rest equal", send: kv{"amount": A, "note": N, "due": "2026-12-02", "seen": S}, expect: kv{"due": D}},
+		{name: "04 only due sent", send: kv{"due": "2026-12-02"}, expect: kv{"due": D}},
+		{name: "05 fitting equal, no expected", amount: "1.2", note: "AB", send: kv{"amount": "1.2", "note": "AB"}, noExpected: true},
+		{name: "06 equal but stale expected", send: kv{"amount": "9.1"}, expect: kv{"amount": "9.1"}},
+		{name: "07 equal moment other offset", send: kv{"seen": "2026-12-01T09:00:00+09:00"}, expect: kv{"seen": S}},
+		{name: "10 imm date equal", fixed: "due", send: kv{"due": D, "note": N}},
+		{name: "11 imm date equal, no expected", fixed: "due", note: "AB", send: kv{"due": D, "note": "AB"}, noExpected: true},
+		{name: "12 imm date changed", fixed: "due", send: kv{"due": "2026-12-02", "note": N}, expect: kv{"due": D}},
+		{name: "13 imm moment equal Z", fixed: "seen", send: kv{"seen": S, "note": N}},
+		{name: "14 imm moment equal +09", fixed: "seen", send: kv{"seen": "2026-12-01T09:00:00+09:00", "note": N}},
+		{name: "15 imm moment equal .000000Z", fixed: "seen", send: kv{"seen": "2026-12-01T00:00:00.000000Z", "note": N}},
+		{name: "16 imm number equal", fixed: "amount", send: kv{"amount": A, "note": N}},
+		{name: "17 imm number 1.50 as 1.5", fixed: "amount", amount: "1.50", send: kv{"amount": "1.5", "note": N}},
+		{name: "18 imm text equal", fixed: "note", send: kv{"note": N, "due": D}},
+		{name: "19 imm omitted", fixed: "due", send: kv{"amount": A}},
+		{name: "19b imm moment +1us", fixed: "seen", send: kv{"seen": "2026-12-01T00:00:00.000001Z", "note": N}, expect: kv{"seen": S}},
+		{name: "19c imm number 1.50 to 1.51", fixed: "amount", amount: "1.50", send: kv{"amount": "1.51", "note": N}, expect: kv{"amount": "1.50"}},
+		{name: "19d imm text changed", fixed: "note", send: kv{"note": "AB", "due": D}, expect: kv{"note": N}},
+		{name: "20 year 0 moment equal", seen: "0001-06-01 00:00:00+00 BC", send: kv{"seen": "0000-06-01T00:00:00Z"}},
+		{name: "21 year 0 moment omitted", seen: "0001-06-01 00:00:00+00 BC", send: kv{"note": N}},
+		{name: "22 BC date equal", due: "0001-06-01 BC", send: kv{"due": "0000-06-01"}},
+		{name: "23 infinity date equal", due: "infinity", send: kv{"due": "infinity"}},
+		{name: "24 last second of 9999", seen: "9999-12-31 23:59:59+00", send: kv{"seen": "9999-12-31T23:59:59Z"}},
+	}
+	or := func(v, d string) string {
+		if v == "" {
+			return d
+		}
+		return v
+	}
+	read := func() string {
+		var ver, rest string
+		if err := db.QueryRow(`select ver::text, concat_ws('|',amount::text,note,due::text,(seen at time zone 'UTC')::text) from r09_row`).Scan(&ver, &rest); err != nil {
+			t.Fatal(err)
+		}
+		return "v" + ver + " " + rest
+	}
+	for _, c := range cases {
+		exec(`truncate r09_row, r09_log`)
+		if _, err := db.Exec(`insert into r09_row values (1,3,$1::text::numeric,$2,$3::text::date,$4::text::timestamptz)`, or(c.amount, A), or(c.note, N), or(c.due, D), or(c.seen, S)); err != nil {
+			t.Fatal(err)
+		}
+		before := read()
+		names := []string{}
+		inputs := kv{"id": "1", "expected_version": "3"}
+		for k, v := range c.send {
+			names = append(names, k)
+			inputs[k] = v
+			if !c.noExpected {
+				inputs["expected:r.row."+k] = or(c.expect[k], v)
+			}
+		}
+		world := r09World(names, c.fixed)
+		mappings, err := command.PostgresMappingsFromWorld(world)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := saveunit.NewPostgresStore(db, immutableWorldSemantics{world: world}, mappings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = command.Invoker{World: world, Authorizer: command.ReferenceAuthorizer{}, Executor: command.PostgresDataExecutor{World: world, Store: store}}.Invoke(context.Background(),
+			command.Request{Application: "r", Pattern: "r.change", Capability: "r.row.change", Inputs: inputs})
+		after := read()
+		var wrote sql.NullString
+		_ = db.QueryRow(`select string_agg(col, ',' order by col) from r09_log`).Scan(&wrote)
+		state := "ROW-KEPT"
+		if after != before {
+			state = "ROW " + after
+		}
+		verdict := "saved"
+		if err != nil {
+			verdict = "REFUSED " + strings.ReplaceAll(err.Error(), "\n", " ")
+		}
+		t.Logf("RESULT %-32s %s | wrote[%s] | %s", c.name, state, wrote.String, verdict)
+	}
+}
