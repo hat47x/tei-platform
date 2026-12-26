@@ -391,7 +391,8 @@ function renderExecutionControls(output, plan) {
     if (field.required) input.required = true;
     // The declared width is a contract of the value, not a widget preference:
     // render it as the input's maxlength so a longer value cannot be typed.
-    if (field.maxLength) input.maxLength = field.maxLength;
+    if (field.typing) holdToPattern(input, new RegExp(field.typing, "u"));
+    else if (field.maxLength) input.maxLength = field.maxLength;
     // An initial value is a SUGGESTION for a new record. It goes into the
     // placeholder, never into input.value: pre-filling the control would submit a
     // value the caller never entered as if it were their input.
@@ -420,7 +421,22 @@ function renderExecutionControls(output, plan) {
     input.name = field.attribute;
     input.setAttribute("data-attribute", field.attribute);
     input.required = true;
-    if (field.maxLength) input.maxLength = field.maxLength;
+    if (field.typing) holdToPattern(input, new RegExp(field.typing, "u"));
+    else if (field.maxLength) input.maxLength = field.maxLength;
+    label.appendChild(input);
+    form.appendChild(label);
+    inputs.push(input);
+  }
+  // An update of a versioned row must state the version the caller read; without
+  // it the save cannot tell a stale caller from a current one and refuses.
+  if (plan.versionInput) {
+    const label = document.createElement("label");
+    text(label, "span", "読んだときの版");
+    const input = document.createElement("input");
+    input.type = "text";
+    input.name = plan.versionInput;
+    input.setAttribute("data-attribute", plan.versionInput);
+    input.required = true;
     label.appendChild(input);
     form.appendChild(label);
     inputs.push(input);
@@ -512,6 +528,54 @@ function renderExecutionControls(output, plan) {
   output.appendChild(result);
 }
 
+// holdToPattern keeps text out that the declared type cannot hold, typed,
+// dropped or pasted. After one refusal nothing more goes in at the caret and
+// saving is refused, until the reader changes the value: "1.0" in an integer
+// must not become 10, and a click must not turn what is left into the answer.
+// Deleting always works, so an old value that no longer fits can be corrected.
+function holdToPattern(input, pattern) {
+  let stopped = false;
+  let refused = false;
+  let kept = "";
+  const stop = (value) => {
+    stopped = true;
+    kept = value;
+    input.setCustomValidity("この項目に入らない文字があるため、入力を止めました。残っている値を直してから、続けてください（空の欄ではBackspaceキーを押します）。");
+    input.reportValidity();
+  };
+  const release = () => {
+    stopped = false;
+    input.setCustomValidity("");
+  };
+  input.addEventListener("beforeinput", (event) => {
+    refused = false;
+    if (event.isComposing || !event.inputType.startsWith("insert") || event.inputType === "insertLineBreak") return;
+    const {value, selectionStart: start, selectionEnd: end} = input;
+    const typedOn = stopped && start === end && !/^insertFrom/.test(event.inputType);
+    if (!typedOn && event.data !== null && pattern.test(value.slice(0, start) + event.data + value.slice(end))) return;
+    event.preventDefault();
+    refused = true;
+    stop(value);
+  });
+  input.addEventListener("input", (event) => {
+    if (!stopped || event.isComposing) return;
+    if (refused) input.value = kept; // a browser may not let the insertion be cancelled
+    else if (input.value !== kept) release();
+  });
+  // Nothing is left to change in an empty field.
+  input.addEventListener("keydown", (event) => {
+    if (stopped && input.value === "" && (event.key === "Backspace" || event.key === "Delete")) release();
+  });
+  // An IME's text cannot be stopped while it is composed.
+  let before = "";
+  input.addEventListener("compositionstart", () => { before = input.value; });
+  input.addEventListener("compositionend", () => {
+    if (input.value === before || (!stopped && pattern.test(input.value))) return;
+    input.value = before;
+    stop(before);
+  });
+}
+
 // runDerivedOperation sends the entered values to the Host and shows what came
 // back.
 //
@@ -592,6 +656,13 @@ async function runDerivedOperation(output, plan, form) {
     // next: an unknown effect must be looked up, not resent.
     const unknown = ran.effectUnknown ? "（効果は不明：再送せず照会してください）" : "";
     if (result) result.textContent = "実行できず: " + ran.code + " / " + ran.message + unknown;
+    const refused = ran.input && form.querySelector('[data-attribute="' + ran.input + '"]');
+    if (refused) {
+      refused.setCustomValidity(ran.message);
+      refused.reportValidity();
+      // A field left invalid would block the next submit.
+      refused.addEventListener("input", () => refused.setCustomValidity(""), {once: true});
+    }
     return;
   }
   if (result) result.textContent = "結果: " + ran.outcome + "（binding: " + ran.binding + "）";

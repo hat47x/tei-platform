@@ -5,18 +5,35 @@ on:
 permissions:
   contents: read
 jobs:
-  docs:
+  t:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        sha: [260b322f9917f6abdc26cf38fb842be696144a3c, adcaeb796dafb0978f8eabd59e4e32579e5bfe28]
+        part: [before, after, units, internal, cmd, docs]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: {POSTGRES_USER: tei_browse, POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_fixture}
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U tei_browse" --health-interval 3s --health-timeout 4s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false, fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod}
-      - run: |
-          git checkout -q ${{ matrix.sha }}
-          go test ./tools/repository-plan-check -count=1 -v
+      - env:
+          PART: ${{ matrix.part }}
+          TEI_TEST_POSTGRES_DSN: ${{ (matrix.part == 'before' || matrix.part == 'after') && 'postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable' || '' }}
+          TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
+        run: |
+          W='^(TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp|TestTheNormalHostStartServesADeclaredCreatePage)$'
+          case "$PART" in
+          before) git checkout 0d4b4ec72d715ba0d7891142f379b7377f5677b5 -- internal/applicationview/command_plan.go; go test ./tools/reference-first-web-target -count=1 -v -run "$W" ;;
+          after) go test ./tools/reference-first-web-target -count=1 -v -run "$W" ;;
+          units) go test ./internal/applicationview ./internal/command ./internal/operations ./internal/studiohost ./reference/... -count=1 -v ;;
+          internal) go test $(go list ./internal/... | grep -vE '/internal/(applicationview|command|operations|studiohost)$') -count=1 -v ;;
+          cmd) go test ./cmd/... -count=1 -v ;;
+          docs) git checkout -q 72ac08d9eb2e6df1f6e30034c34ce90196e58a8b; go test ./tools/repository-plan-check -count=1 -v ;;
+          esac

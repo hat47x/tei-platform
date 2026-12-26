@@ -323,7 +323,13 @@ func (e ReferenceDataExecutor) Execute(_ context.Context, request Request) (Resu
 		}
 		applied = append(applied, cascaded...)
 	}
-	if err := e.Store.ApplyRecord(capability.Effect, key, request.Inputs, targetAttributes); err != nil {
+	record := copyValues(request.Inputs)
+	for _, input := range plan.Inputs {
+		if input.Null {
+			delete(record, input.Name)
+		}
+	}
+	if err := e.Store.ApplyRecord(capability.Effect, key, record, targetAttributes); err != nil {
 		restore()
 		return Result{}, err
 	}
@@ -507,7 +513,7 @@ func checkValueDomains(world ir.World, plan applicationview.CommandPlan) error {
 		}
 	}
 	for _, input := range plan.Inputs {
-		if !input.Provided || input.Attribute == "" {
+		if !input.Provided || input.Null || input.Attribute == "" {
 			continue
 		}
 		attribute, ok := attributes[input.Attribute]
@@ -529,6 +535,10 @@ func checkValueDomains(world ir.World, plan applicationview.CommandPlan) error {
 			typ = next
 		}
 		if len(typ.Values) == 0 {
+			continue
+		}
+		// An omittable choice may be left empty. A fixed value has no effect here and stays held to the domain.
+		if input.Value == "" && !attribute.Required && plan.Effect != nil {
 			continue
 		}
 		allowed := false
@@ -720,7 +730,7 @@ func normalizeValue(typeRef core.CanonicalID, value string, types map[core.Canon
 func attributeValues(plan applicationview.CommandPlan) map[core.CanonicalID]string {
 	out := map[core.CanonicalID]string{}
 	for _, input := range plan.Inputs {
-		if input.Provided && input.Attribute != "" {
+		if input.Provided && !input.Null && input.Attribute != "" {
 			out[input.Attribute] = input.Value
 		}
 	}
