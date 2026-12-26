@@ -116,7 +116,7 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 		return emitResult(out, resultFailureMigrationApply(resultCodeMigrationApplyFailed, err, false, len(result.Statements)), 1)
 	}
 	result.Applied = true
-	comparison, err := migration.CompareWithModel(context.Background(), conn, config.Database, definition.Database, loaded.World.Migrations, func() (physical.SchemaSnapshot, error) {
+	comparison, err := migration.CompareWithModel(context.Background(), conn, config.Database, definition.Database, definition.ID, loaded.World.Migrations, func() (physical.SchemaSnapshot, error) {
 		mappings := realization.WithSemanticVarcharWidths(loaded.World.Persistence, realization.SemanticAttributeIndex(loaded.World))
 		return realization.RealizeDesired(mappings, string(definition.Database), environment.ProviderPostgres)
 	})

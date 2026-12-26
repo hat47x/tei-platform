@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"tei/internal/database/migration"
+	"tei/internal/database/physical"
 	"tei/internal/syntax"
 )
 
@@ -134,6 +135,37 @@ func TestChangedServerIdentityIsRefused(t *testing.T) {
 	}
 	if got := len(historyRows(t, db)); got != 1 {
 		t.Fatalf("history holds %d entries after the refusal, want 1", got)
+	}
+
+	// The comparison after an apply may reach another server too, or one that does
+	// not show the version yet. Neither is a comparison, nor a version left pending.
+	compare := func(justApplied string, declarations ...migration.Definition) error {
+		_, err := migration.CompareWithModel(context.Background(), db, currentDatabaseName(t, db), "sales_core", justApplied, declarations,
+			func() (physical.SchemaSnapshot, error) {
+				return physical.SchemaSnapshot{Database: "sales_core"}, nil
+			})
+		return err
+	}
+	if err := compare(first.ID, first); err == nil || !strings.Contains(err.Error(), "the comparison reached server "+observed) {
+		t.Fatalf("the model was compared on another server: %v", err)
+	}
+	set := func(column, value string) {
+		t.Helper()
+		if _, err := db.Exec(`UPDATE public.`+migration.MigrationHistoryTable+` SET `+column+` = $1`, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("server_identity", observed)
+	if err := compare(first.ID, first); err != nil {
+		t.Fatalf("the recorded server was not compared: %v", err)
+	}
+	next := serverIdentityDefinition(t, "20261212_204")
+	if err := compare(next.ID, first, next); err == nil || !strings.Contains(err.Error(), next.ID) {
+		t.Fatalf("a server without the applied version was compared: %v", err)
+	}
+	set("checksum", "")
+	if err := compare(first.ID, first); err == nil || !strings.Contains(err.Error(), first.ID) {
+		t.Fatalf("a version without a checksum was compared: %v", err)
 	}
 }
 

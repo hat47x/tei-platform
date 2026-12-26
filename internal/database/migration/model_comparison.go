@@ -3,8 +3,8 @@ package migration
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
+	"strings"
 
 	"tei/internal/core"
 	"tei/internal/database/physical"
@@ -29,8 +29,9 @@ type ModelComparison struct {
 }
 
 // CompareWithModel compares the database with the model once every declared
-// version has run.
-func CompareWithModel(ctx context.Context, conn *sql.DB, expectedDatabase string, database core.CanonicalID, declarations []Definition, desired func() (physical.SchemaSnapshot, error)) (ModelComparison, error) {
+// version has run. It may run on another connection than the apply did, so the
+// server must be the recorded one and must show the version that was just applied.
+func CompareWithModel(ctx context.Context, conn *sql.DB, expectedDatabase string, database core.CanonicalID, justApplied string, declarations []Definition, desired func() (physical.SchemaSnapshot, error)) (ModelComparison, error) {
 	// One snapshot, so another migrate cannot commit between the two readings.
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
@@ -44,18 +45,25 @@ func CompareWithModel(ctx context.Context, conn *sql.DB, expectedDatabase string
 	if err != nil {
 		return ModelComparison{}, err
 	}
+	server, err := ConnectionServerIdentity(ctx, tx)
+	if err != nil {
+		return ModelComparison{}, err
+	}
+	if checkServerIdentity(history, server) != nil {
+		return ModelComparison{}, fmt.Errorf("the comparison reached server %s, and the migration history records another one", server)
+	}
 	versions, err := CompareHistory(database, declarations, history)
 	if err != nil {
 		return ModelComparison{}, err
 	}
 	var result ModelComparison
 	for _, version := range versions.Entries {
-		switch version.State {
-		case RepoApplied:
-		case RepoPending:
+		switch {
+		case version.State == RepoApplied && strings.TrimSpace(version.AppliedChecksum) != "":
+		case version.State == RepoPending && version.ID != justApplied:
 			result.Pending = append(result.Pending, version.ID)
 		default:
-			return ModelComparison{}, errors.New("the migration history changed after the version was applied")
+			return ModelComparison{}, fmt.Errorf("the migration history does not show migration %s as this apply left it (state %s)", version.ID, version.State)
 		}
 	}
 	if len(result.Pending) != 0 {
