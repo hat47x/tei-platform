@@ -64,10 +64,10 @@ A0は独立した新しい中央Admission Serviceではなく、既存Host/Comma
 | F02 S1実消費入力差、A→B→A、部分Source closure | expected/actual bytes・reader/tool版、unverified閉包 | 不変bundle/新Loadでやり直し、実使用を再照合 | 前後hash一致だけで実行正当化 |
 | F03 S2構文・Link・Dialect/Operator版不整合 | Source位置、選択実装/版、競合・unresolved | 修正Sourceを新revisionとして再Parse/Link | 別Provider/共通SQLに無断fallback |
 | F04 S3意味未受理・Context不完全・Rule競合 | Meaning/Context/Rule/Nullability/partial根拠 | 意味Ownerの判断、明示Mappingの修復 | AI生成候補／型一致を正式受理 |
-| F05 S4/S5 capability不足・Grant拒否・Preview stale | 必要能力、対象・版、非機密の拒否根拠 | 必要能力ある実行先と再Preview／Grant再取得 | UIでの許可や旧Grantの流用 |
+| F05 S4/S5 capability不足・Grant拒否・Preview stale | 必要能力、対象・版、非機密の拒否根拠 | 必要能力ある実行先と再Preview／Grant再取得。同じOperation IDが先に届いていた可能性があれば、F08と同じく先に照会 | UIでの許可や旧Grantの流用 |
 | F06 A0以前の接続失敗・実送出が**証明上なし** | prepared request、送出否定の確実な証拠 | 新Admission後、同じ論理要求を送る | Trace不足なのに「未実行」と断定 |
 | F07 A0以降のnetwork timeout／応答喪失 | Operation ID、Request digest、実呼出・Attempt、最終観測 | まず資格付きProvider Receipt Lookup→独立Read | 新Idempotency Key・新Operation IDで盲再送 |
-| F08 単一Txの確定Rollback、業務拒否 | Txに属する効果の結果、拒否と別Effect履歴 | 入力修正後に新しい業務要求として再評価 | 先行別Txや外部通知まで巻き戻ったと推測 |
+| F08 単一Txの確定Rollback、業務拒否 | Txに属する効果の結果、拒否と別Effect履歴 | 入力修正後に新しい業務要求として再評価。同じOperation IDが先に届いていた可能性があれば、F07と同じく先に照会（[業務副作用の設計 4.3](BUSINESS_EFFECT_LIFECYCLE_DESIGN_2026-10.md#43-答えは一回の送信のもの確定状態は業務操作のもの)） | 先行別Txや外部通知まで巻き戻ったと推測 |
 | F09 Step A確定後B失敗／複数Provider一部確定 | **Stepごと**のCommitted/Unknown/Unstarted・Effect IDs | 未実行部分の資格付き再開、必要なら明示補償 | Run全体failed→effect 0と表示／全件再実行 |
 | F10 Commit ACK-loss | 同一OperationID、元Request hash、Fence/attempt、commit不明 | 同じ操作IDでReceipt照会・Provider固有の引継ぎ | Unknownをfailed/未実行と変換、無条件replay |
 | F11 Commit済み、Outbox/通知失敗 | 確定Receipt、通知Event ID、配送attempt | 通知だけの資格付き再配送／Recipient重複排除 | DBを再Commit、通知の未配送を業務DB rollback扱い |
