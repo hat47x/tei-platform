@@ -123,6 +123,43 @@ func TestProjectStudioObservationValidatesFormatAndRoot(t *testing.T) {
 	}
 }
 
+func TestProjectStudioObservationReportsDuplicateIDs(t *testing.T) {
+	const field = `<TableField ID="F1" DataTypeID="D1"/>`
+	cases := []struct {
+		name, tables string
+		want         []StudioDiagnostic
+	}{
+		{"unique IDs", `<Table ID="T1">` + field + `</Table><Table ID="T2"/>`, nil},
+		{"same field ID in different tables", `<Table ID="T1">` + field + `</Table><Table ID="T2">` + field + `</Table>`, nil},
+		{"IDs differing in case or whitespace", `<Table ID="T1"/><Table ID="t1"/><Table ID="T1 "/>`, nil},
+		{"same table ID twice", `<Table ID="T1"/><Table ID="T1"/>`,
+			[]StudioDiagnostic{{Code: "table-id-duplicate", Element: "Table", Attribute: "ID", Occurrences: 2}}},
+		{"several duplicated table IDs", `<Table ID="T1"/><Table ID="T2"/><Table ID="T1"/><Table ID="T2"/><Table ID="T2"/><Table ID="T3"/>`,
+			[]StudioDiagnostic{{Code: "table-id-duplicate", Element: "Table", Attribute: "ID", Occurrences: 5}}},
+		{"same field ID twice in one table", `<Table ID="T1">` + field + field + `</Table>`,
+			[]StudioDiagnostic{{Code: "field-id-duplicate", Element: "TableField", Attribute: "ID", Occurrences: 2}}},
+		{"fields shared only through a duplicated table ID", `<Table ID="T1">` + field + `</Table><Table ID="T1">` + field + `</Table>`,
+			[]StudioDiagnostic{{Code: "table-id-duplicate", Element: "Table", Attribute: "ID", Occurrences: 2}}},
+		{"missing IDs are missing, not duplicated", `<Table/><Table ID=""/>`,
+			[]StudioDiagnostic{{Code: "missing-source-id", Element: "Table", Attribute: "ID", Occurrences: 2}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ProjectStudioObservation(parseStudioFixture(t, `<System>`+tc.tables+`</System>`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got.Diagnostics, tc.want) {
+				t.Errorf("diagnostics = %+v, want %+v", got.Diagnostics, tc.want)
+			}
+			// Every table stays visible: the projection does not choose one.
+			if want := strings.Count(tc.tables, "<Table ") + strings.Count(tc.tables, "<Table/>"); len(got.Tables) != want {
+				t.Errorf("tables = %d, want %d", len(got.Tables), want)
+			}
+		})
+	}
+}
+
 func countDiagnostic(diagnostics []StudioDiagnostic, code, element, attribute string) int {
 	for _, diagnostic := range diagnostics {
 		if diagnostic.Code == code && diagnostic.Element == element && diagnostic.Attribute == attribute {
