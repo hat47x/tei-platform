@@ -335,6 +335,22 @@ func checkTheModelIsComparedAfterTheLastVersion(t *testing.T) {
 	apply("20261227_003", resultCodeMigrationModelDiffers, "", "side", `ADD COLUMN "note"`)
 	declare("20261227_004", "ALTER TABLE public.orders ADD COLUMN note text")
 	apply("20261227_004", "", "", "legacy", "")
+
+	// Two mappings of one table are a valid declaration, but no model can be built
+	// from them, as in a plan. That is not a match and not a difference.
+	semantic, err := os.ReadFile(filepath.Join(root, "semantic", "sales", "orders.tei"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	model("carrier")
+	writeWorkspaceFile(t, root, "semantic/sales/orders.tei", string(semantic))
+	writeWorkspaceFile(t, root, "databases/sales-core/persistence/notes.tei", "persist sales_core.notes {\n    database sales_core\n    semantic sales.orders\n    table public.orders\n\n    column sales.orders.note -> note storage text optional\n}\n")
+	declare("20261227_005", "CREATE TABLE public.other (id bigint)")
+	exit, envelope := runMigrationApply(t, "-workspace", root, "-version", "20261227_005", "-apply")
+	result, _ := envelope["result"].(map[string]any)
+	if _, compared := result["model"]; exit == 0 || migrationErrorCode(envelope) != resultCodeMigrationModelNotCompared || result["applied"] != true || compared {
+		t.Fatalf("two mappings of one table: exit %d, %v", exit, envelope)
+	}
 }
 
 // buildProductCLI builds the command under test, because the loop this test

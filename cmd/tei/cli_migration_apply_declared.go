@@ -120,19 +120,25 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 		mappings := realization.WithSemanticVarcharWidths(loaded.World.Persistence, realization.SemanticAttributeIndex(loaded.World))
 		return realization.RealizeDesired(mappings, string(definition.Database), environment.ProviderPostgres)
 	})
-	result.Model = &comparison
 	// The version is committed and stays recorded: only a later version, or the
-	// model, can correct what is left.
+	// model, can correct what is left. Applying it again is refused, so the way to
+	// check afterwards is a plan.
+	const recheck = "Then observe the database with db-introspect and check that plan-migration writes nothing"
+	code := resultCodeMigrationModelDiffers
 	switch {
 	case err != nil:
-		err = fmt.Errorf("version %s was applied and recorded, but the database could not be compared with the model: %w", definition.ID, err)
+		// No Model: an empty one would read as a database that matches.
+		code = resultCodeMigrationModelNotCompared
+		err = fmt.Errorf("version %s was applied and recorded, but the database could not be compared with the model: %w. Correct the cause. "+recheck, definition.ID, err)
 	case len(comparison.Statements) != 0:
-		err = fmt.Errorf("version %s was applied and recorded, but the database is not what the model states. plan-migration would still write:\n%s\nAdd a version with these changes, or correct the model",
+		result.Model = &comparison
+		err = fmt.Errorf("version %s was applied and recorded, but the database is not what the model states. plan-migration would still write:\n%s\nAdd a version with these changes, or correct the model. "+recheck,
 			definition.ID, strings.Join(comparison.Statements, "\n"))
 	default:
+		result.Model = &comparison
 		return emitResult(out, resultEnvelope("migration-apply", "declared-apply", result), 0)
 	}
-	envelope := resultFailure("migration-apply", resultCodeMigrationModelDiffers, err)
+	envelope := resultFailure("migration-apply", code, err)
 	envelope.Result = result
 	return emitResult(out, envelope, 1)
 }
