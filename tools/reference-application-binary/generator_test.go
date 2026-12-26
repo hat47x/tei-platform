@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -108,6 +109,83 @@ func TestGenerateWritesSources(t *testing.T) {
 		if len(b) == 0 {
 			t.Fatalf("empty generated file: %s", p)
 		}
+	}
+}
+
+// A generation that cannot render every file leaves the earlier output as it is.
+func TestGenerateKeepsTheEarlierOutputWhenATemplateFails(t *testing.T) {
+	ctx, err := appgen.ExtractModel(filepath.Join(repoRoot(t), "reference", "workspace"), "order_entry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := filepath.Abs("templates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, broken := range map[string]string{"does not parse": "{{", "does not render": "{{.NoSuchField}}", "is missing": ""} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := copyTree(original, filepath.Join(dir, "templates")); err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(dir)
+			if _, err := appgen.Generate(ctx, "out"); err != nil {
+				t.Fatal(err)
+			}
+			contents := func() map[string]string {
+				t.Helper()
+				files, err := filepath.Glob(filepath.Join("out", "*"))
+				if err != nil || len(files) == 0 {
+					t.Fatalf("no output: %v", err)
+				}
+				read := map[string]string{}
+				for _, file := range files {
+					content, err := os.ReadFile(file)
+					if err != nil {
+						t.Fatal(err)
+					}
+					read[file] = string(content)
+				}
+				return read
+			}
+			before := contents()
+
+			// Every other template changes, so any file written shows.
+			templates, err := filepath.Glob(filepath.Join("templates", "*.tmpl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, file := range templates {
+				source, err := os.ReadFile(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, append(source, "\n// changed\n"...), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			failing := filepath.Join("templates", "models.go.tmpl")
+			if broken == "" {
+				err = os.Remove(failing)
+			} else {
+				err = os.WriteFile(failing, []byte(broken), 0o644)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for _, out := range []string{"out", "new"} {
+				if _, err := appgen.Generate(ctx, out); err == nil || !strings.Contains(err.Error(), "models.go.tmpl") {
+					t.Fatalf("the failure does not name the template: %v", err)
+				}
+			}
+			if !maps.Equal(before, contents()) {
+				t.Fatal("the failed generation changed the earlier output")
+			}
+			if _, err := os.Stat("new"); !os.IsNotExist(err) {
+				t.Fatalf("the failed generation made an output folder: %v", err)
+			}
+		})
 	}
 }
 
