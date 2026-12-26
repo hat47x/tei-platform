@@ -81,11 +81,14 @@ func MergeProposalStatuses() []string {
 //
 // Fingerprint is the same model fingerprint every other reader computes, so a
 // proposal can be compared with a model file without either side re-deriving
-// the other's digest.
+// the other's digest. DeclarationFingerprint additionally binds reviewed
+// declarations, including AuthorityLimits; it does not change the structural
+// currentness verdict.
 type MergeProposalRevision struct {
-	Side        string `json:"side"` // one of the three sides
-	ModelID     string `json:"modelId,omitempty"`
-	Fingerprint string `json:"fingerprint"`
+	Side                   string `json:"side"` // one of the three sides
+	ModelID                string `json:"modelId,omitempty"`
+	Fingerprint            string `json:"fingerprint"`
+	DeclarationFingerprint string `json:"declarationFingerprint,omitempty"`
 }
 
 // MergeProposalCurrentness is the verdict on one proposal against the versions
@@ -129,9 +132,9 @@ func MergeProposalAuthorityLimits() []string {
 // has the proposal and nothing else.
 func MergeProposalRevisions(base, ours, theirs ThreeElementModel) []MergeProposalRevision {
 	return []MergeProposalRevision{
-		{Side: MergeProposalSideBase, ModelID: base.ModelID, Fingerprint: ModelFingerprint(base)},
-		{Side: MergeProposalSideOurs, ModelID: ours.ModelID, Fingerprint: ModelFingerprint(ours)},
-		{Side: MergeProposalSideTheirs, ModelID: theirs.ModelID, Fingerprint: ModelFingerprint(theirs)},
+		{Side: MergeProposalSideBase, ModelID: base.ModelID, Fingerprint: ModelFingerprint(base), DeclarationFingerprint: mergeDeclarationFingerprint(base)},
+		{Side: MergeProposalSideOurs, ModelID: ours.ModelID, Fingerprint: ModelFingerprint(ours), DeclarationFingerprint: mergeDeclarationFingerprint(ours)},
+		{Side: MergeProposalSideTheirs, ModelID: theirs.ModelID, Fingerprint: ModelFingerprint(theirs), DeclarationFingerprint: mergeDeclarationFingerprint(theirs)},
 	}
 }
 

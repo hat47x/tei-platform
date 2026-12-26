@@ -2,6 +2,7 @@ package threeelement
 
 import (
 	"errors"
+	"slices"
 	"sort"
 )
 
@@ -112,6 +113,18 @@ func ResolveReviews(merge MergeResult, ours, theirs ThreeElementModel, aggregati
 	if aggregation.MergeStatus != merge.Status {
 		return ReviewResolution{}, errors.New(
 			"the review aggregation is about another merge: " + aggregation.MergeStatus + " against " + merge.Status)
+	}
+
+	// A matching status and conflict identity do not identify the declarations
+	// the review was about. A legacy report without the complete revision record
+	// must be regenerated rather than applied to another merge.
+	if len(merge.Revisions) != len(mergeProposalSideOrder) || !slices.Equal(aggregation.Revisions, merge.Revisions) {
+		return ReviewResolution{}, errors.New("the review aggregation is about another merge or lacks its three revisions; merge and aggregate again")
+	}
+	for i, revision := range merge.Revisions {
+		if revision.Side != mergeProposalSideOrder[i] || revision.Fingerprint == "" || revision.DeclarationFingerprint == "" {
+			return ReviewResolution{}, errors.New("the merge lacks complete declaration revisions; merge and aggregate again")
+		}
 	}
 
 	resolution := ReviewResolution{
