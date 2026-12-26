@@ -24,7 +24,7 @@ const declaredReceipts saveunit.ReceiptTable = "public.tei_update_receipts"
 // bindDeclaredAttempt runs behind the same Host session, CSRF and action as
 // the write. The lookup path never returns a runnable command. In particular,
 // the current price and version are neither evidence nor inputs to a lookup.
-func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, call command.Invoker, executor command.PostgresDataExecutor) (command.Invoker, bool) {
+func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup, acknowledge bool, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, call command.Invoker, executor command.PostgresDataExecutor) (command.Invoker, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	var stop command.Invoker
 	id, ok := declaredAttemptID(r.Header)
@@ -63,7 +63,7 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 		return stop, false
 	}
 	if !lookup {
-		if r.Header.Get("X-Tei-Resume-Required") == "1" {
+		if mode := r.Header.Get("X-Tei-Resume-Required"); mode != "" {
 			// Keep only the validated business document. Never retain transport
 			// credentials, session headers or browser state.
 			material, encodeErr := json.Marshal(body)
@@ -71,7 +71,12 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 				refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_REQUEST", "the original request cannot be retained")
 				return stop, false
 			}
-			executor.Store, err = journal.ForResumableAttempt(r.Context(), id, owner, 1, material)
+			if mode == "2" {
+				pending := declaredPendingOwner(config, principal, subjectID, revision, update)
+				executor.Store, err = journal.ForPendingAttempt(r.Context(), id, owner, 1, material, pending)
+			} else {
+				executor.Store, err = journal.ForResumableAttempt(r.Context(), id, owner, 1, material)
+			}
 			if err != nil {
 				refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "RECEIPT_UNAVAILABLE", "this journal does not support resumption")
 				return stop, false
@@ -96,6 +101,17 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 	if !found || receipt.Owner != owner || receipt.Generation != 1 || receipt.Application != request.Application || receipt.Pattern != request.Pattern || !confirmedDeclaredChange(call, request, receipt.Applied) {
 		w.WriteHeader(http.StatusConflict)
 		_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "unknown", Code: "LOOKUP_NOT_RECORDED"})
+		return stop, false
+	}
+	if acknowledge {
+		pending := declaredPendingOwner(config, principal, subjectID, revision, update)
+		ok, err := journal.AcknowledgeReceipt(r.Context(), receipt, raw, pending)
+		if err != nil || !ok {
+			lookupUnavailable(w)
+			return stop, false
+		}
+		w.Header().Set("X-Tei-Attempt", id)
+		_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "acknowledged"})
 		return stop, false
 	}
 	w.Header().Set("X-Tei-Attempt", id)
@@ -154,23 +170,24 @@ func validResumeMode(h http.Header, lookup bool, writer string) bool {
 		return true
 	}
 	_, valid := declaredAttemptID(h)
-	return !lookup && writer != "" && len(values) == 1 && values[0] == "1" && valid
+	return !lookup && writer != "" && len(values) == 1 && (values[0] == "1" || values[0] == "2") && valid
 }
 
 // A resume envelope never supplies a business key. Reconstruct the original
 // request privately and check its binding before any target-specific read.
 // Normal scope, live permissions and receipt verification still run afterward.
-func restoreDeclaredAttempt(w http.ResponseWriter, r *http.Request, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, store *saveunit.PostgresStore) bool {
+func restoreDeclaredAttempt(w http.ResponseWriter, r *http.Request, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, store *saveunit.PostgresStore) (acknowledge, ok bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16+1))
 	var body map[string]json.RawMessage
 	if err != nil || len(raw) > 1<<16 || json.Unmarshal(raw, &body) != nil {
 		refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid lookup")
-		return false
+		return false, false
 	}
-	if string(body["resume"]) != "true" {
+	acknowledge = string(body["acknowledge"]) == "true"
+	if !acknowledge && string(body["resume"]) != "true" {
 		r.Body = io.NopCloser(bytes.NewReader(raw))
-		return true
+		return false, true
 	}
 	id, valid := declaredAttemptID(r.Header)
 	principal, ok := webcomposition.PrincipalFromContext(r.Context())
@@ -178,27 +195,27 @@ func restoreDeclaredAttempt(w http.ResponseWriter, r *http.Request, config decla
 	if !valid || !ok || subjectID == "" || config.Writer == "" || len(body) != 2 ||
 		json.Unmarshal(body[operations.DeclaredUpdateWorkspaceRevisionField], &generation) != nil || generation == "" || generation != revision {
 		refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_ATTEMPT", "invalid resume request")
-		return false
+		return false, false
 	}
 	journal, err := store.WithReceipts(declaredReceipts)
 	if err != nil {
 		refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "LOOKUP_UNAVAILABLE", "no receipt journal")
-		return false
+		return false, false
 	}
 	owner, material, err := journal.ResumeRequest(r.Context(), id, 1<<16)
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "unknown", Code: "LOOKUP_UNAVAILABLE"})
-		return false
+		return false, false
 	}
 	if !matchesDeclaredMaterial(material, owner, config, principal, subjectID, id, revision, update) {
 		w.WriteHeader(http.StatusConflict)
 		_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "unknown", Code: "LOOKUP_NOT_RECORDED"})
-		return false
+		return false, false
 	}
 	r.Body = io.NopCloser(bytes.NewReader(material))
-	return true
+	return acknowledge, true
 }
 
 func matchesDeclaredMaterial(material []byte, owner string, config declaredUpdateStartupConfig, principal webcomposition.Principal, subjectID, id, revision string, update operations.DeclaredUpdate) bool {

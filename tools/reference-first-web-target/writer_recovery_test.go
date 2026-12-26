@@ -22,15 +22,18 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	t.Helper()
 	before := p.attempts.Load()
 	p.drop.Store(true)
-	headers := map[string]string{}
-	for name := range p.headers {
-		if !strings.EqualFold(name, "Cookie") {
-			headers[name] = p.headers.Get(name)
+	credentials := func(h http.Header) map[string]any {
+		headers := map[string]string{}
+		for name := range h {
+			if !strings.EqualFold(name, "Cookie") {
+				headers[name] = h.Get(name)
+			}
 		}
-	}
-	cookies := map[string]string{}
-	for _, c := range (&http.Request{Header: p.headers}).Cookies() {
-		cookies[c.Name] = c.Value
+		cookies := map[string]string{}
+		for _, c := range (&http.Request{Header: h}).Cookies() {
+			cookies[c.Name] = c.Value
+		}
+		return map[string]any{"headers": headers, "cookies": cookies}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
@@ -59,7 +62,10 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 			t.Fatal(err)
 		}
 	}
-	send(map[string]any{"url": p.appURL, "route": p.route, "headers": headers, "cookies": cookies, "rebound": p.reboundHost != ""})
+	send(map[string]any{
+		"url": p.appURL, "route": p.route, "rebound": p.reboundHost != "",
+		"initial": credentials(p.headers), "peer": credentials(p.peerHeaders),
+	})
 	events := json.NewDecoder(output)
 	var attempt string
 	read := func(phase string) {
@@ -86,6 +92,11 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	var saved string
 	if err := p.selectedDB.QueryRow(record, attempt).Scan(&saved); err != nil {
 		t.Fatal(err)
+	}
+	var acknowledged string
+	if err := p.selectedDB.QueryRow(`select (to_jsonb(r) || '{"pending_owner":null}'::jsonb)::text
+		from public.tei_update_receipts r where operation_id=$1 and pending_owner is not null`, attempt).Scan(&acknowledged); err != nil {
+		t.Fatalf("the committed save must be discoverable before any lookup: %v", err)
 	}
 	// Use the whole stored row, including timestamp and payload, as the
 	// counterexample. No reconstruction of the Host's binding in this test.
@@ -114,21 +125,25 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 			t.Fatalf("unexpected receipt, want present=%v: %v", present, err)
 		}
 	}
+	checkHost := func(phase, want string) {
+		t.Helper()
+		select {
+		case got := <-p.lookupResults:
+			if strings.TrimSpace(got) != want {
+				t.Fatalf("%s: Host answered %q, want %q", phase, got, want)
+			}
+		default:
+			t.Fatalf("%s: lookup never reached Host", phase)
+		}
+	}
 	lookup := func(phase, want string, original, other bool) {
 		t.Helper()
 		expect(p.selectedDB, original)
 		expect(p.otherDB, other)
 		send(phase)
 		read(phase)
-		select {
-		case got := <-p.lookupResults:
-			if strings.TrimSpace(got) != want {
-				t.Fatalf("%s: Host answered %q, want %q", phase, got, want)
-			}
-			t.Logf("browser: %s, Host %s, selected/other receipt present=%t/%t, no save retry", phase, want, original, other)
-		default:
-			t.Fatal("lookup never reached Host")
-		}
+		checkHost(phase, want)
+		t.Logf("browser: %s, Host %s, selected/other receipt present=%t/%t, no save retry", phase, want, original, other)
 		expect(p.selectedDB, original)
 		expect(p.otherDB, other)
 	}
@@ -214,8 +229,54 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	// A resume request has no row key. A changed scope already fails the
 	// receipt owner check, before the original row could be reconstructed.
 	lookup("scope", "409 LOOKUP_NOT_RECORDED", true, false)
+	read("browser-exited")
+	relogin := p.relogin()
+	if relogin.Get(normalStartHostHeader) == p.headers.Get(normalStartHostHeader) {
+		t.Fatal("relogin must use a fresh signed session")
+	}
+	send(credentials(relogin))
+	t.Log("original Chromium exited; issued a new signed session for a separate browser process")
+	// No local state remains. Even a caller who knows the exact attempt ID
+	// must not learn the result or remove it from the owner's pending list.
+	refuse := func(phase, host, list, known string, copied bool) {
+		t.Helper()
+		p.target.Store(host)
+		expect(p.selectedDB, true)
+		expect(p.otherDB, copied)
+		send(phase)
+		read(phase)
+		checkHost(phase, list)
+		checkHost(phase, known)
+		checkHost(phase, known)
+		expect(p.selectedDB, true)
+		expect(p.otherDB, copied)
+		t.Logf("browser: %s, no IDs disclosed (%s), known ID lookup and acknowledgement refused (%s), receipts unchanged", phase, list, known)
+	}
+	refuse("peer", p.selectedHost, "200 pending", "409 LOOKUP_NOT_RECORDED", false)
+	refuse("wrong", p.otherHost, "409 WRITER_MISMATCH", "409 WRITER_MISMATCH", false)
+	insert(p.otherDB)
+	refuse("copied", p.otherHost, "409 WRITER_MISMATCH", "409 WRITER_MISMATCH", true)
+	if p.reboundHost != "" {
+		refuse("moved", p.reboundHost, "200 pending", "409 LOOKUP_NOT_RECORDED", true)
+	}
+	remove(p.otherDB)
+	refuse("denied", p.deniedHost, "403", "403", false)
 	p.target.Store(p.selectedHost)
-	lookup("original", "200 LOOKUP_CONFIRMED", true, false)
+	lookup("discover", "200 pending", true, false)
+	// A list is not a grant. Revoke access before the user opens the
+	// listed result. The browser must not acknowledge a refused lookup.
+	p.target.Store(p.deniedHost)
+	lookup("revoked-after-list", "403", true, false)
+	p.target.Store(p.selectedHost)
+	send("original")
+	read("original")
+	checkHost("original", "200 LOOKUP_CONFIRMED")
+	checkHost("acknowledge", "200 acknowledged")
+	expectedReceipt = acknowledged
+	expect(p.selectedDB, true)
+	expect(p.otherDB, false)
+	t.Log("browser: fresh login confirmed the original attempt, automatic acknowledgement changed pending_owner to NULL only")
+	lookup("empty", "200 pending", true, false)
 	_ = input.Close()
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("browser: %v", err)

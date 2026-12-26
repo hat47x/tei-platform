@@ -36,7 +36,8 @@ type writerProbe struct {
 	target                                                              atomic.Value
 	drop                                                                atomic.Bool
 	dropped, attempts                                                   atomic.Int64
-	headers                                                             http.Header
+	relogin                                                             func() http.Header
+	headers, peerHeaders                                                http.Header
 	lookupResults                                                       chan string
 	assertDB                                                            func(int)
 }
@@ -213,6 +214,7 @@ func openWriterDB(t *testing.T, name string, legacy bool) *sql.DB {
 		t.Fatal(e)
 	}
 	ddl += "; ALTER TABLE public.tei_update_receipts ADD COLUMN IF NOT EXISTS resume_request bytea"
+	ddl += "; ALTER TABLE public.tei_update_receipts ADD COLUMN IF NOT EXISTS pending_owner text"
 	if _, e = db.Exec(ddl); e != nil {
 		t.Fatal(e)
 	}
@@ -299,6 +301,49 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 	}
 	p.route = update.Route
 	configPath, authzPath, sessionKey, csrfIssuer := normalStartCommandConfig(t, root)
+	// Give a second, distinct subject the same editor grants in this temporary
+	// fixture. Its request must get past authorization but not see our attempts.
+	rawUsers, err := os.ReadFile(legacyFixturePath(t, "users.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var accounts struct {
+		Schema string           `json:"schema"`
+		Users  []map[string]any `json:"users"`
+	}
+	if err := json.Unmarshal(rawUsers, &accounts); err != nil {
+		t.Fatal(err)
+	}
+	for _, user := range accounts.Users {
+		if user["subject_id"] == "subject-order-viewer" {
+			user["role_code"] = "ORDER_EDITOR"
+		}
+	}
+	usersPath := filepath.Join(t.TempDir(), "users.json")
+	rawUsers, err = json.Marshal(accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(usersPath, rawUsers, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sessionHeaders := func(subject string) http.Header {
+		t.Helper()
+		request := &http.Request{Header: http.Header{}}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set(normalStartHostHeader, normalStartToken(t, sessionKey, subject))
+		issued, err := csrfIssuer.Issue(webcomposition.Principal{
+			ProviderID: normalStartHostProvider, Issuer: normalStartHostIssuer,
+			Subject: subject, PrincipalID: "principal-" + subject,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.AddCookie(issued.Cookie)
+		request.Header.Set("X-CSRF-Token", issued.Token)
+		return request.Header
+	}
+	p.headers = sessionHeaders("editor")
 	rawConfig, e := os.ReadFile(configPath)
 	if e != nil {
 		t.Fatal(e)
@@ -341,7 +386,7 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 			"-workspace", root, "-application", "order_entry",
 			"-baseline-id", testBaselineID, "-baseline-revision", testBaselineRevision,
 			"-target-revision", testTargetRevision, "-listen", address,
-			"-legacy-users", legacyFixturePath(t, "users.json"),
+			"-legacy-users", usersPath,
 			"-legacy-authorization", grants,
 			"-serve-read-from-db",
 			"-declared-update-config", configPath,
@@ -437,14 +482,27 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 			return
 		}
 		if !save {
+			if r.Header.Get("X-Tei-Lookup") != "1" {
+				t.Error("result requests need lookup marker")
+			}
+			result := reply.Code
+			if reply.Status == "pending" || reply.Status == "acknowledged" {
+				result = reply.Status
+				if reply.Status == "acknowledged" && (r.Header.Get("X-Tei-Attempt") == "" || r.Header.Get("X-Tei-Attempt") != resp.Header.Get("X-Tei-Attempt")) {
+					t.Error("acknowledgment does not match attempt")
+				}
+			}
 			select {
-			case p.lookupResults <- fmt.Sprintf("%d %s", resp.StatusCode, reply.Code):
+			case p.lookupResults <- fmt.Sprintf("%d %s", resp.StatusCode, result):
 			default:
 				t.Error("unexpected repeated lookup")
 			}
 		}
 		t.Logf("normal Host reply HTTP %d status=%s", resp.StatusCode, reply.Status)
 		if save && p.drop.Load() {
+			if r.Header.Get("X-Tei-Resume-Required") != "2" {
+				t.Error("browser save must support pending discovery")
+			}
 			if resp.StatusCode != 200 || reply.Status != "applied" {
 				t.Error("response was not an applied result")
 			}
@@ -518,21 +576,8 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		return map[string]any{"order_line_id": "3", "unit_price": "25", "expected": map[string]string{"unit_price": p}, "expectedVersion": v}
 	}
 	p.appURL = "http://" + appAddress
-	request := &http.Request{Header: http.Header{}}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set(normalStartHostHeader, normalStartToken(t, sessionKey, "editor"))
-	issued, err := csrfIssuer.Issue(webcomposition.Principal{
-		ProviderID: normalStartHostProvider, Issuer: normalStartHostIssuer,
-		Subject: "editor", PrincipalID: "principal-editor",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.AddCookie(issued.Cookie)
-	request.Header.Set("X-CSRF-Token", issued.Token)
-	p.headers = request.Header
-
-	post := func(body map[string]any, status int, want, code string) {
+	p.peerHeaders = sessionHeaders("viewer")
+	post := func(headers http.Header, body map[string]any, status int, want, code string) {
 		t.Helper()
 		before := p.attempts.Load()
 		raw, err := json.Marshal(body)
@@ -543,7 +588,7 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		request.Header = p.headers.Clone()
+		request.Header = headers.Clone()
 		request.Header.Set("X-Tei-Writer", otherWriter)
 		response, err := (&http.Client{Timeout: 30 * time.Second}).Do(request)
 		if err != nil {
@@ -566,13 +611,14 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		}
 	}
 	body := read("0", "1")
-	post(body, 409, "rejected", "WRITER_MISMATCH")
+	post(p.headers, body, 409, "rejected", "WRITER_MISMATCH")
 	p.assertDB(0)
 	p.target.Store(p.selectedHost)
-	post(body, 200, "applied", "")
+	post(p.headers, body, 200, "applied", "")
 	p.assertDB(1)
 	read("25", "2")
-	post(body, 409, "rejected", "SAVE_EXPECTED_STATE_CONFLICT")
+	// Conflict (not forbidden) proves the peer has write access to this row.
+	post(p.peerHeaders, body, 409, "rejected", "SAVE_EXPECTED_STATE_CONFLICT")
 	p.assertDB(1)
 	// Force the receipt insert to fail after a valid UPDATE. Even the audit
 	// trigger must roll back. This control uses a separate attempt.
@@ -638,6 +684,7 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 	if _, err := p.selectedDB.Exec("alter table public.tei_update_receipts rename column old_column to resume_request"); err != nil {
 		t.Fatal(err)
 	}
+	p.relogin = func() http.Header { return sessionHeaders("editor") }
 	checkWriterRecovery(t, p)
 	read("35", "3")
 	p.assertDB(2)

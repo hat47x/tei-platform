@@ -228,7 +228,13 @@ func normalStartToken(t *testing.T, key ed25519.PrivateKey, subject string) stri
 	t.Helper()
 	b64 := base64.RawURLEncoding.EncodeToString
 	header, _ := json.Marshal(map[string]any{"alg": "EdDSA", "kid": "k1"})
+	// Distinguish separate logins even when the fixture clock repeats a second.
+	var tokenID [16]byte
+	if _, err := rand.Read(tokenID[:]); err != nil {
+		t.Fatal(err)
+	}
 	claims, _ := json.Marshal(map[string]any{
+		"jti": b64(tokenID[:]),
 		"iss": normalStartHostIssuer, "sub": subject, "aud": normalStartHostClientID,
 		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Add(-time.Minute).Unix(),
 	})
