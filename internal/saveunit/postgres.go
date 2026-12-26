@@ -14,7 +14,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"tei/internal/core"
+	"tei/internal/database/blankpadded"
 	"tei/internal/database/persistence"
+	sqlgenpostgres "tei/internal/database/sqlgen/postgres"
 	"tei/internal/detaildigest"
 	"tei/internal/failure"
 	"tei/internal/semantic"
@@ -552,12 +554,20 @@ func (t *PostgresTransaction) Rollback(_ context.Context) error {
 	return t.tx.Rollback()
 }
 
-// UnitOfWork returns the transaction factory a Saver uses with this store.
-func (s *PostgresStore) UnitOfWork() UnitOfWorkTx {
+// UnitOfWork returns the transaction factory a Saver uses with this store. Each
+// check runs first in every transaction it starts, and an error rolls back before
+// anything is written.
+func (s *PostgresStore) UnitOfWork(checks ...func(context.Context, *sql.Tx) error) UnitOfWorkTx {
 	return UnitOfWorkTx{Start: func(ctx context.Context) (Transaction, error) {
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return nil, err
+		}
+		for _, check := range checks {
+			if err := check(ctx, tx); err != nil {
+				_ = tx.Rollback()
+				return nil, err
+			}
 		}
 		return &PostgresTransaction{tx: tx}, nil
 	}}
@@ -590,7 +600,7 @@ func checkDefaultIsolation(row rowScanner) error {
 // at a higher level that statement would still see the rows from before the lock.
 // The connection's default is checked again because the pool can reconnect with
 // another one.
-func (s *PostgresStore) ReadCommittedUnitOfWork() UnitOfWorkTx {
+func (s *PostgresStore) ReadCommittedUnitOfWork(checks ...func(context.Context, *sql.Tx) error) UnitOfWorkTx {
 	return UnitOfWorkTx{Start: func(ctx context.Context) (Transaction, error) {
 		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 		if err != nil {
@@ -600,6 +610,12 @@ func (s *PostgresStore) ReadCommittedUnitOfWork() UnitOfWorkTx {
 			_ = tx.Rollback()
 			return nil, err
 		}
+		for _, check := range checks {
+			if err := check(ctx, tx); err != nil {
+				_ = tx.Rollback()
+				return nil, err
+			}
+		}
 		return &PostgresTransaction{tx: tx}, nil
 	}}
 }
@@ -607,6 +623,45 @@ func (s *PostgresStore) ReadCommittedUnitOfWork() UnitOfWorkTx {
 // rowScanner reads one row through either the pool or a transaction.
 type rowScanner interface {
 	Scan(dest ...any) error
+}
+
+// storedRow reads the single row of a query as sql.Row does, and removes the
+// padding of a char(n) column. sql.Row does not say what type a column has.
+type storedRow struct {
+	rows *sql.Rows
+	err  error
+	// padded, when set, receives which result columns are char(n), for a caller
+	// that compares its own value with the one read.
+	padded *[]bool
+}
+
+func (r storedRow) Scan(dest ...any) error {
+	if r.err != nil {
+		return r.err
+	}
+	defer r.rows.Close()
+	if !r.rows.Next() {
+		if err := r.rows.Err(); err != nil {
+			return err
+		}
+		return sql.ErrNoRows
+	}
+	padded, err := blankpadded.Columns(r.rows)
+	if err != nil {
+		return err
+	}
+	if r.padded != nil {
+		*r.padded = padded
+	}
+	if err := r.rows.Scan(dest...); err != nil {
+		return err
+	}
+	for i := range dest {
+		if text, ok := dest[i].(*sql.NullString); ok && padded[i] && text.Valid {
+			text.String = blankpadded.Text(text.String)
+		}
+	}
+	return r.rows.Close()
 }
 
 // ReadSnapshot reads the current stored values of the requested entities through
@@ -631,10 +686,15 @@ func (s *PostgresStore) CheckImmutableChange(change EntityChange) error {
 	if len(immutable) == 0 {
 		return nil
 	}
-	if _, err := s.mappingFor(change.Data); err != nil {
+	entry, err := s.mappingFor(change.Data)
+	if err != nil {
 		return nil // a mapping that does not exist is reported by the save itself
 	}
-	snapshot, err := s.ReadSnapshot([]EntityKey{{Data: change.Data, Key: change.Key}})
+	var padded []bool
+	snapshot, err := s.readSnapshot([]EntityKey{{Data: change.Data, Key: change.Key}}, func(query string, args []any) rowScanner {
+		rows, err := s.db.Query(query, args...)
+		return storedRow{rows: rows, err: err, padded: &padded}
+	})
 	if err != nil {
 		return err
 	}
@@ -653,7 +713,14 @@ func (s *PostgresStore) CheckImmutableChange(change EntityChange) error {
 		if !held || old == nil {
 			continue
 		}
-		if *old != *patch.Value {
+		value := *patch.Value
+		for i, column := range entry.Mapping.Columns {
+			if column.Attribute == attribute && padded[i] {
+				// The blanks the caller sends are no change to a char(n) column.
+				value = blankpadded.Text(value)
+			}
+		}
+		if *old != value {
 			return &UnchangedField{Data: change.Data, Field: attribute, Key: KeyText(change.Key)}
 		}
 	}
@@ -682,7 +749,8 @@ func (s *PostgresStore) immutableAttributes(data core.CanonicalID) map[core.Cano
 // unit is about to write.
 func (s *PostgresStore) ReadSnapshot(keys []EntityKey) (StoreSnapshot, error) {
 	return s.readSnapshot(keys, func(query string, args []any) rowScanner {
-		return s.db.QueryRow(query, args...)
+		rows, err := s.db.Query(query, args...)
+		return storedRow{rows: rows, err: err}
 	})
 }
 
@@ -780,6 +848,10 @@ func (s *PostgresStore) detailDigest(ctx context.Context, ref DetailSetRef, tx T
 		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
 	}
 	defer sqlRows.Close()
+	padded, err := blankpadded.Columns(sqlRows)
+	if err != nil {
+		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+	}
 
 	var digestRows []detaildigest.Row
 	for sqlRows.Next() {
@@ -791,6 +863,7 @@ func (s *PostgresStore) detailDigest(ctx context.Context, ref DetailSetRef, tx T
 		if err := sqlRows.Scan(pointers...); err != nil {
 			return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
 		}
+		blankpadded.Values(raw, padded)
 		row := make(detaildigest.Row, len(columns))
 		for i, column := range columns {
 			canonical, err := detaildigest.CanonicalValue(column, raw[i])
@@ -971,7 +1044,8 @@ func (s *PostgresStore) ApplyChanges(ctx context.Context, unit *SaveUnit, tx Tra
 	}
 
 	snapshot, err := s.readSnapshot(entityKeysFromApplied(applied), func(query string, args []any) rowScanner {
-		return pgTx.tx.QueryRow(query, args...)
+		rows, err := pgTx.tx.Query(query, args...)
+		return storedRow{rows: rows, err: err}
 	})
 	if err != nil {
 		return StoreSnapshot{}, nil, err
@@ -1616,7 +1690,8 @@ func (s *PostgresStore) expectedStateCondition(change EntityChange, firstPlaceho
 // holds. A read failure is reported as a read failure rather than guessed.
 func (s *PostgresStore) expectedStateConflict(ctx context.Context, tx *sql.Tx, change EntityChange) error {
 	snapshot, err := s.readSnapshot([]EntityKey{{Data: change.Data, Key: change.Key}}, func(query string, args []any) rowScanner {
-		return tx.QueryRow(query, args...)
+		rows, err := tx.Query(query, args...)
+		return storedRow{rows: rows, err: err}
 	})
 	if err != nil {
 		return err
@@ -1823,9 +1898,9 @@ func (s *PostgresStore) keyConditionFromKey(data core.CanonicalID, key string, f
 }
 
 // classifyPostgresWriteError turns a database refusal into the failure contract.
-// A unique violation is the business refusal a caller can act on; every other
-// refusal (NOT NULL, check, foreign key, connection) is a technical failure of the
-// write and stays one.
+// A unique violation says the record exists; any other integrity constraint
+// refuses the change for the stored state. Both are business refusals. Everything
+// else (a value that does not fit, a lock, the connection) is a technical failure.
 //
 // The unique violation is recognised by its SQLSTATE (23505), not by the wording
 // of the message. The server localises the message, so matching an English
@@ -1837,9 +1912,20 @@ func (s *PostgresStore) keyConditionFromKey(data core.CanonicalID, key string, f
 func classifyPostgresWriteError(err error, change EntityChange) error {
 	if isPostgresUniqueViolation(err) {
 		return &SaveError{
-			Code:    "SAVE_APPLY_FAILED",
-			Cause:   &ReferenceFailure{Code: ReferenceRecordExists, Message: fmt.Sprintf("%s %s already exists", change.Data, KeyText(change.Key))},
+			Code: "SAVE_APPLY_FAILED",
+			// The driver's error stays in the chain: it names the constraint.
+			Cause:   fmt.Errorf("%w: %w", &ReferenceFailure{Code: ReferenceRecordExists, Message: fmt.Sprintf("%s %s already exists", change.Data, KeyText(change.Key))}, err),
 			Message: err.Error(),
+		}
+	}
+	// Any other integrity constraint (class 23: a restricted delete, a missing
+	// parent, a check) refuses the change for the stored state, not for a fault.
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "23") {
+		// A code the table does not name is read from the message, which may
+		// answer "unknown"; the statement failed, so keep it a failure.
+		if refused := sqlgenpostgres.FailureOf(err); failure.IsBusinessRejection(refused) {
+			return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: refused}
 		}
 	}
 	return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}

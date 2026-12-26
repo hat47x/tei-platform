@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"tei/internal/database/blankpadded"
 	"tei/internal/threeelement"
 )
 
@@ -209,6 +210,10 @@ func readTable(ctx context.Context, db *sql.DB, model threeelement.ThreeElementM
 
 	out := []threeelement.GeneratedRow{}
 	index := 0
+	padded, err := blankpadded.Columns(readRows)
+	if err != nil {
+		return nil, err
+	}
 	for readRows.Next() {
 		cells := make([]any, len(table.Columns))
 		destinations := make([]any, len(table.Columns))
@@ -218,6 +223,7 @@ func readTable(ctx context.Context, db *sql.DB, model threeelement.ThreeElementM
 		if err := readRows.Scan(destinations...); err != nil {
 			return nil, err
 		}
+		blankpadded.Values(cells, padded)
 		values := make([]threeelement.GeneratedValue, 0, len(table.Columns))
 		for i, column := range table.Columns {
 			values = append(values, threeelement.GeneratedValue{
@@ -371,6 +377,10 @@ func readRelationStorage(ctx context.Context, db *sql.DB, model threeelement.Thr
 	types := declaredTypesOf(model, table.DataID)
 	out := []threeelement.RelationRow{}
 	index := 0
+	padded, err := blankpadded.Columns(rows)
+	if err != nil {
+		return nil, err
+	}
 	for rows.Next() {
 		cells := make([]any, len(table.Columns))
 		destinations := make([]any, len(table.Columns))
@@ -380,6 +390,7 @@ func readRelationStorage(ctx context.Context, db *sql.DB, model threeelement.Thr
 		if err := rows.Scan(destinations...); err != nil {
 			return nil, err
 		}
+		blankpadded.Values(cells, padded)
 		values := make([]threeelement.GeneratedValue, 0, len(table.Columns))
 		for i, column := range table.Columns {
 			values = append(values, threeelement.GeneratedValue{
