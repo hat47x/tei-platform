@@ -503,7 +503,7 @@ Adapter は**宣言外の語を拒否する**（黙って別の語を返さな�
 
 操作面（`operations.DeriveOperationSurface`）は、**表示と識別**にだけ使う。具体的には、呼び手が名指した operation ID から、その操作の種別・binding・origin を解決するために読む。これは「この画面に何が出ていたか」を実行側でも同じ identity にするための読みであり、権限判断ではない。
 
-実行可否は操作面以外が決める。Studioの実行入口（`internal/studiohost/derived_operation_run.go`）は次の順に確かめ、最初に合わないところで止まる。1〜7で止まった要求は、実行サービスへ届かない。
+実行可否は操作面以外が決める。Studioの実行入口（`internal/studiohost/derived_operation_run.go`）は次の順に確かめ、最初に合わないところで止まる。1〜8で止まった要求は、実行サービスへ届かない。
 
 | 順 | 確かめること | 合わないときの答え |
 | --- | --- | --- |
@@ -512,13 +512,14 @@ Adapter は**宣言外の語を拒否する**（黙って別の語を返さな�
 | 3 | 導出された書込み操作で、実行先が結線されているか | `OPERATION_NOT_DERIVED`、`OPERATION_NOT_WRITE`、`OPERATION_UNBOUND` |
 | 4 | 登録：入力を照合するフォームを導出できるか | `OPERATION_NOT_DERIVED` |
 | 5 | 登録：入力が操作のフォームに合うか。`expectedVersion` のように登録が受け取らない入力も断る。明細集合を持つ登録は、ここでは照合しない。値の規則は[属性操作契約](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)の3.2 | `INVALID_COMMAND_INPUT` |
-| 6 | 更新：版の宣言があり、版が文字列で送られた場合、整数として読めるか（版がない要求は8で断る） | `INVALID_ARGUMENT` |
+| 6 | 更新：版の宣言があり、版が文字列で送られた場合、整数として読めるか（版がない要求は9で断る） | `INVALID_ARGUMENT` |
 | 7 | 更新：版の宣言がない場合、変える項目ごとに読んだ値があるか（5.2のN-1127-03） | `PRECONDITION_REQUIRED` |
-| 8 | 書込み側：更新の可否、値、前提と版、効果・ガード。書く値の規則は[属性操作契約](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)の3.2、比べる値と調べる順は3.3 | 業務結果（`conflict` など）、または失敗 |
+| 8 | 更新：必須の項目を、値から空かNULLにしていないか。読んだ時から空で、同じ空を送り返す場合は通す | `INVALID_COMMAND_INPUT` |
+| 9 | 書込み側：更新の可否、値、前提と版、効果・ガード。書く値の規則は[属性操作契約](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)の3.2、比べる値と調べる順は3.3 | 業務結果（`conflict` など）、または失敗 |
 
 1の「書込みサービスが合成されているか」には、まだ決めていない点がある。Workspaceごとにサービスを組み立てるHostが、あるWorkspaceに書込みサービスを渡さなかったとき、Host全体の書込みサービスがあれば、入口はそれを使う。「このWorkspaceは読取り専用」と「設定していないので全体のものを使う」を区別できない。`TestAReadOnlyRootRefusesItsOwnWrites` は、Host全体の書込みサービスがない構成だけを見ている。区別を加えるなら、全体の書込みサービスもある構成の負例と、正しく許可される対照を足す。
 
-4・5は登録、6・7は更新だけを見るので、4・5と6・7の順を入れ替えても結果は変わらない。8で失敗した場合、入口は書き込まれたかを判断できないので、結果不明として返す。実行可否にはGrantの判断も要るが、この経路にはまだ無い（2026-12-26 コード確認）。**digest の取得に成功したことや `usable` の表示は、実行権限ではない。** 読取り専用の投影は書込み入口では `OPERATION_NOT_WRITE` として拒否し、これは「操作面が read と分類した」事実の反映であって、read に書込み許可を与える判断ではない。
+4・5は登録だけを見て、6〜8は登録を見ないので、4・5と6〜8の順を入れ替えても結果は変わらない。9で失敗した場合、入口は書き込まれたかを判断できないので、結果不明として返す。実行可否にはGrantの判断も要るが、この経路にはまだ無い（2026-12-26 コード確認）。**digest の取得に成功したことや `usable` の表示は、実行権限ではない。** 読取り専用の投影は書込み入口では `OPERATION_NOT_WRITE` として拒否し、これは「操作面が read と分類した」事実の反映であって、read に書込み許可を与える判断ではない。
 
 この境界は、入口の試験 `internal/studiohost/derived_operation_run_test.go` が固定する。Surface が出さなかった operation は `OPERATION_NOT_DERIVED`、read は `OPERATION_NOT_WRITE`、binding 未解決の write は `OPERATION_UNBOUND` として理由を区別し、いずれも実行サービスへ到達しないことを確かめる。refactor はこの記録の上で再判断し、本Issueでは行わない。
 
