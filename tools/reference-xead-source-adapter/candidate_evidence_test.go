@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -165,5 +167,59 @@ func TestVerifyTranscriptionCandidateEvidenceResolvesRecordedTokenWithoutOrdinal
 	if err := VerifyTranscriptionCandidateEvidence(FormatXead, doc, contract, recorded); err == nil ||
 		!strings.Contains(err.Error(), "does not resolve") {
 		t.Fatalf("nonexistent source token was accepted: %v", err)
+	}
+}
+
+// Only a Relationship that states a condition carries the limit (#9461). The
+// text of the condition stays in the Source, and all other evidence is the same
+// as without the limit.
+func TestBuildTranscriptionCandidateEvidenceMarksAConditionalRelationship(t *testing.T) {
+	contract := []byte(`{"sourceProfiles":{"xead":{"rootKind":"System","supportedFormatVersions":["1.2"]}},"constructMappings":{"xead":{
+		"Relationship":{"classification":["unresolved"],"extension":"reference.xead.relational-semantics","authorityLimits":["synthetic-example-only"]},
+		"Table":{"classification":["unresolved"],"extension":"reference.xead.relational-semantics","authorityLimits":["synthetic-example-only"]}}}}`)
+	for _, tc := range []struct {
+		name, element string
+		marked        bool
+	}{
+		{"no attribute", `<Relationship ID="R"/>`, false},
+		{"empty", `<Relationship ID="R" ExistWhen1="" ExistWhen2=""/>`, false},
+		{"white space", `<Relationship ID="R" ExistWhen1=" &#9;" ExistWhen2="&#10;"/>`, false},
+		{"foreign attribute", `<Relationship xmlns:x="urn:x" ID="R" x:ExistWhen1="SENTINEL"/>`, false},
+		{"other construct", `<Table ID="T" ExistWhen1="SENTINEL"/>`, false},
+		{"first", `<Relationship ID="R" ExistWhen1="SENTINEL" ExistWhen2=""/>`, true},
+		{"second", `<Relationship ID="R" ExistWhen1="" ExistWhen2="SENTINEL"/>`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := Observe(FormatXead, []byte(`<System FormatVersion="1.2">`+tc.element+`</System>`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			evidence, err := BuildTranscriptionCandidateEvidence(FormatXead, doc, contract, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded, err := json.Marshal(evidence)
+			if err != nil || strings.Contains(string(encoded), "SENTINEL") {
+				t.Fatalf("the evidence holds a Source value: err=%v %s", err, encoded)
+			}
+
+			unmarked := evidence
+			unmarked.AuthorityLimits = append([]string{"synthetic-example-only"}, rmtevidence.RequiredAuthorityLimits...)
+			if unmarked, err = rmtevidence.Prepare(unmarked); err != nil {
+				t.Fatal(err)
+			}
+			if got := !slices.Equal(evidence.AuthorityLimits, unmarked.AuthorityLimits); got != tc.marked {
+				t.Fatalf("limits=%v, want the condition marked: %v", evidence.AuthorityLimits, tc.marked)
+			}
+			if tc.marked && !slices.Contains(evidence.AuthorityLimits, "conditional-prose-is-not-executable-constraint") {
+				t.Fatalf("limits=%v", evidence.AuthorityLimits)
+			}
+			// Evidence without the limit, whether old or edited, still decodes,
+			// but no longer matches a Source that states a condition.
+			err = VerifyTranscriptionCandidateEvidence(FormatXead, doc, contract, unmarked)
+			if refused := err != nil; refused != tc.marked {
+				t.Fatalf("evidence without the limit: err=%v, want refused: %v", err, tc.marked)
+			}
+		})
 	}
 }
