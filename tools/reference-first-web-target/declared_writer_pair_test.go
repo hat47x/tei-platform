@@ -30,6 +30,7 @@ import (
 // two normal Host processes. The independent SQL connections never use the
 // application's writer selection or read route.
 type writerProbe struct {
+	oidc                                                                map[string]string
 	reboundHost, deniedHost, outOfScopeHost                             string
 	appURL, route, selectedHost, otherHost, selectedWriter, otherWriter string
 	selectedDB, otherDB                                                 *sql.DB
@@ -436,13 +437,6 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		}
 		p.assertDB(0)
 	}
-	// Reusing a writer identifier after deployment must not move the
-	// authority to confirm a save. A copied receipt alone does not suffice.
-	if !legacy {
-		p.reboundHost = start(selectedWriter, otherName, "dbname="+otherName, "", "1001", authzPath)
-	}
-	p.deniedHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1001", legacyFixturePath(t, "authorization.json"))
-	p.outOfScopeHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1002", authzPath)
 	p.target.Store(p.otherHost)
 	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		save := r.URL.Path == p.route
@@ -684,6 +678,22 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 	if _, err := p.selectedDB.Exec("alter table public.tei_update_receipts rename column old_column to resume_request"); err != nil {
 		t.Fatal(err)
 	}
+	// The protocol controls above use the original EdDSA setup. In the
+	// Keycloak lane every Host used from the first browser save onward
+	// instead verifies ID tokens from the disposable realm.
+	if os.Getenv("TEI_OIDC_ISSUER") != "" {
+		rawConfig = p.startOIDC(t, configPath)
+		p.selectedHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1001", authzPath)
+		p.otherHost = start(otherWriter, otherName, "dbname="+otherName, "", "1001", authzPath)
+		p.target.Store(p.selectedHost)
+	}
+	// Reusing a writer identifier after deployment must not move the
+	// authority to confirm a save. A copied receipt alone does not suffice.
+	if !legacy {
+		p.reboundHost = start(selectedWriter, otherName, "dbname="+otherName, "", "1001", authzPath)
+	}
+	p.deniedHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1001", legacyFixturePath(t, "authorization.json"))
+	p.outOfScopeHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1002", authzPath)
 	p.relogin = func() http.Header { return sessionHeaders("editor") }
 	checkWriterRecovery(t, p)
 	read("35", "3")

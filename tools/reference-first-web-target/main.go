@@ -68,6 +68,9 @@ func main() {
 
 // runCombinedWebTarget remains the existing embedding entry point.
 func runCombinedWebTarget(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "oidc-browser" {
+		return runOIDCBrowser(ctx, args[1:])
+	}
 	return runCombinedWebTargetWithHost(ctx, webHostWiring{}, args)
 }
 

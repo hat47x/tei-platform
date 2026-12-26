@@ -11,6 +11,7 @@ on:
       - 'internal/saveunit/**'
       - 'internal/operations/**'
       - 'internal/command/**'
+      - 'internal/security/identitylink/**'
       - 'reference/web-composition/go-host/**'
       - 'reference/workspace/**'
       - 'reference/legacy-auth/**'
@@ -26,6 +27,7 @@ on:
       - 'internal/saveunit/**'
       - 'internal/operations/**'
       - 'internal/command/**'
+      - 'internal/security/identitylink/**'
       - 'reference/web-composition/go-host/**'
       - 'reference/workspace/**'
       - 'reference/legacy-auth/**'
@@ -87,6 +89,7 @@ jobs:
           TEI_BROWSER_BINARY="$(command -v google-chrome)"
           export TEI_BROWSER_BINARY
           bash tools/reference-first-web-target/run-writer-pair.sh
+          bash tools/reference-first-web-target/run-oidc-writer.sh
       - name: 二成果物を実ビルドしてChromeで操作・撮影
         shell: bash
         run: |
