@@ -84,16 +84,16 @@ for each application A:
   for each data D reachable through the datasource aliases of A:
     readers = (alias, mapping) pairs whose access != write
     writers = (alias, mapping) pairs whose access != read
-    key     = first candidateKey of D, else primaryKey of the chosen mapping
+    key     = identifying key of D for the chosen mapping  # 選び方と、選べない理由(keyGap)は下の箇条書き
     for each pair whose access == write: gap(list, conflict)  # 書込み専用から読めない
     if |readers| > 1: gap(list, conflict); gap(read, conflict)
     if |readers| == 1:
       emit list(D)                                        # unattended
-      if key == null: gap(read, missing-semantics)
+      if key == null: gap(read, keyGap)
       else:           emit read(D)                        # unattended
     if |writers| > 1: gap(create, conflict); gap(update, conflict)
     if |writers| != 1: continue
-    if key == null: gap(create, missing-semantics); continue
+    if key == null: gap(create, keyGap); continue
     emit create(D)                                        # attended
     emit update(D)                                        # attended、期待状態の比較
     dependents = datas in any db that declare a foreign key to D,
@@ -106,7 +106,7 @@ sort operations by (target, kind rank)   # kind rank: list < read < create < upd
 
 `emit` は操作面へ追加することを意味し、正本を変更しません。`gap` は理由付きで未解決へ追加します。
 
-- キーは、業務上の識別子である候補キーを優先し、無い場合に物理の主キーを使います。どちらを使ったかを `basis` に残します（両者は同じものではないため）。
+- キーは、候補キーが1つならそれを、無い場合に物理の主キーを使います。候補キーが複数なら、主キーと同じ組のものだけを採り、無ければ宣言順で選ばず `ambiguous-identity-key` とします。選んだキーの属性に型か保存列が無く、行を指せない場合は `unresolved-identity-key`、キーがどちらも無い場合は `missing-semantics` です（`internal/operations/operation_contract.go` の `RecordKey`）。どちらを使ったかを `basis` に残します（両者は同じものではないため）。
 - `dependents` は `persist` の外部キーと `relation` の両方から求めます。片方だけを見ると、参照整合性の検査が抜けます。
 
 **経路の選び方（規則v7、#9412。根拠は #2611）。** 経路は、データソース別名と保存の対応（mapping）の組である。読取りと書込みを別々に数え、その向きの経路が1つのときだけ標準操作を導出する。2つ以上なら、別名の順で選ばず `conflict` として候補を並べる。同じmappingへ2つの別名から届く場合も2つと数える。別名ごとに必須Contractが違い、更新範囲が変わり得るためである。操作面と操作契約は同じ経路の一覧（`internal/operations/routes.go`）を使う。
