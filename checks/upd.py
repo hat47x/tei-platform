@@ -118,7 +118,7 @@ DB="CREATE TABLE p(id INTEGER NOT NULL, PRIMARY KEY(id)); INSERT INTO p VALUES(5
 AB={"main":M,"fix":os.path.abspath(BIN["fix"]),"with #9453":B}
 def adopt(x,p):
     w=fkws(); f=w[0]+"/a.json"; r=subprocess.run([x,"db-introspect","-provider","sqlite","-dsn",p,"-database","sales_core","-snapshot-out",f],capture_output=True,text=True); assert r.returncode==0,r.stderr
-    r=subprocess.run([x,"adoption-plan","-workspace",w[0],"-database","sales_core","-actual",f,"-aspect","relations"],capture_output=True,text=True); return r.returncode,re.findall(r'"(toTable|undeclaredOnUpdate)": "([^"]*)"',r.stdout),r.stderr.strip()[-200:]
+    r=subprocess.run([x,"adoption-plan","-workspace",w[0],"-observed",f,"-aspect","relations"],capture_output=True,text=True); return r.returncode,re.findall(r'"(toTable|undeclaredOnUpdate)": "([^"]*)"',r.stdout),r.stderr.strip()[-200:]
 def effect(p,st=()):
     c=sqlite3.connect(p); [c.executescript(x) for x in st]; c.execute("PRAGMA foreign_keys=ON")
     try: c.execute("UPDATE p SET id=6 WHERE id=5"); r=c.execute("SELECT pid FROM o").fetchall()
