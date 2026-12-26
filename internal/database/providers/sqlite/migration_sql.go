@@ -35,10 +35,10 @@ func RenderMigrationSQL(diff schemadiff.Diff) ([]string, error) {
 // A rebuild is SQLite's only faithful form for changing a declared type or
 // nullability, replacing a primary key, adding or dropping a unique constraint
 // or a foreign key, and renaming a constraint. The sequence is the documented
-// one: turn foreign-key enforcement off, rename the old table aside, create the
-// new table with the desired definition, copy the shared columns, drop the
-// renamed old table, recreate the indexes, check the foreign keys, and turn
-// enforcement back on.
+// one: turn foreign-key enforcement off, create the new table under a temporary
+// name with the desired definition, copy the shared columns, drop the old table,
+// give the new one its name, recreate the indexes, check the foreign keys, and
+// turn enforcement back on.
 //
 // The caller must treat the returned statements as a rebuild: the old table is
 // dropped, and rowids change. The statements say so in order, and the caller
@@ -162,10 +162,7 @@ func sortedTableNames(tables map[string]bool) []string {
 }
 
 // renderRebuildUnits renders one rebuild unit per table, in the diff's own
-// table order. The unit renames the old table aside, creates the new table
-// with the Desired definition, copies the columns that exist on both sides,
-// drops the renamed old table, and recreates the indexes the Desired
-// definition carries.
+// table order. renderRebuildUnit describes the order inside one unit.
 func renderRebuildUnits(diff schemadiff.Diff, desired physical.SchemaSnapshot, rebuildTables map[string]bool) ([]string, error) {
 	// The old column names, per table: the Desired columns are the after state,
 	// so a column the diff adds was not in the old table, and a column the diff
