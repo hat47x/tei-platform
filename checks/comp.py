@@ -114,7 +114,7 @@ def fkws():
     f("databases/sales-core/persistence/p.tei","persist sales_core.p {\n    database sales_core\n    semantic s.p\n    table public.p\n\n    column s.p.id -> id storage int64 required\n\n    primary-key s.p.id\n}\n")
     f("databases/sales-core/persistence/o.tei","persist sales_core.o {\n    database sales_core\n    semantic s.o\n    table public.o\n\n    column s.o.id -> id storage int64 required\n    column s.o.pid -> pid storage int64 required\n    column s.o.note -> note storage text optional\n\n    primary-key s.o.id\n\n    foreign-key f_same {\n        source s.o.pid\n        references sales_core.p\n        target s.p.id\n    }\n}\n")
     return w
-ND=os.path.abspath(BIN["nd"]); H='CREATE TABLE tei_migration_history("database" text NOT NULL,"id" text NOT NULL,"state" text NOT NULL,"checksum" text NOT NULL,"applied_at" text NOT NULL,"tool" text NOT NULL,PRIMARY KEY("database","id"));'
+ND=os.path.abspath(BIN["nd"]); H='CREATE TABLE tei_migration_history("database" text NOT NULL,"version" text NOT NULL,"state" text NOT NULL,"checksum" text NOT NULL,"applied_at" text NOT NULL,"tool" text NOT NULL,PRIMARY KEY("database","version"));'
 print("## main alone: a database TEI's own SQL created, model unchanged")
 w=fkws(); r0=subprocess.run([M,"desired-schema","-workspace",w[0],"-database","sales_core","-provider","sqlite","-format","sql"],capture_output=True,text=True); assert r0.returncode==0,r0.stderr
 for who,x in (("main",M),("patched",B)): p=db2(r0.stdout); g=plan2("sqlite",w[0],p,b=x); ck("own database: "+who,g[0]==2 and "table rebuild" in g[2] if who=="main" else g[0]==0 and g[1]==[],g)
