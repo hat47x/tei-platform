@@ -166,6 +166,44 @@ sequenceDiagram
 
 提示は、既存の第一Web実行先（`tools/reference-first-web-target`）の経路に載せる。新しい Web の仕組みを作らない。
 
+### 4.1 要求の項目名・操作の入力名・書く属性を、一つに結ぶ
+
+- 状態: **設計候補**。実装は[#9369](https://github.com/hat47x/tei-platform/pull/9369)（Draft）で、`main`にはまだない。
+
+生成した経路とHostは、要求の項目名を、そのまま操作（Capability）の入力名として渡す。項目名は属性の短い名前である。一方、入力名をどの属性に結ぶかは、Patternの`inputs`が別に宣言する。二つがずれると、利用者が変えたつもりの列とは別の列を書く。読んだときの値（`expected`）も別の列と比べるので、競合の検査では見つからない。
+
+```mermaid
+flowchart LR
+  Q[要求の項目 memo] -->|短い名前| A1[属性 sales.order.memo]
+  Q -->|同じ名前で渡す| I[操作の入力 memo]
+  I -->|Patternの宣言| A2[書く属性]
+  A1 -.->|同じでなければ、導出を拒否| A2
+```
+
+ずれは、保存のときではなく、更新を導出するときに断る。実行してから気づいても、書いた後だからである。
+
+| 宣言の形 | 導出の答え |
+| --- | --- |
+| 入力名が、同じ名前の項目とは別の属性に結ばれている | 拒否。経路のPatternと、書く列を決める`record`のPatternの両方で確かめる |
+| 一つの入力名が、二つの属性に結ばれている | 拒否 |
+| 操作の入力が、キーにも、変えてよい項目にもない | 拒否。経路はその値を渡せない |
+| 書込みが許された属性だが、この操作は入力として受け取らない | この操作の項目から外す。それでも送られた要求は、未知の項目として断る。受け取って捨てることはしない |
+| 状態遷移の行き先など、サーバーが決める値 | 操作の入力になくてよい |
+| Patternが入力の結び付けを一つも宣言していない | 属性の短い名前で結ばれているものとして扱い、この検査はしない |
+
+**どのPatternの宣言を読むかも、順番で選ばない。** 同じ操作を使うPatternが複数あるとき、先に見つかったものを使うと、宣言を並べ替えただけで書く列が変わる。
+
+- 読むのは、同じアプリケーションの、その操作自身のPatternだけである。別のPatternの宣言で、項目を増やさない。
+- 自分のPatternを持たない導出した更新で、同じ操作の`http-api`の経路が二つ以上あれば、拒否する。
+- 対象のデータとその操作を持つ`record`のPatternが二つ以上あれば、拒否する。
+
+| 誤った実装 | 起きること | 落とす試験（#9369） |
+| --- | --- | --- |
+| 入力名だけを見て、結ばれた属性を見ない | 別の列を書き、200を返す | `TestDeclaredUpdateRefusesInputNameBoundToDifferentAttribute` |
+| 経路のPatternだけを確かめる | 経路は正しいのに、`record`の宣言で別の列を書く | `TestDeclaredUpdateRefusesAMisboundRecordPatternBehindACorrectRoute` |
+| 受け取らない項目を、項目の一覧に残す | 送った値が捨てられ、200が返る | `TestWriteScopeFieldOutsideCapabilityIsRemovedFromThisOperation` |
+| 最初に見つかった`record`のPatternを使う | 宣言の順で、書く列が変わる | `TestDerivedUpdateRefusesMultipleRecordPatterns` |
+
 ## 5. 受入
 
 ### 5.1 正常系（P-1127-01〜03）
