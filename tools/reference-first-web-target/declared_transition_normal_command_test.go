@@ -1109,8 +1109,9 @@ func TestTheDeclaredDetailGuardComparesFixedLengthText(t *testing.T) {
 	t.Run("unchanged applies", func(t *testing.T) {
 		detailGuardReset(t, db)
 		body := chain.guardedBody(t)
-		if shown, _ := body["expected"].(map[string]any); shown["status"] != "draft" {
-			t.Fatalf("the header states %q, want draft without its padding", shown["status"])
+		var shown struct{ Expected map[string]string }
+		if err := json.Unmarshal(body, &shown); err != nil || shown.Expected["status"] != "draft" {
+			t.Fatalf("the header states %s, want draft without its padding (%v)", body, err)
 		}
 		before := guardRows(t, independent)
 		code, answer := chain.submit(t, chain.appURL, body)
