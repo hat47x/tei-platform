@@ -183,7 +183,7 @@ func checkPendingDeclaration(def Definition, declarations []Definition, history 
 		if err := ValidatePostgresVerifySteps(def); err != nil {
 			return fmt.Errorf("%w: %w", ErrDeclarationRefused, err)
 		}
-		return nil
+		return refuseUnreconciledHistory(def, declarations, history)
 	case RepoApplied:
 		if strings.TrimSpace(state.AppliedChecksum) == "" {
 			return fmt.Errorf("%w: migration %s has no recorded checksum; reconcile its history before proceeding", ErrDeclarationRefused, def.ID)
@@ -194,6 +194,45 @@ func checkPendingDeclaration(def Definition, declarations []Definition, history 
 	default:
 		return fmt.Errorf("%w: migration %s has history state %s; reconcile its history before proceeding", ErrDeclarationRefused, def.ID, state.State)
 	}
+}
+
+// refuseUnreconciledHistory refuses to add a version to a history that this
+// Workspace cannot account for: a version it does not declare, one that changed
+// after it ran, a failed one, or one without a checksum to compare (ADR-0049,
+// decision 2). The named version may depend on what those versions did.
+func refuseUnreconciledHistory(def Definition, declarations []Definition, history HistorySnapshot) error {
+	comparison, err := CompareHistory(def.Database, declarations, history)
+	if err != nil {
+		return err
+	}
+	var found []string
+	declare, reconcile := "", ""
+	for _, entry := range comparison.Entries {
+		reason := ""
+		switch {
+		case entry.State == RepoOrphanApplied:
+			reason = "this Workspace does not declare it"
+		case entry.State == RepoDiverged:
+			reason = "its declaration changed after it ran"
+		case entry.State == RepoFailed:
+			reason = "it is recorded as failed"
+		case entry.State == RepoApplied && strings.TrimSpace(entry.AppliedChecksum) == "":
+			reason = "it is recorded without a checksum"
+		default:
+			continue
+		}
+		if entry.State == RepoOrphanApplied || entry.State == RepoDiverged {
+			declare = ". Use a Workspace that declares the undeclared or changed versions as they ran, or apply to another database"
+		} else {
+			reconcile = ". Reconcile the history of the failed or unverifiable versions before proceeding"
+		}
+		found = append(found, fmt.Sprintf("%s (%s)", entry.ID, reason))
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: the migration history of %s does not match this Workspace, so version %s was not applied: %s%s%s",
+		ErrDeclarationRefused, def.Database, def.ID, strings.Join(found, ", "), declare, reconcile)
 }
 
 // checkAppliedParents follows only explicit dependencies. A parent's successful

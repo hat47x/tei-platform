@@ -35,10 +35,10 @@ func RenderMigrationSQL(diff schemadiff.Diff) ([]string, error) {
 // A rebuild is SQLite's only faithful form for changing a declared type or
 // nullability, replacing a primary key, adding or dropping a unique constraint
 // or a foreign key, and renaming a constraint. The sequence is the documented
-// one: turn foreign-key enforcement off, rename the old table aside, create the
-// new table with the desired definition, copy the shared columns, drop the
-// renamed old table, recreate the indexes, check the foreign keys, and turn
-// enforcement back on.
+// one: turn foreign-key enforcement off, create the new table under a temporary
+// name with the desired definition, copy the shared columns, drop the old table,
+// give the new one its name, recreate the indexes, check the foreign keys, and
+// turn enforcement back on.
 //
 // The caller must treat the returned statements as a rebuild: the old table is
 // dropped, and rowids change. The statements say so in order, and the caller
@@ -48,8 +48,8 @@ func RenderMigrationSQLWithDesired(diff schemadiff.Diff, desired physical.Schema
 }
 
 func renderMigrationSQL(diff schemadiff.Diff, desired *physical.SchemaSnapshot) ([]string, error) {
-	if len(diff.Unresolved) > 0 {
-		return nil, fmt.Errorf("migration SQL rendering requires a fully resolved schema diff: %d unresolved comparison(s)", len(diff.Unresolved))
+	if err := schemadiff.RequireResolved(diff); err != nil {
+		return nil, err
 	}
 	// A table created by this same diff is empty, so its columns and constraints
 	// can be written in one CREATE TABLE. Everything else is an incremental
@@ -162,10 +162,7 @@ func sortedTableNames(tables map[string]bool) []string {
 }
 
 // renderRebuildUnits renders one rebuild unit per table, in the diff's own
-// table order. The unit renames the old table aside, creates the new table
-// with the Desired definition, copies the columns that exist on both sides,
-// drops the renamed old table, and recreates the indexes the Desired
-// definition carries.
+// table order. renderRebuildUnit describes the order inside one unit.
 func renderRebuildUnits(diff schemadiff.Diff, desired physical.SchemaSnapshot, rebuildTables map[string]bool) ([]string, error) {
 	// The old column names, per table: the Desired columns are the after state,
 	// so a column the diff adds was not in the old table, and a column the diff
@@ -487,12 +484,9 @@ func renderForeignKeyClause(table string, fk physical.ForeignKey) (string, error
 		return "", fmt.Errorf("foreign key %s on %s states on-delete %q, which an enforcing foreign key cannot carry: preserve requires keeping the referencing rows while the key enforces their existence; state cascade or restrict, or omit the policy",
 			fk.Name, table, fk.OnDelete)
 	}
-	referenced := strings.TrimSpace(fk.ReferencedTable)
-	if strings.TrimSpace(fk.ReferencedSchema) != "" {
-		referenced = fk.ReferencedSchema + "." + referenced
-	}
+	// SQLite's REFERENCES takes no schema: the parent is in the child's own.
 	return fmt.Sprintf("FOREIGN KEY (%s) REFERENCES %s (%s)%s",
-		joinIdentifiers(fk.Columns), quoteQualifiedName(referenced), joinIdentifiers(fk.ReferencedColumns), action), nil
+		joinIdentifiers(fk.Columns), quoteIdentifier(strings.TrimSpace(fk.ReferencedTable)), joinIdentifiers(fk.ReferencedColumns), action), nil
 }
 
 // splitSchema splits a possibly schema-qualified table name.
@@ -653,6 +647,9 @@ func renderCreateIndex(table string, index *physical.Index) (string, error) {
 	}
 	if index.Predicate != nil {
 		return "", fmt.Errorf("sqlite cannot render a WHERE predicate for index %s: a partial index is not representable in the physical model", name)
+	}
+	if index.UniqueNullTreatment == physical.UniqueNullTreatmentNotDistinct {
+		return "", fmt.Errorf("sqlite cannot render null-treatment not-distinct for index %s: a SQLite unique index accepts any number of NULLs", name)
 	}
 	if index.Method != "" && !strings.EqualFold(index.Method, "sqlite") {
 		return "", fmt.Errorf("index %s declares access method %q; SQLite has only its own B-tree", name, index.Method)
