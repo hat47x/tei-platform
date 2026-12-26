@@ -10,7 +10,6 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
-	"tei/internal/database/realization"
 	"tei/internal/detaildigest"
 	"tei/internal/ir"
 )
@@ -174,7 +173,7 @@ func InputColumn(world ir.World, attribute core.CanonicalID, storage, column str
 	if found == nil || found.Storage != persistence.StorageVarchar && found.Storage != persistence.StorageText {
 		return found
 	}
-	declared := realization.SemanticAttributeIndex(world)[attribute].MaxLength
+	declared := semanticAttributeIndex(world)[attribute].MaxLength
 	if declared == nil || found.MaxLength != nil && *found.MaxLength <= *declared {
 		return found
 	}
