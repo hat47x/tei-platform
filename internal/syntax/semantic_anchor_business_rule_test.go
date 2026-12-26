@@ -8,9 +8,8 @@ import (
 // A candidate-key's `field` and a functional-dependency's `determinant` /
 // `dependent` name attributes that are declared elsewhere. The value parser
 // reads them into semantic.CandidateKey.Attributes and
-// semantic.FunctionalDependency.Determinants/Dependents; the anchor pass used
-// to read past them with skipSemanticBusinessRuleBody, which discarded the
-// tokens. The Source Index therefore knew where an attribute is declared, where
+// semantic.FunctionalDependency.Determinants/Dependents; it did not record
+// them as anchors while reading them. The Source Index therefore knew where an attribute is declared, where
 // a rule reads it, and where a relation joins on it, but not where a business
 // rule constrains it.
 //

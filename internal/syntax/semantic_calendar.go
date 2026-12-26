@@ -34,6 +34,9 @@ func (p *Parser) parseSemanticCalendar(namespace core.CanonicalID) (semantic.Cal
 		id, _ = core.ParseCanonicalID(string(namespace) + "." + seg)
 	}
 	calendar := semantic.Calendar{ID: id}
+	if _, err := p.declAnchor("semantic-calendar", symTok, namespace, semanticPeriodID); err != nil {
+		return calendar, err
+	}
 	if _, err := p.expect(TokenLBrace); err != nil {
 		return calendar, err
 	}

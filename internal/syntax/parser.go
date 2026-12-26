@@ -38,6 +38,13 @@ type Parser struct {
 	// few surfaces decide by the token after the one being looked at: an
 	// operator input is named only when a colon follows the name.
 	peeked2 *Token
+	// collect asks the semantic parse to record SubjectAnchor values in
+	// anchors as it reads each subject token (ParseSemanticFileAnchored).
+	collect bool
+	anchors []SubjectAnchor
+	// anchorErr is the first rejection only the anchored read made (see
+	// parseSemanticFunctionalDependency); the plain parse never sets it.
+	anchorErr error
 }
 
 func NewParser(src string) *Parser { return &Parser{lx: NewLexer(src)} }
@@ -2095,6 +2102,7 @@ func (p *Parser) ParseSemanticFile() (semantic.Namespace, error) {
 		return semantic.Namespace{}, p.errAt(nsTok, "semantic namespace must be a top-level canonical id")
 	}
 	ns := semantic.Namespace{ID: nsID, FormatVersion: formatVersion}
+	p.addAnchor("semantic", nsID, nsTok, false)
 
 	for {
 		t, err := p.peek()
@@ -2192,6 +2200,9 @@ func (p *Parser) parseSemanticType(namespace core.CanonicalID) (semantic.Type, e
 		return semantic.Type{}, p.errAt(symTok, err.Error())
 	}
 	id, _ := core.ParseCanonicalID(string(namespace) + "." + seg)
+	if _, err := p.declAnchor("semantic-type", symTok, namespace, semanticChildID); err != nil {
+		return semantic.Type{}, err
+	}
 	if _, err := p.expectText("from"); err != nil {
 		return semantic.Type{}, err
 	}
@@ -2203,6 +2214,9 @@ func (p *Parser) parseSemanticType(namespace core.CanonicalID) (semantic.Type, e
 	if err != nil {
 		return semantic.Type{}, p.errAt(underTok, err.Error())
 	}
+	// A reference to the type this alias derives from; the consumer that
+	// resolves it decides whether it is a type or Data.
+	p.addAnchor("semantic-type-underlying", under, underTok, false)
 	var values []string
 	if nt, _ := p.peek(); nt.Text == "values" {
 		_, _ = p.next()
@@ -2243,6 +2257,9 @@ func (p *Parser) parseSemanticData(namespace core.CanonicalID) (semantic.Data, e
 		return semantic.Data{}, p.errAt(symTok, err.Error())
 	}
 	d := semantic.Data{ID: id, Symbol: symTok.Text}
+	if _, err := p.declAnchor("semantic-data", symTok, namespace, semanticChildID); err != nil {
+		return d, err
+	}
 	if _, err := p.expect(TokenLBrace); err != nil {
 		return d, err
 	}
@@ -2273,6 +2290,12 @@ func (p *Parser) parseSemanticData(namespace core.CanonicalID) (semantic.Data, e
 			if err != nil {
 				return d, p.errAt(typeTok, err.Error())
 			}
+			attrID, err := p.declAnchor("semantic-attribute", aSym, id, semanticChildID)
+			if err != nil {
+				return d, err
+			}
+			// Anchored under its own kind so a typed edit can replace exactly this token.
+			p.addAnchor("semantic-attribute-type", attrID, typeTok, false)
 			desc := ""
 			disp := ""
 			required := false
@@ -2344,6 +2367,7 @@ func (p *Parser) parseSemanticData(namespace core.CanonicalID) (semantic.Data, e
 					}
 					role = roleTok.Text
 					roleDeclared = true
+					p.addAnchor("semantic-attribute-role", attrID, roleTok, false)
 				default:
 					break attributeOptions
 				}
@@ -2401,6 +2425,9 @@ func (p *Parser) parseSemanticData(namespace core.CanonicalID) (semantic.Data, e
 				return d, p.errAt(rSym, err.Error())
 			}
 			rid, _ := core.ParseCanonicalID(string(id) + "." + rseg)
+			p.addAnchor("semantic-relation", rid, rSym, false)
+			// The target is declared elsewhere (a Data or type), so only the raw identity is recorded.
+			p.addAnchor("semantic-relation-target", target, targetTok, false)
 			onDelete := ""
 			if nt, _ := p.peek(); nt.Text == "on-delete" {
 				_, _ = p.next()
@@ -2460,6 +2487,9 @@ func (p *Parser) parseSemanticCapability(namespace core.CanonicalID) (semantic.C
 		id, _ = core.ParseCanonicalID(string(namespace) + "." + seg)
 	}
 	c := semantic.Capability{ID: id, Symbol: symbol}
+	if _, err := p.declAnchor("semantic-capability", symTok, namespace, semanticCapabilityID); err != nil {
+		return c, err
+	}
 	if _, err := p.expect(TokenLBrace); err != nil {
 		return c, err
 	}
@@ -2494,6 +2524,7 @@ func (p *Parser) parseSemanticCapability(namespace core.CanonicalID) (semantic.C
 			if err != nil {
 				return c, p.errAt(dataTok, err.Error())
 			}
+			p.addAnchor("semantic-capability-type", data, dataTok, false)
 			c.Effect = &semantic.DataEffect{Kind: kind, Data: data}
 		case "input":
 			_, _ = p.next()
@@ -2513,6 +2544,7 @@ func (p *Parser) parseSemanticCapability(namespace core.CanonicalID) (semantic.C
 			if err != nil {
 				return c, p.errAt(typeTok, err.Error())
 			}
+			p.addAnchor("semantic-capability-type", typeRef, typeTok, false)
 			c.Inputs = append(c.Inputs, semantic.Parameter{Name: name, Type: typeRef})
 		case "output":
 			_, _ = p.next()
@@ -2524,6 +2556,7 @@ func (p *Parser) parseSemanticCapability(namespace core.CanonicalID) (semantic.C
 			if err != nil {
 				return c, p.errAt(typeTok, err.Error())
 			}
+			p.addAnchor("semantic-capability-type", c.Output, typeTok, false)
 		case "outcome":
 			_, _ = p.next()
 			nameTok, err := p.expect(TokenIdent)
@@ -2542,6 +2575,7 @@ func (p *Parser) parseSemanticCapability(namespace core.CanonicalID) (semantic.C
 			if err != nil {
 				return c, p.errAt(payloadTok, err.Error())
 			}
+			p.addAnchor("semantic-capability-type", payload, payloadTok, false)
 			c.Outcomes = append(c.Outcomes, semantic.Outcome{Name: name, Payload: payload})
 		case "receipt":
 			if c.Receipt != "" {
@@ -2636,6 +2670,9 @@ func (p *Parser) parseSemanticValidation(namespace core.CanonicalID) (semantic.V
 		return semantic.Validation{}, err
 	}
 	v := semantic.Validation{ID: id, Symbol: symbol, Kind: semantic.ValidationKind(kindTok.Text)}
+	if _, err := p.declAnchor("semantic-validation", idTok, namespace, semanticValidationID); err != nil {
+		return v, err
+	}
 	if !v.Kind.Valid() {
 		// The accepted kinds are a closed vocabulary, so name them: "unsupported"
 		// alone makes the author guess which of five words is allowed.
@@ -2686,6 +2723,7 @@ func (p *Parser) parseSemanticValidation(namespace core.CanonicalID) (semantic.V
 			if err != nil {
 				return v, p.errAt(a, err.Error())
 			}
+			p.addAnchor("semantic-attribute", v.Attribute, a, true)
 		case "relation":
 			if hasRelation {
 				return v, p.errAt(t, "relation is declared more than once")
@@ -2700,6 +2738,7 @@ func (p *Parser) parseSemanticValidation(namespace core.CanonicalID) (semantic.V
 			if err != nil {
 				return v, p.errAt(r, err.Error())
 			}
+			p.addAnchor("semantic-relation", v.Relation, r, true)
 		default:
 			return v, p.errAt(t, "expected attribute or relation")
 		}
@@ -2957,6 +2996,9 @@ func (p *Parser) parseSemanticPeriod(namespace core.CanonicalID) (semantic.Perio
 		id, _ = core.ParseCanonicalID(string(namespace) + "." + seg)
 	}
 	period := semantic.Period{ID: id}
+	if _, err := p.declAnchor("semantic-period", symTok, namespace, semanticPeriodID); err != nil {
+		return period, err
+	}
 	if _, err := p.expect(TokenLBrace); err != nil {
 		return period, err
 	}
@@ -3048,6 +3090,12 @@ func (p *Parser) parseSemanticPeriod(namespace core.CanonicalID) (semantic.Perio
 
 // expectCanonicalReference reads one canonical identifier.
 func (p *Parser) expectCanonicalReference() (core.CanonicalID, error) {
+	return p.expectCanonicalReferenceAs("")
+}
+
+// expectCanonicalReferenceAs reads one canonical identifier and, when anchors
+// are collected and kind is set, records it as a usage of that subject kind.
+func (p *Parser) expectCanonicalReferenceAs(kind string) (core.CanonicalID, error) {
 	tok, err := p.expect(TokenIdent)
 	if err != nil {
 		return "", err
@@ -3055,6 +3103,9 @@ func (p *Parser) expectCanonicalReference() (core.CanonicalID, error) {
 	value, err := core.ParseCanonicalID(tok.Text)
 	if err != nil {
 		return "", p.errAt(tok, err.Error())
+	}
+	if kind != "" {
+		p.addAnchor(kind, value, tok, true)
 	}
 	return value, nil
 }
@@ -3112,6 +3163,9 @@ func (p *Parser) parseSemanticEffectRule(namespace core.CanonicalID) (semantic.E
 		id, _ = core.ParseCanonicalID(string(namespace) + "." + seg)
 	}
 	rule := semantic.EffectRule{ID: id}
+	if _, err := p.declAnchor("semantic-effect-rule", symTok, namespace, semanticPeriodID); err != nil {
+		return rule, err
+	}
 	if _, err := p.expect(TokenLBrace); err != nil {
 		return rule, err
 	}
@@ -3130,7 +3184,7 @@ func (p *Parser) parseSemanticEffectRule(namespace core.CanonicalID) (semantic.E
 			if _, err := p.expectText("capability"); err != nil {
 				return rule, err
 			}
-			value, err := p.expectCanonicalReference()
+			value, err := p.expectCanonicalReferenceAs("semantic-capability")
 			if err != nil {
 				return rule, err
 			}
@@ -3152,7 +3206,7 @@ func (p *Parser) parseSemanticEffectRule(namespace core.CanonicalID) (semantic.E
 			if !kind.Valid() {
 				return rule, p.errAt(kindTok, fmt.Sprintf("unsupported data effect kind %q", kindTok.Text))
 			}
-			value, err := p.expectCanonicalReference()
+			value, err := p.expectCanonicalReferenceAs("semantic-data")
 			if err != nil {
 				return rule, err
 			}
@@ -3163,7 +3217,7 @@ func (p *Parser) parseSemanticEffectRule(namespace core.CanonicalID) (semantic.E
 			if _, err := p.expectText("capability"); err != nil {
 				return rule, err
 			}
-			value, err := p.expectCanonicalReference()
+			value, err := p.expectCanonicalReferenceAs("semantic-capability")
 			if err != nil {
 				return rule, err
 			}
@@ -3199,6 +3253,9 @@ func (p *Parser) parseSemanticRunPlan(namespace core.CanonicalID) (semantic.RunP
 		}
 	}
 	plan := semantic.RunPlan{ID: id}
+	if _, err := p.declAnchor("semantic-run-plan", symTok, namespace, semanticPeriodID); err != nil {
+		return plan, err
+	}
 	if _, err := p.expect(TokenLBrace); err != nil {
 		return plan, err
 	}
@@ -3214,14 +3271,14 @@ func (p *Parser) parseSemanticRunPlan(namespace core.CanonicalID) (semantic.RunP
 		switch t.Text {
 		case "operation":
 			_, _ = p.next()
-			value, err := p.expectCanonicalReference()
+			value, err := p.expectCanonicalReferenceAs("semantic-capability")
 			if err != nil {
 				return plan, err
 			}
 			plan.Operations = append(plan.Operations, value)
 		case "key":
 			_, _ = p.next()
-			key, err := p.expectCanonicalReference()
+			key, err := p.expectCanonicalReferenceAs("semantic-attribute")
 			if err != nil {
 				return plan, err
 			}
@@ -3242,7 +3299,7 @@ func (p *Parser) parseSemanticRunPlan(namespace core.CanonicalID) (semantic.RunP
 			plan.Resume = value.Text
 		case "output":
 			_, _ = p.next()
-			value, err := p.expectCanonicalReference()
+			value, err := p.expectCanonicalReferenceAs("semantic-data")
 			if err != nil {
 				return plan, err
 			}
