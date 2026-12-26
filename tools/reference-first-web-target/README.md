@@ -398,7 +398,7 @@ resume_request 列には、対象行のキーと、検査済みの要求全体�
 
 ~~~sql
 UPDATE public.tei_update_receipts SET resume_request = NULL, pending_owner = NULL
-WHERE resume_request IS NOT NULL AND recorded_at < now() - interval '30 days';
+WHERE (resume_request IS NOT NULL OR pending_owner IS NOT NULL) AND recorded_at < now() - interval '30 days';
 ~~~
 
 空にした後は、「未確認の保存を探す」に出ず、別のタブからの照会は `LOOKUP_NOT_RECORDED` になり、画面は結果不明のままにする。未実施とは答えない。元のタブからの照会は元の本文を送るので、記録の行が残っていれば確定を確かめられる。結果不明のまま元のタブを閉じた保存は、その後にこの列を空にすると、確定していた場合でも、同じブラウザではその行を保存できなくなる。ブラウザの目印を消すか、画面を生成し直すまで続く。日数は、結果不明の保存を確かめ終えるのに十分な長さにする。行ごと消すと、どちらの照会でも確定できず、元のタブでも試行を閉じられない。この操作はバックアップの中の値を消さない。

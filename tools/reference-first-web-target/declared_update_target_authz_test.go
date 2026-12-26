@@ -1627,7 +1627,8 @@ func TestDeclaredResumeChecksOwnerBeforeScope(t *testing.T) {
 
 // A lookup from another tab carries no request of its own: the receipt gives
 // back the key and nothing else. The per-target rules and the embedding Host's
-// check must still judge the same target as the save, as they stand now.
+// check must still judge the same target as the save, as they stand now. The
+// list of unconfirmed saves and the acknowledgement are judged the same way.
 func TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone(t *testing.T) {
 	db := normalStartDB(t)
 	shelfTables(t, db)
@@ -1699,16 +1700,33 @@ func TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.tei_update_receipts`) })
+	// The Host's own role, without the right to clear pending_owner yet.
+	const role = "tei_resume_host"
+	drop := `drop table if exists public.tei_update_receipts; drop table if exists public.shelf_labels; drop role if exists ` + role
+	t.Cleanup(func() {
+		if _, err := db.Exec(drop); err != nil {
+			t.Error(err)
+		}
+	})
 	for _, q := range []string{
 		`drop table if exists public.tei_update_receipts`, ddl,
-		`alter table public.tei_update_receipts add column if not exists resume_request bytea`,
+		`alter table public.tei_update_receipts add column if not exists resume_request bytea, add column if not exists pending_owner text`,
+		`drop role if exists ` + role, `create role ` + role,
+		`grant select, update on public.shelf_labels to ` + role,
+		`grant select, insert on public.tei_update_receipts to ` + role,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	dsn, err := url.Parse(os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := dsn.Query()
+	query.Set("role", role)
+	dsn.RawQuery = query.Encode()
+	t.Setenv("TEI_WEB_READ_PG_DSN", dsn.String())
 	var asked []string
 	var embedding error
 	wiring, err := buildDeclaredUpdateWiring(configPath, "order_entry", loaded, root,
@@ -1718,15 +1736,19 @@ func TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(wiring.closeWriter)
+	attempt := strings.Repeat("c", 32)
+	listing := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set("X-Tei-Writer", writer)
-		r.Header.Set("X-Tei-Attempt", strings.Repeat("c", 32))
+		if !listing {
+			r.Header.Set("X-Tei-Attempt", attempt)
+		}
 		if strings.HasSuffix(r.URL.Path, "/result") {
 			r.Header.Set("X-Tei-Lookup", "1")
 			wiring.resultHandler.ServeHTTP(w, r)
 			return
 		}
-		r.Header.Set("X-Tei-Resume-Required", "1")
+		r.Header.Set("X-Tei-Resume-Required", "2")
 		wiring.Handler.ServeHTTP(w, r)
 	}))
 	defer server.Close()
@@ -1741,6 +1763,27 @@ func TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone(t *testing.T) {
 	after := shelfSnapshot(t, db)
 	if !strings.Contains(after, "(SL/3,draft,2,new)") {
 		t.Fatalf("the save did not change its row: %s", after)
+	}
+	receipt := func() string {
+		t.Helper()
+		var out string
+		if err := db.QueryRow(`select to_jsonb(r)::text from public.tei_update_receipts r`).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	unconfirmed := receipt()
+	// result sends one envelope to the result route and returns what was logged.
+	result := func(subject, envelope string) (shelfAnswer, string) {
+		t.Helper()
+		var logged bytes.Buffer
+		log.SetOutput(&logged)
+		defer log.SetOutput(os.Stderr)
+		listing = envelope == "pending"
+		got := shelfPost(t, server.URL+update.Route+"/result", sessionKey, csrfIssuer, subject,
+			map[string]any{envelope: true, "workspaceRevision": revision})
+		listing = false
+		return got, logged.String()
 	}
 	for _, c := range []struct {
 		name      string
@@ -1762,8 +1805,7 @@ func TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 		asked, embedding = nil, c.embedding
-		got := shelfPost(t, server.URL+update.Route+"/result", sessionKey, csrfIssuer, c.subject,
-			map[string]any{"resume": true, "workspaceRevision": revision})
+		got, _ := result(c.subject, "resume")
 		if got.status != c.status || got.answer.Code != c.code {
 			t.Errorf("%s: status=%d body=%s, want %d %s", c.name, got.status, got.raw, c.status, c.code)
 		}
@@ -1773,6 +1815,51 @@ func TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone(t *testing.T) {
 		if strings.Contains(got.raw, "SL/3") || strings.Contains(got.raw, "SL%2F3") {
 			t.Errorf("%s: the answer names the target: %s", c.name, got.raw)
 		}
+		listed, _ := result(c.subject, "pending")
+		switch {
+		case c.status == http.StatusServiceUnavailable:
+			if listed.status != c.status || listed.answer.Code != "LOOKUP_UNAVAILABLE" {
+				t.Errorf("%s: list: status=%d body=%s", c.name, listed.status, listed.raw)
+			}
+		case listed.status != http.StatusOK || listed.answer.Status != "pending" || strings.Contains(listed.raw, attempt) != (c.status == http.StatusOK):
+			t.Errorf("%s: list: status=%d body=%s", c.name, listed.status, listed.raw)
+		}
+		// A granted acknowledgement still lacks the column privilege here.
+		status, code := c.status, c.code
+		if status == http.StatusOK {
+			status, code = http.StatusServiceUnavailable, "LOOKUP_UNAVAILABLE"
+		}
+		noted, logged := result(c.subject, "acknowledge")
+		if noted.status != status || noted.answer.Code != code || (c.status == http.StatusOK) != strings.Contains(logged, "acknowledge its receipt: \"SQLSTATE 42501\"") {
+			t.Errorf("%s: acknowledgement: status=%d body=%s log=%q", c.name, noted.status, noted.raw, logged)
+		}
+		if now := receipt(); now != unconfirmed {
+			t.Errorf("%s: the receipt changed: %s", c.name, now)
+		}
+	}
+	if _, err := db.Exec(`grant update (pending_owner) on public.tei_update_receipts to ` + role); err != nil {
+		t.Fatal(err)
+	}
+	var acknowledged string
+	if err := db.QueryRow(`select (to_jsonb(r) || '{"pending_owner":null}')::text from public.tei_update_receipts r`).Scan(&acknowledged); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if got, _ := result("editor", "acknowledge"); got.status != http.StatusOK || got.answer.Status != "acknowledged" || receipt() != acknowledged {
+			t.Errorf("acknowledgement: status=%d body=%s receipt=%s", got.status, got.raw, receipt())
+		}
+	}
+	if got, _ := result("editor", "pending"); got.status != http.StatusOK || strings.Contains(got.raw, attempt) {
+		t.Errorf("list after the acknowledgement: status=%d body=%s", got.status, got.raw)
+	}
+	if got, _ := result("editor", "resume"); got.answer.Code != "LOOKUP_CONFIRMED" {
+		t.Errorf("lookup after the acknowledgement: status=%d body=%s", got.status, got.raw)
+	}
+	if _, err := db.Exec(`alter table public.tei_update_receipts drop column pending_owner`); err != nil {
+		t.Fatal(err)
+	}
+	if got, logged := result("editor", "pending"); got.answer.Code != "LOOKUP_UNAVAILABLE" || !strings.Contains(logged, `"SQLSTATE 42703"`) {
+		t.Errorf("list without its column: status=%d body=%s log=%q", got.status, got.raw, logged)
 	}
 	if got := shelfSnapshot(t, db); got != after {
 		t.Errorf("a lookup changed the rows: %s", got)
