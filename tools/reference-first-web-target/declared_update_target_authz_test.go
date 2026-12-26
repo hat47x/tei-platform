@@ -1949,6 +1949,24 @@ func TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone(t *testing.T) {
 			t.Errorf("%s: %d rows keep a column: %v", c.name, left, err)
 		}
 	}
+	// A screen generated from another Workspace version is never told that the
+	// save was committed, and changes no receipt.
+	if _, err := db.Exec(replace + unconfirmed + `'::jsonb)`); err != nil {
+		t.Fatal(err)
+	}
+	revision, request["workspaceRevision"] = "earlier", "earlier"
+	for _, envelope := range []string{"pending", "resume", "acknowledge"} {
+		if got, _ := result("editor", envelope); got.status != http.StatusBadRequest || got.answer.Code != "INVALID_ATTEMPT" {
+			t.Errorf("%s from another version: status=%d body=%s", envelope, got.status, got.raw)
+		}
+	}
+	if got := shelfPost(t, server.URL+update.Route+"/result", sessionKey, csrfIssuer, "editor", request); got.status != http.StatusConflict || got.answer.Code != "STALE_WORKSPACE_REVISION" {
+		t.Errorf("the original request from another version: status=%d body=%s", got.status, got.raw)
+	}
+	if now := receipt(); now != unconfirmed {
+		t.Errorf("another version changed the receipt: %s", now)
+	}
+	revision = sourceindex.ModelRevision(index)
 	if _, err := db.Exec(`alter table public.tei_update_receipts drop column pending_owner`); err != nil {
 		t.Fatal(err)
 	}
