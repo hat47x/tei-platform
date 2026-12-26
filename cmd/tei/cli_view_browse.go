@@ -55,6 +55,9 @@ type browseRead struct {
 	Rows            []destinationRow             `json:"rows"`
 	PerRow          map[string]map[string]string `json:"perRow"`
 	PerRowUndecided map[string]map[string]string `json:"perRowUndecided,omitempty"`
+	// Selections says, per printed row, how to start a new entry that refers to
+	// it. Selecting is the reader's step; this read selects nothing.
+	Selections map[string][]browseSelection `json:"selections,omitempty"`
 	// NotAsked names the rules this read refused to ask, with the reason. A
 	// rule about every row of a relation over a page of rows would answer
 	// about the page.
@@ -202,6 +205,10 @@ func readBrowseRows(
 		RowsRead:      len(rows),
 		RowLimit:      rowLimit,
 	}
+	targets := browseSelectionTargets(world, appID, resolved.Data.ID)
+	if len(targets) > 0 {
+		result.Selections = map[string][]browseSelection{}
+	}
 	ids := make([]string, 0, len(rows))
 	printed := 0
 	for _, row := range rows {
@@ -237,6 +244,9 @@ func readBrowseRows(
 			item.Fields[string(attribute.ID)] = field
 		}
 		result.Rows = append(result.Rows, item)
+		for _, target := range targets {
+			result.Selections[key] = append(result.Selections[key], selectionOf(world, target, item.Fields))
+		}
 	}
 	result.RowsPrinted = len(result.Rows)
 	result.RowsOmitted = result.RowsRead - result.RowsPrinted
@@ -333,15 +343,10 @@ func browseRowsOf(mapped queryresult.MappedResult) []driver.ContractQueryRow {
 
 // browseQueryInputValues binds -input to the Query's declared inputs.
 //
-// An input's declared type is a semantic type; its runtime representation is
-// the storage the Workspace's persistence mapping declares for the attribute
-// that type belongs to. Binding by storage is what the header-detail read
-// already does, and it is why a Workspace's own type (`type WarehouseId from
-// std.identifier`, stored as int64) binds without the CLI knowing that name.
-//
-// An input type with no persistence mapping in this Workspace, and a value
-// that does not match the declared storage, are refused before the Executor
-// runs. A Query is never handed a value its own declaration did not name.
+// The Query declares each argument's meaning. Unlike a header-detail binding,
+// a browse declaration need not associate the argument with a stored attribute.
+// Do not infer a column from its name or another use of the same type. A code
+// input keeps its written form; an integer input is read as an integer.
 func browseQueryInputValues(world ir.World, q query.EmbeddedSQL, given map[string]string) (map[string]any, error) {
 	declared := map[string]core.CanonicalID{}
 	optional := map[string]bool{}
@@ -430,7 +435,8 @@ var browseDecimalText = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 //	std.datetime, std.date  a time.Time (RFC3339, or a calendar day)
 //	std.integer             an int64
 //	std.decimal             its decimal text, never a binary float
-//	std.identifier          an int64 or a text identifier
+//	std.code, std.text      the text as written
+//	std.identifier          the existing int64-or-text compatibility path
 //
 // A type that resolves to none of these is refused before the database is
 // opened, rather than passed through as an unchecked string: a Query parameter
@@ -461,9 +467,14 @@ func browseInputValue(world ir.World, typ core.CanonicalID, raw string) (any, er
 			return nil, fmt.Errorf("type %s must be decimal text such as 50 or -12.5", typ)
 		}
 		return raw, nil
+	case "std.code", "std.text":
+		// Digits are part of a code's spelling; "0001" and "1" may name
+		// different records. Do not parse a value declared as a code.
+		return raw, nil
 	case "std.identifier":
-		// An identifier is an opaque token. TEI stores identifiers as int64 or
-		// as text, so both are accepted and nothing is converted.
+		// Preserve historical binding for existing Queries that declare the
+		// dual-representation identifier. An explicitly textual code uses
+		// std.code instead of guessing its representation from this branch.
 		if number, err := strconv.ParseInt(raw, 10, 64); err == nil {
 			return number, nil
 		}
