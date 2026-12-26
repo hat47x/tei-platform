@@ -633,9 +633,14 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			return writeReferenceReadText(out, read)
 		}
 		if order, _ := lookupOutputs(loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID)); len(order) > 0 {
-			if *format != "text" && *format != "json" {
+			if *format != "text" && *format != "json" && *format != "html" {
 				return fail("INVALID_ARGUMENT",
-					fmt.Sprintf("view -environment on a record Pattern supports -format text or json, not %q", *format), 2)
+					fmt.Sprintf("view -environment on a record Pattern supports -format text, json or html, not %q", *format), 2)
+			}
+			var typed map[string]string
+			if *format == "html" {
+				// The page is drawn again with what the user typed; the other formats answer the key only.
+				values, typed = splitTypedItems(loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID), values)
 			}
 			proposal, err := readLookupProposal(
 				loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID),
@@ -646,6 +651,13 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			}
 			if err != nil {
 				return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+			}
+			if *format == "html" {
+				code, err := writeLookupProposalHTML(out, loaded.World, proposal, values, typed)
+				if code == 1 {
+					return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+				}
+				return code, err
 			}
 			report.OK = true
 			report.Result = proposal

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"tei/internal/application"
+	"tei/internal/applicationview"
 	"tei/internal/core"
 	"tei/internal/ir"
 )
@@ -175,6 +176,77 @@ func writeLookupProposalText(out io.Writer, proposal lookupProposal) (int, error
 	}
 	fmt.Fprintln(&text, proposal.Note)
 	if _, err := io.WriteString(out, text.String()); err != nil {
+		return 2, err
+	}
+	return 0, nil
+}
+
+// splitTypedItems separates the values typed into items that a lookup may fill
+// from the selection keys.
+func splitTypedItems(world ir.World, appID, patternID core.CanonicalID, inputs map[string]string) (keys, typed map[string]string) {
+	keys, typed = map[string]string{}, map[string]string{}
+	_, outputs := lookupOutputs(world, appID, patternID)
+	for name, value := range inputs {
+		target := keys
+		for _, declared := range outputs {
+			if slices.ContainsFunc(declared, func(o application.InteractionLookupOutput) bool { return string(o.Item) == name }) {
+				target = typed
+			}
+		}
+		target[name] = value
+	}
+	return keys, typed
+}
+
+// writeLookupProposalHTML draws the proposal as a new-entry page. A typed value,
+// even an emptied one, stays; every other item follows the selected key. The page
+// only holds input: it has no save, and what the user types is not sent anywhere.
+func writeLookupProposalHTML(out io.Writer, world ir.World, proposal lookupProposal, inputs, typed map[string]string) (int, error) {
+	view, err := applicationview.Build(world, proposal.Application, proposal.Pattern)
+	if err != nil {
+		return 1, err
+	}
+	fills := map[core.CanonicalID]applicationview.Fill{}
+	for name, value := range inputs {
+		if !slices.ContainsFunc(view.Items, func(i applicationview.Item) bool { return string(i.Attribute) == name }) {
+			return 1, fmt.Errorf("the key attribute %s is not an interaction item of %s, so the page cannot show which row is selected", name, proposal.Pattern)
+		}
+		if strings.ContainsAny(value, "\r\n") {
+			return 1, fmt.Errorf("the value of the key attribute %s holds a line break; the page would show and submit another key", name)
+		}
+		fills[core.CanonicalID(name)] = applicationview.Fill{Value: value, Selected: true}
+	}
+	for _, proposed := range proposal.Items {
+		source := string(proposed.SourceAttribute)
+		switch proposed.State {
+		case lookupNoValue:
+			fills[proposed.Item] = applicationview.Fill{Note: "提案なし: " + source + " に値がありません"}
+		case lookupNotLoaded:
+			fills[proposed.Item] = applicationview.Fill{Note: "提案なし: 問合せが " + source + " を返していません"}
+		default:
+			index := slices.IndexFunc(view.Items, func(i applicationview.Item) bool { return i.Attribute == proposed.Item })
+			if index < 0 {
+				return 1, fmt.Errorf("the proposed item %s is not on the page of %s", proposed.Item, proposal.Pattern)
+			}
+			fills[proposed.Item] = applicationview.FillOf(view.Items[index], proposed.Value, source)
+		}
+	}
+	for name, value := range typed {
+		index := slices.IndexFunc(view.Items, func(i applicationview.Item) bool { return string(i.Attribute) == name })
+		if index < 0 {
+			return 1, fmt.Errorf("the typed item %s is not on the page of %s", name, proposal.Pattern)
+		}
+		fills[core.CanonicalID(name)] = applicationview.TypedFill(view.Items[index], value)
+	}
+	note := "新規入力の画面です。入っている値は提案で、直せます。まだ保存されていません。"
+	if proposal.RowCount == 0 {
+		note = "選んだキーの行がないため、提案はありません。まだ保存されていません。"
+	}
+	page, err := applicationview.RenderEntryHTML(view, note, fills)
+	if err != nil {
+		return 1, err
+	}
+	if _, err := io.WriteString(out, page); err != nil {
 		return 2, err
 	}
 	return 0, nil

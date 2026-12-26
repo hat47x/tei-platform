@@ -61,7 +61,7 @@ func TestLookupProposalRefusesBeforeConnecting(t *testing.T) {
 	}{
 		"no key":            {"json", nil, 2},
 		"a name, not a key": {"json", []string{"sale.customer.name=Hanako"}, 2},
-		"html":              {"html", []string{"sale.order.customer_id=C-1"}, 2},
+		"print":             {"print", []string{"sale.order.customer_id=C-1"}, 2},
 		"no database":       {"json", []string{"sale.order.customer_id=C-1"}, 1},
 	} {
 		if code, out, _ := viewLookupProposal(root, c.format, c.inputs...); code != c.code || strings.Contains(out, `"items"`) {
@@ -170,6 +170,20 @@ func TestLookupProposalSelectsTheLookupByItsKey(t *testing.T) {
 	}
 }
 
+func TestLookupProposalPageNeedsTheWholeKey(t *testing.T) {
+	world := loadReferenceFixture(t, lookupOutputFixture(t)).World
+	proposal := lookupProposal{Application: "sale_entry", Pattern: "sale_entry.order_record", RowCount: 1}
+	var page bytes.Buffer
+	if _, err := writeLookupProposalHTML(&page, world, proposal, map[string]string{"sale.order.customer_id": "C-1", "sale.order.branch_no": "2"}, nil); err == nil ||
+		!strings.Contains(err.Error(), "sale.order.branch_no") || page.Len() != 0 {
+		t.Fatalf("a key part missing from the page was dropped: err=%v page=%s", err, page.String())
+	}
+	// The browser drops a line break from the read-only key and would submit another key.
+	if _, err := writeLookupProposalHTML(&page, world, proposal, map[string]string{"sale.order.customer_id": "C\n1"}, nil); err == nil || page.Len() != 0 {
+		t.Fatalf("a key the page cannot hold was shown: err=%v page=%s", err, page.String())
+	}
+}
+
 // checkLookupProposalOnRealPostgreSQL runs inside the reference read's real
 // PostgreSQL test, on the table that test prepared.
 func checkLookupProposalOnRealPostgreSQL(t *testing.T, db *sql.DB, digest func() string) {
@@ -209,6 +223,26 @@ func checkLookupProposalOnRealPostgreSQL(t *testing.T, db *sql.DB, digest func()
 	replaceInFixture(t, filepath.Join(optional, "databases", "sale_core", "contracts", "customer.tei"), "result sale.customer one", "result sale.customer zero-or-one")
 	if code, got, out := propose(optional, "C-9"); code != 0 || got.RowCount != 0 || got.Items == nil || len(got.Items) != 0 {
 		t.Errorf("no row under a zero-or-one contract: code=%d out=%s", code, out)
+	}
+	if code, page, err := viewLookupProposal(root, "html", "sale.order.customer_id=C-1"); code != 0 ||
+		!strings.Contains(page, `name="sale.order.customer_id" type="text" value="C-1" readonly>`) ||
+		!strings.Contains(page, `name="sale.order.ship_postal" type="text" value="100-0001">`) ||
+		!strings.Contains(page, "提案なし: sale.customer.phone に値がありません") || !strings.Contains(page, "まだ保存されていません") {
+		t.Errorf("entry page: code=%d err=%v page=%s", code, err, page)
+	}
+	// Changing the customer keeps what was typed, also an emptied item, and moves the rest.
+	for _, c := range []struct{ typed, postal, phone string }{
+		{"sale.order.ship_phone=090", "200-0002", "090"},
+		{"sale.order.ship_postal=", "", ""},
+	} {
+		code, page, err := viewLookupProposal(root, "html", "sale.order.customer_id=C-2", c.typed)
+		if code != 0 || !strings.Contains(page, `name="sale.order.ship_postal" type="text" value="`+c.postal+`">`) ||
+			!strings.Contains(page, `name="sale.order.ship_phone" type="text" value="`+c.phone+`">`) || strings.Contains(page, "100-0001") {
+			t.Errorf("%s: code=%d err=%v page=%s", c.typed, code, err, page)
+		}
+	}
+	if code, out, _ := viewLookupProposal(root, "json", "sale.order.customer_id=C-2", "sale.order.ship_phone=090"); code != 2 {
+		t.Errorf("json answers the key only: code=%d out=%s", code, out)
 	}
 	// SQL that ignores the key answers with another customer's row.
 	unfiltered := lookupOutputFixture(t)
