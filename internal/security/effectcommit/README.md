@@ -11,6 +11,8 @@
 
 `Runner.Execute`と`Runner.Lookup`はこの順序と入力の一致を保証する。ただし`Transaction`のメソッドが同じDB・同じロックに参加しているか、変更版の正本が実際の所属・権限データから発行されたかは**このGoインターフェースでは証明できない**。SQLiteの実接続試験は`reference/effect-fence`で継続し、実運用Providerには個別の適合性試験と証拠を要求する。
 
+PostgreSQL参照実装では、直列化の二つの順序を実DB試験で確認する。失効側が先にauthority rowを更新すると、`CheckAuthority`は待機し、失効commit後にDeniedとなる。Executeが先に行をロックして検証した場合は、失効側がExecuteのEffect・Receiptのcommitまで待ち、**許可されたEffectが先に確定してから**失効する。つまり、同じ行を更新する変更は直列化されるが、先に行ロックを取った側が先に確定し、後から到着した失効を遡及して優先させることはできない。この順序は**同じauthority rowを更新する変更経路に限る**。外部のorgaccess snapshotやIdentity/Person Linkは、配備側がその変更を同じrow/versionへ反映し、全更新経路を検証しない限り、この境界には接続されない。
+
 ## 実装側の必須条件
 
 - `Begin`から`Commit`まで全メソッドは同じ物理トランザクションに参加する。別のDBや遠隔認可APIへ版照合を委任した場合は永続的な原子的保証を認めない。
