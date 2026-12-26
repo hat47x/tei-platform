@@ -571,7 +571,7 @@ def smoke_recipes(browser, base_url):
     assert ("main.StudioBridge.ViewRecipes", ["workspace-1", "order_entry"]) in calls, calls
     body = page.locator("#recipes-result").inner_text()
     assert "範囲 Application order_entry" in body, body
-    assert "規則 v9" in body, body
+    assert "規則 v10" in body, body
     # The two mapped Data are usable and the reference that reaches no Data is
     # reported with its reason, never silently dropped.
     assert "sales.order · usable" in body, body
