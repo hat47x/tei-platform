@@ -332,10 +332,24 @@ document.querySelectorAll("[data-recovery-list]").forEach(function(panel) {
       }
     };
   }
+  // An attempt kept only by this browser stays on the panel. The Host cannot
+  // list a save that has no receipt, and its row still waits for the lookup.
+  function render(listed) {
+    rows.replaceChildren();
+    listed.forEach(function(id) { show({attempt:id}); });
+    screenResumeEntries(panel.dataset.source).forEach(function(entry) {
+      if (listed.indexOf(entry.attempt) !== -1) { return; }
+      var form = document.querySelector("form.operation[data-recovery]");
+      if (form) {
+        var sameTab = JSON.parse(sessionStorage.getItem(screenAttemptKey(form)));
+        if (sameTab && sameTab.attempt === entry.attempt) { return; }
+      }
+      show(entry);
+    });
+  }
   find.onclick = async function() {
     if (busy) { return; }
     busy = find.disabled = true;
-    rows.replaceChildren();
     note.textContent = "未確認の保存を確認しています。";
     try {
       var reply = await fetch(route + "/result", {
@@ -345,26 +359,19 @@ document.querySelectorAll("[data-recovery-list]").forEach(function(panel) {
       });
       var list = await reply.json();
       if (reply.status !== 200 || list.status !== "pending" || !Array.isArray(list.attempts)) { throw new Error(); }
-      list.attempts.forEach(function(id) { show({attempt:id}); });
+      try { render(list.attempts); } catch (error) { /* The list does not depend on browser storage. */ }
       note.textContent = list.attempts.length ?
         "試行ごとに結果を照会してください。一度に最大100件表示します。" :
         "この保存先で現在照会できる未確認の記録はありません。保存が行われなかったことを示すものではありません。";
     } catch (error) {
-      rows.replaceChildren();
+      try { render([]); } catch (error) { /* Nothing kept here can be shown. */ }
       note.textContent = "一覧を取得できません。保存先と現在の権限を確認してください。";
     } finally {
       busy = find.disabled = false;
     }
   };
   try {
-    screenResumeEntries(panel.dataset.source).forEach(function(entry) {
-      var form = document.querySelector("form.operation[data-recovery]");
-      if (form) {
-        var sameTab = JSON.parse(sessionStorage.getItem(screenAttemptKey(form)));
-        if (sameTab && sameTab.attempt === entry.attempt) { return; }
-      }
-      show(entry);
-    });
+    render([]);
   } catch (error) {
     note.textContent = "ブラウザの記録を読み出せません。保存先から一覧を取得できます。";
   }

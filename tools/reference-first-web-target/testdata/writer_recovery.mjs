@@ -104,6 +104,17 @@ try {
   await checkDurableHint();
   assert.deepEqual(posts, [input.route]);
   checkpoint("lost");
+  // Looking for saves must not take away the lookup of an attempt that only this
+  // browser still names, nor offer an attempt twice when the Host lists it too.
+  const findKeepingHint = async (status, ids) => {
+    const response = await click(page.locator("button.operation-discover"), input.route + "/result");
+    assert.equal(response.status(), status);
+    if (ids) assert.deepEqual((await response.json()).attempts, ids);
+    await page.locator("button.operation-discover:enabled").waitFor();
+    assert.equal(await page.locator("[data-recovery-list] button.operation-lookup:enabled").count(), 1);
+    assert.equal(await page.locator('[data-recovery-list] .operation-answer[data-category="outcome-unknown"]').count(), 1);
+    await checkDurableHint();
+  };
   const phases = ["same-tab", "same-tab-scope", "other", "copy", ...(input.rebound ? ["rebound"] : []), "missing", "altered", ...(input.oidc ? [] : ["signed-out"]), "revoked", "scope"];
   for (const phase of phases) {
     assert.equal(await receive(), phase);
@@ -150,11 +161,17 @@ try {
     if (!resume) assert.equal(await save.isDisabled(), true);
     // The answer to the save was lost, so no lookup lets it be given up.
     assert.equal(await page.locator(".operation-release").count(), 0);
+    if (phase === "other") await findKeepingHint(502);
+    if (phase === "missing") await findKeepingHint(200, []);
     checkpoint(phase);
   }
+  assert.equal(await receive(), "listed");
+  await findKeepingHint(200, [attempt]);
+  checkpoint("listed");
+  const lookups = phases.length + 3;
   const endpoint = input.route + "/result";
   const assertPosts = n => assert.deepEqual(posts, [input.route, ...Array(n).fill(endpoint)]);
-  assertPosts(phases.length);
+  assertPosts(lookups);
   await page.evaluate(() => { sessionStorage.clear(); localStorage.clear(); });
   await context.clearCookies();
   await context.close();
@@ -221,7 +238,7 @@ try {
     }
     checkpoint(phase);
   }
-  const negativeCount = phases.length + 3 * refused.length;
+  const negativeCount = lookups + 3 * refused.length;
   assertPosts(negativeCount);
   assert.equal(await receive(), "discover");
   await fresh(input.relogin);
