@@ -200,6 +200,7 @@ sequenceDiagram
 - **値の規則**は[属性操作契約](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)の §3.2、時差のない日時の読み方と起動の設定は[第一Web実行先のREADME](../../tools/reference-first-web-target/README.md)を正本とする。ここでは繰り返さない。
 - **キーは人が入れる。** 採番はしない（§2のとおり #1129）。同じキーの行があればDBが断る。
 - **空にした任意の項目**は、列の既定値ではなくNULL（文字は空文字）で保存する。人が見た空と、保存した値を変えないためである。作成の入力にない列は送らず、DBの既定値に任せる。
+- **選ぶ項目は、何も選んでいない状態から始める。** 先頭の値が選ばれた状態で出すと、人が選んでいない値を保存するためである。`immutable` の項目も、作成では入力できる。
 - **画面と作成の入力がそろわない定義では、起動しない。** 画面にだけある項目は入れた値が失われ、入力にだけある項目は人が入れられないためである。
 - **まだできないこと**：入力中にセッションが切れた時に、「保存していない。ログインし直す」と分けて伝えること、参照先を選ぶ項目がある画面（起動を止める）、明細つきの作成、保存済みかを画面から照会すること、`tei target create` で生成したアプリからの作成。
 - **試験**：`TestTheNormalHostStartServesADeclaredCreatePage`（通常の起動からHTTPと実Chromeで保存し、実PostgreSQLを別に読む）、`TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart`。
