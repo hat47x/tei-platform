@@ -1239,7 +1239,7 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(source, append(raw, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(source, raw, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		regenerated, err := workspace.Load(root)
