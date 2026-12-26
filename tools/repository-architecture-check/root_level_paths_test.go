@@ -53,7 +53,6 @@ var rootEntriesAreDeclared = []string{
 	"spikes",
 	"templates",
 	"testdata",
-	"tmp_repro",
 	"tools",
 }
 
