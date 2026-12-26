@@ -150,13 +150,13 @@ sequenceDiagram
 | 同じDBの、別のスキーマや表を読むSQL | 読取元と書込先の表の対応の宣言 |
 | 識別子とDB名が同じ、物理コピー・復元・作り直し | この識別では区別できない。署名でも同じ |
 
-受入では、次の表を既存の[12例](https://github.com/hat47x/tei-platform/issues/2611#issuecomment-8069298753)に加える。AとBは、違うDB定義を表す。
+受入では、次の表を既存の[12例](https://github.com/hat47x/tei-platform/issues/2611#issuecomment-8069298753)に加える。T1〜T4とT1bは[DSH-09の確定](https://github.com/hat47x/tei-platform/pull/9431#issuecomment-8087869190)、T5は[追加の提案](https://github.com/hat47x/tei-platform/pull/9431#issuecomment-8088238477)による。AとBは、違うDB定義を表す。
 
 | 番号 | 一覧 | 詳細 | 書込先 | 期待する結果 |
 | --- | --- | --- | --- | --- |
 | T1 | A | A | A | 両方の画面から更新できる |
 | T1b | A | A（別のビューか、複合キーの明細） | A | T1と同じ。断らない |
-| T2 | A | B | A | 詳細に更新フォームを出さない。詳細の表示と、一覧からの更新はできる |
+| T2 | A | B | A | 生成できる。詳細に更新フォームを出さない。詳細の表示と、一覧からの更新はできる |
 | T3 | A | B（更新操作なし） | A | 生成できる。詳細は読取専用で表示する |
 | T4 | B | なし、A、Bのどれでも | A | 生成を断る（#9431の今の動き） |
 | T5 | A | A | 指定しない | 生成されるファイルが、変更の前後で同じ |
