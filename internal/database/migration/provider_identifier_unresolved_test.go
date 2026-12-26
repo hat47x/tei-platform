@@ -25,7 +25,8 @@ func TestPlanRejectsUnresolvedProviderIdentifier(t *testing.T) {
 	}
 
 	_, err := migration.Plan("20260901_002", core.MustCanonicalID("sales_core"), "fp-1", diff, environment.ProviderPostgres)
-	if err == nil || !strings.Contains(err.Error(), "fully resolved schema diff") {
+	if err == nil || !strings.Contains(err.Error(), "fully resolved schema diff") ||
+		!strings.Contains(err.Error(), `index customers_name_idx on public.customers: index.keys[0].collation: the mapping states "pg_catalog.default", the database has none`) {
 		t.Fatalf("err=%v", err)
 	}
 }

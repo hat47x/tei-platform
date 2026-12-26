@@ -48,8 +48,8 @@ func RenderMigrationSQLWithDesired(diff schemadiff.Diff, desired physical.Schema
 }
 
 func renderMigrationSQL(diff schemadiff.Diff, desired *physical.SchemaSnapshot) ([]string, error) {
-	if len(diff.Unresolved) > 0 {
-		return nil, fmt.Errorf("migration SQL rendering requires a fully resolved schema diff: %d unresolved comparison(s)", len(diff.Unresolved))
+	if err := schemadiff.RequireResolved(diff); err != nil {
+		return nil, err
 	}
 	// A table created by this same diff is empty, so its columns and constraints
 	// can be written in one CREATE TABLE. Everything else is an incremental
