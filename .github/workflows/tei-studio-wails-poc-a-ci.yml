@@ -11,6 +11,11 @@ on:
       - go.sum
       # Exact Go production import closure from cmd/tei-studio, studiohost, operations and xeadsource.
       - internal/application/**
+      # What the screen saves through (the PostgreSQL step below).
+      - internal/command/**
+      - internal/detaildigest/**
+      - internal/saveunit/**
+      - internal/standardadapter/**
       - internal/consumerimpact/**
       - internal/core/**
       - internal/database/**
@@ -50,6 +55,11 @@ on:
       - go.sum
       # Exact Go production import closure from cmd/tei-studio, studiohost, operations and xeadsource.
       - internal/application/**
+      # What the screen saves through (the PostgreSQL step below).
+      - internal/command/**
+      - internal/detaildigest/**
+      - internal/saveunit/**
+      - internal/standardadapter/**
       - internal/consumerimpact/**
       - internal/core/**
       - internal/database/**
@@ -333,7 +343,7 @@ jobs:
           dsn='postgres://tei:tei_integration_only@127.0.0.1:5432/tei_studio_screen_e2e?sslmode=disable'
           psql "$dsn" -v ON_ERROR_STOP=1 -c 'create table public.school_students (
             student_id bigint primary key, class_id bigint not null, full_name varchar not null,
-            score numeric not null, status varchar not null)'
+            score numeric not null, status varchar)'
           CGO_ENABLED=0 go build -mod=readonly -o "$RUNNER_TEMP/derived-execute-reader" ./test/derived_execute_reader
           "$RUNNER_TEMP/tei-studio-server" -workspace ../../reference/model-driven-pattern/workspace \
             -write-dsn "$dsn" -port 43132 > "$RUNNER_TEMP/tei-studio-write.log" 2>&1 &

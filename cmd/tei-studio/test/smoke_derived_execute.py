@@ -100,6 +100,13 @@ def fill_execute(page, values, operation=OPERATION):
     return page.locator(f'[data-execute-result="{operation}"]').inner_text()
 
 
+def set_status(dsn, value):
+    """Set the row another writer left, outside the Host. None is SQL NULL."""
+    literal = "NULL" if value is None else f"'{value}'"
+    subprocess.run(["psql", dsn, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c",
+                    f"update public.school_students set status = {literal} where student_id = 1"], check=True)
+
+
 def unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -206,7 +213,8 @@ def main() -> None:
             for window, new, old, word, stored in (
                 (first, "suspended", "enrolled", "saved", "suspended"),
                 (second, "graduated", "enrolled", "conflict", "suspended"),
-                (second, "graduated", "", "conflict", "suspended"),
+                # Nothing said about the read value: refused before the save.
+                (second, "graduated", "", "PRECONDITION_REQUIRED", "suspended"),
                 (second, "graduated", "suspended", "saved", "graduated"),
             ):
                 result = save(window, new, old)
@@ -214,14 +222,30 @@ def main() -> None:
                 expected["1"]["status"] = stored
                 assert read_snapshot(reader_exe, dsn) == expected, (new, old, result)
                 print(f"Update {old!r} -> {new!r}: {result!r}")
-            none = second.locator(f'input[data-read-null="{read}"]')
-            none.check()
-            assert second.locator(f'input[data-attribute="{read}"]').is_disabled()
-            second.locator(f'button[data-execute-operation="{UPDATE}"]').click()
-            second.wait_for_function(
-                "() => document.querySelector("
-                f"'[data-execute-result=\"{UPDATE}\"]').textContent.includes('conflict')", timeout=15_000)
-            assert read_snapshot(reader_exe, dsn) == expected, "a NULL read value overwrote the row"
+            # The read box stays blank. What the reader says about it decides.
+            for said, stored, word in (
+                ("null", "graduated", "conflict"),
+                ("empty", "graduated", "conflict"),
+                (None, "", "PRECONDITION_REQUIRED"),
+                ("null", "", "conflict"),
+                ("empty", "", "saved"),
+                ("empty", None, "conflict"),
+                ("null", None, "saved"),
+            ):
+                set_status(dsn, stored)
+                expected["1"]["status"] = stored
+                assert read_snapshot(reader_exe, dsn) == expected, "the fixture row was not set"
+                window = open_operation_form(browser, base_url, UPDATE)
+                if said:
+                    window.locator(f'input[data-read-{said}="{read}"]').check()
+                    assert window.locator(f'input[data-attribute="{read}"]').is_disabled()
+                result = fill_execute(window, {"school.student.student_id": "1", status: "enrolled"}, UPDATE)
+                assert word in result, (said, stored, result)
+                if word == "saved":
+                    expected["1"]["status"] = "enrolled"
+                assert read_snapshot(reader_exe, dsn) == expected, (said, stored, result)
+                print(f"Read value said as {said!r}, stored {stored!r}: {result!r}")
+                window.close()
         finally:
             browser.close()
 

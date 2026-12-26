@@ -529,7 +529,8 @@ function renderExecutionControls(output, plan) {
 
 // renderReadValue asks for the value the caller read before the edit. The save
 // compares it, so another writer's change is answered as a conflict instead of
-// being overwritten. An empty box is an empty text; no value is said separately.
+// being overwritten. A box left untouched says nothing and is not sent, so the
+// Host refuses the update. An empty text and no value are each said by a check.
 function renderReadValue(form, field, inputs) {
   const name = field.label || field.name;
   const label = document.createElement("label");
@@ -541,14 +542,24 @@ function renderReadValue(form, field, inputs) {
   label.appendChild(input);
   form.appendChild(label);
   inputs.push(input);
-  const none = document.createElement("label");
-  const box = document.createElement("input");
-  box.type = "checkbox";
-  box.setAttribute("data-read-null", "expected:" + field.attribute);
-  box.addEventListener("change", () => { input.disabled = box.checked; });
-  none.appendChild(box);
-  text(none, "span", name + "は、読んだときに値がなかった（NULL）");
-  form.appendChild(none);
+  const boxes = [];
+  const offer = (marker, words) => {
+    const line = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.setAttribute(marker, "expected:" + field.attribute);
+    box.addEventListener("change", () => {
+      for (const other of boxes) if (box.checked && other !== box) other.checked = false;
+      input.disabled = boxes.some((each) => each.checked);
+    });
+    boxes.push(box);
+    line.appendChild(box);
+    text(line, "span", name + words);
+    form.appendChild(line);
+  };
+  offer("data-read-null", "は、読んだときに値がなかった（NULL）");
+  // A number or a date has no empty text to have been read.
+  if (field.control === "text") offer("data-read-empty", "は、読んだときに空の文字だった");
 }
 
 // runDerivedOperation sends the entered values to the Host and shows what came
@@ -560,10 +571,15 @@ function renderReadValue(form, field, inputs) {
 async function runDerivedOperation(output, plan, form) {
   const inputs = {};
   for (const input of form.querySelectorAll("input[data-attribute]")) {
-    inputs[input.getAttribute("data-attribute")] = input.value;
+    const name = input.getAttribute("data-attribute");
+    if (name.startsWith("expected:") && input.value === "") continue;
+    inputs[name] = input.value;
   }
   for (const box of form.querySelectorAll("input[data-read-null]")) {
     if (box.checked) inputs[box.getAttribute("data-read-null")] = null;
+  }
+  for (const box of form.querySelectorAll("input[data-read-empty]")) {
+    if (box.checked) inputs[box.getAttribute("data-read-empty")] = "";
   }
   // A detail set arrives as JSON the caller typed into its textarea. It is
   // parsed here rather than sent as a string, because the Host reads a set of
