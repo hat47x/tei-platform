@@ -7,7 +7,7 @@
 - 採用した検査設計と限界: [plan/design/AEL_TEI_SELF_DEVELOPMENT_ADOPTION_2026-12.md](../plan/design/AEL_TEI_SELF_DEVELOPMENT_ADOPTION_2026-12.md)
 - 実装: [`internal/ael`](../internal/ael)、CLI: [`cmd/tei/cli_ael.go`](../cmd/tei/cli_ael.go)
 
-`tei ael check`は宣言とGoソースを読み、`tei ael verify`は宣言したcommand条件を実行します。健康確認はcheckを常時、verifyをCI（`TEI_AEL_VERIFY=1`）で実行します。宣言を変えるときは、宣言・このREADME・`docs/ael.md`・試験を同じ変更で更新します。
+`tei ael check`は宣言とGoソースを読み、`tei ael verify`は宣言したcommand条件を実行します。健康確認はcheckを常時、verifyをCI（`TEI_AEL_VERIFY=1`）で実行します。宣言を変えるときは、意味を固定する試験も同じ変更で直します。このREADMEと`docs/ael.md`は、理由や使い方の説明が変わる場合だけ同じ変更で直します。
 
 ## 振る舞い仕様（README駆動BDD）
 

@@ -79,7 +79,7 @@ AELは、目的で挙げた五つの面を一つの文書にまとめ、それ�
 - `forbidden-import`: `import` を禁止する。`importPrefix` が真なら、その接頭辞で始まるimportも禁止する。
 - `forbidden-symbol`: `symbol`（例 `os.Exit`）の使用を禁止する。
 
-`severity` を `"warning"` にすると、既知の負債として報告しつつ終了コードは変えません。既定は `"error"` です。`includeGenerated`、`includeTests`、`includeMainPackages` は既定で偽で、生成ファイル、テスト、`package main` は制約の対象外です。生成物やテストの終了は、製品の構成判断ではないためです。
+`severity` を `"warning"` にすると、既知の負債として報告しつつ終了コードは変えません。既定は `"error"` です。`includeGenerated` と `includeMainPackages` は既定で偽で、生成ファイルと `package main` は制約の対象外です。`includeTests` の既定は種別によって異なり、`forbidden-import` は真、`forbidden-symbol` は偽です。
 
 ### verifications
 
@@ -161,7 +161,7 @@ JSONは `tei.ael.check/v0` で、`status` は `clean`、`warnings`、`violations
 
 ## TEI自身の開発への適用
 
-AELは、TEIの並列開発で次の四つの場面に使います。README駆動BDDはCLIの実際の振る舞いを独立Expectedで固定し、別ハーネスや適用先登録表を増やしません。全体ヘルスチェックは `tools/readme-bdd -discover` でREADME契約を発見・実行し、docs-onlyチェックとは分離します。検査方法と限界は[README駆動BDD](readme-driven-bdd.md)にあります。
+AELは、TEIの並列開発で次の場面に使います。README駆動BDDはCLIの実際の振る舞いを独立Expectedで固定し、別ハーネスや適用先登録表を増やしません。全体ヘルスチェックは `tools/readme-bdd -discover` でREADME契約を発見・実行し、docs-onlyチェックとは分離します。検査方法と限界は[README駆動BDD](readme-driven-bdd.md)にあります。
 
 1. **変更を出す前の自己検査。** 開発者は、自分のworktreeで `go run ./cmd/tei ael check -root . -format text` を実行します。構成単位に属さないパッケージを足した、層の順序に反するimportを足した、宣言した検証条件のテストを消した、といった変更は、レビューに出す前にここで見つかります。
 2. **全体の健康確認。** [`tools/repository-health-check.sh`](../tools/repository-health-check.sh) は、`tei validate` の後に `tei ael check -root .` を実行します。コード変更を含む健康確認は、AELの宣言とソースが食い違えば失敗します。CIの健康確認はさらに `TEI_AEL_VERIFY=1` を設定して `tei ael verify -root .` を実行し、宣言したcommand条件を実際に走らせます。ローカルの健康確認は、実行環境がcommand条件を走らせられない場合に備えて、変数がなければverifyを実行せず「未実行」と表示します。
