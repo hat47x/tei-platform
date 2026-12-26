@@ -27,6 +27,7 @@
     "schemas": {
       "order_entry.update.sales.orderInput": {
         "type": "object",
+        "description": "the request sent to the generated application, whose route adds workspaceRevision before the Host",
         "additionalProperties": false,
         "required": [
           "expected",
@@ -46,6 +47,7 @@
           },
           "order_id": {
             "type": "string",
+            "pattern": "^([+-]?[0-9]+)$",
             "x-tei-attribute": "sales.order.order_id",
             "x-tei-type": "sales.order_id",
             "x-tei-storage": "int64",

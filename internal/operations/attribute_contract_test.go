@@ -686,10 +686,10 @@ func TestTheSameAttributeContractReachesTheFormTheAPIAndTheDialogue(t *testing.T
 	if _, ok := properties["memo"].(map[string]any)["maxLength"]; !ok {
 		t.Fatal("the API does not state the declared max-length")
 	}
-	// An integer's declared initial value is a JSON number, not a string, so a
-	// client generator cannot write a schema whose default fails its own type.
-	if got := properties["tier"].(map[string]any)["default"]; got != 3 {
-		t.Fatalf("the integer initial value reached the API as %#v, want 3", got)
+	// The entrance reads an integer as text, so its declared initial value is
+	// text too and fits the schema it belongs to.
+	if got := properties["tier"].(map[string]any)["default"]; got != "3" {
+		t.Fatalf("the integer initial value reached the API as %#v, want \"3\"", got)
 	}
 	// An immutable attribute is stated as not editable with its reason.
 	if properties["code"].(map[string]any)["x-tei-editable"] != false {
