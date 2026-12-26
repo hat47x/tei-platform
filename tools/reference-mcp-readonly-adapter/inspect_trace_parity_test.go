@@ -102,9 +102,12 @@ func runMCPProcess(t *testing.T, root, tool string, arguments map[string]any) (b
 	if response.Error != nil {
 		t.Fatalf("adapter answered a protocol error, not a tool result: %s", stdout.String())
 	}
+	if response.Result == nil || len(response.Result.Content) != 1 || response.Result.Content[0].Type != "text" {
+		t.Fatalf("expected one text tool result: %s", stdout.String())
+	}
 	var doc struct {
-		OK     bool `json:"ok"`
-		Result any  `json:"result"`
+		OK     *bool `json:"ok"`
+		Result any   `json:"result"`
 		Error  *struct {
 			Code string `json:"code"`
 		} `json:"error"`
@@ -115,6 +118,11 @@ func runMCPProcess(t *testing.T, root, tool string, arguments map[string]any) (b
 	failure := ""
 	if doc.Error != nil {
 		failure = doc.Error.Code
+	}
+	if doc.OK == nil || *doc.OK == response.Result.IsError ||
+		(*doc.OK && (doc.Error != nil || doc.Result == nil)) ||
+		(!*doc.OK && (doc.Error == nil || failure == "" || doc.Result != nil)) {
+		t.Fatalf("tool envelope disagrees with its result: %s", stdout.String())
 	}
 	return response.Result.IsError, failure, doc.Result
 }
@@ -148,6 +156,26 @@ func TestInspectAndTraceMatchAcrossRealProcesses(t *testing.T) {
 			tool:    "tei_trace",
 			arguments: map[string]any{"scope": "capi2a", "subjectKind": "semantic-data",
 				"subjectId": "sales.order", "mode": "full"},
+		},
+		{
+			name:      "rule dependencies success",
+			cliArgs:   []string{"inspect-rule-dependencies", "-workspace", root, "-subject-kind", "semantic-validation", "-subject-id", "sales.order.lines.line_number_unique"},
+			tool:      "tei_inspect_rule_dependencies",
+			arguments: map[string]any{"subjectKind": "semantic-validation", "subjectId": "sales.order.lines.line_number_unique"},
+		},
+		{
+			name:      "rule dependencies missing",
+			cliArgs:   []string{"inspect-rule-dependencies", "-workspace", root, "-subject-kind", "semantic-validation", "-subject-id", "no.such.rule"},
+			tool:      "tei_inspect_rule_dependencies",
+			arguments: map[string]any{"subjectKind": "semantic-validation", "subjectId": "no.such.rule"},
+			wantCode:  "SUBJECT_NOT_FOUND",
+		},
+		{
+			name:      "rule dependencies stale snapshot",
+			cliArgs:   []string{"inspect-rule-dependencies", "-workspace", root, "-subject-kind", "semantic-validation", "-subject-id", "sales.order.lines.line_number_unique", "-expected-fingerprint", "sha256:0000"},
+			tool:      "tei_inspect_rule_dependencies",
+			arguments: map[string]any{"subjectKind": "semantic-validation", "subjectId": "sales.order.lines.line_number_unique", "expectedFingerprint": "sha256:0000"},
+			wantCode:  "STALE_SNAPSHOT",
 		},
 		{
 			name:      "inspect missing subject",
@@ -189,22 +217,39 @@ func TestInspectAndTraceMatchAcrossRealProcesses(t *testing.T) {
 
 	for _, tc := range fixtures {
 		t.Run(tc.name, func(t *testing.T) {
-			_, cliOK, cliCode, cliResult := runCLIProcess(t, cli, tc.cliArgs...)
+			exit, cliOK, cliCode, cliResult := runCLIProcess(t, cli, tc.cliArgs...)
 			mcpIsError, mcpCode, mcpResult := runMCPProcess(t, root, tc.tool, tc.arguments)
 
-			// A failure is a failure on both entrances, and the stable code is
-			// the same string. The CLI exit code and the MCP isError flag are
-			// the entrance's own way of saying it, so they are not compared.
+			// Agreement alone is insufficient: two broken entrances could
+			// return the same failure for a success case. Pin the expected
+			// outcome independently before comparing the values.
 			if cliOK == mcpIsError {
 				t.Fatalf("ok/isError disagree: CLI ok=%v MCP isError=%v", cliOK, mcpIsError)
 			}
 			if cliCode != mcpCode {
 				t.Fatalf("failure code differs: CLI=%q MCP=%q", cliCode, mcpCode)
 			}
-			if tc.wantCode != "" && cliCode != tc.wantCode {
-				t.Fatalf("failure code=%q, want %q", cliCode, tc.wantCode)
-			}
-			if tc.wantCode == "" {
+			if tc.wantCode != "" {
+				if tc.tool == "tei_inspect_rule_dependencies" {
+					wantExit := 2
+					if tc.wantCode == "SUBJECT_NOT_FOUND" {
+						wantExit = 1
+					}
+					if exit != wantExit {
+						t.Fatalf("rule dependency refusal %s: exit=%d, want %d", tc.wantCode, exit, wantExit)
+					}
+				}
+				if exit == 0 || cliOK || !mcpIsError || cliCode != tc.wantCode ||
+					cliResult != nil || mcpResult != nil {
+					t.Fatalf("expected refusal %q: exit=%d CLI ok=%v code=%q result=%v MCP isError=%v result=%v",
+						tc.wantCode, exit, cliOK, cliCode, cliResult, mcpIsError, mcpResult)
+				}
+			} else {
+				if exit != 0 || !cliOK || mcpIsError || cliCode != "" ||
+					cliResult == nil || mcpResult == nil {
+					t.Fatalf("expected success: exit=%d CLI ok=%v code=%q result=%v MCP isError=%v result=%v",
+						exit, cliOK, cliCode, cliResult, mcpIsError, mcpResult)
+				}
 				// The success value must be identical, not merely similar.
 				cliJSON, err := json.Marshal(cliResult)
 				if err != nil {
@@ -216,6 +261,31 @@ func TestInspectAndTraceMatchAcrossRealProcesses(t *testing.T) {
 				}
 				if !bytes.Equal(cliJSON, mcpJSON) {
 					t.Fatalf("result differs:\nCLI=%s\nMCP=%s", cliJSON, mcpJSON)
+				}
+				if tc.tool == "tei_inspect_rule_dependencies" {
+					var projection struct {
+						SnapshotFingerprint string `json:"snapshotFingerprint"`
+					}
+					if err := json.Unmarshal(cliJSON, &projection); err != nil || projection.SnapshotFingerprint == "" {
+						t.Fatalf("missing snapshot fingerprint: %s, err=%v", cliJSON, err)
+					}
+					pinnedArgs := append(append([]string(nil), tc.cliArgs...), "-expected-fingerprint", projection.SnapshotFingerprint)
+					pinnedMCPArgs := make(map[string]any, len(tc.arguments)+1)
+					for key, value := range tc.arguments {
+						pinnedMCPArgs[key] = value
+					}
+					pinnedMCPArgs["expectedFingerprint"] = projection.SnapshotFingerprint
+					exit, ok, code, cliPinned := runCLIProcess(t, cli, pinnedArgs...)
+					isError, mcpCode, mcpPinned := runMCPProcess(t, root, tc.tool, pinnedMCPArgs)
+					if exit != 0 || !ok || code != "" || isError || mcpCode != "" || cliPinned == nil || mcpPinned == nil {
+						t.Fatalf("current snapshot refused: exit=%d ok=%v code=%q isError=%v mcpCode=%q", exit, ok, code, isError, mcpCode)
+					}
+					for _, pinned := range []any{cliPinned, mcpPinned} {
+						raw, err := json.Marshal(pinned)
+						if err != nil || !bytes.Equal(raw, cliJSON) {
+							t.Fatalf("pinned projection differs: %s, want %s, err=%v", raw, cliJSON, err)
+						}
+					}
 				}
 			}
 		})
