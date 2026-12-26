@@ -12,6 +12,7 @@ import (
 	"tei/internal/applicationview"
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	"tei/internal/detaildigest"
 	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/saveunit"
@@ -470,7 +471,11 @@ func postgresEntityChange(world ir.World, effect *semantic.DataEffect, values ma
 			return nil, fmt.Errorf("%s needs the key value of %s to address a row", effect.Data, attribute)
 		}
 		keyAttributeSet[attribute] = true
-		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: keySpelling(mapping, attribute, value)})
+		spelled, err := keySpelling(mapping, attribute, value)
+		if err != nil {
+			return nil, fmt.Errorf("the key value of %s does not address a row: %w", attribute, err)
+		}
+		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: spelled})
 	}
 
 	fields := saveunit.PatchSet{}
@@ -814,7 +819,11 @@ func PostgresEffectKey(world ir.World, request Request, effect *semantic.DataEff
 		if !provided {
 			return "", fmt.Errorf("%s needs the key value of %s to address a row", effect.Data, attribute)
 		}
-		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: keySpelling(mapping, attribute, value)})
+		spelled, err := keySpelling(mapping, attribute, value)
+		if err != nil {
+			return "", fmt.Errorf("the key value of %s does not address a row: %w", attribute, err)
+		}
+		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: spelled})
 	}
 	return saveunit.EncodeKey(parts...), nil
 }
@@ -873,21 +882,22 @@ func rowKindOf(row map[string]string) (string, bool, error) {
 	}
 }
 
-// keySpelling gives one stored key value one spelling. An int64 column holds
-// "1", "01" and "+1" as the same row, so a key that kept the caller's spelling
-// would let one save write that row twice and would name it by several
-// authorization resources (#8563). Text keeps every character. A value the
-// column cannot hold is left as it is; the Store refuses it.
-func keySpelling(mapping persistence.Mapping, attribute core.CanonicalID, value string) string {
+// keySpelling gives one stored key value one spelling, the canonical text of
+// its column's type. A column holds "1" and "01", or "1.0" and "1.00", as the
+// same row, so a key that kept the caller's spelling would let one save write
+// that row twice and would name it by several authorization resources (#8563).
+// Text keeps every character. A value without a canonical text is refused: the
+// database may read more spellings ("20261201", "yes") than this can recognise.
+func keySpelling(mapping persistence.Mapping, attribute core.CanonicalID, value string) (string, error) {
 	column, mapped := mappedColumnForAttribute(mapping, attribute)
-	if !mapped || column.Storage != persistence.StorageInt64 {
-		return value
+	if !mapped || column.Storage == "" {
+		return value, nil
 	}
-	number, err := strconv.ParseInt(value, 10, 64)
+	canonical, err := detaildigest.CanonicalValue(detaildigest.Column{Storage: column.Storage}, value)
 	if err != nil {
-		return value
+		return "", err
 	}
-	return strconv.FormatInt(number, 10)
+	return *canonical, nil
 }
 
 // postgresRowsToChildren converts the caller's rows into EntityChange children
@@ -955,7 +965,13 @@ func postgresRowToChange(data core.CanonicalID, mapping persistence.Mapping, att
 		if !provided {
 			return nil, fmt.Errorf("%s needs the key value of %s to address a row", data, attribute)
 		}
-		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: keySpelling(mapping, attribute, value)})
+		spelled, err := keySpelling(mapping, attribute, value)
+		if err != nil {
+			return nil, fmt.Errorf("the key value of %s does not address a row: %w", attribute, err)
+		}
+		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: spelled})
+		// A create also names the key among its fields: one value, one spelling.
+		keyValues[attribute] = spelled
 	}
 	key := saveunit.EncodeKey(parts...)
 
