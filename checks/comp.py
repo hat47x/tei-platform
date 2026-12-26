@@ -136,6 +136,22 @@ for who,x in (("main",M),("alone",FKB)):
     r=subprocess.run([x,"desired-schema","-workspace",uws()[0],"-database","sales_core","-provider","sqlite","-format","sql"],capture_output=True,text=True); assert r.returncode==0,r.stderr
     g=plan2("sqlite",uws()[0],db2(r.stdout.replace('"main"."p" (','"p" (')),b=x); ck("a named unique constraint: "+who,(g[0]==2 and "table rebuild" in g[2]) if who=="main" else (g[0]==0 and g[1]==[]),g)
 g=plan2("sqlite",uws()[0],db2(DB%(", note TEXT","(id)",",NULL")),b=FKB); ck("a missing unique constraint is still a difference",g[0]==2 and "table rebuild" in g[2],g)
+print("## the mapped foreign key needs a unique index the mapping drops")
+def cws(line,fk=True):
+    w=fkws(); a=w[0]+"/semantic/s/p.tei"; t=open(a).read(); open(a,"w").write(t.replace("    attribute id type std.integer\n","    attribute id type std.integer\n    attribute code type std.integer\n    attribute alt type std.integer\n"))
+    a=w[0]+"/databases/sales-core/persistence/p.tei"; t=open(a).read(); open(a,"w").write(t.replace("required\n\n    primary-key s.p.id\n","required\n    column s.p.code -> code storage int64 optional\n    column s.p.alt -> alt storage int64 optional\n\n    primary-key s.p.id\n"+(("\n    "+line+"\n") if line else "")))
+    a=w[0]+"/databases/sales-core/persistence/o.tei"; t=open(a).read(); t=t.replace("target s.p.id","target s.p.code")
+    if not fk: i=t.index("    foreign-key"); t=t[:i].rstrip()+"\n}\n"
+    open(a,"w").write(t); return w
+PU="CREATE TABLE p(id %s NOT NULL, code %s, alt %s, PRIMARY KEY(id)); CREATE UNIQUE INDEX u ON p(code); INSERT INTO p VALUES(5,5,5); CREATE TABLE o(id %s NOT NULL, pid %s NOT NULL, note TEXT, PRIMARY KEY(id), CONSTRAINT f_same FOREIGN KEY(pid) REFERENCES p(code)); INSERT INTO o VALUES(7,5,NULL);"
+for prov,ty in (("sqlite","INTEGER"),("postgres","bigint")):
+    def P(line,fk=True):
+        q=PU%((ty,)*5); return plan2(prov,cws(line,fk)[0],db2(q) if prov=="sqlite" else dsn(pg(q)),b=FKB)
+    g=P("unique-index u on s.p.code"); ck(prov+": stays in the mapping",g[0]==0 and g[1]==[],g)
+    g=P(""); ck(prov+": dropped from the mapping, kept and said",g[0]==0 and g[1]==[] and "kept index u on" in g[2],g)
+    for label,line in (("moved","unique-index u on s.p.alt"),("not unique","index u on s.p.code")): g=P(line); ck(prov+": "+label+", refused by name",g[0]==2 and "index u on" in g[2],g)
+g=plan2("postgres",cws("",False)[0],dsn(pg(PU%(("bigint",)*5))),b=FKB); rec("postgres: the foreign key goes too",g); ck("postgres: the index may go with the key",g[0]==0 and "DROP CONSTRAINT" in " ".join(g[1]) and "DROP INDEX" in " ".join(g[1]),g)
+g=plan2("postgres",cws("")[0],dsn(pg(PU%(("bigint",)*5))),b=M); rec("postgres, main",g)
 print("## #9453 composed: a key without its columns plans like one that names them")
 def pair(label,make,w,want):
     r=[]
