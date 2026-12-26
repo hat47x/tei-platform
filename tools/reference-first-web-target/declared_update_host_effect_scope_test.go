@@ -51,7 +51,7 @@ func TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry(t *testin
 	}
 	wiring, err := buildDeclaredUpdateWiring(
 		configPath, "order_entry", loaded, root,
-		legacyFixturePath(t, "users.json"), authzPath, db, hostEffect, nil,
+		legacyFixturePath(t, "users.json"), authzPath, db, hostEffect, nil, nil,
 	)
 	if err != nil {
 		t.Fatal(err)
