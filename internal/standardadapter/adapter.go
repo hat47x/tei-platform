@@ -585,14 +585,19 @@ func (a *Adapter) rowHolds(ctx context.Context, table string, changed []persiste
 	for i, column := range changed {
 		names[i], columns[i], values[i] = column.Column, digestColumnOf(column), sent[column.Column]
 	}
-	conditions := make([]string, len(where))
-	args := make([]any, len(where))
-	for i, condition := range where {
-		placeholder, err := placeholderAt(a.Dialect, i+1)
+	conditions := make([]string, 0, len(where))
+	args := make([]any, 0, len(where))
+	for _, condition := range where {
+		if condition.Operator == "IS NULL" || condition.Operator == "IS NOT NULL" {
+			conditions = append(conditions, condition.Column+" "+condition.Operator)
+			continue
+		}
+		placeholder, err := placeholderAt(a.Dialect, len(args)+1)
 		if err != nil {
 			return false, err
 		}
-		conditions[i], args[i] = condition.Column+" "+condition.Operator+" "+placeholder, condition.Value
+		conditions = append(conditions, condition.Column+" "+condition.Operator+" "+placeholder)
+		args = append(args, condition.Value)
 	}
 	held, err := detaildigest.RowHolds(ctx, a.Writer, table+" WHERE "+strings.Join(conditions, " AND "), names, columns, values, args...)
 	if err != nil {
