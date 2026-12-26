@@ -404,7 +404,82 @@ func normalStartHostAndServer(t *testing.T, db *sql.DB, root string) (string, op
 	return "http://" + address, update, private, csrfIssuer
 }
 
+// A create refuses an empty required text, so an update must not empty one. A
+// row that already holds an empty text can still be saved unchanged.
+func aRequiredTextCannotBeEmptied(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	root := normalStartWorkspace(t)
+	for path, edit := range map[string][2]string{
+		"semantic/sales/order.tei":                               {"attribute itemCode type std.code\n", "attribute itemCode type std.code required\n"},
+		"semantic/sales/line-actions.tei":                        {"unit_price std.money", "item_code std.code"},
+		"applications/order-entry/patterns/line-update.tei":      {"unit_price", "item_code"},
+		"applications/order-entry/patterns/line-update-http.tei": {"unit_price", "item_code"},
+		"databases/sales-core/contracts/order-line.tei":          {"write sales.order_line.unit_price", "write sales.order_line.item_code"},
+	} {
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), edit[0]) {
+			t.Fatalf("%s does not hold %q", path, edit[0])
+		}
+		if err := os.WriteFile(full, []byte(strings.ReplaceAll(string(raw), edit[0], edit[1])), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mappings, err := command.PostgresMappingsFromWorld(loaded.World)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := saveunit.NewPostgresStore(db, command.WorldSemantics{World: loaded.World}, mappings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := webcomposition.DeclaredUpdateHandler{Update: update, Revision: "r1", Invoker: command.Invoker{
+		World: loaded.World, Executor: command.PostgresDataExecutor{World: loaded.World, Store: store},
+		Authorizer: command.ReferenceAuthorizer{}, DurableStore: true,
+	}}
+	for _, c := range []struct {
+		stored, sent string
+		applied      bool
+		saved        string
+	}{
+		{"C-300", "", false, "C-300|1"},
+		{"C-300", "D-400", true, "D-400|2"},
+		{"", "", true, "|2"},
+	} {
+		if _, err := db.Exec(`update public.order_lines set item_code = $1::text, row_version = 1 where order_line_id = 3`, c.stored); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(map[string]any{"order_line_id": "3", "item_code": c.sent,
+			"expected": map[string]string{"item_code": c.stored}, "expectedVersion": "1", "workspaceRevision": "r1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer := httptest.NewRecorder()
+		handler.ServeHTTP(answer, httptest.NewRequest(http.MethodPost, update.Route, bytes.NewReader(raw)))
+		var saved string
+		if err := db.QueryRow(`select item_code||'|'||row_version from public.order_lines where order_line_id = 3`).Scan(&saved); err != nil {
+			t.Fatal(err)
+		}
+		if (answer.Code == http.StatusOK) != c.applied || saved != c.saved {
+			t.Errorf("stored %q, sent %q: %d %s, the row holds %s", c.stored, c.sent, answer.Code, answer.Body, saved)
+		}
+	}
+}
+
 func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp(t *testing.T) {
+	t.Run("a required text cannot be emptied", aRequiredTextCannotBeEmptied)
 	db := normalStartDB(t)
 	normalStartLineTables(t, db)
 	before := normalStartSnapshot(t, db)
