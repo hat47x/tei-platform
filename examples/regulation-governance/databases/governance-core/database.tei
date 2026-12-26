@@ -1,5 +1,0 @@
-database governance_core {
-    kind relational
-    ownership managed-here
-    uses semantic governance
-}

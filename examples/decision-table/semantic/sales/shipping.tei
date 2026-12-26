@@ -1,5 +1,0 @@
-namespace sales
-
-data Order {
-    attribute purchase_amount type std.decimal
-}
