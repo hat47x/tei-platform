@@ -13,7 +13,6 @@ import (
 )
 
 func TestDeclaredVerifyBeforeRecording(t *testing.T) {
-	db := newMigrationGuardDB(t)
 	for i, tc := range []struct {
 		name, expect, query string
 		ok                  bool
@@ -34,6 +33,7 @@ func TestDeclaredVerifyBeforeRecording(t *testing.T) {
 		{"match", "expect 1", "WITH counts AS (SELECT count(*) AS n FROM %s) SELECT n FROM counts", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			db := newMigrationGuardDB(t)
 			version := fmt.Sprintf("20261211_%03d", 100+i)
 			table := fmt.Sprintf("public.verify_probe_%d", i)
 			source := fmt.Sprintf(`migration %s {
