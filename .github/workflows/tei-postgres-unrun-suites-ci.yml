@@ -1034,14 +1034,15 @@ jobs:
             ./internal/database/providers/postgres | tee -a "$log"
           # END generated: ci-selection run "^TestObservedDecimalWidthMatchesTheDeclaredWidth$"
           # The command store refuses a duplicate candidate key, an immutable
-          # change, and an out-of-domain value against real PostgreSQL. The job
+          # change, and an out-of-domain value, and stores truths and empty omittable
+          # values, against real PostgreSQL. The job
           # already sets TEI_COMMAND_STORE_PG_DSN for tei_command_pg_e2e; these
-          # three tests were never selected, so the DSN-gated reachability check
+          # tests were never selected, so the DSN-gated reachability check
           # recorded them as unreachable (#8494).
-          # BEGIN generated: ci-selection run "^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$"
-          go test -count=1 -v -timeout 10m -run '^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$' \
+          # BEGIN generated: ci-selection run "^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$|^TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues$"
+          go test -count=1 -v -timeout 10m -run '^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$|^TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues$' \
             ./internal/command | tee -a "$log"
-          # END generated: ci-selection run "^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$"
+          # END generated: ci-selection run "^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$|^TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues$"
           # The three-element readers answer rows that really came from
           # PostgreSQL: a declared reference, relation storage, and a declared
           # table, plus the row reader and its whole-row statement.
