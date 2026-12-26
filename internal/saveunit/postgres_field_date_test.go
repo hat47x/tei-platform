@@ -1,0 +1,36 @@
+package saveunit
+
+import (
+	"testing"
+
+	"tei/internal/core"
+	"tei/internal/database/persistence"
+)
+
+// A date field is canonicalized before PostgreSQL can read it under the
+// connection's DateStyle; the key path keeps its prior spelling acceptance.
+func TestADateFieldIsCanonicalizedBeforeTheDateStyleSeesIt(t *testing.T) {
+	dateColumn := persistence.ColumnMapping{Attribute: core.MustCanonicalID("probe.due_on"), Column: "due_on", Storage: persistence.StorageDate}
+
+	if _, err := postgresFieldValue(dateColumn, "05/11/2026"); err == nil {
+		t.Fatalf("ambiguous date was accepted as a field value")
+	}
+	got, err := postgresFieldValue(dateColumn, "2026-11-05")
+	if err != nil || got != "2026-11-05" {
+		t.Fatalf("ISO date field value = %#v (%v), want 2026-11-05", got, err)
+	}
+	// The key path deliberately stays as it was; do not silently change the
+	// accepted spelling of a primary-key value.
+	keyValue, err := postgresValue(dateColumn, "05/11/2026")
+	if err != nil || keyValue != "05/11/2026" {
+		t.Fatalf("key path changed: value=%#v err=%v, want unchanged 05/11/2026", keyValue, err)
+	}
+	momentColumn := persistence.ColumnMapping{Attribute: core.MustCanonicalID("probe.seen_at"), Column: "seen_at", Storage: persistence.StorageDateTimeTZ}
+	if _, err := postgresFieldValue(momentColumn, "2026-11-05T09:00:00"); err == nil {
+		t.Fatalf("zone-less moment was accepted as a field value")
+	}
+	gotMoment, err := postgresFieldValue(momentColumn, "2026-11-05T09:00:00Z")
+	if err != nil || gotMoment != "2026-11-05T09:00:00.000000Z" {
+		t.Fatalf("offset moment = %#v (%v), want canonical text", gotMoment, err)
+	}
+}
