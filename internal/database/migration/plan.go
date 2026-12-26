@@ -134,8 +134,10 @@ func KeepUnmapped(diff schemadiff.Diff, actual physical.SchemaSnapshot) (schemad
 	for _, table := range actual.Tables {
 		name := table.QualifiedName()
 		for _, fk := range table.ForeignKeys {
-			if !droppedKey[key(name, fk.Name)] || slices.ContainsFunc(fk.Columns, func(column string) bool { return unmapped[key(name, column)] }) {
-				referencedByKept[uniqueKey(referencedTable(name, fk), fk.ReferencedColumns)] = true
+			referenced := referencedTable(name, fk)
+			if !droppedKey[key(name, fk.Name)] || slices.ContainsFunc(fk.Columns, func(column string) bool { return unmapped[key(name, column)] }) ||
+				slices.ContainsFunc(fk.ReferencedColumns, func(column string) bool { return unmapped[key(referenced, column)] }) {
+				referencedByKept[uniqueKey(referenced, fk.ReferencedColumns)] = true
 			}
 		}
 	}

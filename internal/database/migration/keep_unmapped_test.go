@@ -188,6 +188,31 @@ func TestKeepUnmappedKeepsTheUniqueKeyAMappedForeignKeyReferences(t *testing.T) 
 	}
 }
 
+// The mapping states neither the foreign key nor one of the columns it references, so both stay.
+func TestKeepUnmappedRefusesToNarrowAUniqueKeyOnAnUnmappedColumn(t *testing.T) {
+	column := func(name string) physical.Column { return physical.Column{Name: name, PhysicalType: "TEXT"} }
+	index := func(columns ...string) []physical.Index {
+		out := physical.Index{Name: "u", Unique: true}
+		for _, name := range columns {
+			out.Keys = append(out.Keys, physical.ColumnIndexKey(name))
+		}
+		return []physical.Index{out}
+	}
+	parent := physical.Table{Schema: "main", Name: "p", Columns: []physical.Column{column("a")}, Indexes: index("a")}
+	child := physical.Table{Schema: "main", Name: "c", Columns: []physical.Column{column("x"), column("y")}}
+	observedParent, observedChild := parent, child
+	observedParent.Columns, observedParent.Indexes = []physical.Column{column("a"), column("b")}, index("a", "b")
+	observedChild.ForeignKeys = []physical.ForeignKey{{Name: "f", Columns: []string{"x", "y"}, ReferencedSchema: "main", ReferencedTable: "p", ReferencedColumns: []string{"a", "b"}}}
+	observed := physical.SchemaSnapshot{Tables: []physical.Table{observedParent, observedChild}}
+	diff, err := schemadiff.Compare(physical.SchemaSnapshot{Tables: []physical.Table{parent, child}}, observed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, kept, err := KeepUnmapped(diff, observed); err == nil || !strings.Contains(err.Error(), "index u on main.p") {
+		t.Fatalf("kept=%q err=%v", kept, err)
+	}
+}
+
 func TestKeepUnmappedRefusesToReplaceAReferencedUniqueKey(t *testing.T) {
 	index := func(unique bool, keys ...physical.IndexKey) []physical.Index {
 		return []physical.Index{{Name: "u", Unique: unique, Keys: keys}}
