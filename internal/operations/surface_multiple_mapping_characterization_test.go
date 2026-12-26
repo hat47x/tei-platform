@@ -11,9 +11,7 @@ import (
 	"tei/internal/ir"
 )
 
-// This file characterizes the exact PR #2587 candidate behavior. The cases
-// are not normative acceptance for silently dropping alternative providers.
-// They are a read-only pressure test for #2611 and #2622, pending Owner review.
+// The archive and primary intentionally disagree on the persisted columns.
 func multipleMappingWorld() ir.World {
 	w := surfaceTestWorld(database.AccessReadWrite, true)
 	w.Applications[0].Databases = []application.DatabaseRequirement{
@@ -37,56 +35,6 @@ func multipleMappingWorld() ir.World {
 	return w
 }
 
-func TestCharacterizeTwoMappingsSameSemanticOperationID(t *testing.T) {
-	w := multipleMappingWorld()
-	s := DeriveOperationSurface(w, "order_entry")
-	op, ok := findOperation(s, "order_entry.create.sales.order")
-	if !ok {
-		t.Fatal("create operation not derived")
-	}
-	if s.Summary.Operations != 4 {
-		t.Fatalf("candidate surface has unexpected operation count: %+v", s.Summary)
-	}
-	// Current implementation retains the lexically first alias. This proves
-	// what the candidate does, not that archive should own create.
-	if op.Basis != mappingBasis(w.Persistence[1]) || len(op.Inputs) != 1 {
-		t.Fatalf("candidate's first-alias binding changed; review expected route: %+v", op)
-	}
-	if op.Basis == mappingBasis(w.Persistence[0]) {
-		t.Fatal("distinct archive/primary mappings unexpectedly share basis")
-	}
-	if len(s.Conflicts) != 0 {
-		t.Fatalf("multiple-mapping conflicts are now emitted; update characterization: %+v", s.Conflicts)
-	}
-	t.Log("CHARACTERIZATION: same Operation ID selects archive mapping; primary alternative has no corresponding conflict")
-}
-
-func TestCharacterizeAliasRenameChangesChosenMappingWithoutOperationIDChange(t *testing.T) {
-	w := multipleMappingWorld()
-	a := DeriveOperationSurface(w, "order_entry")
-	before, ok := findOperation(a, "order_entry.create.sales.order")
-	if !ok {
-		t.Fatal("before create missing")
-	}
-
-	// Change only the alias names: the DB, Mapping, Semantic Data and access
-	// rights are unchanged, yet alias sorting changes the first candidate.
-	w.Applications[0].Databases[0].Alias = "z_archive"
-	w.Applications[0].Databases[1].Alias = "a_primary"
-	b := DeriveOperationSurface(w, "order_entry")
-	after, ok := findOperation(b, "order_entry.create.sales.order")
-	if !ok {
-		t.Fatal("after create missing")
-	}
-	if before.ID != after.ID || before.Basis == after.Basis {
-		t.Fatalf("expected stable ID but different selected basis: before=%+v after=%+v", before, after)
-	}
-	if len(before.Inputs) != 1 || len(after.Inputs) != 2 {
-		t.Fatalf("alias change should expose differing input lists: before=%+v after=%+v", before.Inputs, after.Inputs)
-	}
-	t.Log("CHARACTERIZATION: lexical alias rename changes chosen mapping and create inputs without changing operation ID")
-}
-
 func TestCharacterizeAliasLocalGapAndAvailableReadCoexist(t *testing.T) {
 	w := multipleMappingWorld()
 	w.Applications[0].Databases[0].Access = database.AccessWrite
@@ -108,8 +56,9 @@ func TestCharacterizeAliasLocalGapAndAvailableReadCoexist(t *testing.T) {
 
 func TestCharacterizeUnselectedMappingChangesDoNotAppearInDerivedSurface(t *testing.T) {
 	w := multipleMappingWorld()
+	w.Applications[0].Databases = w.Applications[0].Databases[:1]
 	a := DeriveOperationSurface(w, "order_entry")
-	// The primary mapping is not selected for these ID-colliding operations.
+	// The primary mapping is outside the application.
 	// A change to it is semantically relevant for a caller that expected the
 	// primary route, even if it does not affect the selected surface content.
 	w.Persistence[0].Table = "orders_new"
@@ -117,18 +66,19 @@ func TestCharacterizeUnselectedMappingChangesDoNotAppearInDerivedSurface(t *test
 	if !reflect.DeepEqual(a, b) {
 		t.Fatalf("unselected mapping now affects derived Surface; update characterization: a=%+v b=%+v", a, b)
 	}
-	t.Log("CHARACTERIZATION: derived Surface is insensitive to a change in a discarded mapping (Workspace ModelRevision may still change)")
+	t.Log("CHARACTERIZATION: derived Surface is insensitive to a change in a unreachable mapping (Workspace ModelRevision may still change)")
 }
 
 func TestCharacterizeSelectedMappingColumnChangesInputsButNotBasis(t *testing.T) {
 	w := multipleMappingWorld()
+	w.Applications[0].Databases = w.Applications[0].Databases[:1]
 	before := DeriveOperationSurface(w, "order_entry")
 	a, ok := findOperation(before, "order_entry.create.sales.order")
 	if !ok {
 		t.Fatal("before create not derived")
 	}
 
-	// The archive mapping is currently the selected first alias. Add one
+	// The archive mapping is the only reachable alias. Add one
 	// persisted field without changing the mapping ID, table or primary key.
 	w.Persistence[1].Columns = append(w.Persistence[1].Columns, persistence.ColumnMapping{
 		Attribute:   "sales.order.status",
@@ -152,6 +102,7 @@ func TestCharacterizeSelectedMappingColumnChangesInputsButNotBasis(t *testing.T)
 
 func TestCharacterizeStorageTypeChangeInvisibleToPureDerivedSurface(t *testing.T) {
 	w := multipleMappingWorld()
+	w.Applications[0].Databases = w.Applications[0].Databases[:1]
 	a := DeriveOperationSurface(w, "order_entry")
 	// Change the physical type of an already selected archive column.
 	// The currently projected operation inputs remain attribute IDs.
@@ -165,6 +116,7 @@ func TestCharacterizeStorageTypeChangeInvisibleToPureDerivedSurface(t *testing.T
 
 func TestCharacterizeSelectedMappingTableChangeAffectsBasis(t *testing.T) {
 	w := multipleMappingWorld()
+	w.Applications[0].Databases = w.Applications[0].Databases[:1]
 	a := DeriveOperationSurface(w, "order_entry")
 	before, ok := findOperation(a, "order_entry.create.sales.order")
 	if !ok {

@@ -17,6 +17,24 @@ go run ./tools/reference-xead-source-adapter \
   -contract reference/xead-source-transcription-contract.synthetic.json
 ```
 
+With this example contract, `-candidate-evidence-node` can emit mapped evidence for `System`, `Table`, `TableField`, and `TableKey` nodes of an `xead` source. Other constructs that the contract lists without an `extension` are refused. An element the reader does not know gives `unmapped` evidence without its name.
+
+Mapped evidence says which node was observed, not what the node says. It holds no attribute values, such as `Nullable` or the `Type` of a key, and does not list the members of a key, so no command checks that a change it is attached to agrees with the source. A person must compare them. In particular, a `TableKey` does not become a TEI candidate key by itself: a person chooses the attributes.
+
 The example contract is not comprehensive, does not encode a particular Reference Model, and does not establish semantic acceptance or runtime compatibility. A consumer that needs broader classification must supply and review its own contract.
 
-Observed source values and structural locators can be sensitive. Keep inputs, detailed observations, and generated local evidence outside the public repository. Public receipts omit source values, text, unknown schema names, and structural paths.
+Saved evidence becomes stale when the source or the contract changes, and accepting a change does not check this. To check it, pass the saved output of `-candidate-evidence-node` with the current source and contract:
+
+```bash
+go run ./tools/reference-xead-source-adapter \
+  -format xead \
+  -input /path/to/local-model.xead \
+  -contract reference/xead-source-transcription-contract.synthetic.json \
+  -verify-candidate-evidence /path/to/saved-evidence.json
+```
+
+Only white space in the saved file may differ from that output. Repeated or reordered members, names in another case, and characters written as `\uXXXX` escapes are refused, and so is a byte order mark (BOM) at the start. `>` in Windows PowerShell 5.1 can add one. In that case the evidence is not stale: save it again as UTF-8 without a BOM.
+
+The command prints the evidence again if it still matches. Otherwise it prints only the reason, on standard error, and exits with an error. A match does not say that the evidence supports the change it is attached to.
+
+Observed source values and structural locators can be sensitive. Keep inputs, detailed observations, and generated local evidence outside the public repository. Error messages can also repeat text from the inputs, for example an unsupported `FormatVersion`, a name in malformed XML, or a value in an edited evidence file, and they can show digests. Do not publish them without checking. Public receipts omit source values, text, unknown schema names, and structural paths.
