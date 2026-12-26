@@ -180,7 +180,8 @@ func refuseDeclaredUpdate(w http.ResponseWriter, status int, code, message strin
 // The workspace revision comes from the loaded workspace's own Source index.
 //
 // hostEffect is the standard order permission and applies to order keys only.
-// targetEffect is what the embedding Host adds for any other key.
+// targetEffect is what the embedding Host adds for any other key. confirmEffect
+// applies to both, inside the save's transaction (webHostWiring.confirmEffect).
 func buildDeclaredUpdateWiring(
 	configPath string,
 	applicationID core.CanonicalID,
@@ -191,13 +192,21 @@ func buildDeclaredUpdateWiring(
 	db *sql.DB,
 	hostEffect func(context.Context, string, string) error,
 	afterGuardRead func(),
+	confirmEffect func(context.Context, *sql.Tx, string, string) error,
 	targetEffect ...func(context.Context, string, string) error,
 ) (*declaredUpdateWiring, error) {
 	config, err := readDeclaredUpdateStartupConfig(configPath)
 	if err != nil {
 		return nil, err
 	}
-	update, err := operations.DeriveDeclaredUpdate(loaded.World, applicationID, core.CanonicalID(config.OperationID))
+	var update operations.DeclaredUpdate
+	create, err := operations.DeriveDeclaredCreate(loaded.World, applicationID, core.CanonicalID(config.OperationID))
+	creates := !errors.Is(err, operations.ErrNotACreate)
+	if creates {
+		update.Operation, update.Route = create.Operation, create.Route
+	} else {
+		update, err = operations.DeriveDeclaredUpdate(loaded.World, applicationID, core.CanonicalID(config.OperationID))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -205,9 +214,11 @@ func buildDeclaredUpdateWiring(
 	switch {
 	case orderScoped && config.ScopeOrderID == "":
 		return nil, errors.New("declared update config needs the server-side scopeOrderId; without it writes are refused")
+	case creates && config.ScopeOrderID != "":
+		return nil, fmt.Errorf("declared update config scopeOrderId applies only to order keys; %s creates a row", config.OperationID)
 	case !orderScoped && config.ScopeOrderID != "":
 		return nil, fmt.Errorf("declared update config scopeOrderId applies only to order keys; %s is keyed by %s", config.OperationID, strings.Join(update.Key, ", "))
-	case !orderScoped && !update.Versioned:
+	case !orderScoped && !creates && !update.Versioned:
 		// Without a row version the save cannot refuse a stale writer.
 		return nil, fmt.Errorf("declared update %s has no business row version, which per-target authorization requires", config.OperationID)
 	case !orderScoped && update.Transition != nil && len(update.Transition.Requires) != 0 &&
@@ -320,6 +331,27 @@ func buildDeclaredUpdateWiring(
 		Authorizer:   command.ReferenceAuthorizer{},
 		DurableStore: true,
 	}
+	// confirmed is the same save with confirmEffect asked in its transaction.
+	confirmed := func(subjectID string, resource func(command.Request) string) command.Executor {
+		if confirmEffect == nil {
+			return executor
+		}
+		confirming := executor
+		confirming.ConfirmInTransaction = func(ctx context.Context, tx *sql.Tx, request command.Request) error {
+			err := confirmEffect(ctx, tx, subjectID, resource(request))
+			if err == nil {
+				return nil
+			}
+			log.Printf("declared update refused inside its save: %q", err)
+			if errors.Is(err, errHostEffectDenied) {
+				return &command.ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "the permission is no longer current", Cause: err}
+			}
+			// Not %w: a deadline in the chain would turn the answer into a TIMEOUT,
+			// which no longer says that nothing was written.
+			return fmt.Errorf("%w: %v", webcomposition.ErrTargetPermissionUnavailable, err)
+		}
+		return confirming
+	}
 	host, err := webcomposition.NewHost(webcomposition.Policy{
 		Path: update.Route, Method: http.MethodPost, ActionID: config.ActionID,
 		Providers: map[string]string{config.Session.ProviderID: config.Session.Issuer},
@@ -366,6 +398,10 @@ func buildDeclaredUpdateWiring(
 					Subject: subjectID,
 					Action:  func(command.Request) string { return update.Operation },
 					Resource: func(request command.Request) string {
+						if creates {
+							// No rule can name a row that does not exist yet.
+							return string(create.Data)
+						}
 						return declaredTargetResource(loaded.World, request)
 					},
 					Store: users, Rule: rule,
@@ -375,6 +411,13 @@ func buildDeclaredUpdateWiring(
 				}
 				perTarget := invoker
 				perTarget.Authorizer = authorizer
+				perTarget.Executor = confirmed(subjectID, authorizer.rules.Resource)
+				if creates {
+					webcomposition.DeclaredCreateHandler{
+						Application: create.Application, Pattern: create.Pattern, Capability: create.Capability, Invoker: perTarget,
+					}.ServeHTTP(w, r)
+					return
+				}
 				declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: perTarget, Revision: revision}
 				if update.Transition != nil && len(update.Transition.Requires) != 0 {
 					// The same rules judge this subject, operation and complete key
@@ -402,7 +445,12 @@ func buildDeclaredUpdateWiring(
 				declared.ServeHTTP(w, r)
 				return
 			}
-			if err := requireDeclaredUpdateScope(r, db, config.ScopeOrderID, update.Key); err != nil {
+			if err := requireDeclaredUpdateScope(r, db, config.ScopeOrderID, update.Key); errors.Is(err, webcomposition.ErrTargetPermissionUnavailable) {
+				log.Printf("declared update scope could not be read: %v", err)
+				refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE",
+					"the target permission could not be determined")
+				return
+			} else if err != nil {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusForbidden)
 				_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{
@@ -410,12 +458,19 @@ func buildDeclaredUpdateWiring(
 				})
 				return
 			}
-			if hostEffect != nil {
+			scoped := invoker
+			if hostEffect != nil || confirmEffect != nil {
 				subjectID, ok := subject()
 				if !ok {
 					return
 				}
-				if err := hostEffect(r.Context(), subjectID, "order/"+config.ScopeOrderID); err != nil {
+				resource := "order/" + config.ScopeOrderID
+				scoped.Executor = confirmed(subjectID, func(command.Request) string { return resource })
+				var err error
+				if hostEffect != nil {
+					err = hostEffect(r.Context(), subjectID, resource)
+				}
+				if err != nil {
 					if errors.Is(err, errHostEffectDenied) {
 						refuseDeclaredUpdate(w, http.StatusForbidden, "TARGET_PERMISSION_DENIED",
 							"the subject is not authorized for this target")
@@ -426,7 +481,7 @@ func buildDeclaredUpdateWiring(
 					return
 				}
 			}
-			declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: invoker, Revision: revision}
+			declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: scoped, Revision: revision}
 			if update.Transition != nil && len(update.Transition.Requires) != 0 {
 				guardExpected, refusal := evaluateDeclaredTransitionGuards(r, update, revision, loaded, store, operators, nil, afterGuardRead)
 				if refusal != nil && !refusal.stale {
@@ -442,6 +497,12 @@ func buildDeclaredUpdateWiring(
 	})
 	if err != nil {
 		return nil, err
+	}
+	if creates {
+		host, err = withDeclaredCreatePage(host, loaded.World, create, verifier.VerifySession, webcomposition.CSRFConfig{Key: csrfKey})
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &declaredUpdateWiring{Route: update.Route, Handler: host}, nil
 }
@@ -543,7 +604,7 @@ func requireDeclaredUpdateScope(r *http.Request, db *sql.DB, scopeOrderID string
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("the requested line is outside the verified business context")
 		}
-		return errors.New("the requested line's business context could not be verified")
+		return fmt.Errorf("%w: %w", webcomposition.ErrTargetPermissionUnavailable, err)
 	}
 	if orderID != scopeOrderID {
 		return errors.New("the requested line is outside the verified business context")

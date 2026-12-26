@@ -87,20 +87,9 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 	if op.Binding == "" {
 		return DeclaredUpdate{}, fmt.Errorf("operation %s has no bound Capability", operationID)
 	}
-	var route, method string
-	for path, item := range api.Paths {
-		for verb := range item {
-			if route != "" {
-				return DeclaredUpdate{}, fmt.Errorf("operation %s declares more than one route", operationID)
-			}
-			route, method = path, verb
-		}
-	}
-	if route == "" || api.XTeiTransport.Binding != "http-api" {
-		return DeclaredUpdate{}, fmt.Errorf("operation %s declares no http-api binding", operationID)
-	}
-	if method != "post" {
-		return DeclaredUpdate{}, fmt.Errorf("operation %s declares method %s; a declared update uses post", operationID, method)
+	route, err := declaredPostRoute(api, operationID)
+	if err != nil {
+		return DeclaredUpdate{}, err
 	}
 	raw, err := json.Marshal(api.Components.Schemas[api.Operation+apiRequestSchemaSuffix])
 	if err != nil {
@@ -203,8 +192,37 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 			out.Versioned = true
 		}
 	}
-	// The record pattern the Command path runs: it carries the Capability as a
-	// command of the target Data.
+	out.Pattern, err = recordPatternRunning(world, applicationID, operationID, op)
+	if err != nil {
+		return DeclaredUpdate{}, err
+	}
+	return out, nil
+}
+
+// declaredPostRoute returns the one route the operation declares with
+// `bind http-api` and method post.
+func declaredPostRoute(api OperationAPI, operationID core.CanonicalID) (string, error) {
+	var route, method string
+	for path, item := range api.Paths {
+		for verb := range item {
+			if route != "" {
+				return "", fmt.Errorf("operation %s declares more than one route", operationID)
+			}
+			route, method = path, verb
+		}
+	}
+	if route == "" || api.XTeiTransport.Binding != "http-api" {
+		return "", fmt.Errorf("operation %s declares no http-api binding", operationID)
+	}
+	if method != "post" {
+		return "", fmt.Errorf("operation %s declares method %s; a declared %s uses post", operationID, method, api.XTeiOperation.Kind)
+	}
+	return route, nil
+}
+
+// recordPatternRunning returns the record pattern the Command path runs: it
+// carries the Capability as a command of the target Data.
+func recordPatternRunning(world ir.World, applicationID, operationID core.CanonicalID, op APIOperationRef) (string, error) {
 	var patterns []string
 	for _, app := range world.Applications {
 		if app.ID != applicationID {
@@ -223,8 +241,7 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 	}
 	sort.Strings(patterns)
 	if len(patterns) != 1 {
-		return DeclaredUpdate{}, fmt.Errorf("operation %s: want exactly one record pattern of %s running %s, found %v", operationID, op.Target, op.Binding, patterns)
+		return "", fmt.Errorf("operation %s: want exactly one record pattern of %s running %s, found %v", operationID, op.Target, op.Binding, patterns)
 	}
-	out.Pattern = patterns[0]
-	return out, nil
+	return patterns[0], nil
 }
