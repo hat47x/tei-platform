@@ -59,11 +59,17 @@ jobs:
           go-version-file: go.mod
           check-latest: false
           cache: false
-      - name: 参照binderの単体試験
+      - name: 参照binderの試験（実PostgreSQLの試験を含む）
         shell: bash
+        # TestPostgresEvidenceAgainstEphemeralDatabase はDSNがないとSKIPし、
+        # go testでは成功に見える。DSNを渡し、PASSしたことも確かめる（#8494）。
+        env:
+          TEI_TEST_POSTGRES_DSN: postgres://tei_nullability:local_fixture_only@127.0.0.1:5432/tei_nullability?sslmode=disable
         run: |
           set -euo pipefail
-          go test -count=1 ./tools/reference-query-input-nullability/...
+          log="$RUNNER_TEMP/tei-query-nullability-go-test.log"
+          go test -count=1 -v ./tools/reference-query-input-nullability/... | tee "$log"
+          grep -q '^--- PASS: TestPostgresEvidenceAgainstEphemeralDatabase ' "$log"
       - name: 一時PostgreSQLでmissing・明示NULL・空文字・拒否を観測
         shell: bash
         env:
