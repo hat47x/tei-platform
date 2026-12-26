@@ -270,25 +270,32 @@ func operationHandlerFor(w http.ResponseWriter, r *http.Request, lookup bool) {
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	attempt := r.Header.Get("X-Tei-Attempt")
-	if lookup || len(r.Header.Values("X-Tei-Attempt")) != 0 {
-		if opWriter == "" || len(r.Header.Values("X-Tei-Attempt")) != 1 || len(attempt) != 32 || strings.Trim(attempt, "0123456789abcdef") != "" {
-			answer(w, http.StatusBadRequest, operationAnswer{Status: "unknown", Code: "INVALID_ATTEMPT"})
-			return
-		}
-	}
 	host := strings.TrimRight(os.Getenv("TEI_TARGET_HOST_URL"), "/")
 	if host == "" {
 		answer(w, http.StatusServiceUnavailable, operationAnswer{Status: "rejected", Code: "HOST_NOT_CONFIGURED", Message: "no Host authenticates and authorizes the change, so no write starts"})
 		return
 	}
 	var body map[string]json.RawMessage
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		answer(w, http.StatusBadRequest, operationAnswer{Status: "rejected", Code: "INVALID_REQUEST", Message: err.Error()})
+	requestBytes, readErr := io.ReadAll(io.LimitReader(r.Body, (1<<16)+1))
+	if readErr != nil || len(requestBytes) > 1<<16 || json.Unmarshal(requestBytes, &body) != nil || body == nil {
+		answer(w, http.StatusBadRequest, operationAnswer{Status: "rejected", Code: "INVALID_REQUEST"})
 		return
+	}
+	// Only discovery has no attempt. The Host derives the subject and scope
+	// from its authenticated context. No client-provided filters are accepted.
+	if lookup && len(body) == 1 && string(body["pending"]) == "true" && len(r.Header.Values("X-Tei-Attempt")) == 0 {
+		forwardOperation(w, r, host, path, "", true, body)
+		return
+	}
+	if lookup || len(r.Header.Values("X-Tei-Attempt")) != 0 {
+		if opWriter == "" || len(r.Header.Values("X-Tei-Attempt")) != 1 || len(attempt) != 32 || strings.Trim(attempt, "0123456789abcdef") != "" {
+			answer(w, http.StatusBadRequest, operationAnswer{Status: "unknown", Code: "INVALID_ATTEMPT"})
+			return
+		}
 	}
 	// A resume carries no editable values. Derive both route and generation
 	// here, then let the Host restore the authenticated receipt material.
-	if lookup && len(body) == 1 && string(body["resume"]) == "true" {
+	if lookup && len(body) == 1 && (string(body["resume"]) == "true" || string(body["acknowledge"]) == "true") {
 		forwardOperation(w, r, host, path, attempt, lookup, body)
 		return
 	}
@@ -397,6 +404,43 @@ func forwardOperation(w http.ResponseWriter, r *http.Request, host, path, attemp
 	}
 	var host200 operationAnswer
 	if lookup {
+		unavailable := operationAnswer{Status: "unknown", Code: "LOOKUP_UNAVAILABLE"}
+		// A lookup of one attempt goes on: it tells "no receipt" from "no answer".
+		if (attempt == "" || string(body["acknowledge"]) == "true") && (response.StatusCode != http.StatusOK || len(raw) > 1<<20) {
+			answer(w, http.StatusBadGateway, unavailable)
+			return
+		}
+		if attempt == "" {
+			var list struct {
+				Status string ` + "`json:\"status\"`" + `
+				Attempts []string ` + "`json:\"attempts\"`" + `
+			}
+			if json.Unmarshal(raw, &list) != nil || list.Status != "pending" || list.Attempts == nil || len(list.Attempts) > 100 {
+				answer(w, http.StatusBadGateway, unavailable)
+				return
+			}
+			seen := make(map[string]bool)
+			for _, id := range list.Attempts {
+				if len(id) != 32 || strings.Trim(id, "0123456789abcdef") != "" || seen[id] {
+					answer(w, http.StatusBadGateway, unavailable)
+					return
+				}
+				seen[id] = true
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(list)
+			return
+		}
+		if len(body) == 2 && string(body["acknowledge"]) == "true" {
+			if json.Unmarshal(raw, &host200) == nil && host200.Status == "acknowledged" &&
+				len(response.Header.Values("X-Tei-Attempt")) == 1 && response.Header.Get("X-Tei-Attempt") == attempt {
+				w.Header().Set("X-Tei-Attempt", attempt)
+				answer(w, http.StatusOK, operationAnswer{Status:"acknowledged"})
+			} else {
+				answer(w, http.StatusBadGateway, unavailable)
+			}
+			return
+		}
 		// An ordinary applied response or even a valid receipt for a different
 		// attempt cannot confirm this request. Lookup failures never mean a
 		// rejected save and are never retry instructions for the mutation.

@@ -405,6 +405,7 @@ func buildDeclaredUpdateWiring(
 		Path: update.Route, Method: http.MethodPost, ActionID: config.ActionID,
 		Providers: map[string]string{config.Session.ProviderID: config.Session.Issuer},
 	}
+	var protectedLookup http.Handler
 	deps := webcomposition.Dependencies{
 		VerifySession: verifier.VerifySession,
 		VerifyCSRF:    csrfVerifier.VerifyCSRF,
@@ -442,12 +443,17 @@ func buildDeclaredUpdateWiring(
 				return
 			}
 			var resumed *declaredResumeMaterial
+			var acknowledge bool
 			if lookup {
 				subjectID, ok := subject()
 				if !ok {
 					return
 				}
-				if resumed, ok = restoreDeclaredAttempt(w, r, config, update, revision, subjectID, store); !ok {
+				if len(r.Header.Values("X-Tei-Attempt")) == 0 {
+					listDeclaredPending(w, r, config, update, revision, subjectID, store, protectedLookup)
+					return
+				}
+				if resumed, acknowledge, ok = restoreDeclaredAttempt(w, r, config, update, revision, subjectID, store); !ok {
 					return
 				}
 			}
@@ -463,7 +469,7 @@ func buildDeclaredUpdateWiring(
 					refuseDeclaredUpdate(w, http.StatusForbidden, "ATTEMPT_UNAVAILABLE", "this Host cannot verify the attempt")
 					return call, false
 				}
-				return bindDeclaredAttempt(w, r, lookup, config, update, revision, subjectID, resumed, call)
+				return bindDeclaredAttempt(w, r, lookup, acknowledge, config, update, revision, subjectID, resumed, call)
 			}
 			if !orderScoped {
 				subjectID, ok := subject()
@@ -604,6 +610,7 @@ func buildDeclaredUpdateWiring(
 	if config.Writer != "" {
 		policy.Path += "/result"
 		wired.resultHandler, err = webcomposition.NewHost(policy, deps)
+		protectedLookup = wired.resultHandler
 		if err != nil {
 			return nil, err
 		}

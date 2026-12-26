@@ -41,6 +41,7 @@ func TestGeneratedScreenReleasesAnAttemptOnlyAfterARefusalAndALookup(t *testing.
 		KeptAfterRelease    bool
 		HintAfterSave       bool
 		Calls               []string
+		Acks                string
 	}
 	refused := func(status int, code, conflict string) answer {
 		body := map[string]string{"status": "rejected", "code": code}
@@ -142,6 +143,15 @@ func TestGeneratedScreenReleasesAnAttemptOnlyAfterARefusalAndALookup(t *testing.
 				want.Late && want.Save.Body["status"] == "rejected" // an answer to an older operation changes nothing
 			if g.HintAfterSave != held {
 				t.Errorf("the row is held for another tab=%t, want %t", g.HintAfterSave, held)
+			}
+			// Only a confirmed save is reported as seen, once. A refusal, a missing
+			// receipt or giving the attempt up must leave it on the pending list.
+			acks := ""
+			if want.Save.Body["status"] == "applied" || want.Lookup == confirmed && !want.Cleared {
+				acks = "/op/result"
+			}
+			if g.Acks != acks {
+				t.Errorf("acknowledged %q, want %q", g.Acks, acks)
 			}
 			if want.release && g.KeptAfterRelease {
 				t.Error("the released attempt is still kept")
