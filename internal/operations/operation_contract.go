@@ -757,7 +757,11 @@ func detailSetFor(world ir.World, header semantic.Data, inputs []string, binding
 				// attribute, so it is named here rather than added to Inputs: a
 				// consumer that read it as an attribute would look for a column
 				// that does not exist.
-				out.DigestInput = detailDigestInput
+				if headerDeclaresLocalName(header, detailDigestInput) {
+					out.GuardReason = "the bound capability declares detailGuard digest, but the header Data already declares an attribute or relation named detail_digest; the guard input is ambiguous"
+				} else {
+					out.DigestInput = detailDigestInput
+				}
 			}
 			// A capability can declare that its executions must carry an
 			// operation identity and a confirmed-result record. The contract
@@ -780,6 +784,21 @@ func detailSetFor(world ir.World, header semantic.Data, inputs []string, binding
 		return out
 	}
 	return nil
+}
+
+// headerDeclaresLocalName checks the local names a form uses for its inputs.
+func headerDeclaresLocalName(header semantic.Data, name core.LocalName) bool {
+	for _, attribute := range header.Attributes {
+		if local, ok := localNameFor(attribute.ID); ok && local == name {
+			return true
+		}
+	}
+	for _, relation := range header.Relations {
+		if local, ok := localNameFor(relation.ID); ok && local == name {
+			return true
+		}
+	}
+	return false
 }
 
 func ruleForValidation(rule semantic.Validation) ContractRule {

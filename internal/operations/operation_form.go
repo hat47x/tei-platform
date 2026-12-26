@@ -214,7 +214,7 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 	if contract.DetailSet != nil && contract.DetailSet.Guard == "digest" && contract.DetailSet.DigestInput != "" {
 		emit(FormField{
 			Name:     contract.DetailSet.DigestInput,
-			Label:    "明細ダイジェスト",
+			Label:    string(contract.DetailSet.DigestInput),
 			Control:  "text",
 			Required: true,
 			ReadOnly: true,

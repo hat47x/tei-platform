@@ -300,6 +300,12 @@ func OperationAPIWorkspace(root, applicationID, operationID string) (OperationAP
 }
 
 func apiForContract(world ir.World, contract OperationContract) (OperationAPI, error) {
+	// A digest guard with no unambiguous input cannot describe a complete
+	// request. Keep the diagnostic contract available, but do not publish an
+	// API schema or a declared path that omits a required guard.
+	if contract.DetailSet != nil && contract.DetailSet.Guard == "digest" && contract.DetailSet.DigestInput == "" {
+		return OperationAPI{}, fmt.Errorf("operation %s cannot publish its API: %s", contract.Operation, contract.DetailSet.GuardReason)
+	}
 	types := semanticTypeIndex(world)
 	values := typeValueIndex(world)
 	attributeFacets := attributeContractFacets(contract)
