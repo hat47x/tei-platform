@@ -27,7 +27,7 @@ go run ./tools/reference-application-binary/cmd/tei-application-binary \
 - `sourceRevision` は、どのモードでも管理対象のSource（`.tei` と、そこから参照する `.sql` など）のパスとバイトから作ります。コメントや改行だけの変更でも変わります。`tei.workspace.yaml` は含みません。
 - `-function` モードの `sourceRevision` には、使ったSQLのSHA-256も別に加えています。
 - `-function` なしの旧モードの `sourceRevision` は、`tei model catalog` の `modelRevision` と同じ値です。旧モードの `modelRevision` は別の値で、この生成器が読み取った内容だけを表します。
-- 旧モードは `tei.workspace.yaml` の `sources` を見ず、一番上の `semantic`・`applications`・`queries`・`databases` を固定で読みます。その中に `sources` に含まれないファイルがあると、生成物が変わっても `sourceRevision` に出ないので、生成前にファイル名を示して止まります。フォルダー名を、大文字小文字も実際のとおりに `sources` へ足すか、ファイルをこの4つのフォルダーの外へ移してください。生成器が読まないファイル（メモなど）では止まりません。
+- 旧モードは `tei.workspace.yaml` の `sources` を見ず、一番上の `semantic`・`applications`・`queries`・`databases` を固定で読みます。その中に `sources` に含まれないファイルがあると、生成物が変わっても `sourceRevision` に出ないので、生成前にファイル名を示して止まります。フォルダー名を、大文字小文字もエラーに出たとおりに `sources` へ足すか、ファイルをこの4つのフォルダーの外へ移してください。生成器が読まないファイル（メモなど）では止まりません。
 - 外部のWorkspaceを `imports` で取り込む構成は、取り込んだ中身をSourceの版に含められないので、どのモードも生成前に `WORKSPACE_IMPORTS_NOT_BOUND` で止まります。
 - どの版の値も、生成器・テンプレート・Goの版を含みません。値が同じでも、再生成を省いてよいことや、配備してよいことにはなりません。
 - 実PostgreSQL試験は `TEI_TASK9_PG_DSN`（データベース名 `tei_task9_probe`）を指定した場合だけ動きます。Seedは `examples/data-source-workbench/recent_orders_product_seed.sql`、独立Expectedは `testdata/browse_recent_orders_expected.json` です。

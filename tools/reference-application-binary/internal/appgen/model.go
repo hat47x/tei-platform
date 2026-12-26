@@ -500,7 +500,7 @@ func sourceRevision(root string, read []string) (string, error) {
 		}
 	}
 	if len(outside) != 0 {
-		return "", fmt.Errorf("the generator reads %s, but the Source does not include it; list its folder under sources in tei.workspace.yaml, spelled as on disk, or move the file out of the folders the generator reads (semantic, applications, queries, databases)", strings.Join(outside, ", "))
+		return "", fmt.Errorf("the generator reads %s, but the Source does not include it; list its folder under sources in tei.workspace.yaml, spelled as shown here, or move the file out of the folders the generator reads (semantic, applications, queries, databases)", strings.Join(outside, ", "))
 	}
 	return sourceindex.ModelRevision(index), nil
 }
