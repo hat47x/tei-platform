@@ -5,8 +5,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,18 +20,25 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"strings"
-	"tei/internal/command"
-	"tei/internal/saveunit"
 	"testing"
 	"time"
 
+	"tei/internal/command"
+	"tei/internal/core"
+	"tei/internal/database/persistence"
+	"tei/internal/ir"
 	"tei/internal/operations"
+	"tei/internal/saveunit"
+	"tei/internal/security/identitylink/oidcjws"
+	"tei/internal/security/identitylink/oidclogin"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 	webcomposition "tei/reference/web-composition/go-host"
@@ -1153,5 +1166,917 @@ func TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling(t *testing.T) {
 				t.Errorf("status=%d rows=%q, want %d %q (%s)", got.status, rows, trial.status, trial.rows, got.raw)
 			}
 		})
+	}
+}
+
+// A save that carries an operation identity keeps the permission check inside
+// its transaction: a permission revoked after hostEffect said yes writes
+// neither the row nor the receipt.
+func TestAnAttemptKeepsThePermissionCheckInsideTheSave(t *testing.T) {
+	db := normalStartDB(t)
+	root := normalStartWorkspace(t)
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", normalStartOperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath, authzPath, sessionKey, csrfIssuer := normalStartCommandConfig(t, root)
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal(raw, &config); err != nil {
+		t.Fatal(err)
+	}
+	var database, system string
+	if err := db.QueryRow(`select current_database(), system_identifier::text from pg_catalog.pg_control_system()`).Scan(&database, &system); err != nil {
+		t.Fatal(err)
+	}
+	const writer = "development/sales/sales_core.order_line"
+	config["writer"], config["writerDatabase"], config["writerSystemId"] = writer, database, system
+	raw, _ = json.Marshal(config)
+	if err := os.WriteFile(configPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ddl, err := saveunit.ReceiptTableDDL(declaredReceipts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.tei_update_receipts`) })
+	var confirm error
+	asked := 0
+	wiring, err := buildDeclaredUpdateWiring(configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db,
+		func(context.Context, string, string) error { return nil }, nil,
+		func(context.Context, *sql.Tx, string, string) error { asked++; return confirm })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(wiring.closeWriter)
+	for i, c := range []struct {
+		name     string
+		confirm  error
+		status   int
+		row      string
+		receipts int
+	}{
+		{"revoked", errHostEffectDenied, http.StatusForbidden, "3|1001|2|C-300|5.00|0.00||v1", 0},
+		{"current", nil, http.StatusOK, "3|1001|2|C-300|5.00|25.00||v2", 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			normalStartLineTables(t, db)
+			for _, q := range []string{`drop table if exists public.tei_update_receipts`, ddl} {
+				if _, err := db.Exec(q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			confirm, asked = c.confirm, 0
+			resumable := false
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				r.Header.Set("X-Tei-Writer", writer)
+				r.Header.Set("X-Tei-Attempt", fmt.Sprintf("%032x", i+1))
+				if strings.HasSuffix(r.URL.Path, "/result") {
+					r.Header.Set("X-Tei-Lookup", "1")
+					wiring.resultHandler.ServeHTTP(w, r)
+					return
+				}
+				if resumable {
+					r.Header.Set("X-Tei-Resume-Required", "1")
+				}
+				wiring.Handler.ServeHTTP(w, r)
+			}))
+			defer server.Close()
+			body := map[string]any{
+				"order_line_id": "3", "unit_price": "25", "expected": map[string]string{"unit_price": "0"},
+				"expectedVersion": "1", "workspaceRevision": sourceindex.ModelRevision(index),
+			}
+			got := shelfPost(t, server.URL+update.Route, sessionKey, csrfIssuer, "editor", body)
+			var receipts int
+			if err := db.QueryRow(`select count(*) from public.tei_update_receipts`).Scan(&receipts); err != nil {
+				t.Fatal(err)
+			}
+			if row := normalStartSnapshot(t, db)[2]; got.status != c.status || row != c.row || receipts != c.receipts || asked != 1 {
+				t.Errorf("status=%d body=%s row=%s receipts=%d asked=%d, want %d %s %d 1", got.status, got.raw, row, receipts, asked, c.status, c.row, c.receipts)
+			}
+			if _, err := db.Exec(`drop table public.tei_update_receipts`); err != nil {
+				t.Fatal(err)
+			}
+			var logged bytes.Buffer
+			log.SetOutput(&logged)
+			got = shelfPost(t, server.URL+update.Route+"/result", sessionKey, csrfIssuer, "editor", body)
+			log.SetOutput(os.Stderr)
+			if got.status != http.StatusServiceUnavailable || got.answer.Code != "LOOKUP_UNAVAILABLE" || !strings.Contains(logged.String(), "SQLSTATE 42P01") {
+				t.Errorf("lookup without its journal: status=%d body=%s log=%q", got.status, got.raw, logged.String())
+			}
+			resumable = true
+			for _, f := range []struct {
+				route, code, reason string
+				body                map[string]any
+			}{
+				{update.Route + "/result", "LOOKUP_UNAVAILABLE", "SAVE_PG_READ_FAILED: SQLSTATE 42P01", map[string]any{"resume": true, "workspaceRevision": sourceindex.ModelRevision(index)}},
+				{update.Route, "RECEIPT_UNAVAILABLE", "SAVE_RECEIPT_UNAVAILABLE", body},
+			} {
+				logged.Reset()
+				log.SetOutput(&logged)
+				got = shelfPost(t, server.URL+f.route, sessionKey, csrfIssuer, "editor", f.body)
+				log.SetOutput(os.Stderr)
+				if got.status != http.StatusServiceUnavailable || got.answer.Code != f.code || !strings.Contains(logged.String(), f.reason) {
+					t.Errorf("resumption without its journal: status=%d body=%s log=%q", got.status, got.raw, logged.String())
+				}
+			}
+		})
+	}
+}
+
+// A byte-for-byte journal copy, even under the same login and alias, must
+// never certify a different database or a later use of the same business key.
+func TestDeclaredReceiptOwnerBindsOriginalAttempt(t *testing.T) {
+	cfg := declaredUpdateStartupConfig{
+		Writer: "dev/sales/order_line", WriterDatabase: "sales", WriterSystemID: "42",
+		OperationID: "update_price", ScopeOrderID: "1001", ActionID: "edit",
+	}
+	principal := webcomposition.Principal{Issuer: "test", Subject: "user"}
+	req := command.Request{Application: "order_entry", Pattern: "edit", Capability: "update",
+		Inputs: map[string]string{"line": "3", "price": "35", "expected:price": "25", "expected_version": "2"}}
+	update := operations.DeclaredUpdate{Application: "order_entry", Pattern: "edit", Capability: "update", Key: []string{"line"}}
+	bound := func(subject, attempt, revision string) string {
+		return declaredReceiptOwner(cfg, principal, subject, attempt, revision, update, declaredMaterialOf(update, attempt, req))
+	}
+	owner := func() string { return bound("linked", "attempt", "rev1") }
+	original := owner()
+	for label, field := range map[string]*string{
+		"database": &cfg.WriterDatabase, "cluster": &cfg.WriterSystemID, "writer": &cfg.Writer,
+		"scope": &cfg.ScopeOrderID, "action": &cfg.ActionID, "operation": &cfg.OperationID,
+		"issuer": &principal.Issuer, "subject": &principal.Subject,
+	} {
+		saved := *field
+		*field += "2"
+		if owner() == original {
+			t.Errorf("%s change ignored", label)
+		}
+		*field = saved
+	}
+	for field, value := range req.Inputs {
+		req.Inputs[field] = value + "1"
+		if owner() == original {
+			t.Errorf("input %s ignored", field)
+		}
+		req.Inputs[field] = value
+	}
+	// What a caller states as a precondition must be bound. A field added to
+	// Request later fails here until it is bound or named as Host-made below.
+	hostMade := map[string]bool{
+		"ExpectedState":   true, // stored values the Host reads for transition guards
+		"ExpectedVersion": true, // this route carries the version in Inputs
+		"Rows":            true, // this route accepts no detail rows
+		"Inputs":          true, // each entry is checked above
+	}
+	fields := reflect.ValueOf(&req).Elem()
+	for i := range fields.NumField() {
+		name, field := fields.Type().Field(i).Name, fields.Field(i)
+		if hostMade[name] {
+			continue
+		}
+		if field.Kind() != reflect.String {
+			t.Errorf("Request.%s is neither bound to the receipt nor named as Host-made", name)
+			continue
+		}
+		saved := field.String()
+		field.SetString(saved + "2")
+		if owner() == original {
+			t.Errorf("Request.%s ignored", name)
+		}
+		field.SetString(saved)
+	}
+	if owner() != original {
+		t.Fatal("same attempt did not reproduce its identity")
+	}
+	for _, parts := range [][3]string{{"other", "attempt", "rev1"}, {"linked", "next", "rev1"}, {"linked", "attempt", "rev2"}} {
+		if bound(parts[0], parts[1], parts[2]) == original {
+			t.Errorf("ignored subject, attempt or revision change: %v", parts)
+		}
+	}
+}
+
+func TestDeclaredAttemptModeChecksBothPathAndMarker(t *testing.T) {
+	for _, c := range []struct {
+		path          string
+		markers       []string
+		lookup, valid bool
+	}{
+		{"/change", nil, false, true},
+		{"/change", []string{"1"}, false, false},
+		{"/change", []string{""}, false, false},
+		{"/change/result", nil, true, false},
+		{"/change/result", []string{"1"}, true, true},
+		{"/change/result", []string{"1", "1"}, true, false},
+		{"/change/result", []string{"0"}, true, false},
+		{"/change%2Fresult", []string{"1"}, false, false},
+	} {
+		r := httptest.NewRequest("POST", c.path, nil)
+		for _, value := range c.markers {
+			r.Header.Add("X-Tei-Lookup", value)
+		}
+		if lookup, valid := declaredAttemptMode(r, "/change"); lookup != c.lookup || valid != c.valid {
+			t.Errorf("%+v: lookup=%t valid=%t", c, lookup, valid)
+		}
+	}
+}
+
+func TestDeclaredWriterIsAnExactSingleExpectation(t *testing.T) {
+	const a = "development/sales/sales_core.order_line"
+	const b = "development/other/other_core.order_line"
+	for _, tc := range []struct {
+		want     string
+		values   []string
+		accepted bool
+	}{
+		{"", nil, true}, {"", []string{a}, false}, {a, nil, false}, {a, []string{a}, true},
+		{a, []string{b}, false}, {a, []string{a, b}, false}, {a, []string{a, a}, false},
+		{a, []string{a + "," + b}, false},
+	} {
+		h := make(http.Header)
+		for _, v := range tc.values {
+			h.Add("X-Tei-Writer", v)
+		}
+		if matchesDeclaredWriter(h, tc.want) != tc.accepted {
+			t.Errorf("Host %q, request %q: want match=%t", tc.want, tc.values, tc.accepted)
+		}
+	}
+}
+
+func TestDeclaredWriterScopeUsesMappedNames(t *testing.T) {
+	w := ir.World{Persistence: []persistence.Mapping{{
+		SemanticData: "sales.order_line", Table: "legacy.items",
+		Columns: []persistence.ColumnMapping{{Attribute: "sales.order_line.order_line_id", Column: "item_key"}},
+		RelationStorage: []persistence.RelationStorageMapping{{
+			Relation:   declaredOrderScopeRelation,
+			Components: []persistence.RelationStorageComponentMapping{{SourceAttribute: declaredOrderScopeAttribute, Column: "parent_key"}},
+		}},
+	}}}
+	got, err := orderLineScopeQuery(w)
+	if err != nil || got != `select "parent_key"::text from "legacy"."items" where "item_key"::text = $1` {
+		t.Fatalf("scope query = %q (%v)", got, err)
+	}
+	w.Persistence[0].RelationStorage = nil
+	if _, err := orderLineScopeQuery(w); err == nil {
+		t.Fatal("unmapped scope must never fall back to the reference table")
+	}
+}
+
+func TestDeclaredWriterRejectsIncompletePhysicalIdentity(t *testing.T) {
+	for _, in := range [][3]string{{"", "a", "1"}, {"password=private", "", "1"}, {"password=private", "a", ""}, {"postgres://%zz:private", "a", "1"}} {
+		db, err := openDeclaredWriter(in[0], in[1], in[2])
+		if db != nil || err == nil || !strings.Contains(err.Error(), "WRITER_TARGET_MISMATCH") || strings.Contains(err.Error(), "private") {
+			t.Fatal("expected a refusal without connection fragments")
+		}
+	}
+}
+
+// The owner is compared for a lookup, so what the wire states must reach it.
+// The bound call must also keep the Executor it came with: what one request puts
+// on it (its scope, its permission check inside the save) is lost with another.
+type attemptAuthorizer struct{ err error }
+
+func (a attemptAuthorizer) Authorize(context.Context, command.Request) error { return a.err }
+
+func TestBindingAnAttemptKeepsTheCallAndEveryPrecondition(t *testing.T) {
+	digest := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
+	update := operations.DeclaredUpdate{
+		Application: "app", Pattern: "edit", Capability: "update", Route: "/change", Key: []string{"id", "part"},
+		Mutable: map[string]string{"price": "price"}, Versioned: true, DetailRelation: "lines",
+	}
+	lookup, authorizer := false, attemptAuthorizer{}
+	bind := func(change map[string]any) (owner string, status int, code string) {
+		body := map[string]any{
+			operations.DeclaredUpdateWorkspaceRevisionField: "rev", "id": "1", "part": "2", "price": "35",
+			operations.DeclaredUpdateExpectedField:        map[string]string{"price": "25"},
+			operations.DeclaredUpdateExpectedVersionField: "2", operations.DeclaredUpdateDetailDigestField: digest("a"),
+		}
+		for name, value := range change {
+			body[name] = value
+			if value == nil {
+				delete(body, name)
+			}
+		}
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := command.Invoker{Authorizer: authorizer, Executor: command.PostgresDataExecutor{
+			Store:       &saveunit.PostgresStore{},
+			ScopeValues: map[core.CanonicalID]string{"order": "1001"},
+		}}
+		host, err := webcomposition.NewHost(webcomposition.Policy{
+			Path: "/change", Method: http.MethodPost, ActionID: "edit", Providers: map[string]string{"p": "issuer"},
+		}, webcomposition.Dependencies{
+			VerifySession: func(*http.Request) (webcomposition.Principal, error) {
+				return webcomposition.Principal{ProviderID: "p", Issuer: "issuer", Subject: "user", PrincipalID: "p:user"}, nil
+			},
+			VerifyCSRF: func(*http.Request, webcomposition.Principal) bool { return true },
+			Authorize:  func(context.Context, webcomposition.Principal, string) (bool, error) { return true, nil },
+			Audit:      func(webcomposition.AuditRecord) {},
+			Invoke: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				bound, ok := bindDeclaredAttempt(w, r, lookup, false, declaredUpdateStartupConfig{Writer: "w"}, update, "rev", "subject", nil, call)
+				if !ok {
+					return
+				}
+				executor := bound.Executor.(command.PostgresDataExecutor)
+				if executor.ScopeValues["order"] != "1001" {
+					t.Error("the attempt was bound to another Executor")
+				}
+				owner = reflect.ValueOf(executor.Store).Elem().FieldByName("attempt").Elem().FieldByName("owner").String()
+			}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodPost, "/change", strings.NewReader(string(raw)))
+		r.Header.Set("X-Tei-Attempt", strings.Repeat("a", 32))
+		w := httptest.NewRecorder()
+		host.ServeHTTP(w, r)
+		var answer webcomposition.DeclaredUpdateAnswer
+		_ = json.Unmarshal(w.Body.Bytes(), &answer)
+		return owner, w.Code, answer.Code
+	}
+	original, status, code := bind(nil)
+	if original == "" {
+		t.Fatalf("the attempt was not bound: %d %s", status, code)
+	}
+	if again, _, _ := bind(nil); again != original {
+		t.Fatal("the same request did not reproduce its owner")
+	}
+	for name, value := range map[string]any{
+		"id": "9", "part": "9", "price": "36",
+		operations.DeclaredUpdateExpectedField:        map[string]string{"price": "26"},
+		operations.DeclaredUpdateExpectedVersionField: "3",
+		operations.DeclaredUpdateDetailDigestField:    digest("b"),
+	} {
+		if owner, status, code := bind(map[string]any{name: value}); owner == "" || owner == original {
+			t.Errorf("another %s: owner %q, %d %s", name, owner, status, code)
+		}
+	}
+	for _, value := range []any{nil, "", "sha256:short"} {
+		owner, status, code := bind(map[string]any{operations.DeclaredUpdateDetailDigestField: value})
+		if owner != "" || status != http.StatusUnprocessableEntity || code != "PRECONDITION_REQUIRED" {
+			t.Errorf("detail_digest %v: owner %q, %d %s", value, owner, status, code)
+		}
+	}
+	// A lookup tells a permission that could not be read from a denial, as a save does.
+	lookup = true
+	for _, c := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{fmt.Errorf("%w: down", webcomposition.ErrTargetPermissionUnavailable), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE"},
+		{errHostEffectDenied, http.StatusForbidden, "TARGET_PERMISSION_DENIED"},
+	} {
+		authorizer.err = c.err
+		if owner, status, code := bind(nil); owner != "" || status != c.status || code != c.code {
+			t.Errorf("lookup refused with %v: owner %q, %d %s", c.err, owner, status, code)
+		}
+	}
+}
+
+func TestResumeRequiresExplicitWriterAndAttempt(t *testing.T) {
+	h := httptest.NewRequest("POST", "/change", nil).Header
+	if !validResumeMode(h, false, "") {
+		t.Fatal("legacy writer was changed")
+	}
+	h.Set("X-Tei-Resume-Required", "1")
+	if validResumeMode(h, false, "writer") {
+		t.Fatal("no attempt")
+	}
+	h.Set("X-Tei-Attempt", "0123456789abcdef0123456789abcdef")
+	if !validResumeMode(h, false, "writer") || validResumeMode(h, true, "writer") || validResumeMode(h, false, "") {
+		t.Fatal("only a bound save can opt in")
+	}
+	h.Add("X-Tei-Resume-Required", "1")
+	if validResumeMode(h, false, "writer") {
+		t.Fatal("ambiguous opt-in")
+	}
+}
+
+func TestDeclaredResumeChecksOwnerBeforeScope(t *testing.T) {
+	cfg := declaredUpdateStartupConfig{Writer: "primary", WriterDatabase: "sales"}
+	principal := webcomposition.Principal{Subject: "user"}
+	update := operations.DeclaredUpdate{Application: "order_entry", Pattern: "edit", Capability: "update", Key: []string{"id"}, Mutable: map[string]string{"price": "line.price"}, Versioned: true}
+	stated := func(price, digest string) command.Request {
+		return command.Request{Application: "order_entry", Pattern: "edit", Capability: "update", DetailDigest: digest,
+			Inputs: map[string]string{"id": "3", "price": price, "expected:line.price": "25", "expected_version": "2"}}
+	}
+	kept := func(material declaredResumeMaterial) string {
+		raw, err := json.Marshal(material)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	original := declaredMaterialOf(update, "attempt", stated("35", ""))
+	owner := declaredReceiptOwner(cfg, principal, "linked", "attempt", "rev1", update, original)
+	valid := func(raw string) bool {
+		material, ok := matchesDeclaredMaterial([]byte(raw), owner, cfg, principal, "linked", "attempt", "rev1", update)
+		if ok && !reflect.DeepEqual(material, original) {
+			t.Errorf("accepted %s as %v", raw, material)
+		}
+		return ok
+	}
+	if want := `{"key":{"id":"3"},"requestDigest":"` + original.RequestDigest + `"}`; kept(original) != want {
+		t.Fatalf("kept %s, want the key and the digest only", kept(original))
+	}
+	if !valid(kept(original)) {
+		t.Fatal("a matching receipt did not restore its key")
+	}
+	cfg.WriterDatabase = "other"
+	if valid(kept(original)) {
+		t.Fatal("accepted a copy on another database")
+	}
+	cfg.WriterDatabase = "sales"
+	principal.Subject = "stranger"
+	if valid(kept(original)) {
+		t.Fatal("accepted a different principal")
+	}
+	principal.Subject = "user"
+	for name, raw := range map[string]string{
+		"another key":            `{"key":{"id":"4"},"requestDigest":"` + original.RequestDigest + `"}`,
+		"another price":          kept(declaredMaterialOf(update, "attempt", stated("36", ""))),
+		"another detail set":     kept(declaredMaterialOf(update, "attempt", stated("35", "sha256:"+strings.Repeat("ab", 32)))),
+		"another attempt":        kept(declaredMaterialOf(update, "other", stated("35", ""))),
+		"no key":                 `{"requestDigest":"` + original.RequestDigest + `"}`,
+		"an empty key":           `{"key":{"id":""},"requestDigest":"` + original.RequestDigest + `"}`,
+		"an extra key":           `{"key":{"id":"3","part":"1"},"requestDigest":"` + original.RequestDigest + `"}`,
+		"no digest":              `{"key":{"id":"3"}}`,
+		"a field nothing writes": `{"key":{"id":"3"},"requestDigest":"` + original.RequestDigest + `","price":"35"}`,
+		"the whole request":      `{"id":"3","price":"35","expected":{"price":"25"},"expectedVersion":"2","workspaceRevision":"rev1"}`,
+	} {
+		if valid(raw) {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}
+
+// A lookup from another tab carries no request of its own: the receipt gives
+// back the key and nothing else. The per-target rules and the embedding Host's
+// check must still judge the same target as the save, as they stand now.
+func TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone(t *testing.T) {
+	db := normalStartDB(t)
+	shelfTables(t, db)
+	root := shelfWorkspace(t, shelfShape{caption: true})
+	// A Writer binds to a standard update only, so the caption is a plain edit.
+	for _, edit := range [][3]string{
+		{"applications/order-entry/patterns/approve-shelf-label.tei", "    transition sales.shelf_label.status from draft -> approved\n", ""},
+		{"databases/sales-core/contracts/shelf-label.tei", "    write sales.shelf_label.status\n", ""},
+		{"semantic/sales/shelf.tei", "    outcome approved sales.shelf_label\n", "    output sales.shelf_label\n"},
+	} {
+		full := filepath.Join(root, filepath.FromSlash(edit[0]))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), edit[1]) != 1 {
+			t.Fatalf("%s does not hold %q exactly once", edit[0], edit[1])
+		}
+		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), edit[1], edit[2], 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const operation = "order_entry.update.sales.shelf_label"
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath, authzPath, sessionKey, csrfIssuer := shelfConfig(t, root)
+	rewriteDeclaredOperation(t, configPath, operation, normalStartHostAction)
+	// The label holds a separator, so its resource is the escaped spelling.
+	const target = "sales.shelf_label/escaped/label_code=SL%2F3"
+	appendRule(t, authzPath, "ORDER_EDITOR", update.Operation, shelfResource+"SL-2")
+	another, err := os.ReadFile(authzPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendRule(t, authzPath, "ORDER_EDITOR", update.Operation, target)
+	granted, err := os.ReadFile(authzPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal(raw, &config); err != nil {
+		t.Fatal(err)
+	}
+	var database, system string
+	if err := db.QueryRow(`select current_database(), system_identifier::text from pg_catalog.pg_control_system()`).Scan(&database, &system); err != nil {
+		t.Fatal(err)
+	}
+	const writer = "development/sales/sales_core.shelf_label"
+	config["writer"], config["writerDatabase"], config["writerSystemId"] = writer, database, system
+	raw, _ = json.Marshal(config)
+	if err := os.WriteFile(configPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ddl, err := saveunit.ReceiptTableDDL(declaredReceipts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.tei_update_receipts`) })
+	for _, q := range []string{
+		`drop table if exists public.tei_update_receipts`, ddl,
+		`alter table public.tei_update_receipts add column if not exists resume_request bytea`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	var asked []string
+	var embedding error
+	wiring, err := buildDeclaredUpdateWiring(configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
+		func(_ context.Context, _, resource string) error { asked = append(asked, resource); return embedding })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(wiring.closeWriter)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("X-Tei-Writer", writer)
+		r.Header.Set("X-Tei-Attempt", strings.Repeat("c", 32))
+		if strings.HasSuffix(r.URL.Path, "/result") {
+			r.Header.Set("X-Tei-Lookup", "1")
+			wiring.resultHandler.ServeHTTP(w, r)
+			return
+		}
+		r.Header.Set("X-Tei-Resume-Required", "1")
+		wiring.Handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	revision := sourceindex.ModelRevision(index)
+	saved := shelfPost(t, server.URL+update.Route, sessionKey, csrfIssuer, "editor", map[string]any{
+		"label_code": "SL/3", "caption": "new", "expected": map[string]string{"caption": "old"},
+		"expectedVersion": "1", "workspaceRevision": revision,
+	})
+	if saved.status != http.StatusOK || saved.answer.Status != "applied" {
+		t.Fatalf("save: status=%d body=%s", saved.status, saved.raw)
+	}
+	after := shelfSnapshot(t, db)
+	if !strings.Contains(after, "(SL/3,draft,2,new)") {
+		t.Fatalf("the save did not change its row: %s", after)
+	}
+	for _, c := range []struct {
+		name      string
+		subject   string
+		rules     []byte
+		embedding error
+		status    int
+		code      string
+		asked     bool
+	}{
+		{"granted", "editor", granted, nil, http.StatusOK, "LOOKUP_CONFIRMED", true},
+		{"granted for another target", "editor", another, nil, http.StatusForbidden, "TARGET_PERMISSION_DENIED", false},
+		{"refused by the embedding Host", "editor", granted, errHostEffectDenied, http.StatusForbidden, "TARGET_PERMISSION_DENIED", true},
+		{"unreadable rules", "editor", []byte("{"), nil, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", false},
+		{"another subject", "viewer", granted, nil, http.StatusConflict, "LOOKUP_NOT_RECORDED", false},
+		{"granted again", "editor", granted, nil, http.StatusOK, "LOOKUP_CONFIRMED", true},
+	} {
+		if err := os.WriteFile(authzPath, c.rules, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		asked, embedding = nil, c.embedding
+		got := shelfPost(t, server.URL+update.Route+"/result", sessionKey, csrfIssuer, c.subject,
+			map[string]any{"resume": true, "workspaceRevision": revision})
+		if got.status != c.status || got.answer.Code != c.code {
+			t.Errorf("%s: status=%d body=%s, want %d %s", c.name, got.status, got.raw, c.status, c.code)
+		}
+		if (len(asked) != 0) != c.asked || c.asked && asked[0] != target {
+			t.Errorf("%s: the embedding Host was asked about %q", c.name, asked)
+		}
+		if strings.Contains(got.raw, "SL/3") || strings.Contains(got.raw, "SL%2F3") {
+			t.Errorf("%s: the answer names the target: %s", c.name, got.raw)
+		}
+	}
+	if got := shelfSnapshot(t, db); got != after {
+		t.Errorf("a lookup changed the rows: %s", got)
+	}
+}
+
+func TestPendingAttemptRequiresBoundSave(t *testing.T) {
+	h := make(http.Header)
+	h.Set("X-Tei-Attempt", "0123456789abcdef0123456789abcdef")
+	for _, version := range []string{"1", "2", "3", ""} {
+		h.Set("X-Tei-Resume-Required", version)
+		if validResumeMode(h, false, "writer") != (version == "1" || version == "2") || validResumeMode(h, true, "writer") || validResumeMode(h, false, "") {
+			t.Errorf("wrong handling of version %q", version)
+		}
+	}
+}
+
+func TestDeclaredPendingOwnerSeparatesDeploymentAndPrincipal(t *testing.T) {
+	cfg := declaredUpdateStartupConfig{Writer: "dev/sales/lines", WriterDatabase: "sales", WriterSystemID: "42", ActionID: "edit", ScopeOrderID: "1001", OperationID: "set_price"}
+	principal := webcomposition.Principal{Subject: "user", Issuer: "issuer"}
+	update := operations.DeclaredUpdate{Application: "order_entry", Pattern: "edit", Capability: "update"}
+	revision, subject := "v1", "linked"
+	owner := func() string { return declaredPendingOwner(cfg, principal, subject, revision, update) }
+	original := owner()
+	for _, field := range []*string{&cfg.Writer, &cfg.WriterDatabase, &cfg.WriterSystemID, &cfg.ActionID, &cfg.ScopeOrderID, &cfg.OperationID,
+		&principal.Subject, &principal.Issuer, &subject, &revision, &update.Application, &update.Pattern, &update.Capability} {
+		saved := *field
+		*field += "2"
+		if owner() == original {
+			t.Errorf("index ignored change to %q", saved)
+		}
+		*field = saved
+	}
+	if owner() != original {
+		t.Error("relogin as same subject did not reconstruct index")
+	}
+}
+
+func TestPendingCandidateRequiresConfirmedResume(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef"
+	r := httptest.NewRequest("POST", "/change/result", nil)
+	r.Header.Set("X-Tei-Lookup", "1")
+	r.Header.Set("X-Tei-Writer", "dev/sales/lines")
+	for _, c := range []struct {
+		status        int
+		code, echo    string
+		include, fail bool
+	}{
+		{200, "LOOKUP_CONFIRMED", id, true, false},
+		{200, "LOOKUP_CONFIRMED", "other", false, false},
+		{200, "", id, false, false},
+		{403, "TARGET_OUT_OF_SCOPE", id, false, false},
+		{409, "LOOKUP_NOT_RECORDED", id, false, false},
+		{503, "LOOKUP_UNAVAILABLE", id, false, true},
+	} {
+		handler := http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+			var body map[string]any
+			if q.Method != "POST" || q.URL.Path != "/change/result" || q.Header.Get("X-Tei-Attempt") != id || q.Header.Get("X-Tei-Lookup") != "1" ||
+				q.Header.Get("X-Tei-Writer") != "dev/sales/lines" || json.NewDecoder(q.Body).Decode(&body) != nil || len(body) != 2 || body["resume"] != true || body["workspaceRevision"] != "v1" {
+				t.Fatal("candidate lookup must use the same protected route and only the resume envelope")
+			}
+			w.Header().Set("X-Tei-Attempt", c.echo)
+			if c.status != http.StatusOK {
+				w.WriteHeader(c.status)
+			}
+			_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "applied", Code: c.code})
+		})
+		include, err := verifyPendingAttempt(r, handler, "v1", id)
+		if include != c.include || (err != nil) != c.fail {
+			t.Errorf("case %+v: include=%t err=%v", c, include, err)
+		}
+	}
+	if r.Header.Get("X-Tei-Attempt") != "" {
+		t.Fatal("mutated original request")
+	}
+	if ok, err := verifyPendingAttempt(r, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { t.Fatal("untrusted candidate reached lookup") }), "v1", ""); ok || err != nil {
+		t.Fatal("invalid candidate")
+	}
+}
+
+func TestDeclaredSessionConfigVerifiesRS256IDToken(t *testing.T) {
+	private, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(&private.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := base64.RawURLEncoding.EncodeToString
+	cfg := declaredUpdateStartupConfig{}
+	cfg.Session.Algorithm = "RS256"
+	cfg.Session.PublicKey = encode(der)
+	cfg.Session.KeyID = "fixture"
+	cfg.Session.ProviderID = "test"
+	cfg.Session.Issuer = "https://login.example/realms/example"
+	cfg.Session.ClientID = "web"
+	verification, err := declaredSessionConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := encode([]byte(`{"alg":"RS256","kid":"fixture","typ":"JWT"}`))
+	claims := encode([]byte(`{"iss":"https://login.example/realms/example","aud":"web","sub":"user","iat":1700000000,"exp":1700000300,"azp":"web"}`))
+	data := header + "." + claims
+	digest := sha256.Sum256([]byte(data))
+	signature, err := rsa.SignPKCS1v15(rand.Reader, private, crypto.SHA256, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := func() time.Time { return time.Unix(1700000100, 0) }
+	token := data + "." + encode(signature)
+	verified, err := oidclogin.Verify(token, verification, now)
+	if err != nil || verified.Identity.Subject != "user" || verified.Identity.ProviderID != "test" {
+		t.Fatalf("verified=%+v err=%v", verified, err)
+	}
+	verification.ClientID = "another-client"
+	if _, err := oidclogin.Verify(token, verification, now); err == nil {
+		t.Fatal("accepted a different audience")
+	}
+	cfg.Session.Algorithm = ""
+	if _, err := declaredSessionConfig(cfg); err == nil {
+		t.Fatal("inferred algorithm from the public key")
+	}
+	cfg.Session.Algorithm = "RS256"
+	cfg.Session.PublicKey = encode(x509.MarshalPKCS1PublicKey(&private.PublicKey))
+	if _, err := declaredSessionConfig(cfg); err == nil {
+		t.Fatal("accepted a non-PKIX encoding")
+	}
+}
+
+func TestDeclaredSessionConfigKeepsEdDSAAsDefault(t *testing.T) {
+	public, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := declaredUpdateStartupConfig{}
+	cfg.Session.PublicKey = base64.RawURLEncoding.EncodeToString(public)
+	for _, algorithm := range []string{"", "EdDSA", "RS256", "unknown"} {
+		cfg.Session.Algorithm = algorithm
+		config, err := declaredSessionConfig(cfg)
+		if algorithm == "" || algorithm == "EdDSA" {
+			if err != nil || len(config.Keys) != 1 || config.Keys[0].Alg != oidcjws.AlgEdDSA {
+				t.Errorf("%q: %v", algorithm, err)
+			}
+		} else if err == nil {
+			t.Errorf("accepted algorithm %q with raw Ed25519 key", algorithm)
+		}
+	}
+}
+
+func TestOIDCBrowserBindsLoginAndOrigin(t *testing.T) {
+	var cfg declaredUpdateStartupConfig
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Session.PublicKey = base64.RawURLEncoding.EncodeToString(pub)
+	cfg.Session.KeyID = "key"
+	cfg.Session.HeaderName = "X-Test-Session"
+	cfg.Session.ClientID = "browser"
+	cfg.Session.ProviderID = "test"
+	cfg.Session.Issuer = "https://idp.example/realms/test"
+	cfg.CSRFKey = browserRandom()
+	const origin = "https://app.example"
+	const app = "http://127.0.0.1:8082"
+	for _, bad := range []string{"http://app.example", "https://someone@app.example", "https://app.example/path", app} {
+		if _, err := newOIDCBrowser(cfg, bad, app); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	h, err := newOIDCBrowser(cfg, origin, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := httptest.NewRecorder()
+	h.ServeHTTP(login, httptest.NewRequest("GET", origin+"/?order_id=1001", nil))
+	loc, err := url.Parse(login.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := loc.Query()
+	if login.Code != 302 || loc.Host != "idp.example" || q.Get("redirect_uri") != origin+"/callback" || q.Get("code_challenge_method") != "S256" || q.Has("code_verifier") || q.Has("order_id") {
+		t.Fatal("unexpected authorization request")
+	}
+	for _, key := range []string{"nonce", "state", "code_challenge"} {
+		if len(q.Get(key)) != 43 {
+			t.Fatal(key)
+		}
+	}
+	c := login.Result().Cookies()[0]
+	if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Value == q.Get("state") {
+		t.Fatal("invalid login cookie")
+	}
+	for i, state := range []string{q.Get("state"), "invalid", q.Get("state")} {
+		req := httptest.NewRequest("GET", origin+"/callback?code=unused&state="+state, nil)
+		if i != 0 {
+			req.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != 401 {
+			t.Fatal("accepted unbound or replayed callback")
+		}
+	}
+	for from, status := range map[string]int{"": 403, "https://foreign.example": 403, origin: 401} {
+		r := httptest.NewRequest("POST", origin+"/operation/result", nil)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", from)
+		r.Header.Set(cfg.Session.HeaderName, "untrusted")
+		r.AddCookie(c)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatal("unexpected POST status", w.Code)
+		}
+	}
+}
+
+// The issuer signs both responses. A valid signature alone cannot bind a
+// response to the browser that initiated this authorization.
+func TestOIDCBrowserNonceAndForwarding(t *testing.T) {
+	const origin = "https://app.example"
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := base64.RawURLEncoding.EncodeToString
+	var cfg declaredUpdateStartupConfig
+	cfg.Session.HeaderName = "X-Session"
+	cfg.Session.KeyID = "fixture"
+	cfg.Session.ProviderID = "fixture"
+	cfg.Session.ClientID = "browser"
+	cfg.Session.PrincipalPrefix = "principal-"
+	cfg.Session.PublicKey = encode(pub)
+	cfg.CSRFKey = browserRandom()
+	type transaction struct{ nonce, challenge string }
+	auth := make(chan transaction, 1)
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tx := <-auth
+		sum := sha256.Sum256([]byte(r.PostFormValue("code_verifier")))
+		if r.Method != "POST" || r.URL.Path != "/protocol/openid-connect/token" || r.PostFormValue("redirect_uri") != origin+"/callback" || encode(sum[:]) != tx.challenge {
+			t.Error("invalid PKCE exchange")
+			w.WriteHeader(400)
+			return
+		}
+		now := time.Now()
+		payload, _ := json.Marshal(map[string]any{"iss": "http://" + r.Host, "sub": "owner", "azp": "browser", "aud": "browser", "iat": now.Unix(), "exp": now.Add(time.Minute).Unix(), "nonce": tx.nonce})
+		data := encode([]byte(`{"alg":"EdDSA","kid":"fixture","typ":"JWT"}`)) + "." + encode(payload)
+		_ = json.NewEncoder(w).Encode(map[string]string{"id_token": data + "." + encode(ed25519.Sign(priv, []byte(data)))})
+	}))
+	defer issuer.Close()
+	cfg.Session.Issuer = issuer.URL
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Count(r.Header.Get("X-Session"), ".") != 2 || r.Header.Get("X-Tei-Writer") != "" || r.Header.Get("X-Tei-Lookup") != "1" || strings.Contains(r.Header.Get("Cookie"), "tei_session") || r.Header.Get("X-CSRF-Token") == "" {
+			t.Error("invalid edge forwarding")
+		}
+		w.WriteHeader(204)
+	}))
+	defer app.Close()
+	h, err := newOIDCBrowser(cfg, origin, app.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []bool{true, false} {
+		login := httptest.NewRecorder()
+		h.ServeHTTP(login, httptest.NewRequest("GET", origin+"/?order_id=1002", nil))
+		loc, err := url.Parse(login.Header().Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := loc.Query()
+		nonce := q.Get("nonce")
+		if bad {
+			nonce = "different"
+		}
+		auth <- transaction{nonce, q.Get("code_challenge")}
+		callback := httptest.NewRequest("GET", origin+"/callback?code=valid&state="+q.Get("state"), nil)
+		callback.AddCookie(login.Result().Cookies()[0])
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, callback)
+		if bad {
+			if w.Code != 401 {
+				t.Fatal("accepted wrong nonce")
+			}
+			continue
+		}
+		if w.Code != 303 || w.Header().Get("Location") != "/?order_id=1002" {
+			t.Fatal("login failed", w.Code)
+		}
+		post := httptest.NewRequest("POST", origin+"/save/result", nil)
+		for _, c := range w.Result().Cookies() {
+			if c.Name == "tei_session" {
+				post.AddCookie(c)
+			}
+		}
+		post.Header.Set("Content-Type", "application/json")
+		post.Header.Set("Origin", origin)
+		post.Header.Set("X-Session", "spoof")
+		post.Header.Set("X-Tei-Writer", "spoof")
+		post.Header.Set("X-Tei-Lookup", "1")
+		result := httptest.NewRecorder()
+		h.ServeHTTP(result, post)
+		if result.Code != 204 {
+			t.Fatal("forwarded status", result.Code)
+		}
 	}
 }
