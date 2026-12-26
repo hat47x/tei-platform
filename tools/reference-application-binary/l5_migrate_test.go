@@ -465,8 +465,9 @@ func TestL5MissingDesiredColumnRecordsNothing(t *testing.T) {
 		t.Fatalf("history rows after a failed version = %d, want 0", rows)
 	}
 
-	// Declaring the columns the table really has lets the same version pass.
-	l5WriteMigration(t, migrationsDir, l5MigrationID, `CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY);`)
+	// Declaring the columns the table really has lets the same version pass,
+	// generated columns included.
+	l5WriteMigration(t, migrationsDir, l5MigrationID, `CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, shout TEXT GENERATED ALWAYS AS (upper(id)) VIRTUAL, kept TEXT GENERATED ALWAYS AS (lower(id)) STORED);`)
 	fixed := l5Build(t, ws)
 	out, err = l5Run(t, fixed, dsn, "migrate")
 	if err != nil {

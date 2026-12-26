@@ -327,7 +327,8 @@ func checkDesiredSchema(ctx context.Context, tx *sql.Tx, m generatedMigration) e
 
 // declaredTableColumns reads the column names the real table has.
 func declaredTableColumns(ctx context.Context, tx *sql.Tx, table string) (map[string]bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
+	// table_info leaves generated columns out; hidden = 1 is a virtual table's own.
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_xinfo(?) WHERE hidden <> 1`, table)
 	if err != nil {
 		return nil, err
 	}
