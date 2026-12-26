@@ -113,7 +113,7 @@
 | `standardadapter`：明細の一括保存 | 済み | **未対応** | 書込みの接続を開く`OpenPostgres`で、接続ごとに確かめる。`saveunit`の後（[設計](https://github.com/hat47x/tei-platform/issues/9368#issuecomment-8088877106)、試作は実DBで合格） |
 | `standardadapter`：1行の書込み | **未対応** | **未対応** | 明示を足す。確認は上の行と同じ |
 
-どれも[#9425](https://github.com/hat47x/tei-platform/pull/9425)の統合後に、別々のPRで直す（担当：CLAUDE-01）。直すと、次の動きが変わる。
+どれも[#9425](https://github.com/hat47x/tei-platform/pull/9425)の統合後に直す（担当：CLAUDE-01）。PRは`saveunit`と`standardadapter`で分ける。それぞれの中では、明示と既定の確認を同じPRに入れる。直すと、次の動きが変わる。
 
 - 既定を上げたDBでは、照合を宣言しないHostも、Studioの書込みも、CLIの一括保存も、起動時に断られる。
 - DBの接続を自分で渡す組み込みのHostは、宣言した更新を使うなら、起動時にDBへつながる必要がある。`standardadapter`に自分で開いた接続を渡すHostは、既定を自分で確かめる。
