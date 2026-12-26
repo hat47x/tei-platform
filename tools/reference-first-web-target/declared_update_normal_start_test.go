@@ -1034,19 +1034,37 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 // A page that shows a value the create would lose does not start.
 func TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart(t *testing.T) {
 	normalStartDB(t)
-	root := shelfNoteWorkspace(t, "        item sales.shelf_note.written_by\n")
-	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
-	rewriteDeclaredOperation(t, configPath, noteOperation, normalStartHostAction)
-	setShelfScope(t, configPath, "")
 	t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
-	err := runCombinedWebTargetWithHost(context.Background(), webHostWiring{}, []string{
-		"-workspace", root, "-application", "order_entry",
-		"-baseline-id", testBaselineID, "-baseline-revision", testBaselineRevision,
-		"-target-revision", testTargetRevision, "-listen", freeLoopbackAddress(t),
-		"-legacy-users", legacyFixturePath(t, "users.json"), "-legacy-authorization", authzPath,
-		"-serve-read-from-db", "-declared-update-config", configPath,
-	})
-	if err == nil || !strings.Contains(err.Error(), "sales.shelf_note.written_by, which the create does not take") {
-		t.Fatalf("err=%v", err)
+	for _, tc := range []struct{ name, extraItem, writtenBy, want string }{
+		{"an item the create does not take", "        item sales.shelf_note.written_by\n", "", "sales.shelf_note.written_by, which the create does not take"},
+		{"a required attribute nobody fills", "", " required", "does not take the required sales.shelf_note.written_by"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := shelfNoteWorkspace(t, tc.extraItem)
+			notePath := filepath.Join(root, "semantic", "sales", "shelf-note.tei")
+			note, err := os.ReadFile(notePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const writtenBy = "writtenBy type std.text"
+			if err := os.WriteFile(notePath, []byte(strings.Replace(string(note), writtenBy, writtenBy+tc.writtenBy, 1)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+			rewriteDeclaredOperation(t, configPath, noteOperation, normalStartHostAction)
+			setShelfScope(t, configPath, "")
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			defer cancel()
+			err = runCombinedWebTargetWithHost(ctx, webHostWiring{}, []string{
+				"-workspace", root, "-application", "order_entry",
+				"-baseline-id", testBaselineID, "-baseline-revision", testBaselineRevision,
+				"-target-revision", testTargetRevision, "-listen", freeLoopbackAddress(t),
+				"-legacy-users", legacyFixturePath(t, "users.json"), "-legacy-authorization", authzPath,
+				"-serve-read-from-db", "-declared-update-config", configPath,
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err=%v", err)
+			}
+		})
 	}
 }
