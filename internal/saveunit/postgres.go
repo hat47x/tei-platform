@@ -656,18 +656,12 @@ func (s *PostgresStore) ReadSnapshot(keys []EntityKey) (StoreSnapshot, error) {
 }
 
 // DetailDigest reads the current digest of one detail set inside the caller's
-// transaction, so the comparison and the write cannot be separated by a
-// concurrent change.
+// transaction.
 //
-// The digest is this store's own canonicalization: the child table's rows
-// rendered by the database in a fixed order (the child key's columns) and
-// concatenated, then hashed here. It is derived from the declarations — the
-// mapping names the table and the columns, the relation names the parent/child
-// key correspondence — so no application-side SQL is involved.
-//
-// A caller must present a digest this store produced. The value is opaque: it
-// is a guard over the read-to-save window, not a row version (a set restored to
-// its original rows reproduces the digest).
+// The value is defined by internal/detaildigest, and the statement by
+// DetailDigestQueryFor; both come from the declarations, so no application-side
+// SQL is involved. It is a guard over the read-to-save window, not a row version
+// (a set restored to its original rows reproduces the digest).
 //
 // The parent row is locked before the set is read, in a statement of its own: a
 // writer that also locks the parent is waited for, and its rows are then seen.
@@ -1088,6 +1082,9 @@ func (s *PostgresStore) applyChange(ctx context.Context, tx *sql.Tx, change Enti
 	if err != nil {
 		return err
 	}
+	if err := s.lockGuardedHeaders(ctx, tx, entry.Mapping, change, keyValues); err != nil {
+		return err
+	}
 	switch change.Kind {
 	case ChangeKindCreate:
 		return s.insertChange(ctx, tx, entry, change, keyValues)
@@ -1098,6 +1095,66 @@ func (s *PostgresStore) applyChange(ctx context.Context, tx *sql.Tx, change Enti
 	default:
 		return &SaveError{Code: "SAVE_UNKNOWN_KIND", Message: fmt.Sprintf("unsupported change kind: %s", change.Kind)}
 	}
+}
+
+// lockGuardedHeaders locks the headers of one detail row before it is written.
+func (s *PostgresStore) lockGuardedHeaders(ctx context.Context, tx *sql.Tx, mapping persistence.Mapping, change EntityChange, keyValues map[core.CanonicalID]string) error {
+	if len(guardedHeadersOf(s.world, change.Data)) == 0 {
+		return nil
+	}
+	write := DetailRowWrite{
+		World: s.world, Mapping: mapping, Written: map[string]any{},
+		MappingFor: func(data core.CanonicalID) (persistence.Mapping, error) {
+			entry, err := s.mappingFor(data)
+			return entry.Mapping, err
+		},
+		Placeholder: func(n int) (string, error) { return fmt.Sprintf("$%d", n), nil },
+	}
+	if change.Kind == ChangeKindCreate {
+		for _, column := range mapping.Columns {
+			if value, ok := keyValues[column.Attribute]; ok {
+				bound, err := postgresValue(column, value)
+				if err != nil {
+					return err
+				}
+				write.Written[column.Column] = bound
+			}
+		}
+	} else {
+		columns, err := s.keyColumns(change.Data)
+		if err != nil {
+			return err
+		}
+		for _, column := range columns {
+			bound, err := postgresValue(column.mapped, keyValues[column.mapped.Attribute])
+			if err != nil {
+				return err
+			}
+			write.Key = append(write.Key, ColumnValue{column.mapped.Column, bound})
+		}
+	}
+	fields, err := s.fieldColumns(change.Data, change.Fields)
+	if err != nil {
+		return err
+	}
+	for _, field := range fields {
+		if field.change.Value == nil {
+			continue
+		}
+		bound, err := postgresValue(field.mapped, *field.change.Value)
+		if err != nil {
+			return err
+		}
+		write.Written[field.mapped.Column] = bound
+	}
+	if err := LockGuardedHeaders(ctx, tx, write); err != nil {
+		var config *ConfigError
+		if errors.As(err, &config) {
+			return err
+		}
+		return classifyPostgresWriteError(err, change)
+	}
+	return nil
 }
 
 func (s *PostgresStore) insertChange(ctx context.Context, tx *sql.Tx, entry PostgresStoreMapping, change EntityChange, keyValues map[core.CanonicalID]string) error {
