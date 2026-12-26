@@ -202,8 +202,9 @@ func (a *transactionReceipt) record(ctx context.Context, tx *sql.Tx, unit *SaveU
 	}, a.resume)
 }
 
-// ForResumableAttempt is the explicit opt-in to retaining an application
-// request in the same receipt row. The deployment must have added a nullable
+// ForResumableAttempt is the explicit opt-in to retaining what the Host needs
+// to look the attempt up again, in the same receipt row. The Host decides what
+// that is; it should be no more than its checks read. The deployment must have added a nullable
 // resume_request bytea column. Check it before the caller starts the command;
 // a schema change after this check still aborts the transaction at INSERT.
 func (r *ReceiptableStore) ForResumableAttempt(ctx context.Context, operationID, owner string, generation int, request []byte) (*PostgresStore, error) {

@@ -1298,7 +1298,11 @@ func TestDeclaredReceiptOwnerBindsOriginalAttempt(t *testing.T) {
 	principal := webcomposition.Principal{Issuer: "test", Subject: "user"}
 	req := command.Request{Application: "order_entry", Pattern: "edit", Capability: "update",
 		Inputs: map[string]string{"line": "3", "price": "35", "expected:price": "25", "expected_version": "2"}}
-	owner := func() string { return declaredReceiptOwner(cfg, principal, "linked", "attempt", "rev1", req) }
+	update := operations.DeclaredUpdate{Application: "order_entry", Pattern: "edit", Capability: "update", Key: []string{"line"}}
+	bound := func(subject, attempt, revision string) string {
+		return declaredReceiptOwner(cfg, principal, subject, attempt, revision, update, declaredMaterialOf(update, attempt, req))
+	}
+	owner := func() string { return bound("linked", "attempt", "rev1") }
 	original := owner()
 	for label, field := range map[string]*string{
 		"database": &cfg.WriterDatabase, "cluster": &cfg.WriterSystemID, "writer": &cfg.Writer,
@@ -1348,7 +1352,7 @@ func TestDeclaredReceiptOwnerBindsOriginalAttempt(t *testing.T) {
 		t.Fatal("same attempt did not reproduce its identity")
 	}
 	for _, parts := range [][3]string{{"other", "attempt", "rev1"}, {"linked", "next", "rev1"}, {"linked", "attempt", "rev2"}} {
-		if declaredReceiptOwner(cfg, principal, parts[0], parts[1], parts[2], req) == original {
+		if bound(parts[0], parts[1], parts[2]) == original {
 			t.Errorf("ignored subject, attempt or revision change: %v", parts)
 		}
 	}
@@ -1473,7 +1477,7 @@ func TestBindingAnAttemptKeepsTheCallAndEveryPrecondition(t *testing.T) {
 			Authorize:  func(context.Context, webcomposition.Principal, string) (bool, error) { return true, nil },
 			Audit:      func(webcomposition.AuditRecord) {},
 			Invoke: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				bound, ok := bindDeclaredAttempt(w, r, lookup, declaredUpdateStartupConfig{Writer: "w"}, update, "rev", "subject", call)
+				bound, ok := bindDeclaredAttempt(w, r, lookup, declaredUpdateStartupConfig{Writer: "w"}, update, "rev", "subject", nil, call)
 				if !ok {
 					return
 				}
@@ -1558,36 +1562,56 @@ func TestDeclaredResumeChecksOwnerBeforeScope(t *testing.T) {
 	cfg := declaredUpdateStartupConfig{Writer: "primary", WriterDatabase: "sales"}
 	principal := webcomposition.Principal{Subject: "user"}
 	update := operations.DeclaredUpdate{Application: "order_entry", Pattern: "edit", Capability: "update", Key: []string{"id"}, Mutable: map[string]string{"price": "line.price"}, Versioned: true}
-	req := command.Request{Application: "order_entry", Pattern: "edit", Capability: "update", Inputs: map[string]string{"id": "3", "price": "35", "expected:line.price": "25", "expected_version": "2"}}
-	owner := declaredReceiptOwner(cfg, principal, "linked", "attempt", "rev1", req)
-	material := []byte(`{"id":"3","price":"35","expected":{"price":"25"},"expectedVersion":"2","workspaceRevision":"rev1"}`)
-	valid := func() bool {
-		return matchesDeclaredMaterial(material, owner, cfg, principal, "linked", "attempt", "rev1", update)
+	stated := func(price, digest string) command.Request {
+		return command.Request{Application: "order_entry", Pattern: "edit", Capability: "update", DetailDigest: digest,
+			Inputs: map[string]string{"id": "3", "price": price, "expected:line.price": "25", "expected_version": "2"}}
 	}
-	if !valid() {
-		t.Fatal("a matching receipt did not restore the original request")
+	kept := func(material declaredResumeMaterial) string {
+		raw, err := json.Marshal(material)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	original := declaredMaterialOf(update, "attempt", stated("35", ""))
+	owner := declaredReceiptOwner(cfg, principal, "linked", "attempt", "rev1", update, original)
+	valid := func(raw string) bool {
+		material, ok := matchesDeclaredMaterial([]byte(raw), owner, cfg, principal, "linked", "attempt", "rev1", update)
+		if ok && !reflect.DeepEqual(material, original) {
+			t.Errorf("accepted %s as %v", raw, material)
+		}
+		return ok
+	}
+	if want := `{"key":{"id":"3"},"requestDigest":"` + original.RequestDigest + `"}`; kept(original) != want {
+		t.Fatalf("kept %s, want the key and the digest only", kept(original))
+	}
+	if !valid(kept(original)) {
+		t.Fatal("a matching receipt did not restore its key")
 	}
 	cfg.WriterDatabase = "other"
-	if valid() {
+	if valid(kept(original)) {
 		t.Fatal("accepted a copy on another database")
 	}
 	cfg.WriterDatabase = "sales"
 	principal.Subject = "stranger"
-	if valid() {
+	if valid(kept(original)) {
 		t.Fatal("accepted a different principal")
 	}
 	principal.Subject = "user"
-	digest := "sha256:" + strings.Repeat("ab", 32)
-	req.DetailDigest, update.DetailRelation = digest, "order_line"
-	owner = declaredReceiptOwner(cfg, principal, "linked", "attempt", "rev1", req)
-	material = []byte(`{"id":"3","price":"35","expected":{"price":"25"},"expectedVersion":"2","workspaceRevision":"rev1","` + operations.DeclaredUpdateDetailDigestField + `":"` + digest + `"}`)
-	if !valid() {
-		t.Fatal("the detail set that was read is not part of the restored request")
-	}
-	req.DetailDigest, update.DetailRelation = "", ""
-	owner = declaredReceiptOwner(cfg, principal, "linked", "attempt", "rev1", req)
-	material = []byte(`{"id":"3","price":"36","expected":{"price":"25"},"expectedVersion":"2","workspaceRevision":"rev1"}`)
-	if valid() {
-		t.Fatal("accepted changed input")
+	for name, raw := range map[string]string{
+		"another key":            `{"key":{"id":"4"},"requestDigest":"` + original.RequestDigest + `"}`,
+		"another price":          kept(declaredMaterialOf(update, "attempt", stated("36", ""))),
+		"another detail set":     kept(declaredMaterialOf(update, "attempt", stated("35", "sha256:"+strings.Repeat("ab", 32)))),
+		"another attempt":        kept(declaredMaterialOf(update, "other", stated("35", ""))),
+		"no key":                 `{"requestDigest":"` + original.RequestDigest + `"}`,
+		"an empty key":           `{"key":{"id":""},"requestDigest":"` + original.RequestDigest + `"}`,
+		"an extra key":           `{"key":{"id":"3","part":"1"},"requestDigest":"` + original.RequestDigest + `"}`,
+		"no digest":              `{"key":{"id":"3"}}`,
+		"a field nothing writes": `{"key":{"id":"3"},"requestDigest":"` + original.RequestDigest + `","price":"35"}`,
+		"the whole request":      `{"id":"3","price":"35","expected":{"price":"25"},"expectedVersion":"2","workspaceRevision":"rev1"}`,
+	} {
+		if valid(raw) {
+			t.Errorf("accepted %s", name)
+		}
 	}
 }
