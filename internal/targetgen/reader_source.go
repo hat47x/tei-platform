@@ -344,6 +344,12 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	position := make(map[string]int, len(columns))
 	occurrences := make(map[string]int, len(columns))
 	for i, name := range columns {
+		// Match the duplicate-name check in queryresult.MapColumns. Do
+		// not echo database labels to callers, even for unmapped columns.
+		if _, duplicate := position[name]; duplicate {
+			rows.Close()
+			return readerRead{}, fmt.Errorf("the Contract Query returned a repeated column name")
+		}
 		position[name] = i
 		occurrences[name]++
 	}
