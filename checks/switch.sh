@@ -9,7 +9,7 @@ if [ "$1" != as-is ]; then
 fi
 cp "$here/review03n_test.go.txt" $d/zz_review03n_test.go; cp "$here/review03n.mjs" $d/testdata/
 f=$(grep -l "^func runWriterPair" $d/*_test.go)
-sed -i 's/^\tcheckWriterRecovery(t, p)$/\tif true {\n\t\treview03nSwitch(t, p, sessionKey, csrfIssuer)\n\t\treturn\n\t}\n&/; s/^\t\tcfg\["writer"\] = writer$/&\n\t\tcfg["links"] = map[string]string{"editor": "subject-order-editor", "editor2": "subject-order-editor"}/; s/\[\]string{"forward", "reverse", "legacy"}/[]string{"forward"}/' $f
+sed -i 's/^\tcheckWriterRecovery(t, p)$/\tif true {\n\t\treview03nSwitch(t, p, sessionKey, csrfIssuer)\n\t\treturn\n\t}\n&/; s/^\t\tcfg\["writer"\] = writer$/&\n\t\tcfg["links"] = map[string]string{"editor": "subject-order-editor", "editor2": "subject-order-editor", "viewer": "subject-order-viewer"}/; s/\[\]string{"forward", "reverse", "legacy"}/[]string{"forward"}/' $f
 [ "$(grep -c 'review03nSwitch\|cfg\["links"\]\|\[\]string{"forward"}' $f)" = 3 ]
 sed '/^for scenario in forward reverse legacy; do$/{x;s/^/x/;/^xx$/{x;Q};x}' $d/run-writer-pair.sh > $d/zz-switch.sh
 bash $d/zz-switch.sh

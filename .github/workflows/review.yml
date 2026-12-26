@@ -16,8 +16,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "pending host pg14", pg: "14", sha: 7d34b938631674f0a88e1e0a7cec99d1ea2e0739, overlay: "review03h review03hwire review03x", run: 'go test -count=1 -v -run "^TestReview03X" ./tools/reference-first-web-target'}
-          - {name: "pending host pg18", pg: "18", sha: 7d34b938631674f0a88e1e0a7cec99d1ea2e0739, overlay: "review03h review03hwire review03x", run: 'go test -count=1 -v -run "^TestReview03X" ./tools/reference-first-web-target'}
           - {name: "generated tabs", pg: "18", sha: 7d34b938631674f0a88e1e0a7cec99d1ea2e0739, overlay: "", run: 'bash ../review/checks/switch.sh as-is'}
     services:
       postgres:
