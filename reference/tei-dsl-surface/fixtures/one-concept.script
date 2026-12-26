@@ -1,5 +1,0 @@
-:show types
-:show data
-:show rules
-:decide demo.pair.qty_positive
-:digest all
