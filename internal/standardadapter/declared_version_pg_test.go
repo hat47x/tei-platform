@@ -265,6 +265,7 @@ func TestASingleRowWriteOwnsTheDeclaredVersion(t *testing.T) {
 		name     string
 		declared bool
 		adjust   func(*persistence.Mapping)
+		before   func(*testing.T, *sql.DB)
 		writes   []write
 	}{
 		{name: "the version read is compared and advanced once", declared: true, writes: []write{
@@ -278,6 +279,15 @@ func TestASingleRowWriteOwnsTheDeclaredVersion(t *testing.T) {
 			save("conflict", "1:Ada:50/3", map[string]any{score: int64(50), expected: int64(2)}),
 			save("updated", "1:Ada:51/4", map[string]any{score: int64(51), expected: int64(3)}),
 		}},
+		{name: "a versioned row read as null uses IS NULL and advances once", declared: true,
+			before: func(t *testing.T, db *sql.DB) {
+				if _, err := db.Exec(`UPDATE public.ver_students SET score = NULL WHERE student_id = 1`); err != nil {
+					t.Fatal(err)
+				}
+			},
+			writes: []write{
+				save("updated", "1:Ada:70/4", map[string]any{score: int64(70), "expected:" + score: nil, expected: int64(3)}),
+			}},
 		{name: "an update that states no version is refused", declared: true, writes: []write{
 			save("", "1:Ada:50/3", map[string]any{score: int64(70)}),
 			save("", "1:Ada:50/3", map[string]any{score: int64(70), expected: nil}),
@@ -307,6 +317,9 @@ func TestASingleRowWriteOwnsTheDeclaredVersion(t *testing.T) {
 			db, read := openDeclaredVersionDatabase(t,
 				`CREATE TABLE public.ver_students (student_id bigint PRIMARY KEY, full_name text NOT NULL, score bigint, revision bigint NOT NULL)`,
 				`INSERT INTO public.ver_students VALUES (1, 'Ada', 50, 3)`)
+			if test.before != nil {
+				test.before(t, db)
+			}
 			w := pgTestWorld()
 			w.Persistence[0].Table = "public.ver_students"
 			declareRevision(&w, 0, studentRevision, test.declared)
