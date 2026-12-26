@@ -11,7 +11,7 @@ import "regexp"
 // The names after them are published in tool READMEs and do not have that shape,
 // so they are listed one by one. TEI_ORHC_ADMIN_DSN is left out on purpose: its
 // workflow runs the tests through a Python script, which this scan cannot read.
-const dsnNamePattern = `TEI[A-Za-z0-9_]*_(?:PG|POSTGRES)_DSN|POSTGRES_DSN` +
+const dsnNamePattern = `TEI[A-Za-z0-9_]*_(?:PG|POSTGRES)_DSN|POSTGRES_DSN|TEI_ODR_DSN` +
 	`|TEI_MECC_DSN|TEI_OMO_DSN|TEI_OWDM_ADMIN_DSN|TEI_OAPO_ADMIN_DSN|TEI_BROWSE_READ_PG_ACQ_DSN`
 
 // dsnEnvRe finds the DSN variables a workflow names: job env, step env and
