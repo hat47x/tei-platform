@@ -52,6 +52,9 @@ type ForeignKeyMeta struct {
 	ReferencedSchema  string
 	ReferencedTable   string
 	ReferencedColumns []string
+	// OnUpdate is the update action, in the same words as OnDelete. The mapping
+	// cannot state one, so the comparison reports it instead of comparing it.
+	OnUpdate string
 	// OnDelete is the on-delete policy the table's foreign key clause states,
 	// normalized into the declared vocabulary: cascade, restrict, empty for the
 	// database default (NO ACTION), and the raw lowercase value for policies the
@@ -414,6 +417,7 @@ func (r SQLCatalogReader) ForeignKeys(ctx context.Context) ([]ForeignKeyMeta, er
 		id     int
 	}
 	type fkData struct {
+		onUpdate string
 		fromCols []string
 		toCols   []string
 		toTable  string
@@ -454,6 +458,7 @@ func (r SQLCatalogReader) ForeignKeys(ctx context.Context) ([]ForeignKeyMeta, er
 			data.toTable = toTable
 			if seq == 0 {
 				data.onDelete = normalizeOnDelete(onDelete.String)
+				data.onUpdate = normalizeOnDelete(onUpdate.String)
 			}
 		}
 		rows.Close()
@@ -474,6 +479,7 @@ func (r SQLCatalogReader) ForeignKeys(ctx context.Context) ([]ForeignKeyMeta, er
 			ReferencedTable:   data.toTable,
 			ReferencedColumns: data.toCols,
 			OnDelete:          data.onDelete,
+			OnUpdate:          data.onUpdate,
 		})
 	}
 	return out, nil

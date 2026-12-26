@@ -24,8 +24,8 @@
 //     refused, so a typo cannot silently write a value the model never declared.
 //   - It does not add concurrency control the contract did not derive. An
 //     expected-state update is expressed as a WHERE condition on the current
-//     value, because that is what `concurrency: expected-state` means; a version
-//     column is a second method the model has not asked for.
+//     value, because that is what `concurrency: expected-state` means. A version
+//     is compared and advanced only when the mapping declares one (version.go).
 //   - It does not grant authority. A successful write here is an implementation
 //     result; Meaning acceptance and Grant stay with their owners.
 package standardadapter
@@ -353,11 +353,21 @@ func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, m
 	if err := requirePrimaryKeyIdentity(a.World, mapping); err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
+	version, err := versionColumnOf(mapping)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
 	columns := make([]string, 0, len(mapping.Columns))
 	args := make([]string, 0, len(mapping.Columns))
 	bound := make(map[string]any, len(mapping.Columns))
 	for _, column := range mapping.Columns {
 		value, ok := values[string(column.Attribute)]
+		if column.Column == version {
+			if ok {
+				return capabilityinvoke.BusinessResult{}, versionAsValueError(mapping)
+			}
+			value, ok = firstVersion, true
+		}
 		if !ok {
 			// A column the caller did not supply is left to the database's
 			// default. A required column with no value is the schema's
@@ -432,7 +442,7 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 	if err := requirePrimaryKeyIdentity(a.World, mapping); err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
-	scope, err := a.updateScopeForCapability(declaration.ID)
+	scope, err := a.updateScopeForCapability(declaration.ID, mapping.SemanticData)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
@@ -450,10 +460,17 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		allowed[attribute] = true
 	}
 
+	version, err := versionColumnOf(mapping)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
 	assignments := map[string]any{}
 	where, err := a.keyConditions(mapping, values)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
+	}
+	if _, named := values[string(mapping.VersionAttribute)]; version != "" && named {
+		return capabilityinvoke.BusinessResult{}, versionAsValueError(mapping)
 	}
 	for _, column := range mapping.Columns {
 		value, ok := values[string(column.Attribute)]
@@ -473,6 +490,11 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 				"update of %s names %s, which the derived update scope does not include (scope: %s)",
 				mapping.SemanticData, column.Attribute, scopeAttributesText(scope.Attributes))
 		}
+		// The contract does not offer an immutable attribute as an input, so naming
+		// one is refused without reading the stored value.
+		if declaredImmutable(a.World, mapping.SemanticData, column.Attribute) {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s names %s, which is declared immutable", mapping.SemanticData, column.Attribute)
+		}
 		assignments[column.Column] = value
 	}
 	for attribute, value := range values {
@@ -487,6 +509,16 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 	}
 	if len(assignments) == 0 {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s names no column to change", mapping.SemanticData)
+	}
+	if version != "" {
+		// The WHERE clause pins the stored version to the one the caller read, so
+		// that value plus one is the stored value plus one.
+		read, err := statedVersion(mapping, values)
+		if err != nil {
+			return capabilityinvoke.BusinessResult{}, err
+		}
+		where = append(where, sqlgen.Condition{Column: version, Operator: "=", Value: read})
+		assignments[version] = read + 1
 	}
 
 	// BOTH outcome words are checked BEFORE the write runs. The adapter can
@@ -526,6 +558,22 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 	}, nil
 }
 
+func declaredImmutable(world ir.World, data, attribute core.CanonicalID) bool {
+	for _, namespace := range world.Semantics {
+		for _, candidate := range namespace.Data {
+			if candidate.ID != data {
+				continue
+			}
+			for _, declared := range candidate.Attributes {
+				if declared.ID == attribute {
+					return declared.Immutable
+				}
+			}
+		}
+	}
+	return false
+}
+
 // updateScopeForCapability finds the operation contract bound to this capability
 // and returns its derived update scope.
 //
@@ -542,12 +590,20 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 // (ambiguous even if another operation derives a scope), returns a scope with Derived=false whose Reason says why
 // (including a contract that could not be built), so the caller refuses with
 // the real cause rather than inventing a scope.
-func (a *Adapter) updateScopeForCapability(capability core.CanonicalID) (*operations.UpdateScope, error) {
+func (a *Adapter) updateScopeForCapability(capability, data core.CanonicalID) (*operations.UpdateScope, error) {
 	var narrowest *operations.UpdateScope
 	var reasons []string
 	unbuildable := false
 	for _, app := range a.World.Applications {
 		surface := operations.DeriveOperationSurface(a.World, string(app.ID))
+		// A suppressed update has no operation to visit below. Do not let a
+		// successful contract in another application hide that refusal (#8872).
+		for _, gap := range surface.Gaps {
+			if gap.Kind == "update" && gap.Target == string(data) && gap.Reason == "conflict" {
+				unbuildable = true
+				reasons = append(reasons, fmt.Sprintf("operation %s.update.%s: %s", app.ID, data, gap.Detail))
+			}
+		}
 		for i := range surface.Operations {
 			operation := surface.Operations[i]
 			if operation.Binding != string(capability) {
