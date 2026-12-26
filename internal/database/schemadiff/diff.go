@@ -123,12 +123,14 @@ const UndeclaredForeignKeyOnUpdate = "foreign-key-on-update"
 // would destroy a behaviour the author may rely on; reporting equality would
 // claim the model describes something it does not.
 type UndeclaredAction struct {
-	Kind        string `json:"kind"`
-	Table       string `json:"table"`
-	ObjectName  string `json:"objectName"`
-	FieldPath   string `json:"fieldPath"`
-	ActualValue string `json:"actualValue"`
-	Reason      string `json:"reason"`
+	Kind       string `json:"kind"`
+	Table      string `json:"table"`
+	ObjectName string `json:"objectName"`
+	// Columns tells apart keys whose name the database does not report (SQLite).
+	Columns     []string `json:"columns,omitempty"`
+	FieldPath   string   `json:"fieldPath"`
+	ActualValue string   `json:"actualValue"`
+	Reason      string   `json:"reason"`
 }
 
 func Compare(desired, actual physical.SchemaSnapshot) (Diff, error) {
@@ -406,6 +408,7 @@ func diffForeignKeys(table string, desired, actual []physical.ForeignKey) ([]Cha
 			Kind:        UndeclaredForeignKeyOnUpdate,
 			Table:       table,
 			ObjectName:  fk.Name,
+			Columns:     fk.Columns,
 			FieldPath:   "onUpdate",
 			ActualValue: action,
 			Reason:      "the declaration language states no update-time related-row policy, so this enforced action is undeclared: TEI neither rewrites it nor treats the model as describing it",
