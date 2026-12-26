@@ -285,7 +285,7 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 	// Operator contracts are data. A rule may refer only to a declared one, and
 	// a declaration decides what the rule reads.
 	operators := map[core.CanonicalID]semantic.Operator{}
-	invalidOperatorInputTypes := map[core.CanonicalID]bool{}
+	invalidOperatorInputs := map[core.CanonicalID]bool{}
 	for _, ns := range w.Semantics {
 		for _, operator := range ns.Operators {
 			operatorSubject := subject.Subject{Kind: "semantic-operator", ID: string(operator.ID)}
@@ -322,7 +322,20 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 			}
 			if diagnostics := operatorInputTypeDiagnostics(operator, operatorSubject); len(diagnostics) != 0 {
 				out = append(out, diagnostics...)
-				invalidOperatorInputTypes[operator.ID] = true
+				invalidOperatorInputs[operator.ID] = true
+			}
+			collisions := semantic.OperatorInputNameCollisions(operator.Inputs)
+			for _, collision := range collisions {
+				out = append(out, errFor(operatorSubject, "DUPLICATE_SEMANTIC_OPERATOR_INPUT_NAME",
+					"semantic operator %s: %s", operator.ID, collision))
+			}
+			if len(collisions) != 0 {
+				invalidOperatorInputs[operator.ID] = true
+				// Examples and rules cannot choose between declarations with
+				// the same name. Suppress dependent checks, but still check
+				// the mappings each input independently declares below.
+				operator.Cases = nil
+				operator.RowCases = nil
 			}
 			inputTypes := map[string]semantic.OperatorInput{}
 			for _, input := range operator.Inputs {
@@ -842,7 +855,7 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 			switch rule.Kind {
 			case semantic.ValidationOperator:
 				operator, declared := operators[rule.Operator]
-				if invalidOperatorInputTypes[rule.Operator] {
+				if invalidOperatorInputs[rule.Operator] {
 					// Its inputs already have a declaration diagnostic. Do not
 					// infer the types a rule could read from that declaration.
 					continue
