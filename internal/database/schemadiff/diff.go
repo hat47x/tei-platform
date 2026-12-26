@@ -86,6 +86,30 @@ type Diff struct {
 	Undeclared []UndeclaredAction `json:"undeclared,omitempty"`
 }
 
+// RequireResolved refuses a diff with an unresolved comparison, because a
+// migration rendered from it would leave that difference out. It names each one
+// with both values, so a person can find the declaration to correct.
+func (d Diff) RequireResolved() error {
+	if len(d.Unresolved) == 0 {
+		return nil
+	}
+	state := func(value string, expression *physical.ProviderExpression) string {
+		if expression != nil {
+			value = expression.Source
+		}
+		if value == "" {
+			return "none"
+		}
+		return strconv.Quote(value)
+	}
+	items := make([]string, len(d.Unresolved))
+	for i, u := range d.Unresolved {
+		items[i] = fmt.Sprintf("%s %s on %s: %s: the mapping states %s, the database has %s", u.ObjectKind, u.ObjectName, u.Table, u.FieldPath,
+			state(u.DesiredValue, u.DesiredExpression), state(u.ActualValue, u.ActualExpression))
+	}
+	return fmt.Errorf("migration SQL rendering requires a fully resolved schema diff: %d unresolved comparison(s): %s", len(items), strings.Join(items, "; "))
+}
+
 // UndeclaredForeignKeyOnUpdate is a foreign key whose update-time action the
 // database enforces but the declaration language cannot express.
 const UndeclaredForeignKeyOnUpdate = "foreign-key-on-update"
