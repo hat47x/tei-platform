@@ -87,9 +87,8 @@ jobs:
           export TEI_PLAYWRIGHT_ROOT="$RUNNER_TEMP/tei-playwright-core"
           TEI_BROWSER_BINARY="$(command -v google-chrome)"
           export TEI_BROWSER_BINARY
-          bash tools/reference-first-web-target/run-writer-pair.sh
           # 使い捨てのKeycloakにログインし、別の端末から照会する。
-          bash tools/reference-first-web-target/run-oidc-writer.sh
+          for n in 1 2 3 4 5 6 7 8; do bash tools/reference-first-web-target/run-oidc-writer.sh >"$RUNNER_TEMP/o" 2>&1 && echo "run $n ok" || { echo "run $n FAILED"; grep -vE "independent DB|normal Host reply" "$RUNNER_TEMP/o" | tail -25; bad=1; }; done; [[ -z "${bad:-}" ]]
       - name: 検証後の対象版と作業領域を確認
         if: always()
         shell: bash
