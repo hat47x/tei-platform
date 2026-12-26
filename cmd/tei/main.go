@@ -539,6 +539,7 @@ func main() {
 	providerName := fs.String("provider", "", "database provider")
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it; project-index: json or text; adoption-plan: json, or text for -aspect tables, relations and next-actions")
 	projectIndexTrace := fs.String("trace", "", "project-index: feature ID whose reading path is projected instead of the whole feature map")
+	projectIndexGenerationDir := fs.String("generation", "", "project-index: published generation directory (input-record.json and codegen-manifest.json); `-trace` also reports which of its lowered rules the feature declares")
 	migrationVersion := fs.String("version", "", "migration version/id")
 	applicationID := fs.String("application", "", "application canonical ID")
 	// The per-operation contract needs one derived operation, not a whole surface:
@@ -1335,8 +1336,15 @@ func main() {
 			}
 			os.Exit(code)
 		}
+		if *projectIndexGenerationDir != "" && *projectIndexTrace == "" {
+			code, err := resultInvalidArgument(os.Stdout, "project-index", "-generation describes a published generation for -trace; it does nothing without -trace")
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			os.Exit(code)
+		}
 		if *projectIndexTrace != "" {
-			code, err := projectIndexTraceCommand(os.Stdout, *workspacePath, *worldPath, format, *projectIndexTrace, fs.NArg())
+			code, err := projectIndexTraceCommandWithGeneration(os.Stdout, *workspacePath, *worldPath, format, *projectIndexTrace, *projectIndexGenerationDir, fs.NArg())
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 			}

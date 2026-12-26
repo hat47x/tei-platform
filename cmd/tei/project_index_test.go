@@ -205,12 +205,45 @@ func TestProjectIndexTextIsTheFirstTimeReaderPath(t *testing.T) {
 		"3. [sales] 販売",
 		"最初に読む: semantic/sales/order.tei.md",
 		"sales -> customer.customer (subject) 宣言・観測",
-		"被覆: 6/6 ファイルを所有",
+		"被覆: 索引された root（semantic）の 6 ファイルをすべて所有",
 		"証明ではありません",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("text output does not contain %q:\n%s", want, out.String())
 		}
+	}
+}
+
+func TestProjectIndexCoverageTextSaysWhichManagedFilesTheIndexDoesNotCover(t *testing.T) {
+	// A Workspace with source roots the index does not read (plugins,
+	// applications, databases...) has more managed files than owned ones.
+	// Reporting "5/42 owned" reads as 37 files nobody owns; the text names the
+	// split so a reader does not go looking for 37 missing owners.
+	root := filepath.Join(testRepositoryRoot(t), "examples", "stock-ledger")
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, root, "", "text", "", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	for _, want := range []string{
+		"被覆: 索引された root（semantic）の",
+		"をすべて所有",
+		"は索引の対象外",
+		"索引された root に所有者の無いファイルは無い",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("coverage text lacks %q:\n%s", want, out.String())
+		}
+	}
+	// The three numbers must reconcile: owned + outside + unowned = managed.
+	line := ""
+	for _, candidate := range strings.Split(out.String(), "\n") {
+		if strings.Contains(candidate, "被覆:") {
+			line = candidate
+		}
+	}
+	if !strings.Contains(line, "42") {
+		t.Fatalf("coverage line does not name the managed count: %q", line)
 	}
 }
 
@@ -222,6 +255,55 @@ func TestProjectIndexTextForAnUnindexedWorkspaceSaysItIsValid(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "未索引 (unindexed)") || !strings.Contains(out.String(), "索引は任意です") {
 		t.Fatalf("text output does not state the unindexed state:\n%s", out.String())
+	}
+}
+
+func TestUnindexedTextNamesTheDirectoriesThatCouldCarryAnIndex(t *testing.T) {
+	// "There is no index and one is optional" leaves a reader of a large asset
+	// with nowhere to start. The units are the directories holding the design
+	// sources, so naming them turns adding an index into one step per unit.
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, filepath.Join("..", "..", "reference", "workspace"), "", "text", "", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	for _, want := range []string{
+		"索引の候補",
+		"source root: semantic",
+		"semantic/customer（1 件）",
+		"semantic/repair-intake（1 件）",
+		"semantic/sales（3 件）",
+		"semantic/security（2 件）",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("candidate text lacks %q:\n%s", want, out.String())
+		}
+	}
+	// Only the root the authoring language reads can carry an index: a probe
+	// that placed index.tei.md under applications/order-entry/patterns of this
+	// same Workspace was not read. Suggesting those directories would send a
+	// reader to write an index nothing reads.
+	for _, unwanted := range []string{"applications/order-entry", "databases/sales-core", "plugins/"} {
+		if strings.Contains(out.String(), unwanted) {
+			t.Fatalf("candidates include %q, which is not a root the index is read from:\n%s", unwanted, out.String())
+		}
+	}
+}
+
+func TestUnindexedTextSaysWhenNoRootCanCarryAnIndex(t *testing.T) {
+	// A root with only `.tei` files has no file the Markdown authoring loader
+	// reads, so no root is known to read an index. Claiming candidates there
+	// would be a guess about where the loader runs.
+	root := writeProjectIndexWorkspace(t, map[string]string{
+		"semantic/order.tei": "namespace sales\n\ntype OrderId from std.identifier\n",
+	})
+	var out bytes.Buffer
+	code, err := projectIndexCommand(&out, root, "", "text", "", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	if !strings.Contains(out.String(), "索引の候補: なし") {
+		t.Fatalf("text output claims candidates where none can be read:\n%s", out.String())
 	}
 }
 
