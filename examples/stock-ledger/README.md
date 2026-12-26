@@ -387,3 +387,34 @@ S5 を実行する場合は、使い捨てDBの2変数に加え、`TEI_README_BD
   }
 }
 ```
+
+## この例のフィーチャ索引
+
+`semantic/stock/index.tei.md` は、この例の四つの設計資産（在庫の記録と三つの規則）を
+一つのフィーチャ `stock` としてまとめ、読み順を `entry` で宣言しています。
+
+```sh
+go run ./cmd/tei project-index -workspace examples/stock-ledger
+go run ./cmd/tei project-index -workspace examples/stock-ledger -trace stock -format text
+```
+
+この作業領域は `semantic` のほかに `plugins`・`applications`・`databases`・`environments`
+も読みますが、フィーチャ索引が読むのは `semantic` だけです。`-format text` の被覆は
+その区別を数字で示します。
+
+```
+被覆: 索引された root（semantic）の 5 ファイルをすべて所有（管理対象 42 ファイルのうち 37 は索引の対象外）
+```
+
+索引は意味の正本ではありません。規則の定義はそれぞれの Source にあり、
+`tei validate` の答えは索引を足しても変わりません。
+
+<!-- project-index:start -->
+## 設計資産の読み順
+
+- [在庫](semantic/stock/index.tei.md) — 在庫の記録と、在庫数・移動日について述べる三つの規則。（読み順 1）
+  - 最初に読む: [semantic/stock/stock.tei](semantic/stock/stock.tei)
+  - 最初に読む: [semantic/stock/count-rules.tei.md](semantic/stock/count-rules.tei.md)
+  - 最初に読む: [semantic/stock/on-hand-rules.tei.md](semantic/stock/on-hand-rules.tei.md)
+  - 最初に読む: [semantic/stock/movement-date-rules.tei.md](semantic/stock/movement-date-rules.tei.md)
+<!-- project-index:end -->

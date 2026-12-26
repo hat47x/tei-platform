@@ -104,6 +104,12 @@ type Result struct {
 	// They are not part of the World: an index names design units and their
 	// reading order; it defines no meaning.
 	FeatureIndexes []FeatureIndex
+	// decisionUsages are the navigation references resolved decision tables
+	// state: the operator a table is of, the decisions it is applied after,
+	// and the rules that derive its inputs. They are read through
+	// DecisionSubjectUsages and deliberately kept out of the recorded Source
+	// Index, the way rule operands are kept out of it.
+	decisionUsages []sourceindex.Reference
 
 	// Private, transient read provenance. Not part of Canonical World or a
 	// serialized Source Index; only Load may populate this snapshot.

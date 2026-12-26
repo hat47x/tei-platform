@@ -139,29 +139,113 @@ tei project-index -workspace <work-dir> -trace sales -format text
 - 未知の feature ID は、空の地図ではなく `PROJECT_INDEX_FEATURE_UNKNOWN`（終了コード1）で返します。存在しない単位を作りません。
 - `-trace` と `-format text` の組は、同じ `Trace` を端末向けに書くだけです。第二の計算ではありません。
 - `incoming` は選択したフィーチャを宛先とする `kind: feature` の辺だけです。`outgoing` はそのフィーチャを始点とする既存の辺です。
-- `declares` は所有ファイルが Source Index で宣言している意味ID、`readers` はその意味を読む `usage` などの参照です。**変更範囲はこの Load の Source Index が観測した参照だけ**で、決定表の `decision of` の印、散文、生成物、実行時の Consumer は含みません。空は「読まれていない」ではなく「Source Index に参照が無い」と読みます。
+- `declares` は所有ファイルが Source Index で宣言している意味ID、`readers` はその意味を読む `usage` などの参照です。**変更範囲はこの Load が読んだ参照だけ**で、散文、生成物、実行時の Consumer は含みません。空は「読まれていない」ではなく「参照が無い」と読みます。
+- `.tei.md` に書いた規則が名指す属性・名前付き演算子入力も `readers` に含めます（#8902 の `MarkdownRuleSubjectUsages` を全件へ広げた `AllMarkdownRuleSubjectUsages`）。**この2種は記録された Source Index に入れず、投影のときに Load の結果と合成します。** 印は Markdown の中のトークンで、改名や編集の対象として機械が書き換えられるものではないためです。表・規則が意味を読むことは、その文書を書き換えられる資格ではありません。
+- 決定表の `decision of <演算子>`、`after <演算子>`、`derives ... from <規則>` の印も `readers` に含めます。**表が演算子を名指すことは、その表を書き換えられる資格ではありません。**
+- 被覆の数字は読み手に合わせて言い分けます。所有・未所有は**索引された root の中だけ**で数えるので、`plugins`・`applications`・`databases` などの root を持つ作業領域では「11/64 ファイルを所有」だけだと 53 ファイルに所有者が無いように読めます。text は `索引された root（semantic）の 11 ファイルをすべて所有（管理対象 64 ファイルのうち 53 は索引の対象外）` と、三つの数の関係を示します。JSON は従来どおり `managedFiles`・`ownedFiles`・`unowned` を返します。
+- `-format text` は、大きな単位でも読めるように要約します。**宣言する意味**は Data・型を名前で示し、属性は件数にまとめます（JSON は全IDを保ちます）。**変更範囲**は「この単位の外から読む箇所」を一件ずつ位置つきで示し、同じ単位の中の参照はファイルごとの件数にまとめます。数が多くても、最初に見るのは外からの読取りです。
 - 参照は宣言とこの Load の Source Index の観測だけです。実行時に依存が満たされた証明ではありません。
 
 この投影は「どこから読むか」を答えます。実装済み・検証済み・実行時に依存が満たされることは答えません。それらは `tei validate`、`tei status`、実際の実行と、別の検証根拠で確かめます。
 
 ### README に差し込む
 
-`-format markdown` は、README にそのまま置ける独立した節を返します。
+`-format markdown` は、README にそのまま置ける独立した節を返します。次は
+`examples/project-index/nested` の実際の出力で、その README に載っているものと同じです
+（`TestTheDocumentedIndexBlockIsTheNestedExampleProjection` が、この節が現在の投影と
+一致することを検査します）。
 
 ```markdown
 <!-- project-index:start -->
 ## 設計資産の読み順
 
-- [設計資産](semantic/index.tei.md) — 販売と顧客の意味をまとめた作業領域の入口。
-  - [顧客](semantic/customer/index.tei.md) — 顧客の識別子と名前の意味。
+- [設計資産](semantic/index.tei.md) — 販売と顧客の意味をまとめた作業領域の入口。（読み順 1）
+  - [顧客](semantic/customer/index.tei.md) — 顧客の識別子と名前の意味。（読み順 2）
     - 最初に読む: [semantic/customer/customer.tei.md](semantic/customer/customer.tei.md)
+  - [販売](semantic/sales/index.tei.md) — 受注と、受注が読む顧客の意味をまとめる。（読み順 3）
+    - 最初に読む: [semantic/sales/order.tei.md](semantic/sales/order.tei.md)
 <!-- project-index:end -->
 ```
 
 - 開始・終了マーカーの間だけを丸ごと差し替えられます。周りの散文は触りません。
 - リンクは**作業領域のルートからの相対パス**です。README を別のディレクトリへ置く場合は、リンクの基準を読み手が調整してください。
-- 見出しは `## 設計資産の読み順` で、README-BDD の BDD 節とは別の見出しです。同じ README に併存させる前提で、BDD の節探索にこの節を BDD として読ませません。README-BDD 側の実装（#8817）との結合試験はまだ行っていません。
-- 生成した節は投影です。索引を直したら再生成し、古い節を残さないでください。
+- 見出しは `## 設計資産の読み順` で、README-BDD の BDD 節とは別の見出しです。同じ README に併存させる前提で、BDD の節探索にこの節を BDD として読ませません。
+- **節が古くなったことは検査で分かります。** `cmd/tei/project_index_readme_test.go` の `TestEveryIndexBlockInTheExamplesIsTheCurrentProjection` が、`examples/` 配下で `tei.workspace.yaml` と隣り合う README の `project-index:start`／`end` の間を**現在の投影と丸ごと比べ**、ずれていれば作り直すべき内容を示して落ちます。マーカーの無い README は対象外なので、読み順を載せない選択は自由です。
+- 生成した節は投影です。索引を直したら同じコマンドで作り直してください。手で書き足した行は検査で落ちます。
+
+`project-index` の指摘は `tei validate` からも見えます。`index.tei.md` が管理対象に無いファイルを `entry` で名指すような**読めない索引は `validate` が error として返し、`ok:false`・終了コード1** になります（`indexFindings`）。重複した `entry` のような助言は warning で、`ok:true` のままです。索引は任意なので、索引の無い作業領域の検証結果は変わりません。
+
+### 変更範囲が長くなったら、位置は JSON に残して要約する
+
+同じ単位の意味を、一つのファイルが何十箇所から読むことがあります（共有規則・共有データ）。
+`-format text` は、外からの読取りが**5 件を超えたら**、位置を一件ずつ並べる代わりに
+「N 件（M 単位・K ファイルから。位置は JSON の `readers`／`subtreeReaders` にある）」と
+数え、単位ごと・ファイルごとの件数を書きます。
+
+```
+80 件（1 単位・1 ファイルから。位置は JSON の subtreeReaders にある）
+  watch から 80 件
+  semantic/watch/reader.tei.md から 80 件
+```
+
+読者が最初に要るのは「誰がどこから手を伸ばしているか」と「どれくらいか」であり、
+バイト位置の一覧ではありません。位置は JSON に残るので、必要な呼び手は正確な箇所を
+取れます。5 件以下は一件ずつ位置つきで示します（小さい範囲ではその方が正確に読めます）。
+
+### 親の単位では、下位の意味が外から読まれるかを示す
+
+親の単位自身のファイルはほとんど意味を宣言しません（規則もデータも子にあります）。
+そのため親の **変更範囲（この単位の外から読む箇所）** は空になり、「この下位を変えても
+何も起きない」と読めます。そこで子を持つ単位には、**下位を含む変更範囲**を別に示します。
+
+```
+下位を含む変更範囲（この単位の下が宣言する意味を、外から読む箇所）:
+  下位が宣言する意味: 4 件
+  platform.contract.contract_id <- watch (使用) semantic/watch/reader.tei.md:7
+```
+
+- 数えるのは**下位（子孫）が宣言する意味**と、それを読む**下位の外**の箇所です。
+  下位の中で閉じる読取りは外からの変更ではないので出しません。
+- 空のときは「下位の外から読む箇所は観測されていない。未使用の証明ではない」と述べます。
+- 自身の変更範囲とは**別の節**です。二つの答えは別の問いに答えているので混ぜません。
+- 子を持たない単位（葉）では節ごと出ません。
+- JSON は `subtreeDeclares`（件数）と `subtreeReaders`（`subject`・`feature`・
+  `artifactPath`・`role`・`range`）を返します（0 件なら `omitempty` で省かれます）。
+
+### 親の単位では、下に何があるかを数字で示す
+
+大きな構成の入口では、`-trace <親のID> -format text` の **下位フィーチャ** が
+「この単位の下に N 単位（最大深さ D）、直下 M」と件数を述べ、各子に
+「下に何単位あるか」と「最初に読む文書」を添えます。直下が十を超えるときは
+十件で切り、残りを `…他 N` と書きます。
+
+一つの根の下に四十の単位がある作業領域では、名前だけを並べた一覧は
+読み順の計画になりません（どの子が三単位なのか三十単位なのか分からないためです）。
+件数と最初の文書があれば、読者は「まずこの子を読む」を決められます。
+
+### 索引が無いときに、次に置く場所を知る
+
+索引の無い作業領域は正常ですが、大きな設計資産では「索引は任意です」だけでは
+次の一歩が分かりません。`-format text` は、索引を置けるディレクトリと
+そのファイル数を並べます。
+
+```
+索引の候補（`.tei`／`.tei.md` を持つディレクトリ。source root: semantic）:
+  semantic/customer（1 件）
+  semantic/repair-intake（1 件）
+  semantic/sales（3 件）
+  semantic/security（2 件）
+一つ置くと、そのディレクトリが一つの単位になり、所有と読み順が投影されます。
+```
+
+候補は**索引が実際に読まれる root に限ります**。`reference/workspace` の
+`applications/order-entry/patterns` に `index.tei.md` を置く実験では、
+投影は `unindexed` のままで読まれませんでした。索引は `.tei.md` を読む
+authoring の root にだけ置けるので、`.tei.md` を持つ root だけを候補にします
+（`.tei` しか無い root では「候補なし」と明示します）。候補は**助言であって
+フィーチャではありません**。`index.tei.md` が宣言するまで、そのディレクトリは
+単位になりません。JSON の契約は変わりません。
+
 
 ### 記録した地図と比べる
 
