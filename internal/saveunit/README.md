@@ -122,6 +122,40 @@ type Store interface {
 
 実DBでの検収は `internal/saveunit/postgres_pg_test.go`（`TEI_SAVEUNIT_PG_DSN`）が行う。DSN未設定ならSKIPし、SKIPを成功とみなさない。
 
+### 明細の集合の照合（`detailGuard digest`）
+
+画面に表示した時と、保存の取引の中で照合する時とで、対応付けた明細の内容が違えば断る守り。照合した後の変更は対象に入らない。明細を書かず見出しだけを変える保存（承認など）でも使える。
+
+1. 画面は、明細と要約値を同じ読取り（同じスナップショット）で受け取る。後から要約値だけを読み直すと、画面に無い変更を見逃す。
+2. 保存は、読取り確定（READ COMMITTED）の取引で、見出しの行を `FOR UPDATE` でロックする。
+3. 次の文で明細を読み、要約値を作り直して `RelationChange.ExpectedDetailDigest` と比べる。違えば `SAVE_DETAIL_DIGEST_CONFLICT` で、何も書かない。
+4. 同じ取引で書いて確定する。
+
+要約値の計算は [`internal/detaildigest`](../detaildigest/detaildigest.go) の一つだけで、入口によらず同じ値になる。対象は対応付けた全項目である。
+
+| 場面 | 結果 | 確かめる試験 |
+| --- | --- | --- |
+| 明細の追加・変更・削除・付け替えが、照合の前に確定した | 競合 | `TestHeaderOnlyUpdateComparesTheLinesThatWereShown` |
+| 明細の書き手も、先に見出しをロックした。TEIの操作は、下の「明細を書く操作」のとおりこれに当たる | 書き手を待ち、確定した変更を見て競合にする | `TestShownLinesAndATEILineUpdateInProgress`、[`internal/standardadapter`](../standardadapter/collection_digest_lock_pg_test.go) の `TestConcurrentDigestSavesSerializeOnTheParentRow`、参照Hostの `TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown` |
+| 書き手が見出しをロックせず、照合の時点で確定していない（TEIの外の書き手） | **待たずに保存が確定する** | `TestShownLinesAndAWriterThatLeavesTheHeaderAlone` |
+| 同じ場面で、明細に見出しへの外部キーがあり、明細をこの見出しへ付けた | 書き手を待つ。ただし、外部キーの検査を確定まで遅らせる書き手（`DEFERRABLE` の制約）は、待たずに保存が確定する。外部キーがあっても、明細の値の変更・削除・この見出しから外す変更は待たない | `TestShownLinesAndAnAttachUnderAForeignKey` |
+| 明細が変わって元の値に戻った、対応付けていない列だけが変わった | 見つけない | [設計 §11](../../plan/design/MULTI_LEVEL_SAVE_INPUT_DESIGN_2026-12.md#11-ダイジェストの限界とどの守りが必要かの判断材料) |
+| `ExpectedDetailDigest` が空 | 照合しない。宣言があるのに要約値が無い要求は、`saveunit` を呼ぶ前に断る | `TestShownDigestLeftOutIsNotRefusedByTheSaveUnit` |
+
+**この守りは、保存した後の明細を固定しない。** 「承認した後は明細を変えない」が必要なら、明細を書くすべての処理が、先に見出しを `FOR UPDATE` でロックし、状態を確かめてから書く。TEIの操作はロックまで行う。見出しの状態は確かめないので、承認が確定した後の明細の変更は、そのままでは断らない。
+
+**明細を書く操作。** 明細を作る・変える・消すTEIの操作は、書く前に、その明細が属する見出しを `FOR UPDATE` でロックする（`LockGuardedHeaders`）。この保存機構と `internal/standardadapter` の1行の書込みが、同じ処理を使う。
+
+- ロックするのは、その見出しを更新する能力のどれかが `detailGuard` を宣言しているときだけである。宣言のない親子では、関係のない書込みどうしを待たせない。
+- 付け替えでは、前の見出しと後の見出しの両方をロックする。待つ間に明細が別の見出しへ移っていれば、移った先もロックする。
+- どの見出しにも属さない明細には、ロックする相手がない。その明細が、読んだ直後に別の書き手によって見出しへ付いた場合は守れない。
+- DBの利用者には、見出しの表の更新権限が要る（`FOR UPDATE` の条件）。行ロックのないSQLiteでは何もしない。
+
+呼ぶ側の前提は次の二つ。
+
+- **分離のレベル**：`ReadCommittedUnitOfWork` で始める。REPEATABLE READ以上では、ロックを待った後も待つ前の明細を読む。接続の既定が `read committed` でなければ、`CheckDefaultIsolation` が起動時に、`ReadCommittedUnitOfWork` が保存のたびに `ENVIRONMENT_PREREQUISITE_MISMATCH` で断る。保存ごとにも見るのは、接続を結び直すと既定が変わりうるためである。
+- **比べる関係**：見出しだけを変える操作は関係を名指さないので、見出しの「多」の関係がちょうど一つでなければ断る（`semantic.GuardedDetailRelation`）。
+
 ### DBアダプタの実装指針
 
 実際のDBアダプタ（PostgreSQL, SQLite等）は以下の責務を持つ:
