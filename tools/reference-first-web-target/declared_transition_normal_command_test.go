@@ -25,6 +25,7 @@ import (
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 	webcomposition "tei/reference/web-composition/go-host"
+	"tei/tools/internal/postgresdb"
 	operationresultdisplay "tei/tools/reference-operation-result-display"
 )
 
@@ -1023,7 +1024,8 @@ func TestTheDeclaredDetailGuardComparesFixedLengthText(t *testing.T) {
 }
 
 // Lines holding a day and a moment are guarded too (#9009). The application's
-// session runs in another time zone than the Host's.
+// session runs in another time zone than the Host's, and the database is set to a
+// DateStyle other than ISO for both.
 func TestTheDeclaredDetailGuardComparesDaysAndMoments(t *testing.T) {
 	db := normalStartDB(t)
 	normalStartLineTables(t, db)
@@ -1051,14 +1053,26 @@ func TestTheDeclaredDetailGuardComparesDaysAndMoments(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	host := build.hostCommand(t, root, os.Getenv("TEI_TEST_POSTGRES_DSN"))
-	startDetailGuardProcess(t, host.cmd, host.address, host.stderr)
 	parsed, err := url.Parse(os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	if err != nil {
 		t.Fatal("TEI_TEST_POSTGRES_DSN is not a URL")
 	}
 	query := parsed.Query()
+	query.Set("datestyle", "SQL, DMY")
 	query.Set("timezone", "Asia/Tokyo")
+	parsed.RawQuery = query.Encode()
+	hostDB, err := postgresdb.OpenSQL(parsed.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hostDB.Close()
+	var dateStyle string
+	if err := hostDB.QueryRow("show datestyle").Scan(&dateStyle); err != nil || dateStyle != "ISO, DMY" {
+		t.Errorf("the Host's DateStyle is %q (%v), want ISO output with the configured field order", dateStyle, err)
+	}
+	host := build.hostCommand(t, root, parsed.String())
+	startDetailGuardProcess(t, host.cmd, host.address, host.stderr)
+	query.Set("timezone", "America/New_York")
 	parsed.RawQuery = query.Encode()
 	address := freeLoopbackAddress(t)
 	cmd := exec.Command(build.generate(t, root), "-serve")
@@ -1077,10 +1091,17 @@ func TestTheDeclaredDetailGuardComparesDaysAndMoments(t *testing.T) {
 		{"day changed", `update public.order_lines set shipped_on='2026-12-02' where order_line_id=1`, true},
 		{"moment changed by one microsecond", `update public.order_lines set received_at='2026-12-01 00:00:00.123457+00' where order_line_id=1`, true},
 		{"moment cleared", `update public.order_lines set received_at=null where order_line_id=1`, true},
+		{"moment before the year 1 in UTC changed", `update public.order_lines set received_at='0001-01-01 00:00:00.000001+09' where order_line_id=2`, true},
+		{"moment at the end of 9999 changed", `update public.order_lines set received_at='9999-12-31 23:59:59.000001+00' where order_line_id=3`, true},
 	} {
 		t.Run(scene.name, func(t *testing.T) {
 			detailGuardReset(t, db)
-			detailGuardExec(t, db, `update public.order_lines set shipped_on='2026-12-01', received_at='2026-12-01 00:00:00.123456+00' where order_line_id=1`)
+			// Line 2 holds a moment a caller could not write (year 0 in UTC); the set
+			// is still compared, so it stops neither the page nor a save. Line 3 holds
+			// the last second of 9999 in UTC, the year 10000 in the Host's zone.
+			detailGuardExec(t, db, `update public.order_lines set shipped_on='2026-12-01', received_at='2026-12-01 00:00:00.123456+00' where order_line_id=1`,
+				`update public.order_lines set received_at='0001-01-01 00:00:00+09' where order_line_id=2`,
+				`update public.order_lines set received_at='9999-12-31 23:59:59+00' where order_line_id=3`)
 			body := chain.guardedBody(t)
 			if scene.change != "" {
 				detailGuardExec(t, db, scene.change)
