@@ -21,10 +21,15 @@ jobs:
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          set -e; X=0; go build -o /tmp/tei-main ./cmd/tei; git checkout -q 15d793333410b652f13e3d13051ad99e89cc71e5; go build -o /tmp/tei-nd ./cmd/tei; go vet ./internal/database/providers/sqlite
-          go test -count=1 ./internal/database/providers/sqlite ./internal/database/migration ./internal/database/realization || X=1
-          git checkout -q 9cee9d04f1818f8be78fe3fd841836941f093b02; git config user.name x; git config user.email x@example.invalid
-          for r in 48e442d298866d5e68e36a4a46267c03db9e77c2 15d793333410b652f13e3d13051ad99e89cc71e5 origin/fix/7154-name-unresolved-comparison; do git merge -q --no-edit $r; done; sed -i 's/ReferencedSchema: meta.ReferencedSchema/ReferencedSchema: meta.Schema/' internal/database/providers/sqlite/provider.go; git diff --stat; go build -o /tmp/tei ./cmd/tei
-          go test -count=1 ./internal/database/... ./cmd/tei ./internal/adoption/... > /tmp/t || echo rec-tests-fail; grep -c '^ok' /tmp/t; grep -E '^(FAIL|---| +---|.*_test.go)' /tmp/t | cut -c1-300 || true
-          python3 review/checks/comp.py "$PWD" pr=/tmp/tei main=/tmp/tei-main nd=/tmp/tei-nd || X=1
+          set -e; X=0; go build -o /tmp/tei-main ./cmd/tei
+          git checkout -q 15d793333410b652f13e3d13051ad99e89cc71e5; go build -o /tmp/tei-nd ./cmd/tei
+          git checkout -q 8ffddd1b39a4e085d18d35b84f331872741fbe9a; go build -o /tmp/tei-fk ./cmd/tei; go vet ./internal/database/providers/sqlite
+          git checkout -q 9cee9d04f1818f8be78fe3fd841836941f093b02 -- internal/database/providers/sqlite/migration_sql.go; go test -count=1 -run ResolvedNamespace ./internal/database/providers/sqlite > /tmp/m && echo "NG renderer mutant survived" || echo "ok  renderer mutant fails"
+          git checkout -q 8ffddd1b39a4e085d18d35b84f331872741fbe9a -- . ; git checkout -q 9cee9d04f1818f8be78fe3fd841836941f093b02 -- internal/database/providers/sqlite/provider.go; go test -count=1 -run ResolvedNamespace ./internal/database/providers/sqlite > /tmp/m && echo "NG observation mutant survived" || echo "ok  observation mutant fails"
+          git reset -q --hard 8ffddd1b39a4e085d18d35b84f331872741fbe9a
+          git config user.name x; git config user.email x@example.invalid
+          for r in 48e442d298866d5e68e36a4a46267c03db9e77c2 15d793333410b652f13e3d13051ad99e89cc71e5 origin/fix/7154-name-unresolved-comparison; do git merge -q --no-edit $r; done; go build -o /tmp/tei ./cmd/tei
+          go test -count=1 ./internal/database/... ./internal/adoption/... ./cmd/tei > /tmp/t & T=$!
+          python3 review/checks/comp.py "$PWD" pr=/tmp/tei main=/tmp/tei-main nd=/tmp/tei-nd fk=/tmp/tei-fk || X=1
+          wait $T || X=1; grep -c '^ok' /tmp/t; grep -E '^(FAIL|---| +---|.*_test.go)' /tmp/t | cut -c1-300 || true
           exit $X

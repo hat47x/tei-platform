@@ -115,11 +115,22 @@ def fkws():
     f("databases/sales-core/persistence/o.tei","persist sales_core.o {\n    database sales_core\n    semantic s.o\n    table public.o\n\n    column s.o.id -> id storage int64 required\n    column s.o.pid -> pid storage int64 required\n    column s.o.note -> note storage text optional\n\n    primary-key s.o.id\n\n    foreign-key f_same {\n        source s.o.pid\n        references sales_core.p\n        target s.p.id\n    }\n}\n")
     return w
 ND=os.path.abspath(BIN["nd"]); H='CREATE TABLE tei_migration_history("database" text NOT NULL,"version" text NOT NULL,"state" text NOT NULL,"checksum" text NOT NULL,"applied_at" text NOT NULL,"tool" text NOT NULL,PRIMARY KEY("database","version"));'
-print("## main alone: a database TEI's own SQL created, model unchanged")
-w=fkws(); r0=subprocess.run([M,"desired-schema","-workspace",w[0],"-database","sales_core","-provider","sqlite","-format","sql"],capture_output=True,text=True); assert r0.returncode==0,r0.stderr
-for who,x in (("main",M),("patched",B)): p=db2(r0.stdout); g=plan2("sqlite",w[0],p,b=x); ck("own database: "+who,g[0]==2 and "table rebuild" in g[2] if who=="main" else g[0]==0 and g[1]==[],g)
-print("## #9453 composed: a key without its columns plans like one that names them")
 DB="CREATE TABLE p(id INTEGER NOT NULL, PRIMARY KEY(id)); INSERT INTO p VALUES(5); CREATE TABLE o(id INTEGER NOT NULL, pid INTEGER NOT NULL%s, PRIMARY KEY(id), CONSTRAINT f_same FOREIGN KEY(pid) REFERENCES p%s); INSERT INTO o VALUES(7,5%s);"
+FKB=os.path.abspath(BIN["fk"])
+print("## a foreign key in the model, main alone and with the fix")
+def sql(x): r=subprocess.run([x,"desired-schema","-workspace",fkws()[0],"-database","sales_core","-provider","sqlite","-format","sql"],capture_output=True,text=True); assert r.returncode==0,r.stderr; return r.stdout
+def load(t):
+    try: return db2(t)
+    except sqlite3.Error as e: return "SQLITE: "+str(e)
+r=load(sql(M)); ck("main: its own SQL is a syntax error",r.startswith("SQLITE: near"),(r,[l for l in sql(M).splitlines() if "REFERENCES" in l]))
+g=plan2("sqlite",fkws()[0],db2(DB%(", note TEXT","(id)",",NULL")),b=M); ck("main: a matching database is refused",g[0]==2 and "table rebuild" in g[2],g)
+for who,x in (("alone",FKB),("composed",B)):
+    p=load(sql(x)); assert not p.startswith("SQLITE"),p; g=plan2("sqlite",fkws()[0],p,b=x); ck("its own SQL loads and nothing is left to change: "+who,g[0]==0 and g[1]==[],g)
+    c=sqlite3.connect(p); c.execute("PRAGMA foreign_keys=ON"); c.execute("INSERT INTO p VALUES(5)"); c.execute("INSERT INTO o VALUES(7,5,NULL)"); 
+    try: c.execute("INSERT INTO o VALUES(8,6,NULL)"); e="accepted"
+    except sqlite3.Error as z: e=str(z)
+    c.close(); ck("the key is enforced: "+who,e=="FOREIGN KEY constraint failed",e)
+print("## #9453 composed: a key without its columns plans like one that names them")
 def pair(label,make,w,want):
     r=[]
     for cols in ("(id)",""):
