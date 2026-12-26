@@ -47,7 +47,7 @@
 3. 実装→実行→観測→修正を繰り返す。実際の利用経路で確認し、必要な場合は別ロールへ独立レビューを委任する。テストを通すために要求や期待値を都合よく書き換えない。
 4. 失敗時はまず再現条件を限定し、既存の知識・診断・代替手段を調べる。同じ失敗を独立に2回試して改善しないときは[既存の委任・エスカレーション手順](../tools/reference-external-role-dispatcher/AGENT_ROLE_AND_HARNESS_OPERATIONS.md)に従う。設計の難所は適切なロールへ渡し、応答を待つ間は依存しない作業を進める。
 5. 区切りのよい変更をcommitし、Issue/PRに到達点、未達、次の作業、依存、検証・対象版を残す。中断やコンテキスト圧縮後もこれらから再開する。DSHの他セッション参照は補助とし、チャット履歴だけに知識を閉じ込めない。
-6. §1–2に従って再利用できる知見を還元し、必要な検証を通して統合する。ゴールが未達で、独立した作業が残る間は、次の単位へ進む。
+6. §1–2に従って再利用できる知見を還元し、必要な検証を通して統合する。実装から見つけた設計の不足・過剰・矛盾も、[作業ガイド §5](agent-development-guide.md#5-変更検証統合の規約)に従い周辺の設計・関連図表と上位の仕様・価値へ遡って確かめ、既存の正本へ返す。ゴールが未達で、独立した作業が残る間は、次の単位へ進む。
 
 人に戻すのは、既存の権限・方針では決められない事項やADR-0035の人による確認が必要な効果に限定する。問題のある部分だけ保留し、可逆な調査、設計候補、隔離した試験、別の作業は進める。人に問い合わせる際は、観測事実、選択肢、推奨案、判断しない場合の影響をまとめる。A3の条件を満たさない統合は行わない。
 
@@ -67,7 +67,7 @@
 | 同じ事実を複数の入口（GUI・CLI・API・対話）が別々に導出する | 操作契約は既に一つでも、属性ごとの初期値・必須・編集可否・選択範囲・検査・関連更新は入口ごとに別々に計算されていた。2026-12-09、これらを属性操作契約（`tei.operations.attribute-contract/v0`）として**一度だけ**導出し、全入口が同じ値を読むことを「独立Expected・消費者間一致・宣言変更の負例」の3種で固定した。**宣言が無い項目を空配列や`false`で表さない**（「選択肢なし」「禁止」と読まれる）。`state`と`reason`を運び、APIは標準キーワードに無いものを`x-tei-`拡張と`unresolved`へ分ける。**`value`は、DDLのDEFAULT／許容値検査／初期値提案のどれかを決めてから初めて契約に載せる**——決めずに「既定値」として出すと、意味が物理の宣言を上書きしたことになる。[設計](../plan/design/ATTRIBUTE_OPERATION_CONTRACT_2026-12.md) |
 | 実DBの読みと更新の検証 | [NOW](../plan/NOW.md)の第一Web到達点。実DB読取り、画面表示、業務更新・Commit・Receiptを混同せず、実際の操作経路と独立Expectedで確かめる |
 | Source移動・保存競合 | [#4583](https://github.com/hat47x/tei-platform/issues/4583)と[NOW](../plan/NOW.md)のStudio到達点。原byteの一致と書込資格・現在位置・履歴の検出を区別する |
-| 実装からの設計改善 | [作業ガイド §6](agent-development-guide.md#6-ai協業と作業別ガイド)。仕様発掘・実装フィードバック・三要素分析に返す |
+| 実装からの設計改善 | [作業ガイド §5](agent-development-guide.md#5-変更検証統合の規約) 0.と§6。実装担当も周辺設計・関連図表・上位根拠を確認し、見つけた不足・過剰・矛盾を既存の正本へ返す |
 | 公開文書・規約・計画を変更する | 変更の前に`python3 -B tools/check-public-boundary/check.py --root .`を実行する。CIの`repository-health`は`repository-health-check.sh`より前にこの検査を走らせるため、ローカルで先に落とすと手戻りが小さい。非公開資料の書き方は[文書品質 §11.1](documentation-quality.md#111-非公開資料を指すときの書き方)。[作業ガイド §1](agent-development-guide.md#まず使う検査コマンド) |
 | 証拠に基づく自律統合 | [ADR-0035](../plan/adr/0035-autonomy-levels-and-verification-packets.md)と[CONTRIBUTING](../CONTRIBUTING.md)。対象head、許可範囲、必要な検証を照合する |
 | DSHセッションの活動を機械で読む | `tools/dsh-session-evidence/collect-session.mjs` は永続Session Log（`session.v4.jsonl.zstd`）の**全zstd frame**を展開し、Tool call↔result相関・TEI argv分類・Skill記録を出す。単一frame復号は先頭だけを返す偽陰性になる。CLI呼出は `tei.exe` だけでなく `go run ./cmd/tei` も数える（`viaGoRun`）。収集は観測であり、正答・意味受理・権限の証明ではない（[#2509](https://github.com/hat47x/tei-platform/issues/2509)）。回帰テストは `tools/repository-node-tests` が `go test ./...` の一部として実行する |
