@@ -10,10 +10,11 @@ import "regexp"
 // name missing from a list hides its tests from the check without failing (#8494).
 const dsnNamePattern = `TEI[A-Za-z0-9_]*_DSN|POSTGRES_DSN`
 
-// dsnRunByScript names the DSNs whose tests a workflow runs through a script, a
-// command this scan cannot read. The value is that script; it has to refuse a SKIP.
-var dsnRunByScript = map[string]string{
-	"TEI_ORHC_ADMIN_DSN": "tools/verify-order-rollout-host-continuity.py",
+// dsnRunByScript names, as package and DSN, the tests a workflow runs through a
+// script, a command this scan cannot read. The value is that script; it has to
+// refuse a SKIP. Another package that reads the same DSN stays in the check.
+var dsnRunByScript = map[[2]string]string{
+	{"tools/reference-order-rollout-host-continuity", "TEI_ORHC_ADMIN_DSN"}: "tools/verify-order-rollout-host-continuity.py",
 }
 
 // dsnEnvRe finds the DSN variables a workflow names: job env, step env and
