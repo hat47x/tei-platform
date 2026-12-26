@@ -20,6 +20,7 @@ import (
 // typedValueWorld is one Data with a truth and omittable date, time, number and
 // text values, and the create and the update a page sends for it.
 func typedValueWorld() ir.World {
+	markLength := 3
 	attributes := []semantic.Attribute{
 		{ID: "crm.contact.contact_id", Symbol: "contact_id", TypeRef: "std.integer", Required: true},
 		{ID: "crm.contact.active", Symbol: "active", TypeRef: "std.boolean", Required: true},
@@ -27,7 +28,7 @@ func typedValueWorld() ir.World {
 		{ID: "crm.contact.due", Symbol: "due", TypeRef: "std.date"},
 		{ID: "crm.contact.credit", Symbol: "credit", TypeRef: "std.decimal"},
 		{ID: "crm.contact.visits", Symbol: "visits", TypeRef: "std.integer"},
-		{ID: "crm.contact.memo", Symbol: "memo", TypeRef: "std.text"},
+		{ID: "crm.contact.memo", Symbol: "memo", TypeRef: "crm.mark", MaxLength: &markLength},
 		{ID: "crm.contact.seen", Symbol: "seen", TypeRef: "std.datetime"},
 		{ID: "crm.contact.call_at", Symbol: "call_at", TypeRef: "std.time"},
 	}
@@ -55,8 +56,11 @@ func typedValueWorld() ir.World {
 	}
 	world := ir.World{
 		Applications: []application.Application{{ID: "crm_app", SemanticUses: []core.CanonicalID{"crm"}}},
-		Semantics:    []semantic.Namespace{{ID: "crm", Data: []semantic.Data{{ID: "crm.contact", Attributes: attributes}}}},
-		Persistence:  []persistence.Mapping{mapping},
+		Semantics: []semantic.Namespace{{
+			ID: "crm", Data: []semantic.Data{{ID: "crm.contact", Attributes: attributes}},
+			Types: []semantic.Type{{ID: "crm.mark", Symbol: "mark", Kind: semantic.TypeAlias, Underlying: "std.text", Values: []string{"x", "ABCD"}}},
+		}},
+		Persistence: []persistence.Mapping{mapping},
 	}
 	for _, kind := range []semantic.DataEffectKind{semantic.DataEffectCreate, semantic.DataEffectUpdate} {
 		id := core.CanonicalID("crm.contact." + string(kind))
@@ -205,6 +209,13 @@ func TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues(t *testing.T) {
 	refuseInput(t, invoker, typedValueRequest(create, "3", "", "2026-12-24", "", "", "", ""), "active")
 	refuseInput(t, invoker, typedValueRequest(create, "3", "true", "2026-12-24", "2026-02-30", "", "", ""), "due")
 	refuseInput(t, invoker, typedValueRequest(create, "3", "true", "2026-12-24", " ", "", "", ""), "due")
+	// The column is text, so only the attribute's max-length holds this one.
+	refuseInput(t, invoker, typedValueRequest(create, "3", "true", "2026-12-24", "", "", "", "ABCD"), "memo")
+	for _, outside := range []string{"y", " "} {
+		if _, err := invoker.Invoke(ctx, typedValueRequest(create, "3", "true", "2026-12-24", "", "", "", outside)); err == nil {
+			t.Fatalf("memo %q is outside its declared values and was stored", outside)
+		}
+	}
 	missing := typedValueRequest(create, "3", "true", "2026-12-24", "", "", "", "")
 	delete(missing.Inputs, "due")
 	refuseInput(t, invoker, missing, "due")
@@ -214,8 +225,13 @@ func TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues(t *testing.T) {
 
 	// The truth the caller read decides whether the update applies.
 	change := typedValueRequest(update, "1", "false", "2026-12-24", "2027-01-31", "12.50", "0", "x")
-	truth := "false"
+	truth, old := "false", "ABCD"
 	change.ExpectedState = map[string]*string{"active": &truth}
+	for name, value := range change.Inputs { // every other value is the stored one
+		if name != "contact_id" && name != "active" {
+			change.ExpectedState[name] = &value
+		}
+	}
 	var conflict *saveunit.ExpectedStateConflict
 	if _, err := invoker.Invoke(ctx, change); !errors.As(err, &conflict) {
 		t.Fatalf("err=%v, want the expected-state conflict", err)
@@ -224,4 +240,135 @@ func TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues(t *testing.T) {
 	truth = "true"
 	invoke(change)
 	stored(strings.Replace(created, "1|t|", "1|f|", 1))
+	// A value longer than its declared length is refused when changed and kept when it was already there.
+	change.Inputs["memo"], truth = "ABCD", "false"
+	refuseInput(t, invoker, change, "memo")
+	if _, err := db.ExecContext(ctx, `update public.pg_typed_contacts set memo = 'ABCD' where contact_id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	change.ExpectedState["memo"] = &old
+	invoke(change)
+	stored(strings.Replace(strings.Replace(created, "1|t|", "1|f|", 1), "[x]", "[ABCD]", 1))
+	// A choice left empty is one an update may send back.
+	change.Inputs["memo"], truth = "", "false"
+	invoke(change)
+	stored(strings.Replace(strings.Replace(created, "1|t|", "1|f|", 1), "[x]", "[]", 1))
+}
+
+// A caller may state what it read in the typed field, under a reserved input
+// name, by the attribute's full or local name, or in both places. An old value
+// wider than its column is kept under every spelling, and only a changed one is
+// asked whether it fits.
+func TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres(t *testing.T) {
+	const databaseName = "tei_command_pg_e2e"
+	dsn := os.Getenv("TEI_COMMAND_STORE_PG_DSN")
+	if dsn == "" {
+		t.Skip("real PostgreSQL evidence unavailable: TEI_COMMAND_STORE_PG_DSN unset")
+	}
+	if os.Getenv("TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatal("refusing to create public.pg_read_spellings without the explicit disposable database confirmation")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var actual string
+	if err := db.QueryRow("select current_database()").Scan(&actual); err != nil || actual != databaseName {
+		t.Fatalf("isolated database check failed: actual=%q err=%v", actual, err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.pg_read_spellings`) })
+	if _, err := db.Exec(`drop table if exists public.pg_read_spellings;
+		create table public.pg_read_spellings (contact_id bigint primary key, credit numeric, visits bigint not null)`); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+
+	const full, local = "crm.contact.credit", "credit"
+	text := func(value string) *string { return &value }
+	none := map[string]string{}
+	for _, immutable := range []bool{false, true} {
+		world, precision, scale := typedValueWorld(), 12, 3
+		data, mapping := &world.Semantics[0].Data[0], &world.Persistence[0]
+		data.Attributes = []semantic.Attribute{data.Attributes[0], data.Attributes[4], data.Attributes[5]}
+		data.Attributes[1].Immutable = immutable
+		data.Attributes[2].Required = true
+		mapping.Columns = []persistence.ColumnMapping{mapping.Columns[0], mapping.Columns[4], mapping.Columns[5]}
+		mapping.Columns[2].Nullability = persistence.Required
+		mapping.Columns[1].Precision, mapping.Columns[1].Scale = &precision, &scale
+		mapping.Table, mapping.VersionAttribute = "public.pg_read_spellings", "crm.contact.visits"
+		update := &world.Semantics[0].Capabilities[1]
+		update.Inputs = []semantic.Parameter{update.Inputs[0], update.Inputs[4]}
+		mappings, err := command.PostgresMappingsFromWorld(world)
+		if err != nil {
+			t.Fatalf("mappings: %v", err)
+		}
+		store, err := saveunit.NewPostgresStore(db, command.WorldSemantics{World: world}, mappings)
+		if err != nil {
+			t.Fatalf("store: %v", err)
+		}
+		invoker := command.Invoker{
+			World: world, Executor: command.PostgresDataExecutor{World: world, Store: store},
+			UnitOfWork: &command.MemoryUnitOfWork{}, Authorizer: command.ReferenceAuthorizer{},
+		}
+		changed, differs := "applied", "COMMAND_RESOURCE_CONFLICT"
+		if immutable {
+			changed, differs = "COMMAND_BUSINESS_DENIED", "COMMAND_BUSINESS_DENIED"
+		}
+		for _, c := range []struct {
+			name, sent, version string
+			typed               map[string]*string
+			reserved            map[string]string
+			want                string
+		}{
+			{"reserved full name", "1.2345", "7", nil, map[string]string{full: "1.2345"}, "applied"},
+			{"reserved local name", "1.2345", "7", nil, map[string]string{local: "1.2345"}, "applied"},
+			{"typed full name", "1.2345", "7", map[string]*string{full: text("1.2345")}, none, "applied"},
+			{"typed local name", "1.2345", "7", map[string]*string{local: text("1.2345")}, none, "applied"},
+			{"both agree", "1.2345", "7", map[string]*string{full: text("1.2345")}, map[string]string{full: "1.2345"}, "applied"},
+			{"both agree, two names", "1.2345", "7", map[string]*string{full: text("1.2345")}, map[string]string{local: "1.2345"}, "applied"},
+			{"both disagree", "1.2345", "7", map[string]*string{full: text("1.2345")}, map[string]string{full: "1.5"}, "INVALID_COMMAND_INPUT"},
+			{"both disagree, two names", "1.2345", "7", map[string]*string{full: text("1.2345")}, map[string]string{local: "1.5"}, "INVALID_COMMAND_INPUT"},
+			{"read value was NULL", "1.2345", "7", map[string]*string{full: nil}, none, "INVALID_COMMAND_INPUT"},
+			{"nothing read", "1.2345", "7", nil, none, "INVALID_COMMAND_INPUT"},
+			{"changed, does not fit", "1.2346", "7", map[string]*string{full: text("1.2345")}, none, "INVALID_COMMAND_INPUT"},
+			{"changed, fits", "2.5", "7", map[string]*string{full: text("1.2345")}, none, changed},
+			{"false read value", "9.8765", "7", map[string]*string{full: text("9.8765")}, none, differs},
+			{"stale version", "1.2345", "6", map[string]*string{full: text("1.2345")}, none, "COMMAND_RESOURCE_CONFLICT"},
+		} {
+			if _, err := db.Exec(`delete from public.pg_read_spellings; insert into public.pg_read_spellings values (1, 1.2345, 7)`); err != nil {
+				t.Fatalf("seed: %v", err)
+			}
+			row := func() (credit, visits, writer string) {
+				if err := db.QueryRow(`select credit::text, visits::text, xmin::text from public.pg_read_spellings`).Scan(&credit, &visits, &writer); err != nil {
+					t.Fatalf("read back: %v", err)
+				}
+				return
+			}
+			_, _, before := row()
+			inputs := map[string]string{"contact_id": "1", "credit": c.sent}
+			for attribute, value := range c.reserved {
+				inputs["expected:"+attribute] = value
+			}
+			_, err := invoker.Invoke(context.Background(), command.Request{
+				Application: "crm_app", Pattern: "crm_app.update", Capability: "crm.contact.update",
+				Inputs: inputs, ExpectedState: c.typed, ExpectedVersion: &c.version,
+			})
+			got := "applied"
+			var refusal *command.ExecutionError
+			if errors.As(err, &refusal) {
+				got = refusal.Code
+			} else if err != nil {
+				got = err.Error()
+			}
+			credit, visits, writer := row()
+			wantCredit, wantVisits := "1.2345", "7"
+			if c.want == "applied" {
+				// An unchanged value is still a write: the version advances.
+				wantCredit, wantVisits = c.sent, "8"
+			}
+			if got != c.want || credit != wantCredit || visits != wantVisits || (writer == before) != (c.want != "applied") {
+				t.Errorf("immutable=%v %s: got %s credit=%s visits=%s rewritten=%v, want %s (%v)", immutable, c.name, got, credit, visits, writer != before, c.want, err)
+			}
+		}
+	}
 }
