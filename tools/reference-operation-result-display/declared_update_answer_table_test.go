@@ -19,7 +19,7 @@ type declaredUpdateAnswerRow struct {
 // carry another JSON type are only meaningful to the screen. The counts are
 // pinned so that rows cannot silently drop out of this test.
 func TestDeclaredUpdateAnswerMatchesTheSharedTable(t *testing.T) {
-	const wantRun, wantTypeInvalid = 163, 40
+	const wantRun, wantTypeInvalid = 171, 40
 	raw, err := os.ReadFile(filepath.Join("testdata", "declared_update_answers.json"))
 	if err != nil {
 		t.Fatal(err)
