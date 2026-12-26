@@ -1,6 +1,0 @@
-namespace sales
-
-validation sales.order.lines.name_unique relation-unique {
-	relation sales.order.lines
-	attribute sales.order_line.name
-}

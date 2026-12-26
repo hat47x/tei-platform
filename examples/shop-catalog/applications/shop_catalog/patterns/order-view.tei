@@ -1,4 +1,0 @@
-pattern shop_catalog.order_view browse {
-    data shop.order
-    query shop_catalog.order_view
-}
