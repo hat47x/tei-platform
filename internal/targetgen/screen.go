@@ -78,7 +78,7 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 {{end}}
 {{if .SelectedMissing}}<p class="selected-missing">The selected key is not in this result.</p>{{end}}
 {{if .OperationForms}}<section class="operations"><h2>Operations on the selected row</h2>
-{{range .OperationForms}}<form class="operation" method="post" action="{{.Route}}" data-operation-id="{{.ID}}" data-target-key="{{$.SelectedToken}}" data-body="{{.Body}}" onsubmit="return screenOperationSubmit(event, this)">
+{{range .OperationForms}}<form class="operation" method="post" action="{{.Route}}" data-operation-id="{{.ID}}" data-target-key="{{$.SelectedToken}}" data-body="{{.Body}}"{{if .Recovery}} data-recovery="{{.Recovery}}" data-recovery-row="{{$.RecoveryRow}}"{{end}} onsubmit="return screenOperationSubmit(event, this)">
 <h3>{{.ID}}</h3>
 {{range .Mutable}}<label>{{.Name}} <input name="{{.Name}}" value="{{.Value}}"></label>
 {{end}}<button type="submit">Send operation</button>
@@ -360,6 +360,7 @@ function screenOperationAccept(form, id, seq, target, answer, rereadFailed, afte
   if (!stale) { screenOperationState.appliedSeq[target] = seq; }
   screenOperationState.completed[id] = {seq: seq, target: target, view: view, answer: answer};
   screenOperationRender(form, id, view, stale);
+  if (form.hasAttribute("data-recovery")) { screenRecoveryResult(form, view); }
   if (view.category === "confirmed" && !rereadFailed) {
     fetch(window.location.href, {method: "GET", cache: "no-store", credentials: "same-origin"})
       .then(function(response) {
@@ -406,6 +407,8 @@ function screenOperationSubmit(event, form) {
   var body;
   try { body = JSON.parse(form.getAttribute("data-body")); } catch (error) { return false; }
   new FormData(form).forEach(function(value, name) { body[name] = value; });
+  var headers = {"Content-Type": "application/json"};
+  if (form.hasAttribute("data-recovery") && !screenRemember(form, body, headers)) { return false; }
   var button = form.querySelector('button[type="submit"]');
   if (button) { button.disabled = true; }
   var slot = form.querySelector(".operation-answer");
@@ -414,7 +417,7 @@ function screenOperationSubmit(event, form) {
   screenOperationState.pending[id] = {seq: seq, target: target};
   fetch(form.getAttribute("action"), {
     method: "POST",
-    headers: {"Content-Type": "application/json"},
+    headers: headers,
     body: JSON.stringify(body),
     credentials: "same-origin"
   }).then(function(response) {
@@ -430,7 +433,7 @@ function screenOperationSubmit(event, form) {
   });
   return false;
 }
-</script>{{end}}</main>
+` + screenRecoveryScript + `</script>{{end}}` + screenResumePanel + `</main>
 </body>
 </html>
 `
@@ -490,7 +493,7 @@ func screenOperationFormsFor(row readerRow) []screenOperationForm {
 		if err != nil {
 			continue
 		}
-		out = append(out, screenOperationForm{ID: operation.ID, Route: operation.Route, Body: string(raw), Mutable: controls})
+		out = append(out, screenOperationForm{ID: operation.ID, Route: operation.Route, Recovery: screenRecoveryFor[operation.ID], Body: string(raw), Mutable: controls})
 	}
 	return out
 }
@@ -693,6 +696,32 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("type screenAnswer struct{ State string }\n\n")
 
 	specs := operationScreenSpecs(operations, reader)
+	// The explicit writer is scoped to its operation. Do not attach recovery
+	// metadata to another form sharing the same reader or row.
+	b.WriteString("var screenRecoveryFor = map[string]string{\n")
+	for _, operation := range operations {
+		if operation.Writer != "" {
+			fmt.Fprintf(b, "\t%s: fmt.Sprintf(\"%%x\", sha256.Sum256([]byte(%s))),\n", quote(operation.ID), quote(operation.ID+"@"+operation.Writer+"@"+operation.Revision))
+		}
+	}
+	b.WriteString("}\n\n")
+	b.WriteString(`func (d screenData) RecoveryRow() string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(d.SelectedToken)))
+}
+
+// A search can return no rows at all. Routes come from this generation,
+// never from the browser's saved data.
+func (screenData) RecoverySources() map[string]string {
+	sources := make(map[string]string)
+	for _, operation := range screenOperations {
+		if source := screenRecoveryFor[operation.ID]; source != "" {
+			sources[operation.Route] = source
+		}
+	}
+	return sources
+}
+
+`)
 	b.WriteString("// screenOperationField names one operation input and the displayed Attribute that supplies it.\n")
 	b.WriteString("type screenOperationField struct {\n\tName string\n\tAttribute string\n}\n\n")
 	b.WriteString("// screenOperationSpec is one declared operation whose readable material exists in this screen.\n")
@@ -700,7 +729,7 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	b.WriteString("// screenOperationControl is one editable mutable input for the selected row.\n")
 	b.WriteString("type screenOperationControl struct {\n\tName string\n\tValue string\n}\n\n")
 	b.WriteString("// screenOperationForm is the operation submission material for the selected row.\n")
-	b.WriteString("type screenOperationForm struct {\n\tID string\n\tRoute string\n\tBody string\n\tMutable []screenOperationControl\n}\n\n")
+	b.WriteString("type screenOperationForm struct {\n\tID string\n\tRoute string\n\tRecovery string\n\tBody string\n\tMutable []screenOperationControl\n}\n\n")
 	b.WriteString("// screenOperations are the declared operations this screen's reader can materialize from a row.\n")
 	b.WriteString("var screenOperations = []screenOperationSpec{\n")
 	for _, spec := range specs {

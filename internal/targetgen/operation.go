@@ -202,7 +202,7 @@ func operationSource(op Operation) []byte {
 // revision and the one-attempt forward).
 func suffixOperationSource(source, suffix string) []byte {
 	for _, name := range []string{
-		"operationAnswer", "operationHandler", "opTransitionToJSON",
+		"operationAnswer", "operationHandler", "forwardOperation", "opTransitionToJSON",
 		"opTransitionInput", "opTransitionFrom", "opTransitionTo",
 		"opOperation", "opWriter", "opVersioned", "opRevision", "opMutable", "opRoute", "opKey", "answer",
 	} {
@@ -216,6 +216,11 @@ const operationHandlerSource = `func init() {
 	serveRoutes = func(mux *http.ServeMux) {
 		previous(mux)
 		mux.HandleFunc(opRoute, operationHandler)
+		if opWriter != "" {
+			mux.HandleFunc(opRoute+"/result", func(w http.ResponseWriter, r *http.Request) {
+				operationHandlerFor(w, r, true)
+			})
+		}
 	}
 }
 
@@ -236,19 +241,54 @@ func answer(w http.ResponseWriter, status int, a operationAnswer) {
 }
 
 func operationHandler(w http.ResponseWriter, r *http.Request) {
+	operationHandlerFor(w, r, false)
+}
+
+func operationHandlerFor(w http.ResponseWriter, r *http.Request, lookup bool) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		answer(w, http.StatusMethodNotAllowed, operationAnswer{Status: "rejected", Code: "METHOD_NOT_ALLOWED"})
 		return
 	}
+	// Never send a lookup to the update endpoint (including older Hosts).
+	markers := r.Header.Values("X-Tei-Lookup")
+	if (lookup && (len(markers) != 1 || markers[0] != "1")) || (!lookup && len(markers) != 0) {
+		answer(w, http.StatusBadRequest, operationAnswer{Status: "unknown", Code: "INVALID_LOOKUP_ROUTE"})
+		return
+	}
+	path := opRoute
+	if lookup {
+		path += "/result"
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	attempt := r.Header.Get("X-Tei-Attempt")
 	host := strings.TrimRight(os.Getenv("TEI_TARGET_HOST_URL"), "/")
 	if host == "" {
 		answer(w, http.StatusServiceUnavailable, operationAnswer{Status: "rejected", Code: "HOST_NOT_CONFIGURED", Message: "no Host authenticates and authorizes the change, so no write starts"})
 		return
 	}
 	var body map[string]json.RawMessage
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		answer(w, http.StatusBadRequest, operationAnswer{Status: "rejected", Code: "INVALID_REQUEST", Message: err.Error()})
+	requestBytes, readErr := io.ReadAll(io.LimitReader(r.Body, (1<<16)+1))
+	if readErr != nil || len(requestBytes) > 1<<16 || json.Unmarshal(requestBytes, &body) != nil || body == nil {
+		answer(w, http.StatusBadRequest, operationAnswer{Status: "rejected", Code: "INVALID_REQUEST"})
+		return
+	}
+	// Only discovery has no attempt. The Host derives the subject and scope
+	// from its authenticated context. No client-provided filters are accepted.
+	if lookup && len(body) == 1 && string(body["pending"]) == "true" && len(r.Header.Values("X-Tei-Attempt")) == 0 {
+		forwardOperation(w, r, host, path, "", true, body)
+		return
+	}
+	if lookup || len(r.Header.Values("X-Tei-Attempt")) != 0 {
+		if opWriter == "" || len(r.Header.Values("X-Tei-Attempt")) != 1 || len(attempt) != 32 || strings.Trim(attempt, "0123456789abcdef") != "" {
+			answer(w, http.StatusBadRequest, operationAnswer{Status: "unknown", Code: "INVALID_ATTEMPT"})
+			return
+		}
+	}
+	// A resume carries no editable values. Derive both route and generation
+	// here, then let the Host restore the authenticated receipt material.
+	if lookup && len(body) == 1 && (string(body["resume"]) == "true" || string(body["acknowledge"]) == "true") {
+		forwardOperation(w, r, host, path, attempt, lookup, body)
 		return
 	}
 	allowed := map[string]bool{"expected": true}
@@ -302,6 +342,10 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 		body[opTransitionInput] = json.RawMessage(opTransitionToJSON)
 	}
 	// The generation, not the caller, says which Workspace this program is from.
+	forwardOperation(w, r, host, path, attempt, lookup, body)
+}
+
+func forwardOperation(w http.ResponseWriter, r *http.Request, host, path, attempt string, lookup bool, body map[string]json.RawMessage) {
 	revision, _ := json.Marshal(opRevision)
 	body["workspaceRevision"] = revision
 	payload, err := json.Marshal(body)
@@ -309,7 +353,7 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 		answer(w, http.StatusInternalServerError, operationAnswer{Status: "rejected", Code: "OPERATION_INTERNAL_ERROR", Message: err.Error()})
 		return
 	}
-	forward, err := http.NewRequestWithContext(r.Context(), http.MethodPost, host+opRoute, bytes.NewReader(payload))
+	forward, err := http.NewRequestWithContext(r.Context(), http.MethodPost, host+path, bytes.NewReader(payload))
 	if err != nil {
 		answer(w, http.StatusInternalServerError, operationAnswer{Status: "rejected", Code: "OPERATION_INTERNAL_ERROR", Message: err.Error()})
 		return
@@ -317,7 +361,7 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 	// The caller's credentials travel unchanged; the Host decides who they are.
 	for name, values := range r.Header {
 		switch http.CanonicalHeaderKey(name) {
-		case "Content-Length", "Content-Type", "Host", "Connection", "X-Tei-Writer":
+		case "Content-Length", "Content-Type", "Host", "Connection", "X-Tei-Writer", "X-Tei-Lookup":
 			continue
 		}
 		for _, value := range values {
@@ -325,9 +369,12 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	forward.Header.Set("Content-Type", "application/json")
- if opWriter != "" {
-  forward.Header.Set("X-Tei-Writer", opWriter)
- }
+	if opWriter != "" {
+		forward.Header.Set("X-Tei-Writer", opWriter)
+	}
+	if lookup {
+		forward.Header.Set("X-Tei-Lookup", "1")
+	}
 	unknown := operationAnswer{Status: "unknown", Code: "HOST_OUTCOME_UNKNOWN", Message: "the change may or may not have been applied; read the row before deciding, do not resend"}
 	// One attempt only: a resend after an unknown outcome could apply twice.
 	// Without GetBody the transport cannot replay the POST by itself, which it
@@ -348,6 +395,57 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var host200 operationAnswer
+	if lookup {
+		unavailable := operationAnswer{Status: "unknown", Code: "LOOKUP_UNAVAILABLE"}
+		if response.StatusCode != http.StatusOK || len(raw) > 1<<20 {
+			answer(w, http.StatusBadGateway, unavailable)
+			return
+		}
+		if attempt == "" {
+			var list struct {
+				Status string ` + "`json:\"status\"`" + `
+				Attempts []string ` + "`json:\"attempts\"`" + `
+			}
+			if json.Unmarshal(raw, &list) != nil || list.Status != "pending" || list.Attempts == nil || len(list.Attempts) > 100 {
+				answer(w, http.StatusBadGateway, unavailable)
+				return
+			}
+			seen := make(map[string]bool)
+			for _, id := range list.Attempts {
+				if len(id) != 32 || strings.Trim(id, "0123456789abcdef") != "" || seen[id] {
+					answer(w, http.StatusBadGateway, unavailable)
+					return
+				}
+				seen[id] = true
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(list)
+			return
+		}
+		if len(body) == 2 && string(body["acknowledge"]) == "true" {
+			if json.Unmarshal(raw, &host200) == nil && host200.Status == "acknowledged" &&
+				len(response.Header.Values("X-Tei-Attempt")) == 1 && response.Header.Get("X-Tei-Attempt") == attempt {
+				w.Header().Set("X-Tei-Attempt", attempt)
+				answer(w, http.StatusOK, operationAnswer{Status:"acknowledged"})
+			} else {
+				answer(w, http.StatusBadGateway, unavailable)
+			}
+			return
+		}
+		// An ordinary applied response or even a valid receipt for a different
+		// attempt cannot confirm this request. Lookup failures never mean a
+		// rejected save and are never retry instructions for the mutation.
+		if response.StatusCode == http.StatusOK && len(raw) <= 1<<20 &&
+			json.Unmarshal(raw, &host200) == nil && host200.Status == "applied" &&
+			host200.Code == "LOOKUP_CONFIRMED" && host200.Conflict == "" &&
+			len(response.Header.Values("X-Tei-Attempt")) == 1 && response.Header.Get("X-Tei-Attempt") == attempt {
+			w.Header().Set("X-Tei-Attempt", attempt)
+			answer(w, http.StatusOK, host200)
+		} else {
+			answer(w, http.StatusBadGateway, operationAnswer{Status: "unknown", Code: "LOOKUP_UNAVAILABLE"})
+		}
+		return
+	}
 	parsed := len(raw) <= 1<<20 && json.Unmarshal(raw, &host200) == nil && (host200.Status == "applied" || host200.Status == "rejected" || host200.Status == "unknown")
 	// A body that starts as a JSON object is an attempted operation answer
 	// unless it is one complete object without a status. An attempt that cannot
