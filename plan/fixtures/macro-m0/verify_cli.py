@@ -15,23 +15,20 @@ class CheckError(AssertionError):
     pass
 
 
+# sales.order can be written through two databases, so no write operation is
+# derived for it (#9412).
 EXPECTED_OPERATIONS = (
     "ledger.list.sales.note",
     "ledger.list.sales.order",
     "ledger.read.sales.order",
-    "ledger.create.sales.order",
-    "ledger.update.sales.order",
 )
 EXPECTED_GAPS = (
     "sales.note/create/missing-semantics",
     "sales.note/read/missing-semantics",
+    "sales.order/create/conflict",
     "sales.order/list/conflict",
-    "sales.order/retire/missing-input",
+    "sales.order/update/conflict",
 )
-EXPECTED_BINDINGS = {
-    "ledger.create.sales.order": "sales.order.register",
-    "ledger.update.sales.order": "sales.order.cancel",
-}
 
 
 def check(condition, explanation):
@@ -130,10 +127,8 @@ def inspect_observation(version_envelope, discovery, validation, surface, artifa
         actual_gaps.append("/".join(str(gap.get(key, "")) for key in
                                     ("target", "kind", "reason")))
     check(tuple(actual_gaps) == EXPECTED_GAPS, "standard-crud gap regression")
-    indexed = {op["id"]: op for op in operations}
-    for operation_id, binding in EXPECTED_BINDINGS.items():
-        check(indexed[operation_id].get("binding") == binding,
-              "derived write binding changed")
+    for op in operations:
+        check(not op.get("binding"), "read operation names a write binding")
     # A binding is a declared capability, never current Host authority.
 
     check(artifact_set.get("inputRevision") == revision,

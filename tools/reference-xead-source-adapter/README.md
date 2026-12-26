@@ -17,9 +17,9 @@ go run ./tools/reference-xead-source-adapter \
   -contract reference/xead-source-transcription-contract.synthetic.json
 ```
 
-With this example contract, `-candidate-evidence-node` can emit mapped evidence for `System`, `Table`, and `TableField` nodes of an `xead` source. Other constructs that the contract lists without an `extension` are refused. An element the reader does not know gives `unmapped` evidence without its name.
+With this example contract, `-candidate-evidence-node` can emit mapped evidence for `System`, `Table`, `TableField`, and `TableKey` nodes of an `xead` source. Other constructs that the contract lists without an `extension` are refused. An element the reader does not know gives `unmapped` evidence without its name.
 
-Mapped evidence says which node was observed, not what the node says. It holds no attribute values, such as `Nullable`, so no command checks that a change it is attached to agrees with the source. A person must compare them.
+Mapped evidence says which node was observed, not what the node says. It holds no attribute values, such as `Nullable` or the `Type` of a key, and does not list the members of a key, so no command checks that a change it is attached to agrees with the source. A person must compare them. In particular, a `TableKey` does not become a TEI candidate key by itself: a person chooses the attributes.
 
 The example contract is not comprehensive, does not encode a particular Reference Model, and does not establish semantic acceptance or runtime compatibility. A consumer that needs broader classification must supply and review its own contract.
 

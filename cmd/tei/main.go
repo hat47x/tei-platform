@@ -2009,7 +2009,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		diff, kept := migration.KeepUnmappedColumns(diff)
+		diff, kept, err := migration.KeepUnmapped(diff, actual)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 		for _, item := range kept {
 			fmt.Fprintf(os.Stderr, "kept %s: the database has it, no mapping names it, and TEI cannot tell who created it. To remove it, write the DROP in the version yourself\n", item)
 		}
