@@ -161,7 +161,8 @@ func TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues(t *testing.T) {
 		t.Fatalf("create table: %v", err)
 	}
 
-	world := typedValueWorld()
+	world, longest := typedValueWorld(), 3
+	world.Semantics[0].Data[0].Attributes[6].MaxLength = &longest // memo, which text storage does not hold to it
 	mappings, err := command.PostgresMappingsFromWorld(world)
 	if err != nil {
 		t.Fatalf("derive the store mappings: %v", err)
@@ -212,6 +213,11 @@ func TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues(t *testing.T) {
 	refuseInput(t, invoker, typedValueRequest(update, "1", "true", "2026-12-24", "", "12.50", "0", "x"), "due")
 	stored(created)
 
+	// A text column stores any length, so the declared one is held here.
+	refuseInput(t, invoker, typedValueRequest(create, "3", "true", "2026-12-24", "", "", "", "ABCD"), "memo")
+	refuseInput(t, invoker, typedValueRequest(update, "1", "true", "2026-12-24", "2027-01-31", "12.50", "0", "ABCD"), "memo")
+	stored(created)
+
 	// The truth the caller read decides whether the update applies.
 	change := typedValueRequest(update, "1", "false", "2026-12-24", "2027-01-31", "12.50", "0", "x")
 	truth := "false"
@@ -224,6 +230,16 @@ func TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues(t *testing.T) {
 	truth = "true"
 	invoke(change)
 	stored(strings.Replace(created, "1|t|", "1|f|", 1))
+
+	// A longer value from before the declaration does not stop another change.
+	if _, err := db.ExecContext(ctx, `update public.pg_typed_contacts set memo = 'ABCD' where contact_id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	old := "ABCD"
+	keep := typedValueRequest(update, "1", "true", "2026-12-24", "2027-01-31", "12.50", "0", old)
+	keep.ExpectedState = map[string]*string{"memo": &old}
+	invoke(keep)
+	stored(strings.Replace(created, "[x]", "[ABCD]", 1))
 }
 
 // A caller may state what it read in the typed field, under a reserved input

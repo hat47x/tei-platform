@@ -287,8 +287,9 @@ func checkInput(world ir.World, effect *CommandEffect, attributeID, typeRef core
 		read, stated = values["expected:"+string(attributeID[strings.LastIndex(string(attributeID), ".")+1:])]
 	}
 	if !create && stated && read == value {
-		// The row already holds this value, so its column is not asked again.
-		column = nil
+		// The row already holds this value, so its length and digits are not
+		// asked again. Its type is: what was read may be stated wrongly.
+		column = withoutWidth(column)
 	}
 	stored, refusal := operations.CheckInputValue(primitiveTypeOf(typeRef, types), column, create && required, value)
 	switch {
@@ -302,6 +303,15 @@ func checkInput(world ir.World, effect *CommandEffect, attributeID, typeRef core
 		return value, false, ""
 	}
 	return *stored, false, ""
+}
+
+func withoutWidth(column *persistence.ColumnMapping) *persistence.ColumnMapping {
+	if column == nil || column.Storage == persistence.StorageDateTimeTZ {
+		return nil // a stored moment may be outside the years a caller may write
+	}
+	open := *column
+	open.MaxLength, open.Precision, open.Scale = nil, nil, nil
+	return &open
 }
 
 func refusalSentence(code operations.InputValueRefusalCode, value string, column *persistence.ColumnMapping) string {
@@ -358,7 +368,7 @@ func inputColumn(world ir.World, effect *CommandEffect, attributeID core.Canonic
 			found = column
 		}
 	}
-	return found, required
+	return operations.HoldToDeclaredLength(world, found), required
 }
 
 func primitiveTypeOf(typeRef core.CanonicalID, types map[core.CanonicalID]semantic.Type) core.CanonicalID {
