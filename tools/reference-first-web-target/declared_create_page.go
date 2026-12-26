@@ -36,6 +36,12 @@ func withDeclaredCreatePage(
 		}
 	}
 	for i, item := range view.Items {
+		// What may not change later is still entered here.
+		view.Items[i].Immutable = false
+		if len(item.Values) > 0 {
+			// Without an empty choice the browser would show, and save, the first one.
+			view.Items[i].Values = append([]string{""}, item.Values...)
+		}
 		if zone := applicationview.MomentZone(world, create.Application, item.Type); zone != "" {
 			// shortcut: this control cannot tell the two passes of a repeated hour apart, so such a time is refused; offer an offset when a declared zone needs it.
 			view.Items[i].Input, view.Items[i].Label = "datetime-local", item.Label+"（"+zone+"）"
