@@ -2017,6 +2017,9 @@ func main() {
 		for _, item := range kept {
 			fmt.Fprintf(os.Stderr, "kept %s: the database has it, no mapping names it, and TEI cannot tell who created it. To remove it, write the DROP in the version yourself\n", item)
 		}
+		for _, item := range diff.Undeclared {
+			fmt.Fprintf(os.Stderr, "not compared %s %s on %s: the database has %q: %s\n", item.Kind, item.ObjectName, item.Table, item.ActualValue, item.Reason)
+		}
 		// The version carries the observation the plan was made against, and
 		// the fingerprint comes from the one function the apply also uses: a
 		// plan's based-on and the apply's pre-run observation are only
