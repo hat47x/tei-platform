@@ -30,7 +30,7 @@
 | 軸 | 型 | 値 | 意味 |
 | --- | --- | --- | --- |
 | 分類 | `Kind` | `business_rejection` | 要求は妥当だが、規則・認可・ポリシーで拒否された。部分効果は期待しない |
-| | | `technical_failure` |  infra・接続・実行側の障害。効果が適用されたか分からない |
+| | | `technical_failure` |  infra・接続・実行側の障害。効果が残ったかどうかは、下の「効果不明」で別に示す |
 | | | `partial_success` | 一部だけ成立した。効果が適用された可能性がある |
 | 再試行 | `RetryPolicy` | `retryable` | 同じ操作identityのまま送り直せる |
 | | | `not_retryable` | 要求を変えずに再送してはならない |
@@ -62,15 +62,98 @@
 | Command | 分類 | 再試行 |
 | --- | --- | --- |
 | `INVALID_COMMAND_INPUT`、`COMMAND_NOT_DECLARED`、`COMMAND_UNAUTHORIZED`、`COMMAND_AUTHORIZER_UNAVAILABLE`、`COMMAND_PERIOD_CLOSED`、`COMMAND_BUSINESS_DENIED`、`COMMAND_RESOURCE_CONFLICT` | business_rejection | not_retryable |
-| `COMMAND_TRANSACTION_BEGIN_FAILED`、`COMMAND_ROLLBACK_FAILED`、`COMMAND_COMMIT_FAILED`、`COMMAND_EXECUTION_FAILED`、`COMMAND_RECORD_FAILED`、`COMMAND_PERIOD_*_UNAVAILABLE`、`UNDECLARED_COMMAND_EFFECT`、`UNDECLARED_COMMAND_OUTCOME`、`TIMEOUT` | technical_failure | retryable |
+| `COMMAND_TRANSACTION_BEGIN_FAILED`、`COMMAND_ROLLBACK_FAILED`、`COMMAND_COMMIT_FAILED`、`COMMAND_EXECUTION_FAILED`、`COMMAND_RECORD_FAILED`、`TIMEOUT` | technical_failure | retryable |
+| `COMMAND_PERIOD_STATE_UNAVAILABLE`、`COMMAND_PERIOD_STATE_FAILED`、`COMMAND_PERIOD_SCOPE_UNAVAILABLE`、`COMMAND_PERIOD_SCOPE_UNKNOWN`、`UNDECLARED_COMMAND_EFFECT`、`UNDECLARED_COMMAND_OUTCOME` | technical_failure | not_retryable |
 | 上記の技術障害で`EffectUnknown` | technical_failure | **lookup_first** |
 | `COMMAND_EXECUTOR_UNAVAILABLE` | technical_failure | retryable |
 
-`EffectUnknown`が立つ技術障害はすべて`lookup_first`へ昇格する。これは`Retryable()`の中で`base == retryable && e.EffectUnknown`として実装し、個別のコードを列挙しなくて済むようにした。
+`EffectUnknown`が立つ技術障害はすべて`lookup_first`へ昇格する。コードを個別に列挙しなくて済むように、昇格は`Retryable()`の中で一度だけ行う。
+
+**この表と`main`の`command.ExecutionError`には、まだ差がある**（2026-12-26、コードの確認）。規則は表のほうであり、直すのはコードである。
+
+| コード | 表の規則 | いまの実装 | 起きること |
+| --- | --- | --- | --- |
+| 効果不明の`UNDECLARED_COMMAND_EFFECT`、`UNDECLARED_COMMAND_OUTCOME`、`MISSING_COMMAND_EFFECT`、`COMMAND_LIFECYCLE_RECORD_FAILED` | lookup_first | not_retryable。昇格の条件が`base == retryable`に限られている | 実行の後に見つかる宣言違反や段階の記録の失敗で、効果が残った可能性があるのに、照会を促さない。要求を直して送り直すと、重複し得る |
+| `COMMAND_EXECUTOR_UNAVAILABLE` | technical_failure | business_rejection | 構成の不足が、業務の拒否に見える |
+| `COMMAND_PERIOD_CORRECTION_REQUIRED` | business_rejection（締めた期間の訂正は、決まった操作でだけ行える） | 一覧にないため、既定のtechnical_failure | 業務の拒否が、障害に見える |
+
+次は、表の側もまだ決まっていない。
+
+- 構成の不足の扱いがそろっていない。`COMMAND_EXECUTOR_UNAVAILABLE`は再送可、`COMMAND_AUTHORIZER_UNAVAILABLE`は業務の拒否、`COMMAND_PERIOD_STATE_UNAVAILABLE`は再送不可の技術障害である。
+- `COMMAND_PERIOD_STATE_FAILED`は、期間の状態を読むときの一時的な障害でも再送不可になる。
+- `COMMAND_LIFECYCLE_REFUSED`、`COMMAND_LIFECYCLE_UNAVAILABLE`、`COMMAND_DATASOURCE_READ_ONLY`は表になく、既定のtechnical_failure／not_retryableになる。
 
 `COMMAND_COMMIT_FAILED`は常に`EffectUnknown`を立てるので、常に`lookup_first`になる。commitの成否が確定できない失敗を、そのまま再送させないためである。
 
-### 2.4 畳む側は分類を落とさない
+### 2.4 「書いていない」と言えるのは、取引の全体を知る層だけ
+
+- 状態: **設計候補**。`command.Invoker`での実装は[#9390](https://github.com/hat47x/tei-platform/pull/9390)と[#9391](https://github.com/hat47x/tei-platform/pull/9391)で、この節を書いた時点では`main`に入っていない。分類の課題は[#8350](https://github.com/hat47x/tei-platform/issues/8350)。
+
+保存が失敗したとき、エラーの内容だけでは、書込みが残っていないとは言えない。同じ「版の競合」でも、保存の前に自分の行を書いてから標準の保存を呼ぶ実行部品なら、その行は残っている。それを業務の拒否と報告すると、呼出し側は「何も起きていない」と読んでしまう。
+
+そこで、二つの問いに分けて答える。次の図は意味の順序で、コードの評価順ではない。
+
+```mermaid
+flowchart TD
+  F[保存が失敗した] --> U{COMMITの成否が分からないなど、効果不明の印があるか}
+  U -->|ある| X[技術障害・照会が先]
+  U -->|ない| C{実行部品の構成が足りないか}
+  C -->|足りない| G[技術障害・再送不可]
+  C -->|足りる| P{書込みが残っていないと、だれが実行したかから証明できるか}
+  P -->|できない| T[技術障害として返す。拒否とは言わない]
+  P -->|できる| R{何が断ったか}
+  R -->|前提が古い| K[業務の拒否：競合]
+  R -->|保存先の規則| B[業務の拒否]
+  R -->|権限の取消し| A[業務の拒否：権限なし]
+  R -->|一時的な障害、一覧にない番号| E[技術障害・再送可]
+```
+
+**一つ目の問い：書込みが残っていないと証明できるか。** 答えは、エラーの文面ではなく、だれが実行したかで決める。
+
+| 実行した部品 | 証明できるか | 理由 |
+| --- | --- | --- |
+| 標準のPostgreSQL実行部品。保存処理を差し替えていない | COMMITに達していなければ、できる | 一つの取引だけを使い、失敗すれば全体を巻き戻す。Hostが渡す取引内の確認処理がCommitも外部への書込みもせず、DBのトリガーが取引の外へ書かないことが前提 |
+| 参照用のメモリ保存 | できる | 書く前に検査し、断った削除は元へ戻す。一つの保存先を同時に使わないことが前提 |
+| 上を包んだ部品、保存処理を差し替えた部品、そのほか | できない | 先に何かを書いたか、外へ送ったかもしれない |
+
+**二つ目の問い：何が断ったか。** 証明できる場合だけ、次のように答える。
+
+| 断ったもの | コード | 呼出し側がすること |
+| --- | --- | --- |
+| 版、期待した値、明細の集合が、読んだときと違う。版か期待値を述べた更新・削除の対象行や、明細を照合する見出しの行がない | `COMMAND_RESOURCE_CONFLICT` | 読み直して、決め直す |
+| DBが返した制約違反（一意、外部キー、必須、検査など）。一回の保存に同じキーが二度ある。前提を述べていない更新・削除の対象行がない | `COMMAND_BUSINESS_DENIED` | 要求を直す |
+| 一つのキーが、保存済みの二行以上に一致する | `COMMAND_BUSINESS_DENIED` | 要求では直らない。保存済みの行を直す |
+| 取引の最初に確かめ直した権限が、取り消されていた | `COMMAND_UNAUTHORIZED` | 権限を得る |
+| その権限を確かめられなかった | `COMMAND_TRANSACTION_BEGIN_FAILED` | 後で送り直せる |
+| 接続の既定の分離レベルが、明細の照合に合わない | `COMMAND_TRANSACTION_BEGIN_FAILED` | 分類は再送可だが、DBの設定を直すまで通らない |
+| 直列化の失敗、デッドロック、ロック待ち、切断、分類の一覧にない番号 | `COMMAND_EXECUTION_FAILED` | 送り直せる。段階を記録する入口では、下の制限がある |
+
+- 制約の種類は、SQLSTATEなどの番号を先に見て判定する。文面は言語や版で変わるので、番号の代わりにしない。
+- 一つのSQL文だけを見る層（`sqlgen.DatabaseFailure`）は、直列化の失敗を「効果不明」とする。その文より前の書込みを知らないためである。取引の全体を持つ層は、全体を巻き戻したと言えるので「再送可」と答えてよい。**答えが違うのは矛盾ではなく、知っている範囲の差である。**下の層が効果不明の印を付けて返したときは、上の層はその印を消さない。標準の保存は、取引の中で起きた直列化の失敗に印を付けずに返す。
+- ここで言えるのは「この一回の実行では書いていない」までである。同じ操作が先に届いていた可能性は、分類では分からない。
+
+#### この規則が守れないとき
+
+- **包んだ部品は、先に書いた可能性があれば、自分で効果不明の印を付ける。** 付けないと、Invokerは「再送可の技術障害」と答え、再送で重複し得る。Invokerは、付け忘れを見つけられない。
+- **仮決め**：証明できない部品の失敗で、効果不明の印がないものは「再送可」のまま返す。証明できないなら必ず「照会が先」と答えるほうが安全だが、包んだ部品のすべての失敗が照会の対象になり、照会の手段を持たない部品は行き止まりになる。照会の手段を部品の契約に含めるときに、見直す。
+- 何度送っても通らないのに「再送可」と答える失敗がある。桁あふれと、保存の前に見つかる必須の欠落・NULL・型の違いである。一覧にないものを業務の拒否へ倒すと、本当の障害を「要求が悪い」と伝えるため、一覧にないものは障害に倒す。後の三つは一覧に足せば直せる。
+
+いまの実装には、次の穴が残っている（#9391の時点）。
+
+| 穴 | 起きること |
+| --- | --- |
+| 期待した値や版の入力の誤り（`INVALID_COMMAND_INPUT`）は、だれが実行したかを見る前に、業務の拒否と答える | 先に書いた部品が、標準の保存から返った入力の誤りをそのまま返すと、「書いていない拒否」と報告する |
+| `LifecycleInvoker`は、効果不明の印がない失敗をすべて`rejected`と記録し、同じCommand IDの再送を断る | 「再送可」と答えた技術障害を、同じCommand IDでは送り直せない。証明できない部品の失敗も`rejected`と記録される |
+| 一覧にない番号の一意制約違反は、まだ文面で判定する | 文面に同じ語を含む別のエラーを、重複と答え得る |
+
+#### この規則を覆す反例
+
+| 誤った実装 | 起きること | 落とす試験 |
+| --- | --- | --- |
+| エラーの種類だけを見て拒否と答える | 包んだ部品が先に書いた行を、「書いていない」と報告する | `TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve` |
+| 効果不明より先に、拒否の種類を見る | 成否の分からないCOMMITを、拒否と報告する | `TestAnUnknownEffectIsNeverProvenUnwritten` |
+
+### 2.5 畳む側は分類を落とさない
 
 応答の形（`cliInspectionFailure`・`studiohost.Failure`）に`Kind`・`Retryable`・`EffectUnknown`を追加し、**元のerrorが契約を持つならそれを写す**。写す元がない場合の既定は次のとおり。
 
