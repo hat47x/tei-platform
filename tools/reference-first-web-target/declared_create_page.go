@@ -11,6 +11,7 @@ import (
 
 	"tei/internal/applicationview"
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/ir"
 	"tei/internal/operations"
 	webcomposition "tei/reference/web-composition/go-host"
@@ -33,6 +34,17 @@ func withDeclaredCreatePage(
 	for _, command := range view.Commands {
 		for _, input := range command.Inputs {
 			taken[input.Attribute] = true
+		}
+	}
+	for _, mapping := range world.Persistence {
+		if mapping.SemanticData != create.Data {
+			continue
+		}
+		for _, column := range mapping.Columns {
+			// A NOT NULL column is filled or refused by the database; a nullable one would keep NULL without a word.
+			if column.Nullability == persistence.Optional && !taken[column.Attribute] && column.Attribute != mapping.VersionAttribute && requiredAttribute(world, column.Attribute) {
+				return nil, fmt.Errorf("the create %s does not take the required %s, and its column may be NULL: take it as an input, or declare the column required", create.Operation, column.Attribute)
+			}
 		}
 	}
 	for i, item := range view.Items {
@@ -91,6 +103,19 @@ func withDeclaredCreatePage(
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = fmt.Fprintf(w, "%s<script>const csrfToken=%s;%s</script></body>%s", head, token, declaredCreateScript, tail)
 	}), nil
+}
+
+func requiredAttribute(world ir.World, attribute core.CanonicalID) bool {
+	for _, namespace := range world.Semantics {
+		for _, data := range namespace.Data {
+			for _, candidate := range data.Attributes {
+				if candidate.ID == attribute {
+					return candidate.Required
+				}
+			}
+		}
+	}
+	return false
 }
 
 // The script sends what the page shows. A native form submit would turn a line
