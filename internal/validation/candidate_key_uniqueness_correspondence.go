@@ -74,45 +74,11 @@ func ValidateCandidateKeyUniquenessCorrespondence(w ir.World) []Diagnostic {
 				for _, column := range mapping.Columns {
 					stored[column.Attribute] = true
 				}
+				// All three physical declarations that can carry uniqueness
+				// count; see persistence.UniqueAttributeSets.
 				declared := map[string]bool{}
-				// Three physical declarations can carry a candidate key's
-				// uniqueness, and all three must count. Reading only one of them
-				// reports a key the database does enforce as unenforced — measured:
-				// `examples/shop-catalog` declares `candidate-key OrderKey` over
-				// `shop.order.order_id` and maps that attribute as `primary-key`,
-				// so the key is enforced by the PRIMARY KEY and no unique
-				// constraint names it.
-				if len(mapping.PrimaryKey) > 0 {
-					declared[attributeSetKey(mapping.PrimaryKey)] = true
-				}
-				for _, constraint := range mapping.UniqueConstraints {
-					declared[attributeSetKey(constraint.Attributes)] = true
-				}
-				for _, index := range mapping.Indexes {
-					// Partial indexes do not cover every row. Expression keys
-					// must not be dropped from a composite key: that would make
-					// a wider unique index look like a narrower unique constraint.
-					if !index.Unique || index.Predicate != nil {
-						continue
-					}
-					if len(index.Keys) == 0 {
-						declared[attributeSetKey(index.Attributes)] = true
-						continue
-					}
-					if len(index.Attributes) != 0 {
-						// Invalid mixed key representations are diagnosed separately.
-						continue
-					}
-					keys := make([]core.CanonicalID, 0, len(index.Keys))
-					for _, key := range index.Keys {
-						if key.Attribute == "" || key.Expression != nil {
-							break
-						}
-						keys = append(keys, key.Attribute)
-					}
-					if len(keys) == len(index.Keys) {
-						declared[attributeSetKey(keys)] = true
-					}
+				for _, set := range persistence.UniqueAttributeSets(mapping) {
+					declared[attributeSetKey(set.Attributes)] = true
 				}
 				for _, key := range data.CandidateKeys {
 					if len(key.Attributes) == 0 {

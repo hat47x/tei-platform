@@ -11,12 +11,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -559,6 +561,16 @@ func TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates(t *testing.
 	hook = func() error { return nil }
 	shelfRefused(t, "rule with a raw slash", send("SL/3"), http.StatusForbidden, "COMMAND_UNAUTHORIZED")
 	unchanged("rule with a raw slash")
+	// The refused key is the caller's text: it stays on the log line it is in.
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	got = send("SL-1\nFORGED")
+	log.SetOutput(os.Stderr)
+	shelfRefused(t, "key with a line break", got, http.StatusForbidden, "COMMAND_UNAUTHORIZED")
+	if line := logged.String(); strings.Count(line, "\n") != 1 || !strings.Contains(line, "FORGED") {
+		t.Errorf("the refused key broke the log line: %q", line)
+	}
+	unchanged("key with a line break")
 	// A grant given before keys were encoded names the row whose key is the
 	// literal text "SL%2F3". It must keep that row and must not reach "SL/3".
 	changed := func(step, want string) {
@@ -605,6 +617,333 @@ func TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates(t *testing.
 	}
 }
 
+type failingExecutor struct{ err error }
+
+func (e failingExecutor) Execute(context.Context, command.Request) (command.Result, error) {
+	return command.Result{}, e.err
+}
+
+// One normal Host start asks the same database permission twice: before the save
+// (hostEffect) and inside its transaction (confirmEffect). A revocation between
+// the two is refused for an order line and for a per-target key alike.
+func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
+	db := normalStartDB(t)
+	root := shelfWorkspace(t, shelfShape{statusInput: true})
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision := sourceindex.ModelRevision(index)
+	shelfPath, authzPath, sessionKey, csrfIssuer := shelfConfig(t, root)
+	appendRule(t, authzPath, "ORDER_EDITOR", shelfOperation, shelfResource+"SL-1")
+	raw, err := os.ReadFile(shelfPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linePath := filepath.Join(t.TempDir(), "line.json")
+	if err := os.WriteFile(linePath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const lineOperation = "order_entry.update.sales.order_line"
+	rewriteDeclaredOperation(t, linePath, lineOperation, normalStartHostAction)
+	setShelfScope(t, linePath, "1001")
+	line, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", lineOperation)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	exec := func(q string) {
+		t.Helper()
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.effect_permission`) })
+	const revoke = `update public.effect_permission set enabled = false`
+	ask := func(row *sql.Row) error {
+		var enabled bool
+		switch err := row.Scan(&enabled); {
+		case errors.Is(err, sql.ErrNoRows), err == nil && !enabled:
+			return errHostEffectDenied
+		default:
+			return err
+		}
+	}
+	const question = `select enabled from public.effect_permission where subject = $1 and resource = $2`
+	// between runs after hostEffect said yes. confirming false is a Host whose
+	// check in the transaction decides nothing: the answer before this change.
+	var between func()
+	confirming := true
+	inCheck := "" // runs first in the check, to fail it
+	address := freeLoopbackAddress(t)
+	t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- runCombinedWebTargetWithHost(ctx, webHostWiring{
+			hostEffect: func(ctx context.Context, subjectID, resourceID string) error {
+				if err := ask(db.QueryRowContext(ctx, question, subjectID, resourceID)); err != nil {
+					return err
+				}
+				between()
+				return nil
+			},
+			confirmEffect: func(ctx context.Context, tx *sql.Tx, subjectID, resourceID string) error {
+				if !confirming {
+					return nil
+				}
+				if inCheck == "deadline" {
+					bounded, stop := context.WithTimeout(ctx, 300*time.Millisecond)
+					defer stop()
+					return ask(tx.QueryRowContext(bounded, question+` for update`, subjectID, resourceID))
+				}
+				if inCheck != "" {
+					if _, err := tx.ExecContext(ctx, inCheck); err != nil {
+						return err
+					}
+				}
+				return ask(tx.QueryRowContext(ctx, question+` for update`, subjectID, resourceID))
+			},
+		}, []string{
+			"-workspace", root, "-application", "order_entry",
+			"-baseline-id", testBaselineID, "-baseline-revision", testBaselineRevision,
+			"-target-revision", testTargetRevision, "-listen", address,
+			"-legacy-users", legacyFixturePath(t, "users.json"),
+			"-legacy-authorization", authzPath,
+			"-serve-read-from-db",
+			"-declared-update-config", shelfPath, "-declared-update-config", linePath,
+		})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("the Host did not stop")
+		}
+	})
+	var stderr bytes.Buffer
+	waitHTTPWithStderr(t, "http://"+address+"/healthz", 25*time.Second, &stderr)
+
+	// A route that would save without asking must not start.
+	ignored := webHostWiring{
+		confirmEffect:   func(context.Context, *sql.Tx, string, string) error { return nil },
+		declaredUpdates: []*declaredUpdateWiring{{Route: "/composed", Handler: http.NotFoundHandler()}},
+	}
+	if err := runCombinedWebTargetWithHost(ctx, ignored, []string{
+		"-workspace", root, "-application", "order_entry",
+		"-baseline-id", testBaselineID, "-baseline-revision", testBaselineRevision,
+		"-target-revision", testTargetRevision, "-listen", freeLoopbackAddress(t),
+		"-legacy-users", legacyFixturePath(t, "users.json"), "-legacy-authorization", authzPath,
+		"-serve-read-from-db", "-declared-update-config", shelfPath,
+	}); err == nil || !strings.Contains(err.Error(), "confirmEffect") {
+		t.Fatalf("a composed route beside confirmEffect started: %v", err)
+	}
+
+	// An Executor that is not the standard save may have written before it passes
+	// the check's answer on, so the Host must not say that nothing was written.
+	for name, answer := range map[string]error{
+		"denial":      &command.ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "driver text"},
+		"unavailable": &command.ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "driver text", Cause: webcomposition.ErrTargetPermissionUnavailable},
+		"begin":       &command.ExecutionError{Code: "COMMAND_TRANSACTION_BEGIN_FAILED", Message: "driver text", Cause: webcomposition.ErrTargetPermissionUnavailable},
+		"bare":        fmt.Errorf("driver text: %w", webcomposition.ErrTargetPermissionUnavailable),
+		"conflict":    &saveunit.ExpectedStateConflict{},
+		"digest":      &saveunit.SaveError{Code: "SAVE_DETAIL_DIGEST_CONFLICT", Message: "driver text"},
+		"header gone": &saveunit.SaveError{Code: "SAVE_PG_PARENT_MISSING", Message: "driver text"},
+		"isolation":   fmt.Errorf("driver text: %w", saveunit.ErrIsolationPrerequisite),
+	} {
+		body := `{"order_line_id":"3","unit_price":"25","expected":{"unit_price":"0"},"expectedVersion":"1","workspaceRevision":"` + revision + `"}`
+		recorder := httptest.NewRecorder()
+		webcomposition.DeclaredUpdateHandler{Update: line, Revision: revision, Invoker: command.Invoker{
+			World: loaded.World, Authorizer: command.ReferenceAuthorizer{}, Executor: failingExecutor{answer},
+		}}.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, line.Route, strings.NewReader(body)))
+		if got := recorder.Body.String(); recorder.Code != http.StatusBadRequest || !strings.Contains(got, `"COMMAND_EXECUTION_FAILED"`) || strings.Contains(got, "driver") || strings.Contains(got, "not saved") {
+			t.Errorf("%s from an unproven Executor: status=%d body=%s", name, recorder.Code, got)
+		}
+	}
+
+	for _, path := range []struct {
+		name, route, before, after string
+		body                       map[string]any
+		row                        func() string
+		denied                     string // hostEffect's own refusal code
+	}{
+		{"line", line.Route, "3|1001|2|C-300|5.00|0.00||v1", "3|1001|2|C-300|5.00|25.00||v2",
+			map[string]any{"order_line_id": "3", "unit_price": "25", "expected": map[string]string{"unit_price": "0"}},
+			func() string { return normalStartSnapshot(t, db)[2] }, "TARGET_PERMISSION_DENIED"},
+		{"target", "/shelf-labels/approve", "(SL-1,draft,1,old)", "(SL-1,approved,2,old)",
+			map[string]any{"label_code": "SL-1"},
+			func() string {
+				var row string
+				if err := db.QueryRow(`select shelf_labels::text from public.shelf_labels where label_code = 'SL-1'`).Scan(&row); err != nil {
+					t.Fatal(err)
+				}
+				return row
+			}, "COMMAND_UNAUTHORIZED"},
+	} {
+		path.body["expectedVersion"], path.body["workspaceRevision"] = "1", revision
+		send := func() shelfAnswer {
+			return shelfPost(t, "http://"+address+path.route, sessionKey, csrfIssuer, "editor", path.body)
+		}
+		for _, c := range []struct {
+			name       string
+			confirming bool
+			between    func()
+			status     int
+			code, row  string
+			next       bool // the next request meets hostEffect's own refusal
+		}{
+			{"current", true, func() {}, http.StatusOK, "", path.after, false},
+			{"unconfirmed", false, func() { exec(revoke) }, http.StatusOK, "", path.after, true},
+			{"revoked", true, func() { exec(revoke) }, http.StatusForbidden, "COMMAND_UNAUTHORIZED", path.before, true},
+			{"row deleted", true, func() { exec(`delete from public.effect_permission`) }, http.StatusForbidden, "COMMAND_UNAUTHORIZED", path.before, true},
+			{"unavailable", true, func() { exec(`drop table public.effect_permission`) }, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", path.before, false},
+		} {
+			t.Run(path.name+" "+c.name, func(t *testing.T) {
+				normalStartLineTables(t, db)
+				shelfTables(t, db)
+				exec(`drop table if exists public.effect_permission`)
+				exec(`create table public.effect_permission (subject text, resource text, enabled boolean not null, primary key (subject, resource))`)
+				exec(`insert into public.effect_permission values ('subject-order-editor', 'order/1001', true), ('subject-order-editor', '` + shelfResource + `SL-1', true)`)
+				between, confirming = c.between, c.confirming
+				got := send()
+				if got.status != c.status || got.answer.Code != c.code {
+					t.Errorf("status=%d body=%s, want %d %s", got.status, got.raw, c.status, c.code)
+				}
+				if strings.Contains(got.raw, "effect_permission") {
+					t.Errorf("the check's own error reached the caller: %s", got.raw)
+				}
+				if row := path.row(); row != c.row {
+					t.Errorf("row %s, want %s", row, c.row)
+				}
+				if c.next {
+					shelfRefused(t, "next request", send(), http.StatusForbidden, path.denied)
+				}
+			})
+		}
+		// A database fault is not a refusal, its text stays in the Host's log, and
+		// only a fault at COMMIT leaves the effect unknown.
+		raise := func(code string) string {
+			return `raise exception E'driver text\nforged line' using errcode = '` + code + `', schema = 'driver text', table = 'driver text', column = 'driver text', constraint = E'driver text\nforged line';`
+		}
+		const disconnect = `perform pg_terminate_backend(pg_backend_pid());`
+		for _, fault := range []struct {
+			name, where, body string
+			status            int
+			code, answer      string
+		}{
+			{"disconnected in the update", "update", disconnect, http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"serialization failure in the update", "update", raise("40001"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"deadlock in the update", "update", raise("40P01"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"lock timeout in the update", "update", raise("55P03"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"statement timeout in the update", "update", raise("57014"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"constraint in the update", "update", raise("23505"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			{"check in the update", "update", raise("23514"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			{"code taken from a value in the update", "update", raise("ACME1"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			// PostgreSQL itself checks this constraint, whose names are values.
+			{"table named after a value in the update", "update", `create temporary table "driver text" (n integer constraint "driver text" check (n > 0)) on commit drop; insert into "driver text" values (0);`, http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			{"missing database grant in the update", "update", raise("42501"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"reference restricts", "reference", "", http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			{"disconnected at commit", "commit", disconnect, http.StatusBadGateway, "COMMAND_EFFECT_UNKNOWN", "unknown"},
+			{"serialization failure at commit", "commit", raise("40001"), http.StatusBadGateway, "COMMAND_EFFECT_UNKNOWN", "unknown"},
+			{"disconnected in the check", "check", disconnect, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
+			{"serialization failure in the check", "check", raise("40001"), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
+			{"deadlock in the check", "check", raise("40P01"), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
+			{"lock timeout in the check", "check", raise("55P03"), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
+			{"deadline while the check waits for the row", "deadline", "", http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
+			{"scope unreadable", "scope", "", http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
+		} {
+			if path.name == "target" && fault.where == "scope" {
+				continue // a per-target update reads no order scope
+			}
+			t.Run(path.name+" "+fault.name, func(t *testing.T) {
+				normalStartLineTables(t, db)
+				shelfTables(t, db)
+				exec(`create table if not exists public.effect_permission (subject text, resource text, enabled boolean not null, primary key (subject, resource))`)
+				exec(`delete from public.effect_permission; insert into public.effect_permission values ('subject-order-editor', 'order/1001', true), ('subject-order-editor', '` + shelfResource + `SL-1', true)`)
+				between, confirming = func() {}, true
+				var release *sql.Tx
+				restore := `drop function if exists public.fail_save() cascade`
+				switch fault.where {
+				case "check":
+					inCheck = `do $$ begin ` + fault.body + ` end $$`
+				case "reference":
+					// Real references: 23503, or 23001 from PostgreSQL 18.
+					exec(`alter table public.order_lines add constraint driver_line_key unique (order_line_id, unit_price);
+						create table public.driver_line_ref as select order_line_id, unit_price from public.order_lines;
+						alter table public.driver_line_ref add constraint driver_line_fk foreign key (order_line_id, unit_price) references public.order_lines (order_line_id, unit_price) on update restrict;
+						alter table public.shelf_labels add constraint driver_shelf_key unique (label_code, status);
+						create table public.driver_shelf_ref as select label_code, status from public.shelf_labels;
+						alter table public.driver_shelf_ref add constraint driver_shelf_fk foreign key (label_code, status) references public.shelf_labels (label_code, status) on update restrict`)
+					restore = `drop table public.driver_line_ref, public.driver_shelf_ref`
+				case "deadline":
+					holder, err := db.Begin()
+					if err != nil {
+						t.Fatal(err)
+					}
+					release = holder
+					between = func() {
+						if _, err := holder.Exec(`select 1 from public.effect_permission for update`); err != nil {
+							t.Error(err)
+						}
+					}
+					inCheck = "deadline"
+					restore = `select 1`
+				case "scope":
+					exec(`alter table public.order_lines rename column order_id to driver_text`)
+					restore = `alter table public.order_lines rename column driver_text to order_id`
+				default:
+					trigger, deferred := `create trigger fail_save before update on public.`, ``
+					if fault.where == "commit" {
+						trigger, deferred = `create constraint trigger fail_save after update on public.`, ` deferrable initially deferred`
+					}
+					exec(`create function public.fail_save() returns trigger language plpgsql as $$ begin ` + fault.body + ` return new; end $$`)
+					for _, table := range []string{"order_lines", "shelf_labels"} {
+						exec(trigger + table + deferred + ` for each row execute function public.fail_save()`)
+					}
+				}
+				var logged bytes.Buffer
+				log.SetOutput(&logged)
+				got := send()
+				log.SetOutput(os.Stderr)
+				inCheck, between = "", func() {}
+				if release != nil {
+					_ = release.Rollback()
+				}
+				exec(restore)
+				if got.status != fault.status || got.answer.Code != fault.code || got.answer.Status != fault.answer {
+					t.Errorf("status=%d body=%s, want %d %s %s", got.status, got.raw, fault.status, fault.code, fault.answer)
+				}
+				if strings.Contains(got.raw, "driver") || strings.Contains(got.raw, "SQLSTATE") {
+					t.Errorf("the driver's text reached the caller: %s", got.raw)
+				}
+				if strings.Contains(logged.String(), "driver text") || strings.Contains(logged.String(), "forged") || strings.Contains(logged.String(), "Key (") || strings.Contains(logged.String(), "ACME1") {
+					t.Errorf("the database's text reached the Host's log: %q", logged.String())
+				}
+				if state := regexp.MustCompile(`errcode = '(\w+)'`).FindStringSubmatch(fault.body); state != nil && !strings.Contains(logged.String(), "SQLSTATE "+strings.Replace(state[1], "ACME1", "not listed", 1)) {
+					t.Errorf("the Host's log does not name SQLSTATE %s: %q", state[1], logged.String())
+				}
+				if fault.where == "reference" && (!strings.Contains(logged.String(), "SQLSTATE 23") || strings.Contains(logged.String(), "driver_")) {
+					t.Errorf("the Host's log holds more or less than the SQLSTATE: %q", logged.String())
+				}
+				if !strings.Contains(logged.String(), "declared update") {
+					t.Errorf("the Host's log does not hold the reason: %q", logged.String())
+				}
+				if row := path.row(); row != path.before {
+					t.Errorf("row %s, want %s", row, path.before)
+				}
+				if again := send(); again.status != http.StatusOK || path.row() != path.after {
+					t.Errorf("after the fault: status=%d body=%s row=%s", again.status, again.raw, path.row())
+				}
+			})
+		}
+	}
+}
+
 func TestPerTargetDeclaredUpdateRefusesAnOrderScopeAndUnmappedRequiresAtStart(t *testing.T) {
 	// The start refusals happen before the database is used; this one never connects.
 	db, err := sql.Open("pgx", "")
@@ -634,7 +973,7 @@ func TestPerTargetDeclaredUpdateRefusesAnOrderScopeAndUnmappedRequiresAtStart(t 
 		configPath, authzPath, _, _ := shelfConfig(t, root)
 		setShelfScope(t, configPath, scope)
 		_, err = buildDeclaredUpdateWiring(configPath, "order_entry", loaded, root,
-			legacyFixturePath(t, "users.json"), authzPath, db, nil, nil)
+			legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil)
 		return err
 	}
 	if err := start("", "", true); err != nil {
@@ -692,7 +1031,7 @@ func TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogethe
 		appendRule(t, authzPath, "ORDER_EDITOR", shelfOperation, shelfResource+label)
 	}
 	wiring, err := buildDeclaredUpdateWiring(configPath, "order_entry", loaded, root,
-		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil)
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -821,6 +1160,114 @@ func TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling(t *testing.T) {
 	}
 }
 
+// A save that carries an operation identity keeps the permission check inside
+// its transaction: a permission revoked after hostEffect said yes writes
+// neither the row nor the receipt.
+func TestAnAttemptKeepsThePermissionCheckInsideTheSave(t *testing.T) {
+	db := normalStartDB(t)
+	root := normalStartWorkspace(t)
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", normalStartOperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath, authzPath, sessionKey, csrfIssuer := normalStartCommandConfig(t, root)
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal(raw, &config); err != nil {
+		t.Fatal(err)
+	}
+	var database, system string
+	if err := db.QueryRow(`select current_database(), system_identifier::text from pg_catalog.pg_control_system()`).Scan(&database, &system); err != nil {
+		t.Fatal(err)
+	}
+	const writer = "development/sales/sales_core.order_line"
+	config["writer"], config["writerDatabase"], config["writerSystemId"] = writer, database, system
+	raw, _ = json.Marshal(config)
+	if err := os.WriteFile(configPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ddl, err := saveunit.ReceiptTableDDL(declaredReceipts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.tei_update_receipts`) })
+	var confirm error
+	asked := 0
+	wiring, err := buildDeclaredUpdateWiring(configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db,
+		func(context.Context, string, string) error { return nil }, nil,
+		func(context.Context, *sql.Tx, string, string) error { asked++; return confirm })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(wiring.closeWriter)
+	for i, c := range []struct {
+		name     string
+		confirm  error
+		status   int
+		row      string
+		receipts int
+	}{
+		{"revoked", errHostEffectDenied, http.StatusForbidden, "3|1001|2|C-300|5.00|0.00||v1", 0},
+		{"current", nil, http.StatusOK, "3|1001|2|C-300|5.00|25.00||v2", 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			normalStartLineTables(t, db)
+			for _, q := range []string{`drop table if exists public.tei_update_receipts`, ddl} {
+				if _, err := db.Exec(q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			confirm, asked = c.confirm, 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				r.Header.Set("X-Tei-Writer", writer)
+				r.Header.Set("X-Tei-Attempt", fmt.Sprintf("%032x", i+1))
+				if strings.HasSuffix(r.URL.Path, "/result") {
+					r.Header.Set("X-Tei-Lookup", "1")
+					wiring.resultHandler.ServeHTTP(w, r)
+					return
+				}
+				wiring.Handler.ServeHTTP(w, r)
+			}))
+			defer server.Close()
+			body := map[string]any{
+				"order_line_id": "3", "unit_price": "25", "expected": map[string]string{"unit_price": "0"},
+				"expectedVersion": "1", "workspaceRevision": sourceindex.ModelRevision(index),
+			}
+			got := shelfPost(t, server.URL+update.Route, sessionKey, csrfIssuer, "editor", body)
+			var receipts int
+			if err := db.QueryRow(`select count(*) from public.tei_update_receipts`).Scan(&receipts); err != nil {
+				t.Fatal(err)
+			}
+			if row := normalStartSnapshot(t, db)[2]; got.status != c.status || row != c.row || receipts != c.receipts || asked != 1 {
+				t.Errorf("status=%d body=%s row=%s receipts=%d asked=%d, want %d %s %d 1", got.status, got.raw, row, receipts, asked, c.status, c.row, c.receipts)
+			}
+			if _, err := db.Exec(`drop table public.tei_update_receipts`); err != nil {
+				t.Fatal(err)
+			}
+			var logged bytes.Buffer
+			log.SetOutput(&logged)
+			got = shelfPost(t, server.URL+update.Route+"/result", sessionKey, csrfIssuer, "editor", body)
+			log.SetOutput(os.Stderr)
+			if got.status != http.StatusServiceUnavailable || got.answer.Code != "LOOKUP_UNAVAILABLE" || !strings.Contains(logged.String(), "SQLSTATE 42P01") {
+				t.Errorf("lookup without its journal: status=%d body=%s log=%q", got.status, got.raw, logged.String())
+			}
+		})
+	}
+}
+
 // A byte-for-byte journal copy, even under the same login and alias, must
 // never certify a different database or a later use of the same business key.
 func TestDeclaredReceiptOwnerBindsOriginalAttempt(t *testing.T) {
@@ -912,6 +1359,56 @@ func TestDeclaredAttemptModeChecksBothPathAndMarker(t *testing.T) {
 		}
 		if lookup, valid := declaredAttemptMode(r, "/change"); lookup != c.lookup || valid != c.valid {
 			t.Errorf("%+v: lookup=%t valid=%t", c, lookup, valid)
+		}
+	}
+}
+
+func TestDeclaredWriterIsAnExactSingleExpectation(t *testing.T) {
+	const a = "development/sales/sales_core.order_line"
+	const b = "development/other/other_core.order_line"
+	for _, tc := range []struct {
+		want     string
+		values   []string
+		accepted bool
+	}{
+		{"", nil, true}, {"", []string{a}, false}, {a, nil, false}, {a, []string{a}, true},
+		{a, []string{b}, false}, {a, []string{a, b}, false}, {a, []string{a, a}, false},
+		{a, []string{a + "," + b}, false},
+	} {
+		h := make(http.Header)
+		for _, v := range tc.values {
+			h.Add("X-Tei-Writer", v)
+		}
+		if matchesDeclaredWriter(h, tc.want) != tc.accepted {
+			t.Errorf("Host %q, request %q: want match=%t", tc.want, tc.values, tc.accepted)
+		}
+	}
+}
+
+func TestDeclaredWriterScopeUsesMappedNames(t *testing.T) {
+	w := ir.World{Persistence: []persistence.Mapping{{
+		SemanticData: "sales.order_line", Table: "legacy.items",
+		Columns: []persistence.ColumnMapping{{Attribute: "sales.order_line.order_line_id", Column: "item_key"}},
+		RelationStorage: []persistence.RelationStorageMapping{{
+			Relation:   declaredOrderScopeRelation,
+			Components: []persistence.RelationStorageComponentMapping{{SourceAttribute: declaredOrderScopeAttribute, Column: "parent_key"}},
+		}},
+	}}}
+	got, err := orderLineScopeQuery(w)
+	if err != nil || got != `select "parent_key"::text from "legacy"."items" where "item_key"::text = $1` {
+		t.Fatalf("scope query = %q (%v)", got, err)
+	}
+	w.Persistence[0].RelationStorage = nil
+	if _, err := orderLineScopeQuery(w); err == nil {
+		t.Fatal("unmapped scope must never fall back to the reference table")
+	}
+}
+
+func TestDeclaredWriterRejectsIncompletePhysicalIdentity(t *testing.T) {
+	for _, in := range [][3]string{{"", "a", "1"}, {"password=private", "", "1"}, {"password=private", "a", ""}, {"postgres://%zz:private", "a", "1"}} {
+		db, err := openDeclaredWriter(in[0], in[1], in[2])
+		if db != nil || err == nil || !strings.Contains(err.Error(), "WRITER_TARGET_MISMATCH") || strings.Contains(err.Error(), "private") {
+			t.Fatal("expected a refusal without connection fragments")
 		}
 	}
 }
@@ -1018,56 +1515,6 @@ func TestBindingAnAttemptKeepsTheCallAndEveryPrecondition(t *testing.T) {
 		authorizer.err = c.err
 		if owner, status, code := bind(nil); owner != "" || status != c.status || code != c.code {
 			t.Errorf("lookup refused with %v: owner %q, %d %s", c.err, owner, status, code)
-		}
-	}
-}
-
-func TestDeclaredWriterIsAnExactSingleExpectation(t *testing.T) {
-	const a = "development/sales/sales_core.order_line"
-	const b = "development/other/other_core.order_line"
-	for _, tc := range []struct {
-		want     string
-		values   []string
-		accepted bool
-	}{
-		{"", nil, true}, {"", []string{a}, false}, {a, nil, false}, {a, []string{a}, true},
-		{a, []string{b}, false}, {a, []string{a, b}, false}, {a, []string{a, a}, false},
-		{a, []string{a + "," + b}, false},
-	} {
-		h := make(http.Header)
-		for _, v := range tc.values {
-			h.Add("X-Tei-Writer", v)
-		}
-		if matchesDeclaredWriter(h, tc.want) != tc.accepted {
-			t.Errorf("Host %q, request %q: want match=%t", tc.want, tc.values, tc.accepted)
-		}
-	}
-}
-
-func TestDeclaredWriterScopeUsesMappedNames(t *testing.T) {
-	w := ir.World{Persistence: []persistence.Mapping{{
-		SemanticData: "sales.order_line", Table: "legacy.items",
-		Columns: []persistence.ColumnMapping{{Attribute: "sales.order_line.order_line_id", Column: "item_key"}},
-		RelationStorage: []persistence.RelationStorageMapping{{
-			Relation:   declaredOrderScopeRelation,
-			Components: []persistence.RelationStorageComponentMapping{{SourceAttribute: declaredOrderScopeAttribute, Column: "parent_key"}},
-		}},
-	}}}
-	got, err := orderLineScopeQuery(w)
-	if err != nil || got != `select "parent_key"::text from "legacy"."items" where "item_key"::text = $1` {
-		t.Fatalf("scope query = %q (%v)", got, err)
-	}
-	w.Persistence[0].RelationStorage = nil
-	if _, err := orderLineScopeQuery(w); err == nil {
-		t.Fatal("unmapped scope must never fall back to the reference table")
-	}
-}
-
-func TestDeclaredWriterRejectsIncompletePhysicalIdentity(t *testing.T) {
-	for _, in := range [][3]string{{"", "a", "1"}, {"password=private", "", "1"}, {"password=private", "a", ""}, {"postgres://%zz:private", "a", "1"}} {
-		db, err := openDeclaredWriter(in[0], in[1], in[2])
-		if db != nil || err == nil || !strings.Contains(err.Error(), "WRITER_TARGET_MISMATCH") || strings.Contains(err.Error(), "private") {
-			t.Fatal("expected a refusal without connection fragments")
 		}
 	}
 }

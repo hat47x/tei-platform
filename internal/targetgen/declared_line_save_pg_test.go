@@ -88,14 +88,11 @@ type hostWorld struct {
 	CommandAuthorizer *screenOperationRetryAuthorizer
 }
 
-type ackLostExecutor struct {
-	inner command.Executor
-	lose  *atomic.Bool
-}
+type ackLostExecutor struct{ inner command.Executor }
 
 func (e ackLostExecutor) Execute(ctx context.Context, request command.Request) (command.Result, error) {
 	result, err := e.inner.Execute(ctx, request)
-	if err == nil && e.lose.Load() {
+	if err == nil {
 		return command.Result{}, command.NewUnknownExecutionError("COMMIT_ACK_LOST", "the commit acknowledgement was lost", nil)
 	}
 	return result, err
@@ -274,11 +271,8 @@ func startDeclaredHostOperations(t *testing.T, db *sql.DB, root string, specs []
 			fixed[input.Attribute] = input.Value
 		}
 		invoker := command.Invoker{
-			World: loaded.World,
-			Executor: ackLostExecutor{
-				inner: command.PostgresDataExecutor{World: loaded.World, Store: store, FixedValues: fixed},
-				lose:  world.LoseAcknowledgement,
-			},
+			World:        loaded.World,
+			Executor:     command.PostgresDataExecutor{World: loaded.World, Store: store, FixedValues: fixed},
 			Authorizer:   world.CommandAuthorizer,
 			DurableStore: true,
 		}
@@ -291,7 +285,13 @@ func startDeclaredHostOperations(t *testing.T, db *sql.DB, root string, specs []
 			Authorize:     authorize,
 			Invoke: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				world.Reached.Add(1)
-				webcomposition.DeclaredUpdateHandler{Update: update, Invoker: invoker, Revision: revision}.ServeHTTP(w, r)
+				// Wrapped only while it loses the answer: the Host does not
+				// trust a conflict from an Executor that may have written.
+				answering := invoker
+				if world.LoseAcknowledgement.Load() {
+					answering.Executor = ackLostExecutor{inner: invoker.Executor}
+				}
+				webcomposition.DeclaredUpdateHandler{Update: update, Invoker: answering, Revision: revision}.ServeHTTP(w, r)
 			}),
 			Audit: func(webcomposition.AuditRecord) {},
 		})
