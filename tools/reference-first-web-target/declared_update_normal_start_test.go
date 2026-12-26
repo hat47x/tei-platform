@@ -906,7 +906,7 @@ data ShelfNote {
     attribute urgent type std.boolean required
     attribute due type std.date
     attribute weight type std.decimal
-    attribute memo type std.text
+    attribute memo type std.text max-length 20
     attribute seen type sales.seen_at
     attribute writtenBy type std.text
 }
@@ -1176,6 +1176,7 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		{"no such day", "due", "2026-02-30", http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
 		{"not a number", "weight", "1,5", http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
 		{"a number only Go reads", "weight", "NaN", http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
+		{"longer than its attribute declares", "memo", strings.Repeat("あ", 21), http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
 		{"a year PostgreSQL does not have", "due", "0000-01-01", http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
 		{"a moment before year 1", "seen", "0001-01-01T00:00", http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
 		// Tokyo kept summer time in 1948.

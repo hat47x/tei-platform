@@ -94,6 +94,7 @@ func TestAnUpdateChecksOnlyAChangedValueAgainstItsColumn(t *testing.T) {
 		{"create", "note", "std.text", "", "ABCD", "ABCD", "ABCDは3文字を超えています", false},
 		// An identifier kept as a number is still asked for a number.
 		{"update", "owner", "std.identifier", "X-1", "X-1", "X-1", "X-1は整数ではありません", false},
+		{"update", "owner", "std.identifier", "7", "7", "7", "", false},
 		{"create", "clock", "std.time", "9:05", "9:05", "09:05", "", false},
 		{"create", "amount", "std.decimal", "1.2345", "1.2345", "1.2345", "1.2345は全体12桁・小数3桁に収まりません", false},
 		{"create", "day", "std.date", "", "", "", "", true},
