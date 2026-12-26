@@ -77,13 +77,34 @@ func runThreeElementMerge(args []string, out io.Writer) (int, error) {
 		}
 		return failThreeElement(threeElementCodeMergeFailed, err.Error(), 2, out)
 	}
-	// ok says the proposal was produced, not that the sides agreed: a conflicted
-	// merge still answers, and result.status carries the verdict.
+	// The incomplete proposal of a conflicted merge can temporarily lack
+	// references. Keep its diagnostics, but defer the structural gate until
+	// conflicts are resolved. A zero exit here is not a conflict-free verdict.
+	gateRefused := false
+	if parsed.gate && len(merge.Conflicts) == 0 {
+		for _, problem := range merge.InputProblems {
+			if problem.Side == "merged" {
+				gateRefused = true
+				break
+			}
+		}
+	}
+	// ok says the proposal was produced, not that the sides agreed or the
+	// model passed validation.
 	response := threeElementResponse{
 		SchemaVersion: "tei.cli.three-element.merge/v0",
 		OK:            true,
 		OKScope:       threeelement.OKScopeMergeProposedOnly,
-		Result:        merge,
+		Result: struct {
+			threeelement.MergeResult
+			GateRefused bool `json:"gateRefused"`
+		}{
+			MergeResult: merge,
+			GateRefused: gateRefused,
+		},
+	}
+	if gateRefused {
+		return writeThreeElementResponse(out, response, 3)
 	}
 	return writeThreeElementResponse(out, response, 0)
 }
