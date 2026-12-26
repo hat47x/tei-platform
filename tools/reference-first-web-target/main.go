@@ -68,6 +68,9 @@ func main() {
 
 // runCombinedWebTarget remains the existing embedding entry point.
 func runCombinedWebTarget(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "oidc-browser" {
+		return runOIDCBrowser(ctx, args[1:])
+	}
 	return runCombinedWebTargetWithHost(ctx, webHostWiring{}, args)
 }
 
@@ -128,8 +131,10 @@ type webHostWiring struct {
 }
 
 type declaredUpdateWiring struct {
-	Route   string
-	Handler http.Handler
+	resultHandler http.Handler
+	closeWriter   func()
+	Route         string
+	Handler       http.Handler
 }
 
 type stringList []string
@@ -354,6 +359,9 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 			if err != nil {
 				return fmt.Errorf("DECLARED_UPDATE_CONFIG_INVALID: %w", err)
 			}
+			if declared.closeWriter != nil {
+				defer declared.closeWriter()
+			}
 			if seenRoutes[declared.Route] {
 				return fmt.Errorf("DECLARED_UPDATE_CONFIG_INVALID: declared update route %s is configured more than once", declared.Route)
 			}
@@ -366,6 +374,9 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 	}
 	for _, declared := range wiring.declaredUpdates {
 		options = append(options, withDeclaredUpdate(declared.Route, declared.Handler))
+		if declared.resultHandler != nil {
+			options = append(options, withDeclaredUpdate(declared.Route+"/result", declared.resultHandler))
+		}
 	}
 	target, err := newWebTargetServer(projection, readScenario, commandScenario, options...)
 	if err != nil {
