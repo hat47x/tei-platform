@@ -108,6 +108,8 @@ type ExecutionError struct {
 	// ことを示す。Commit失敗やRollback失敗など、適用有無を確定できない場合に
 	// 立てる。Lifecycleはこの印を見てunknownとして記録し、再送を拒否する。
 	EffectUnknown bool
+	// lookupFirst says that the effect is known and a resend would repeat it.
+	lookupFirst bool
 }
 
 func (e *ExecutionError) Error() string { return e.Code + ": " + e.Message }
@@ -224,10 +226,21 @@ func (e *ExecutionError) Retryable() failure.RetryPolicy {
 	default:
 		base = failure.NotRetryable
 	}
-	if e.EffectUnknown {
+	if e.EffectUnknown || e.lookupFirst {
 		return failure.LookupFirst
 	}
 	return base
+}
+
+// MustLookUp reports whether what the failed call left behind has to be looked up
+// before anything is decided: the effect is unknown, or it is known and a resend
+// would repeat it.
+func MustLookUp(err error) bool {
+	if EffectMayBeUnknown(err) {
+		return true
+	}
+	classified, ok := failure.AsFailure(err)
+	return ok && classified.Retryable() == failure.LookupFirst
 }
 
 // HasEffectUnknown reports whether the failure may have left partial effects
@@ -621,11 +634,18 @@ func (i Invoker) execute(ctx context.Context, request Request, plan applicationv
 		// A failure nobody can show to have left nothing written is unknown,
 		// also when the Executor did not say so: it may have forgotten to, and
 		// a resend would then write twice.
+		// An Executor that itself answers "look it up first" and does not call the
+		// effect unknown knows it, such as a committed save whose required audit
+		// record could not be stored. Both facts are kept; only that cautious
+		// answer is taken from it.
+		classified, ok := err.(failure.Failure)
+		known := !nothingWritten && ok && classified.Retryable() == failure.LookupFirst && !EffectMayBeUnknown(err)
 		return Result{}, &ExecutionError{
 			Code:          "COMMAND_EXECUTION_FAILED",
 			Message:       err.Error(),
 			Cause:         err,
-			EffectUnknown: !nothingWritten,
+			EffectUnknown: !nothingWritten && !known,
+			lookupFirst:   known,
 		}
 	}
 	if result.Effect != nil {

@@ -247,7 +247,7 @@ func (l LifecycleInvoker) Invoke(ctx context.Context, request Request, options D
 
 	result, invokeErr := l.Invoker.Invoke(ctx, request)
 	if invokeErr != nil {
-		if options.Takeover && !EffectMayBeUnknown(invokeErr) {
+		if options.Takeover && !MustLookUp(invokeErr) {
 			// This answers only the repeat, such as a permission revoked since:
 			// the attempt it took over may still have been committed.
 			invokeErr = &ExecutionError{
@@ -257,7 +257,7 @@ func (l LifecycleInvoker) Invoke(ctx context.Context, request Request, options D
 				EffectUnknown: true,
 			}
 		}
-		if EffectMayBeUnknown(invokeErr) {
+		if MustLookUp(invokeErr) {
 			if markErr := l.Lifecycle.MarkUnknown(options.CommandID, options.Owner, options.Generation, invokeErr.Error()); markErr != nil {
 				return result, lifecycleRecordError(markErr, invokeErr)
 			}
