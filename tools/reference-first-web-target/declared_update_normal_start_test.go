@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
@@ -28,7 +29,6 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1075,16 +1075,24 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		}
 		return generated
 	}
-	appAddress := freeLoopbackAddress(t)
-	serve := func(generated []byte) (stop func()) {
+	// The browser keeps one address while the application behind it is replaced.
+	var served atomic.Pointer[url.URL]
+	front := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		r.SetURL(served.Load())
+		r.Out.Host = r.In.Host
+	}})
+	defer front.Close()
+	appAddress := strings.TrimPrefix(front.URL, "http://")
+	serve := func(generated []byte) {
 		t.Helper()
+		behind := freeLoopbackAddress(t)
 		appBinary := filepath.Join(t.TempDir(), "app.exe")
 		if err := os.WriteFile(appBinary, generated, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		app := exec.Command(appBinary, "-serve")
 		app.Env = append(os.Environ(),
-			"TEI_TARGET_ADDR="+appAddress,
+			"TEI_TARGET_ADDR="+behind,
 			"TEI_TARGET_PG_DSN=dbname="+selectedName,
 			"TEI_TARGET_HOST_URL=http://"+address,
 		)
@@ -1092,16 +1100,15 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		if err := app.Start(); err != nil {
 			t.Fatalf("start the CLI-generated binary: %v", err)
 		}
-		stop = sync.OnceFunc(func() {
+		t.Cleanup(func() {
 			_ = app.Process.Kill()
 			_, _ = app.Process.Wait()
 		})
-		t.Cleanup(stop)
-		normalStartWaitHTTP(t, "http://"+appAddress+"/healthz", 20*time.Second)
-		return stop
+		normalStartWaitHTTP(t, "http://"+behind+"/healthz", 20*time.Second)
+		served.Store(&url.URL{Scheme: "http", Host: behind})
 	}
 	generated := generate(root)
-	stopApp := serve(generated)
+	serve(generated)
 
 	t.Logf("fixed generated binary sha256=%x route=%s", sha256.Sum256(generated), update.Route)
 	read := func(price, version string) map[string]any {
@@ -1269,7 +1276,6 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		next := generate(root)
 		p.regenerate = func() {
 			t.Helper()
-			stopApp()
 			p.target.Store(p.nextHost)
 			serve(next)
 			t.Logf("the application was generated again: sha256=%x", sha256.Sum256(next))
