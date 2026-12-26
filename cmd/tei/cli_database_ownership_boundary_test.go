@@ -289,6 +289,14 @@ func TestPlanMigrationNamesAnUpdateActionTheMappingCannotState(t *testing.T) {
 			if code != 0 || strings.Contains(planned, "ALTER") || strings.Contains(errOut, `foreign-key-on-update f_self`) != named || strings.Contains(errOut, `"cascade"`) != named {
 				t.Fatalf("%s %s: code=%d out=%s err=%s", provider, action, code, planned, errOut)
 			}
+			if provider == "sqlite" { // it refuses a plan that drops a foreign key
+				continue
+			}
+			unmapped := ownershipWorkspace(t, "managed-here")
+			code, planned, errOut = ownershipCLI(t, ownershipPlanArgs(unmapped, actual)...)
+			if code != 0 || !strings.Contains(planned, "DROP CONSTRAINT") || strings.Contains(errOut, "not compared") || strings.Contains(errOut, `drops foreign key f_self on public.orders (order_id), and its update action "cascade"`) != named {
+				t.Fatalf("dropped, %s: code=%d out=%s err=%s", action, code, planned, errOut)
+			}
 		}
 	}
 }
