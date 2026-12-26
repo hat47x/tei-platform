@@ -119,6 +119,8 @@ Storeに `DispatchPrepared` を追加し、metadata INSERTと既存Dispatchの�
 - **dispatched**: Execute後にMarkUnknown前でProcessが停止した場合も含む。既存TakeoverはこのStageを拒否するため、owner/generationを変更せず、現在の認可を経て**read-only Lookupだけ**を許可する。結果は回復Reportへ返し、Stage更新・Takeover・Executeを行わない。Replayedを読めても自動的に段階記録が復旧したとは表示しない。
 - **observed/記録なし**: observedは既存の結果参照へ進む。記録なし/metadata欠損では回復Executeを拒否する。各場合とも新IDを自動発行しない。
 
+生成画面から保存する経路は、要求を復元して実行し直さないので、本文を残さず要約値だけを残す（[Command境界の14節](COMMAND_BOUNDARY_SAFETY_2026-11.md#14-宣言した更新の保存と結果の照会2026-12-26)）。
+
 旧Invocation経路は従来どおりだが、「Lookup優先回復に対応」と広告しない。Step/Stageの所有権と実Providerの権限は別に検査する。
 
 ### 3.2 結果不明からの遷移

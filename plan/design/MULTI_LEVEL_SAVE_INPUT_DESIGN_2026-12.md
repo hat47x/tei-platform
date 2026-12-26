@@ -176,6 +176,8 @@
 
 **採用経路は「同じ物理トランザクション」を買った**: §10 の採用経路（`CollectionAdapter` + `receiptjournal`）は、effectcommit の前提と同じく効果と記録を同じ物理トランザクションで行う。上の表の「本稿の受領表」の行は、`saveunit` の汎用保存経路（commit 後の記録・`SAVE_RECEIPT_FAILED`）という**前身の契約**を指す。二つを混同しない: 採用経路には commit 後の記録の窓が無く、汎用保存経路には残る。effectcommit の `Transaction` 契約との統合（同じ表・同じ語彙へ寄せること）はしていない。
 
+**`saveunit` にも、同じ取引で記録する入口がある**: 試行IDを結び付けた保存（`ForAttempt`、[#9433](https://github.com/hat47x/tei-platform/pull/9433)）は、行と記録を同じ取引で確定する。上の表の「Commit 後の別書込み」は、試行IDを結び付けない `saveunit` の保存だけを指す。使い方と記録が証明する範囲は[Command境界の14節](COMMAND_BOUNDARY_SAFETY_2026-11.md#14-宣言した更新の保存と結果の照会2026-12-26)で決める。
+
 **照会の答えの語彙（[失敗回復の照会の級分け](https://github.com/hat47x/tei-platform/pull/8347) と一致させる）**: ETL batch の resume 照会は、効果の観測を `applied`／`not-applied`／`unknown` の三つに分け、**unknown を他の二つへ丸めない**（N-07）。本稿の `LookupReceipt` が返す「記録が無い（`found` 偽）」は、この語彙では `unknown` であって `not-applied` ではない——記録が欠けた窓（§10 の効果不明）では、行は保存済みかもしれないからである。呼び出し側が `found` 偽を「未適用」と読んで再送すると、二重適用になる。`applied` と読めるのは記録が実在するときだけである。
 
 ## 11. ダイジェストの限界と、どの守りが必要かの判断材料
