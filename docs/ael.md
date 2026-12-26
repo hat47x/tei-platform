@@ -147,17 +147,7 @@ JSONは `tei.ael.check/v0` で、`status` は `clean`、`warnings`、`violations
 
 以前の記録として、`plugins/reference-cognition-choice`にテストファイルがない警告が出たときは`choice_test.go`を足して解消し、entry層からtoolingへの依存を禁止する案は`cmd/tei/cli_etl_batch.go`ほかの実在するimportが出たため採用しませんでした。いずれも、警告と違反を隠さず件数と場所で示しています。
 
-現在の七つの構成単位は次のとおりです。`internal/`は一つではなく、宣言自身の検査器（`architecture-checker`）を除いた製品実装（`domain`）と、その検査器に分かれています。`architecture-checker`は実測でTEIのどのパッケージもimportしておらず、importするのは`cmd/tei`だけです。
-
-| 構成単位 | 層 | パス | 役割 |
-| --- | --- | --- | --- |
-| `cli` | entry | `cmd` | `tei`と`tei-studio`の二つのバイナリ |
-| `core` | core | `core` | 他のすべてが使える最小の共通型 |
-| `domain` | domain | `internal`（`internal/ael`を除く） | 製品の意味・ソース・永続化・投影・生成 |
-| `architecture-checker` | tooling | `internal/ael` | AELの宣言読み取りと検査。開発用であり製品ではない |
-| `reference` | reference | `reference`・`research`・`examples`・`plan`・`spikes`・`templates`・`tmp_repro` | 参照実装・研究・例・証拠生成・再現プログラム |
-| `plugin` | plugin | `plugins` | 読み込めるプラグイン |
-| `tooling` | tooling | `tools` | リポジトリ検査 |
+現在の構成単位と、それぞれの層・パス・除外は、[宣言](../ael/tei.ael.json)の `components` が正本です。この文書には写しを置きません。`internal/`は一つではなく、宣言自身の検査器（`architecture-checker`）を除いた製品実装（`domain`）と、その検査器に分かれています。`architecture-checker`は実測でTEIのどのパッケージもimportしておらず、importするのは`cmd/tei`だけです。
 
 構成単位は`exclude`で、自分のパスの中の部分木を別の構成単位へ明け渡せます。`domain`は`internal`全体を持ちますが、`internal/ael`だけを`architecture-checker`へ渡しています。除外は`paths`の外を指せません。除外がない場合、二つの構成単位が同じパッケージを持つと`AEL_COMPONENT_OVERLAP`になります。
 
@@ -165,7 +155,7 @@ JSONは `tei.ael.check/v0` で、`status` は `clean`、`warnings`、`violations
 
 層で表せない一対の構成単位だけを`allowedEdges`に書きます。各辺は`reason`を持ち、なぜ層の順序では表現できないかを読み手に示します。辺が増えたら、本当に層の分け方が足りないのかを先に確かめてください。
 
-`domain → reference` の許可自体は、テストファイルに限定されません。そこで既存の `forbidden-import` を組み合わせ、`domain` の非テストGoファイルから `tei/reference` およびその配下への直接importを拒否します。生成ファイルと `package main` もこの制約の対象です。`internal/workspace` の試験から参照Readerを比較対象として読むことは引き続き可能です。この制約はビルド条件で読まなかったファイルや、成果物に実際にリンクされた依存までは判定しません。
+`domain → reference` の許可自体は、テストファイルに限定されません。そこで既存の `forbidden-import` を組み合わせ、`domain` の非テストGoファイルから `tei/reference` と `tei/examples` のそれぞれの配下への直接importを拒否します（宣言の `domain-must-not-import-reference-in-non-test-files` と `domain-must-not-import-examples-in-non-test-files`）。`reference` 構成単位のほかのパスは、この二つの制約の対象ではありません。生成ファイルと `package main` もこの制約の対象です。`internal/workspace` の試験から参照Readerを比較対象として読むことは引き続き可能です。この制約はビルド条件で読まなかったファイルや、成果物に実際にリンクされた依存までは判定しません。
 
 制約の`includeTests`は既定が種別によって異なります。importの制約（`forbidden-import`）は消費者がコンパイルするライブラリについてのもので、テストのimportもテストバイナリへコンパイルされるため既定でtrueです。記号の制約（`forbidden-symbol`）は作成コードの決定についてのもので、テストは何も決定しないため既定でfalseです。明示的な指定はどちらも行えます。製品のライブラリだけに制約をかけたい場合は、`forbidden-import`に`includeTests: false`を指定します。
 
@@ -176,7 +166,7 @@ AELは、TEIの並列開発で次の四つの場面に使います。README駆�
 1. **変更を出す前の自己検査。** 開発者は、自分のworktreeで `go run ./cmd/tei ael check -root . -format text` を実行します。構成単位に属さないパッケージを足した、層の順序に反するimportを足した、宣言した検証条件のテストを消した、といった変更は、レビューに出す前にここで見つかります。
 2. **全体の健康確認。** [`tools/repository-health-check.sh`](../tools/repository-health-check.sh) は、`tei validate` の後に `tei ael check -root .` を実行します。コード変更を含む健康確認は、AELの宣言とソースが食い違えば失敗します。CIの健康確認はさらに `TEI_AEL_VERIFY=1` を設定して `tei ael verify -root .` を実行し、宣言したcommand条件を実際に走らせます。ローカルの健康確認は、実行環境がcommand条件を走らせられない場合に備えて、変数がなければverifyを実行せず「未実行」と表示します。
 3. **README駆動BDD。** [`ael/README.md`](../ael/README.md#振る舞い仕様readme駆動bdd) は、TEI自身の宣言がcleanとなることと、宣言が所有しないパッケージを`violations`・終了コード1で報告することを独立Expectedで固定します。リポジトリ全体の `readme-bdd -discover` が新しいREADMEを登録なしで拾い、AELのCLIを実行します。
-4. **宣言そのものの変更。** 構成単位、層、規約、制約、検証条件を変えるときは、`ael/tei.ael.json`、`ael/README.md`、`docs/ael.md` を同じ変更で更新し、`internal/ael`・`cmd/tei`の試験とREADME駆動BDDで意味を固定します。
+4. **宣言そのものの変更。** 構成単位、層、規約、制約、検証条件を変えるときは、`ael/tei.ael.json` を変更し、理由や使い方の説明が変わる場合だけ `ael/README.md` と `docs/ael.md` も同じ変更で直し、`internal/ael`・`cmd/tei`の試験とREADME駆動BDDで意味を固定します。
 
 5. **空虚化しないことの確認。** `TestAELCheckFiresOnThisRepository` は、リポジトリ自身の宣言から実際に利用しているallowed edgeを一つ削り、違反が必ず出ることを確かめます。規則が意味を失って永遠に`clean`を返すようになっても、この試験が赤くなります。`internal/ael`の単体試験はfixtureで、この試験はこのリポジトリそのものを対象にします。
 
