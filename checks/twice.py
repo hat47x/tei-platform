@@ -15,6 +15,7 @@ edit("declared_update_normal_start_test.go",
      ('[]string{"forward", "reverse", "legacy"}', '[]string{"forward"}', 1),
      ('\tcheckWriterRecovery(t, p)\n', '\tcheckWriterRecovery(t, p)\n\tif true {\n\t\treturn\n\t}\n', 1),
      ('\tread("lost")\n\tp.drop.Store(false)\n', '''\tif true {
+		_ = input.Close()
 		if err := cmd.Wait(); err != nil {
 			t.Fatal(err)
 		}
@@ -76,6 +77,7 @@ scene = r'''
   const after = await post(other, () => other.locator("button.operation-discover:enabled").click(), input.route + "/result");
   say("search again after it", after);
   assert.deepEqual(JSON.parse(after.body).attempts, []);
+  await signedOut.dispose();
   assert.deepEqual(errors, []);
 '''
 s = s[:a] + scene.lstrip("\n") + s[b:]
