@@ -42,9 +42,12 @@ import (
 // declared update route of this reference Host. It names the already accepted
 // verifier and authorizer inputs; it does not add an authentication product.
 type declaredUpdateStartupConfig struct {
-	OperationID string `json:"operationId"`
-	ActionID    string `json:"actionId"`
-	Session     struct {
+	Writer         string `json:"writer"`
+	WriterDatabase string `json:"writerDatabase"`
+	WriterSystemID string `json:"writerSystemId"`
+	OperationID    string `json:"operationId"`
+	ActionID       string `json:"actionId"`
+	Session        struct {
 		HeaderName      string `json:"headerName"`
 		ProviderID      string `json:"providerId"`
 		Issuer          string `json:"issuer"`
@@ -209,6 +212,19 @@ func buildDeclaredUpdateWiring(
 	if err != nil {
 		return nil, err
 	}
+	// The revision covers the full source, not a filtered execution view.
+	original := loaded
+	if config.Writer != "" {
+		if config.WriterDatabase == "" || config.WriterSystemID == "" {
+			return nil, errors.New("writer requires writerDatabase and writerSystemId")
+		}
+		loaded.World, err = operations.SelectUpdateWriter(loaded.World, applicationID, core.CanonicalID(config.OperationID), config.Writer)
+		if err != nil {
+			return nil, err
+		}
+	} else if config.WriterDatabase != "" || config.WriterSystemID != "" {
+		return nil, errors.New("database expectations require a writer")
+	}
 	var update operations.DeclaredUpdate
 	create, err := operations.DeriveDeclaredCreate(loaded.World, applicationID, core.CanonicalID(config.OperationID))
 	creates := !errors.Is(err, operations.ErrNotACreate)
@@ -239,7 +255,7 @@ func buildDeclaredUpdateWiring(
 	if db == nil {
 		return nil, errors.New("declared update needs the Host's PostgreSQL connection (-serve-read-from-db and " + readDSNEnv + ")")
 	}
-	index, err := workspace.BuildSourceIndex(workspaceRoot, loaded)
+	index, err := workspace.BuildSourceIndex(workspaceRoot, original)
 	if err != nil {
 		return nil, fmt.Errorf("index the Workspace for the declared update revision: %w", err)
 	}
@@ -309,6 +325,22 @@ func buildDeclaredUpdateWiring(
 		return nil, fmt.Errorf("compose the existing canonical action authorizer: %w", err)
 	}
 
+	var closeWriter func()
+	if config.Writer != "" {
+		// Only this operation uses the checked pool. Unrelated reads retain their
+		// original database and their original application requirements.
+		writerDB, openErr := openDeclaredWriter(os.Getenv(readDSNEnv), config.WriterDatabase, config.WriterSystemID)
+		if openErr != nil {
+			return nil, openErr
+		}
+		db = writerDB
+		closeWriter = func() { _ = writerDB.Close() }
+		defer func() {
+			if closeWriter != nil {
+				closeWriter()
+			}
+		}()
+	}
 	mappings, err := command.PostgresMappingsFromWorld(loaded.World)
 	if err != nil {
 		return nil, err
@@ -331,6 +363,13 @@ func buildDeclaredUpdateWiring(
 	scopeValues, err := declaredUpdateScopeValues(loaded.World, update, config.ScopeOrderID)
 	if err != nil {
 		return nil, fmt.Errorf("bind the verified order scope to the declared update: %w", err)
+	}
+	lineQuery := `select order_id::text from public.order_lines where order_line_id::text = $1`
+	if config.Writer != "" && len(update.Key) == 1 && update.Key[0] == "order_line_id" {
+		lineQuery, err = orderLineScopeQuery(loaded.World)
+		if err != nil {
+			return nil, err
+		}
 	}
 	executor := command.PostgresDataExecutor{
 		World: loaded.World, Store: store, FixedValues: fixed, ScopeValues: scopeValues,
@@ -362,14 +401,20 @@ func buildDeclaredUpdateWiring(
 		}
 		return confirming
 	}
-	host, err := webcomposition.NewHost(webcomposition.Policy{
+	policy := webcomposition.Policy{
 		Path: update.Route, Method: http.MethodPost, ActionID: config.ActionID,
 		Providers: map[string]string{config.Session.ProviderID: config.Session.Issuer},
-	}, webcomposition.Dependencies{
+	}
+	var protectedLookup http.Handler
+	deps := webcomposition.Dependencies{
 		VerifySession: verifier.VerifySession,
 		VerifyCSRF:    csrfVerifier.VerifyCSRF,
 		Authorize:     authorize,
 		Invoke: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !matchesDeclaredWriter(r.Header, config.Writer) {
+				refuseDeclaredUpdate(w, http.StatusConflict, "WRITER_MISMATCH", "the generated writer does not match this Host")
+				return
+			}
 			// subject resolves the verified session through the configured links;
 			// nothing in the request body can name a subject.
 			subject := func() (string, bool) {
@@ -387,6 +432,44 @@ func buildDeclaredUpdateWiring(
 					return "", false
 				}
 				return link.SubjectID, true
+			}
+			lookup, valid := declaredAttemptMode(r, update.Route)
+			if !valid {
+				refuseDeclaredUpdate(w, http.StatusConflict, "ATTEMPT_MODE_MISMATCH", "result lookup and save routes cannot be interchanged")
+				return
+			}
+			if !validResumeMode(r.Header, lookup, config.Writer) {
+				refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_ATTEMPT", "a resumable save requires a bound attempt")
+				return
+			}
+			var resumed *declaredResumeMaterial
+			var acknowledge bool
+			if lookup {
+				subjectID, ok := subject()
+				if !ok {
+					return
+				}
+				if len(r.Header.Values("X-Tei-Attempt")) == 0 {
+					listDeclaredPending(w, r, config, update, revision, subjectID, store, protectedLookup)
+					return
+				}
+				if resumed, acknowledge, ok = restoreDeclaredAttempt(w, r, config, update, revision, subjectID, store); !ok {
+					return
+				}
+			}
+			withAttempt := func(call command.Invoker) (command.Invoker, bool) {
+				if !lookup && len(r.Header.Values("X-Tei-Attempt")) == 0 {
+					return call, true
+				}
+				subjectID, ok := subject()
+				if !ok {
+					return call, false
+				}
+				if config.Writer == "" || (orderScoped && hostEffect == nil) {
+					refuseDeclaredUpdate(w, http.StatusForbidden, "ATTEMPT_UNAVAILABLE", "this Host cannot verify the attempt")
+					return call, false
+				}
+				return bindDeclaredAttempt(w, r, lookup, acknowledge, config, update, revision, subjectID, resumed, call)
 			}
 			if !orderScoped {
 				subjectID, ok := subject()
@@ -422,6 +505,10 @@ func buildDeclaredUpdateWiring(
 				perTarget := invoker
 				perTarget.Authorizer = authorizer
 				perTarget.Executor = confirmed(subjectID, authorizer.rules.Resource)
+				perTarget, ok = withAttempt(perTarget)
+				if !ok {
+					return
+				}
 				if creates {
 					webcomposition.DeclaredCreateHandler{
 						Application: create.Application, Pattern: create.Pattern, Capability: create.Capability, Invoker: perTarget,
@@ -455,7 +542,7 @@ func buildDeclaredUpdateWiring(
 				declared.ServeHTTP(w, r)
 				return
 			}
-			if err := requireDeclaredUpdateScope(r, db, config.ScopeOrderID, update.Key); errors.Is(err, webcomposition.ErrTargetPermissionUnavailable) {
+			if err := requireDeclaredUpdateScope(r, db, config.ScopeOrderID, update.Key, lineQuery); errors.Is(err, webcomposition.ErrTargetPermissionUnavailable) {
 				log.Printf("declared update scope could not be read: %q", webcomposition.LogReason(err))
 				refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE",
 					"the target permission could not be determined")
@@ -491,7 +578,11 @@ func buildDeclaredUpdateWiring(
 					return
 				}
 			}
-			declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: scoped, Revision: revision}
+			bound, ok := withAttempt(scoped)
+			if !ok {
+				return
+			}
+			declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: bound, Revision: revision}
 			if update.Transition != nil && len(update.Transition.Requires) != 0 {
 				guardExpected, refusal := evaluateDeclaredTransitionGuards(r, update, revision, loaded, store, operators, nil, afterGuardRead)
 				if refusal != nil && !refusal.stale {
@@ -504,7 +595,8 @@ func buildDeclaredUpdateWiring(
 			declared.ServeHTTP(w, r)
 		}),
 		Audit: func(webcomposition.AuditRecord) {},
-	})
+	}
+	host, err := webcomposition.NewHost(policy, deps)
 	if err != nil {
 		return nil, err
 	}
@@ -514,7 +606,17 @@ func buildDeclaredUpdateWiring(
 			return nil, err
 		}
 	}
-	return &declaredUpdateWiring{Route: update.Route, Handler: host}, nil
+	wired := &declaredUpdateWiring{Route: update.Route, Handler: host, closeWriter: closeWriter}
+	if config.Writer != "" {
+		policy.Path += "/result"
+		wired.resultHandler, err = webcomposition.NewHost(policy, deps)
+		protectedLookup = wired.resultHandler
+		if err != nil {
+			return nil, err
+		}
+	}
+	closeWriter = nil
+	return wired, nil
 }
 
 const (
@@ -578,7 +680,7 @@ func declaredUpdateScopeValues(world ir.World, update operations.DeclaredUpdate,
 // server-side business context before the existing handler can write. It
 // restores the request body for the handler. A lookup failure or a missing line
 // is a refusal, never a write.
-func requireDeclaredUpdateScope(r *http.Request, db *sql.DB, scopeOrderID string, keyNames []string) error {
+func requireDeclaredUpdateScope(r *http.Request, db *sql.DB, scopeOrderID string, keyNames []string, lineQuery string) error {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16+1))
 	if err != nil {
 		return errors.New("the update request body could not be read")
@@ -609,7 +711,7 @@ func requireDeclaredUpdateScope(r *http.Request, db *sql.DB, scopeOrderID string
 		return errors.New("the update request must state its declared business key")
 	}
 	var orderID string
-	err = db.QueryRow(`select order_id::text from public.order_lines where order_line_id::text = $1`, lineID).Scan(&orderID)
+	err = db.QueryRowContext(r.Context(), lineQuery, lineID).Scan(&orderID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("the requested line is outside the verified business context")
