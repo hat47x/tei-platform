@@ -31,6 +31,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1321,6 +1322,8 @@ type writerProbe struct {
 	legacy                                  bool
 	reboundHost, deniedHost, outOfScopeHost string
 	// nextHost serves nextRevision, a later generation of the same sources.
+	// regenerate puts it and the application generated with it in place.
+	regenerate                                                          func()
 	nextHost, nextRevision                                              string
 	appURL, route, selectedHost, otherHost, selectedWriter, otherWriter string
 	selectedDB, otherDB                                                 *sql.DB
@@ -1824,48 +1827,59 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 	}))
 	defer relay.Close()
 	address := strings.TrimPrefix(relay.URL, "http://")
-	dest := filepath.Join(t.TempDir(), "app")
-	out, err := exec.Command(cli, "target",
-		"-workspace", root, "-out", dest, "-module", "example.com/normal-command-proof",
-		"-reader", reader,
-		"-operation", normalStartOperationID, "-writer", selectedWriter, "-build", "-no-checkout",
-	).CombinedOutput()
-	if err != nil {
-		t.Fatalf("normal tei target -operation: %v\n%s", err, out)
-	}
-	var envelope struct {
-		OK     bool `json:"ok"`
-		Result struct {
-			BinaryPath string `json:"binaryPath"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(out, &envelope); err != nil || !envelope.OK || envelope.Result.BinaryPath == "" {
-		t.Fatalf("normal tei target did not answer an OK envelope: %v\n%s", err, out)
-	}
-	generated, err := os.ReadFile(filepath.Join(dest, envelope.Result.BinaryPath))
-	if err != nil {
-		t.Fatalf("read the CLI-generated binary: %v", err)
-	}
-	appBinary := filepath.Join(t.TempDir(), "app.exe")
-	if err := os.WriteFile(appBinary, generated, 0o700); err != nil {
-		t.Fatal(err)
+	generate := func(root string) []byte {
+		t.Helper()
+		dest := filepath.Join(t.TempDir(), "app")
+		out, err := exec.Command(cli, "target",
+			"-workspace", root, "-out", dest, "-module", "example.com/normal-command-proof",
+			"-reader", reader,
+			"-operation", normalStartOperationID, "-writer", selectedWriter, "-build", "-no-checkout",
+		).CombinedOutput()
+		if err != nil {
+			t.Fatalf("normal tei target -operation: %v\n%s", err, out)
+		}
+		var envelope struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				BinaryPath string `json:"binaryPath"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(out, &envelope); err != nil || !envelope.OK || envelope.Result.BinaryPath == "" {
+			t.Fatalf("normal tei target did not answer an OK envelope: %v\n%s", err, out)
+		}
+		generated, err := os.ReadFile(filepath.Join(dest, envelope.Result.BinaryPath))
+		if err != nil {
+			t.Fatalf("read the CLI-generated binary: %v", err)
+		}
+		return generated
 	}
 	appAddress := freeLoopbackAddress(t)
-	app := exec.Command(appBinary, "-serve")
-	app.Env = append(os.Environ(),
-		"TEI_TARGET_ADDR="+appAddress,
-		"TEI_TARGET_PG_DSN=dbname="+selectedName,
-		"TEI_TARGET_HOST_URL=http://"+address,
-	)
-	app.Stderr = os.Stderr
-	if err := app.Start(); err != nil {
-		t.Fatalf("start the CLI-generated binary: %v", err)
+	serve := func(generated []byte) (stop func()) {
+		t.Helper()
+		appBinary := filepath.Join(t.TempDir(), "app.exe")
+		if err := os.WriteFile(appBinary, generated, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		app := exec.Command(appBinary, "-serve")
+		app.Env = append(os.Environ(),
+			"TEI_TARGET_ADDR="+appAddress,
+			"TEI_TARGET_PG_DSN=dbname="+selectedName,
+			"TEI_TARGET_HOST_URL=http://"+address,
+		)
+		app.Stderr = os.Stderr
+		if err := app.Start(); err != nil {
+			t.Fatalf("start the CLI-generated binary: %v", err)
+		}
+		stop = sync.OnceFunc(func() {
+			_ = app.Process.Kill()
+			_, _ = app.Process.Wait()
+		})
+		t.Cleanup(stop)
+		normalStartWaitHTTP(t, "http://"+appAddress+"/healthz", 20*time.Second)
+		return stop
 	}
-	t.Cleanup(func() {
-		_ = app.Process.Kill()
-		_, _ = app.Process.Wait()
-	})
-	normalStartWaitHTTP(t, "http://"+appAddress+"/healthz", 20*time.Second)
+	generated := generate(root)
+	stopApp := serve(generated)
 
 	t.Logf("fixed generated binary sha256=%x route=%s", sha256.Sum256(generated), update.Route)
 	read := func(price, version string) map[string]any {
@@ -2030,6 +2044,14 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		}
 		p.nextRevision = sourceindex.ModelRevision(index)
 		p.nextHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1001", authzPath)
+		next := generate(root)
+		p.regenerate = func() {
+			t.Helper()
+			stopApp()
+			p.target.Store(p.nextHost)
+			serve(next)
+			t.Logf("the application was generated again: sha256=%x", sha256.Sum256(next))
+		}
 		checkWriterRelease(t, p)
 	}
 }
@@ -2278,8 +2300,13 @@ create constraint trigger refuse_commit after insert on public.tei_update_receip
 	send("commit failure refused")
 	at("commit failure looked", "90", "11", 10)
 	looked(absent)
+	// The person returns to a screen generated from changed sources. The save
+	// that "before release" gave up did write, and this one lists it no more.
+	p.regenerate()
 	send("commit failure looked")
 	at("commit failure new tab saved", "100", "12", 11)
+	looked(absent)
+	looked("200 pending")
 	send("commit failure new tab saved")
 	_ = input.Close()
 	if err := cmd.Wait(); err != nil {
@@ -2531,7 +2558,7 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		t.Fatalf("the receipt keeps more than the key and a digest: %s", kept)
 	}
 	// ask sends a lookup without the browser, with the headers of the signed lane. The generated endpoint answers it.
-	ask := func(body map[string]any, wantStatus int, want string) {
+	askRow := func(body map[string]any, wantStatus int, want string) {
 		t.Helper()
 		raw, err := json.Marshal(body)
 		if err != nil {
@@ -2557,6 +2584,10 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		default:
 			t.Fatal("the lookup did not reach Host")
 		}
+	}
+	ask := func(body map[string]any, wantStatus int, want string) {
+		t.Helper()
+		askRow(body, wantStatus, want)
 		p.assertDB(2)
 	}
 	stated := func() map[string]any {
@@ -2696,6 +2727,23 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 			t.Fatal(err)
 		}
 		restore()
+		list(attempt)
+		// Without the row its scope cannot be decided. The save is then neither
+		// confirmed nor called unrecorded, and one such row does not fail the list.
+		table, key := "public.order_lines", "order_line_id"
+		if p.legacy {
+			table, key = "public.legacy_items", "legacy_line_id"
+		}
+		var line string
+		if err := p.selectedDB.QueryRow("delete from " + table + " l where " + key + "=3 returning to_jsonb(l)::text").Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		askRow(resume, http.StatusBadGateway, "403 TARGET_OUT_OF_SCOPE")
+		askRow(stated(), http.StatusBadGateway, "403 TARGET_OUT_OF_SCOPE")
+		list()
+		if _, err := p.selectedDB.Exec("insert into "+table+" select * from jsonb_populate_record(null::"+table+",$1::jsonb)", line); err != nil {
+			t.Fatal(err)
+		}
 		list(attempt)
 		ask(resume, http.StatusOK, "200 LOOKUP_CONFIRMED")
 		t.Log("cleared resume_request: another tab gets no result, the original request still confirms")
