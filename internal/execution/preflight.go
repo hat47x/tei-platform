@@ -310,102 +310,23 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 	// decision is.
 	out.Delegation = DelegationStepsForPlan(req.World, plan)
 
+	// Declared requirements are additional checks, not a replacement for
+	// an absent check of the current conditions.
+	checks := req.Preconditions
+	if checks == nil {
+		checks = func(core.CanonicalID) string { return reasonNoPreconditionCheck }
+	}
+	checks = combineStops(requirementStops, checks)
 	for _, operation := range plan.Operations {
-		if containsStep(settled, string(operation)) {
-			out.Steps = append(out.Steps, PreflightStep{
-				Operation: string(operation),
-				Status:    StepSettled,
-				Detail:    "already finished in an earlier attempt",
-			})
+		if out.StopAt != "" && !containsStep(settled, string(operation)) {
+			out.Steps = append(out.Steps, PreflightStep{Operation: string(operation), Status: StepNotReached})
 			continue
 		}
-		// The runner stops at the first blocked operation, so every operation
-		// after it is not reached. The preflight says the same thing instead of
-		// listing later operations as ready.
-		if out.StopAt != "" {
-			out.Steps = append(out.Steps, PreflightStep{
-				Operation: string(operation),
-				Status:    StepNotReached,
-			})
-			continue
-		}
-		// An unresolved effect is a stop condition of its own and it is
-		// checked before the unattended conditions: the run would stop here
-		// whatever the period says, because reprocessing a write that may have
-		// landed is what the recovery rule forbids.
-		if containsStep(unresolved, string(operation)) {
-			// A resolver can answer the question the runner would ask. The
-			// answers are reported, not acted on: this preflight never settles
-			// a step, never clears the unresolved record, and never claims the
-			// run may proceed past it.
-			if resolve != nil {
-				outcome, resolveErr := resolve(context.Background(), operation)
-				switch {
-				case resolveErr != nil:
-					detail := reasonUnresolvedEffect + " (the lookup failed: " + resolveErr.Error() + ")"
-					out.Steps = append(out.Steps, PreflightStep{
-						Operation: string(operation),
-						Status:    StepBlocked,
-						Detail:    detail,
-					})
-					out.StopAt = string(operation)
-					continue
-				case outcome == ResolutionApplied:
-					out.Steps = append(out.Steps, PreflightStep{
-						Operation: string(operation),
-						Status:    StepSettled,
-						Detail:    "the earlier attempt's effect was found applied by the lookup",
-					})
-					continue
-				case outcome == ResolutionNotApplied:
-					out.Steps = append(out.Steps, PreflightStep{
-						Operation: string(operation),
-						Status:    StepReady,
-						Detail:    "the earlier attempt's effect was found not applied by the lookup",
-					})
-					continue
-				}
-			}
-			out.Steps = append(out.Steps, PreflightStep{
-				Operation: string(operation),
-				Status:    StepBlocked,
-				Detail:    reasonUnresolvedEffect,
-			})
+		d := dispositionFor(context.Background(), operation, settled, unresolved, checks, out.PreconditionsChecked, resolve)
+		out.Steps = append(out.Steps, PreflightStep{Operation: string(operation), Status: d.status, Detail: d.detail})
+		if d.status == StepBlocked {
 			out.StopAt = string(operation)
-			continue
 		}
-		if out.PreconditionsChecked {
-			// A declared requirement the configured environment does not
-			// supply is a stop of its own, and it is asked before the
-			// caller's preconditions: the run would stop here whatever the
-			// period says, because reporting success without the receipt or
-			// the guard is the loss the declaration exists to prevent.
-			if requirementStops != nil {
-				if reason := requirementStops(operation); reason != "" {
-					out.Steps = append(out.Steps, PreflightStep{
-						Operation: string(operation),
-						Status:    StepBlocked,
-						Detail:    reason,
-					})
-					out.StopAt = string(operation)
-					continue
-				}
-			}
-			reason := reasonNoPreconditionCheck
-			if req.Preconditions != nil {
-				reason = req.Preconditions(operation)
-			}
-			if reason != "" {
-				out.Steps = append(out.Steps, PreflightStep{
-					Operation: string(operation),
-					Status:    StepBlocked,
-					Detail:    reason,
-				})
-				out.StopAt = string(operation)
-				continue
-			}
-		}
-		out.Steps = append(out.Steps, PreflightStep{Operation: string(operation), Status: StepReady})
 	}
 
 	// A step carries only the inputs its capability declares, so a value
