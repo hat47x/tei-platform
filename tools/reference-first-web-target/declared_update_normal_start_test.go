@@ -1342,6 +1342,9 @@ func TestGeneratedWriterPair(t *testing.T) {
 	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
 	build := func(pkg string) string {
 		binary := filepath.Join(t.TempDir(), "binary")
+		if runtime.GOOS == "windows" {
+			binary += ".exe"
+		}
 		cmd := exec.Command("go", "build", "-o", binary, pkg)
 		cmd.Dir = repo
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -2061,7 +2064,8 @@ func checkWriterRelease(t *testing.T, p *writerProbe) {
 		{"name": "before lookup", "from": "60", "version": "6", "old": "65", "lookup": "LOOKUP_CONFIRMED", "shownVersion": "7"},
 		{"name": "other writer", "from": "65", "version": "7", "old": "75", "lookup": missing, "shown": "70", "shownVersion": "8", "next": "75"},
 		{"name": "database failure", "from": "75", "version": "9", "old": "85", "lookup": missing, "shown": "75", "shownVersion": "9", "next": "80"},
-		{"name": "commit failure", "from": "80", "version": "10", "old": "90", "lookup": missing, "answer": "unknown", "next": "95"},
+		{"name": "after release", "from": "80", "version": "10", "old": "90", "lookup": missing, "shown": "80", "shownVersion": "10", "discover": "1"},
+		{"name": "commit failure", "from": "90", "version": "11", "old": "100", "lookup": missing, "answer": "unknown", "next": "105"},
 	}})
 	events := json.NewDecoder(output)
 	// Each step names the row and the number of committed updates an
@@ -2086,9 +2090,10 @@ func checkWriterRelease(t *testing.T, p *writerProbe) {
 		}
 		t.Logf("browser: %s, row %s/v%s, %d committed updates", phase, price, version, updates)
 	}
-	deliver := func(want string) {
+	deliver := func(want string) *http.Request {
 		t.Helper()
-		response, err := (&http.Client{Timeout: 30 * time.Second}).Do(<-p.held)
+		request := <-p.held
+		response, err := (&http.Client{Timeout: 30 * time.Second}).Do(request)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2101,6 +2106,7 @@ func checkWriterRelease(t *testing.T, p *writerProbe) {
 			t.Fatalf("the held copy was answered %s %s, want %s", got, answer.Code, want)
 		}
 		t.Logf("the held first copy arrives: %d %s %s", response.StatusCode, answer.Status, answer.Code)
+		return request
 	}
 	acknowledged := 0
 	looked := func(want string) {
@@ -2195,23 +2201,63 @@ func checkWriterRelease(t *testing.T, p *writerProbe) {
 	at("database failure saved", "80", "10", 9)
 	send("database failure saved")
 
+	// Giving up forgets only the browser's marker. A held first copy can still
+	// confirm afterwards and must appear in the Host's pending list, where the
+	// owner can acknowledge it; acknowledging changes no business row.
+	at("after release ready", "80", "10", 9)
+	p.refuseAt.Store(p.outOfScopeHost)
+	send("after release ready")
+	at("after release refused", "80", "10", 9)
+	p.refuseAt.Store("")
+	send("after release refused")
+	at("after release looked", "80", "10", 9)
+	looked(absent)
+	send("after release looked")
+	at("after release released", "80", "10", 9)
+	send("after release released")
+	heldCopy := deliver("200 applied")
+	if got := heldCopy.Header.Get("X-Tei-Resume-Required"); got != "2" {
+		t.Fatalf("a late copy must keep the resume requirement, got %q", got)
+	}
+	lateAttempt := heldCopy.Header.Get("X-Tei-Attempt")
+	if len(lateAttempt) != 32 {
+		t.Fatalf("the late copy did not carry its 32-hex attempt: %q", lateAttempt)
+	}
+	at("after release listed", "90", "11", 10)
+	var pending bool
+	if err := p.selectedDB.QueryRow("select pending_owner is not null from public.tei_update_receipts where operation_id=$1", lateAttempt).Scan(&pending); err != nil || !pending {
+		t.Fatalf("the late confirmed receipt must be listed for its owner: %v %v", pending, err)
+	}
+	looked("200 pending")
+	send("after release listed")
+	at("after release acknowledged", "90", "11", 10)
+	looked(present)
+	var cleared bool
+	if err := p.selectedDB.QueryRow("select pending_owner is null from public.tei_update_receipts where operation_id=$1", lateAttempt).Scan(&cleared); err != nil || !cleared {
+		t.Fatalf("acknowledging must clear only the pending marker: %v %v", cleared, err)
+	}
+	send("after release acknowledged")
+	at("after release cleared", "90", "11", 10)
+	looked("200 pending")
+	send("after release cleared")
+
 	// The same record is refused by the COMMIT itself. The Host cannot tell
 	// whether that landed, so the attempt stays and cannot be given up.
-	at("commit failure ready", "80", "10", 9)
+	at("commit failure ready", "90", "11", 10)
 	if _, err := p.selectedDB.Exec(`create function public.refuse_commit() returns trigger language plpgsql as $$ begin raise exception 'refused at commit'; end $$;
 create constraint trigger refuse_commit after insert on public.tei_update_receipts deferrable initially deferred for each row execute function public.refuse_commit()`); err != nil {
 		t.Fatal(err)
 	}
 	send("commit failure ready")
-	at("commit failure refused", "80", "10", 9)
+	at("commit failure refused", "90", "11", 10)
 	if _, err := p.selectedDB.Exec("drop trigger refuse_commit on public.tei_update_receipts; drop function public.refuse_commit()"); err != nil {
 		t.Fatal(err)
 	}
 	send("commit failure refused")
-	at("commit failure looked", "80", "10", 9)
+	at("commit failure looked", "90", "11", 10)
 	looked(absent)
 	send("commit failure looked")
-	at("commit failure new tab saved", "95", "11", 10)
+	at("commit failure new tab saved", "105", "12", 11)
 	send("commit failure new tab saved")
 	_ = input.Close()
 	if err := cmd.Wait(); err != nil {
@@ -2225,8 +2271,8 @@ create constraint trigger refuse_commit after insert on public.tei_update_receip
 	}
 	// Five saves and one lookup were confirmed. A refusal, a failure or giving
 	// an attempt up is no confirmation and must not clear the pending list.
-	if len(p.held) != 0 || acknowledged != 6 {
-		t.Fatalf("extra save, or %d acknowledgements instead of 6", acknowledged)
+	if len(p.held) != 0 || acknowledged != 7 {
+		t.Fatalf("extra save, or %d acknowledgements instead of 7", acknowledged)
 	}
 	var others int
 	if err := p.otherDB.QueryRow("select count(*) from public.writer_audit").Scan(&others); err != nil || others != 0 {

@@ -134,6 +134,49 @@ try {
     assert.equal(await form.locator('.operation-answer[data-category="confirmed"]').count(), 0);
     assert.deepEqual(posts, [input.route, input.route + "/result"]);
     await step(c.name + " released");
+    if (c.discover) {
+      // A held first copy arrives after the release. The Host's pending list
+      // must show it, and acknowledging through the list must clear only it.
+      const discover = async () => {
+        const response = await click(page.locator("button.operation-discover"), input.route + "/result");
+        assert.equal(response.request().headers()["x-tei-lookup"], "1");
+        assert.deepEqual(response.request().postDataJSON(), { pending: true });
+        assert.equal(response.status(), 200);
+        const payload = await response.json();
+        assert.equal(payload.status, "pending");
+        return payload.attempts;
+      };
+      const listed = await discover();
+      assert.equal(listed.length, 2);
+      assert.ok(listed.includes(attempt));
+      const panel = page.locator("[data-recovery-list]");
+      const slots = panel.locator(".recovery-entries .operation-answer");
+      let own = -1;
+      for (let i = 0; i < await slots.count(); i++) {
+        if ((await slots.nth(i).textContent()).includes(attempt.slice(-8))) { own = i; }
+      }
+      assert.notEqual(own, -1);
+      const ownButton = panel.locator(".recovery-entries button.operation-lookup").nth(own);
+      await step(c.name + " listed");
+      const [ack, confirmed] = await Promise.all([
+        page.waitForResponse(r => r.url() === url.origin + input.route + "/result" && r.request().postDataJSON()?.acknowledge === true),
+        click(ownButton, input.route + "/result"),
+      ]);
+      assert.equal(confirmed.request().headers()["x-tei-attempt"], attempt);
+      assert.equal(confirmed.status(), 200);
+      assert.equal((await confirmed.json()).code, "LOOKUP_CONFIRMED");
+      assert.equal(ack.request().headers()["x-tei-attempt"], attempt);
+      assert.equal(ack.status(), 200);
+      assert.equal((await ack.json()).status, "acknowledged");
+      await panel.locator('.operation-answer[data-category="confirmed"][data-acknowledged="true"]').waitFor();
+      await step(c.name + " acknowledged");
+      const remaining = await discover();
+      assert.equal(remaining.length, 1);
+      assert.ok(!remaining.includes(attempt));
+      await step(c.name + " cleared");
+      await page.reload();
+      continue;
+    }
     await price.fill(c.next);
     const saved = await click(save, input.route);
     assert.equal(saved.status(), 200);
