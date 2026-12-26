@@ -538,12 +538,12 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 type writerProbe struct {
 	oidc map[string]string
 	// refuseAt names the Host that answers a save whose first copy is held.
-	refuseAt                                                            atomic.Value
-	held                                                                chan *http.Request
-	legacy                                                              bool
-	reboundHost, deniedHost, outOfScopeHost                             string
+	refuseAt                                atomic.Value
+	held                                    chan *http.Request
+	legacy                                  bool
+	reboundHost, deniedHost, outOfScopeHost string
 	// nextHost serves nextRevision, a later generation of the same sources.
-	nextHost, nextRevision string
+	nextHost, nextRevision                                              string
 	appURL, route, selectedHost, otherHost, selectedWriter, otherWriter string
 	selectedDB, otherDB                                                 *sql.DB
 	target                                                              atomic.Value
