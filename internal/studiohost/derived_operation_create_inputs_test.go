@@ -88,6 +88,20 @@ func validationHost(t *testing.T, root string) (*ReadOnly, *recordingExecution) 
 	return host, service
 }
 
+// hostWithValidationExecution is hostWithExecution for the derived-create
+// entrance tests: that old helper uses the standard-crud fixture, whose two
+// competing mappings mean its create has no contract. The contract-deriving
+// copy is the positive fixture this entrance needs.
+func hostWithValidationExecution(t *testing.T, service ExecutionService) *ReadOnly {
+	t.Helper()
+	host, err := NewReadOnly([]string{validationWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.Execution = service
+	return host
+}
+
 func copyInputs(inputs map[string]any) map[string]any {
 	out := make(map[string]any, len(inputs))
 	for key, value := range inputs {

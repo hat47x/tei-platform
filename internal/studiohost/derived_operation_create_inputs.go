@@ -51,7 +51,8 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
 	}
 	contract, contractErr := operations.BuildOperationContract(world, applicationID, operationID)
 	if contractErr != nil {
-		return inputs, nil
+		return nil, businessRejection("OPERATION_NOT_DERIVED",
+			"the create operation contract cannot be derived, so its inputs cannot be checked: "+contractErr.Error())
 	}
 	storageOf := map[string]string{}
 	columnOf := map[string]string{}
