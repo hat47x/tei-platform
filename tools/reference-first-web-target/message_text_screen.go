@@ -9,7 +9,6 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/settingmaint"
-	"tei/reference/web-composition/logreason"
 )
 
 // The message-text maintenance surface is where an operator maintains a
@@ -116,10 +115,9 @@ button { font: inherit; padding: 8px 14px; margin-top: 10px; }
 var messageTextTemplate = template.Must(template.New("message-text").Parse(messageTextHTML))
 
 // logMessageTextFailure records a maintenance read or render failure. The
-// server log carries the failure's codes without the stored text; the
-// page carries neither.
+// server log carries the store's detail; the page never does.
 func logMessageTextFailure(err error) {
-	log.Printf("TEI message text maintenance: %q", logreason.Describe(err, nil))
+	log.Printf("TEI message text maintenance: %v", err)
 }
 
 // handleMessageTextMaintenance renders the surface for one message, or applies

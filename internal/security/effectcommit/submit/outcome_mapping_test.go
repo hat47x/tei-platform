@@ -31,8 +31,8 @@ func TestOutcomeMappingKeepsEveryDispositionVisible(t *testing.T) {
 		if meaning.Reason == "" {
 			t.Fatalf("disposition %s has no reading", meaning.Disposition)
 		}
-		// EffectKnown is false exactly for the ones that do not establish the effect.
-		wantKnown := meaning.Disposition != submit.Uncertain && meaning.Disposition != submit.Failed && meaning.Disposition != submit.NotRecorded
+		// EffectKnown is false exactly for the two that do not establish the effect.
+		wantKnown := meaning.Disposition != submit.Uncertain && meaning.Disposition != submit.Failed
 		if meaning.EffectKnown != wantKnown {
 			t.Fatalf("disposition %s effectKnown=%v", meaning.Disposition, meaning.EffectKnown)
 		}

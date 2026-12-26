@@ -1034,16 +1034,14 @@ jobs:
             ./internal/database/providers/postgres | tee -a "$log"
           # END generated: ci-selection run "^TestObservedDecimalWidthMatchesTheDeclaredWidth$"
           # The command store refuses a duplicate candidate key, an immutable
-          # change, and an out-of-domain value, and stores truths and empty omittable
-          # values, against real PostgreSQL. It keeps an unchanged old value
-          # however the read value is stated. The job
+          # change, and an out-of-domain value against real PostgreSQL. The job
           # already sets TEI_COMMAND_STORE_PG_DSN for tei_command_pg_e2e; these
-          # tests were never selected, so the DSN-gated reachability check
+          # three tests were never selected, so the DSN-gated reachability check
           # recorded them as unreachable (#8494).
-          # BEGIN generated: ci-selection run "^TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres$|^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$|^TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues$"
-          go test -count=1 -v -timeout 10m -run '^TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres$|^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$|^TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues$' \
+          # BEGIN generated: ci-selection run "^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$"
+          go test -count=1 -v -timeout 10m -run '^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$' \
             ./internal/command | tee -a "$log"
-          # END generated: ci-selection run "^TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres$|^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$|^TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues$"
+          # END generated: ci-selection run "^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$"
           # The three-element readers answer rows that really came from
           # PostgreSQL: a declared reference, relation storage, and a declared
           # table, plus the row reader and its whole-row statement.
@@ -1058,10 +1056,10 @@ jobs:
           # The standard adapter writes against real PostgreSQL, the reference
           # create path runs there, and two concurrent expected-state updates
           # serialize on one row.
-          # BEGIN generated: ci-selection run "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestADetailSaveAdvancesTheDeclaredVersions$|^TestADetailSaveKeepsAnImmutableValue$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestASingleRowUpdateRefusesAnImmutableAttribute$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$"
-          go test -count=1 -v -timeout 10m -run '^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestADetailSaveAdvancesTheDeclaredVersions$|^TestADetailSaveKeepsAnImmutableValue$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestASingleRowUpdateRefusesAnImmutableAttribute$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$' \
+          # BEGIN generated: ci-selection run "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$"
+          go test -count=1 -v -timeout 10m -run '^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$' \
             ./internal/standardadapter | tee -a "$log"
-          # END generated: ci-selection run "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestADetailSaveAdvancesTheDeclaredVersions$|^TestADetailSaveKeepsAnImmutableValue$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestASingleRowUpdateRefusesAnImmutableAttribute$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$"
+          # END generated: ci-selection run "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$"
           # The acquisition observer must take the row locks it reports before
           # it observes them.
           # BEGIN generated: ci-selection run "^TestObserveAcquisitionLocksBeforeObserving$"
@@ -1108,10 +1106,10 @@ jobs:
           # Host and a CLI-generated application against the fixture database. They
           # skip inside a shared helper when the DSN is unset, so only this step
           # runs them against PostgreSQL (#9138).
-          # BEGIN generated: ci-selection run "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused$|^TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring$|^TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput$|^TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredDetailGuardComparesDaysAndMoments$|^TestTheDeclaredDetailGuardComparesFixedLengthText$|^TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheDetailGuardAndThePermissionCheckShareOneSave$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartConfirmsThePermissionInsideTheSave$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalHostStartServesADeclaredCreatePage$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$|^TestTheSaveConfirmsTheAuthorityInItsOwnTransaction$"
-          go test -count=1 -v -timeout 20m -run '^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused$|^TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring$|^TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput$|^TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredDetailGuardComparesDaysAndMoments$|^TestTheDeclaredDetailGuardComparesFixedLengthText$|^TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheDetailGuardAndThePermissionCheckShareOneSave$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartConfirmsThePermissionInsideTheSave$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalHostStartServesADeclaredCreatePage$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$|^TestTheSaveConfirmsTheAuthorityInItsOwnTransaction$' \
+          # BEGIN generated: ci-selection run "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredDetailGuardComparesDaysAndMoments$|^TestTheDeclaredDetailGuardComparesFixedLengthText$|^TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$"
+          go test -count=1 -v -timeout 20m -run '^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredDetailGuardComparesDaysAndMoments$|^TestTheDeclaredDetailGuardComparesFixedLengthText$|^TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$' \
             ./tools/reference-first-web-target | tee -a "$log"
-          # END generated: ci-selection run "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused$|^TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring$|^TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput$|^TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredDetailGuardComparesDaysAndMoments$|^TestTheDeclaredDetailGuardComparesFixedLengthText$|^TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheDetailGuardAndThePermissionCheckShareOneSave$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartConfirmsThePermissionInsideTheSave$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalHostStartServesADeclaredCreatePage$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$|^TestTheSaveConfirmsTheAuthorityInItsOwnTransaction$"
+          # END generated: ci-selection run "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredDetailGuardComparesDaysAndMoments$|^TestTheDeclaredDetailGuardComparesFixedLengthText$|^TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$"
 
       - name: Studio入口の実PostgreSQL派生書込みを独立検証
         if: ${{ !cancelled() && steps.postgres_setup.outcome == 'success' }}
@@ -1227,7 +1225,6 @@ jobs:
             'TestABlankPaddedColumnIsReadWithoutItsPadding'
             'TestABlankPaddedColumnReadsTheSameThroughEveryPath'
             'TestABlankPaddedDetailKeyFindsItsStoredRow'
-            'TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused'
             'TestAColumnWhoseInputComesFromAnotherAttributeIsAPartialRead'
             'TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute'
             'TestACoverageClaimIsWithheldForATableWithInheritedRows'
@@ -1242,18 +1239,14 @@ jobs:
             'TestACrossSourceAssignmentIsReadByTheEvaluator/order_1002'
             'TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn'
             'TestADayRuleDecidesRealPostgresRows'
-            'TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart'
             'TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether'
             'TestADestructiveVersionFromAnEmptyDatabaseNeedsNoNaming'
-            'TestADetailSaveAdvancesTheDeclaredVersions'
-            'TestADetailSaveKeepsAnImmutableValue'
             'TestADuplicatePersistenceMappingIsRefusedBeforeTheCoverageIsQualified'
             'TestADuplicateRelationStorageDeclarationIsRefusedBeforeTheCoverage'
             'TestADuplicateSQLRealizationIsRefusedAtLoad'
             'TestAGuardRefusalNeverOpensTheTransaction'
             'TestALimitThatKeepsBothRowsStillReadsPartly'
             'TestALimitedQueryIsPartialAndKeepsFewerRows'
-            'TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring'
             'TestAMissingPersistenceMappingIsRefusedBeforeTheCoverageIsQualified'
             'TestAMissingSQLRealizationStopsTheReadAtExecution'
             'TestAMissingStorageDeclarationIsUnestablished'
@@ -1270,7 +1263,6 @@ jobs:
             'TestANoOverlapRuleReportsAnUnreadGroupKey'
             'TestANoOverlapRuleReportsAnUnreadPeriodEnd'
             'TestAPartialListReadShowsTypedKeyAndVersionWithoutClaimingCompleteCoverage'
-            'TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput'
             'TestAPeriodRuleWithGroupByComparesWithinOneGroup'
             'TestAPeriodRuleWithGroupByComparesWithinOneGroup/different_groups_overlap_but_are_not_compared'
             'TestAPeriodRuleWithGroupByComparesWithinOneGroup/the_same_group_overlaps_its_own_row'
@@ -1311,8 +1303,6 @@ jobs:
             'TestARowScopedTypedAbsentMappingDecidesRealPostgresRows'
             'TestARowScopedTypedTextRuleDecidesRealPostgresRows'
             'TestASecondRelationStorageBlockIsRefusedAtLoad'
-            'TestASingleRowUpdateRefusesAnImmutableAttribute'
-            'TestASingleRowWriteOwnsTheDeclaredVersion'
             'TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath'
             'TestAStorageEntryWithNoComponentsIsRefusedAtParse'
             'TestATextAndTruthAbsentMappingDecidesRealPostgresRows'
@@ -1333,7 +1323,6 @@ jobs:
             'TestATypedRuleDecidesRealPostgresRows'
             'TestAUndeclaredParameterStopsTheReadAtExecution'
             'TestAUnionAllReadIsPartialAndStopsOnTheRepeatedKey'
-            'TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest'
             'TestAbsentPriceIsReadAsZeroOnTheProductPath'
             'TestAbsentPriceIsReadAsZeroOnTheProductPath/sales.order_line.quantity_at_most_price_mapped'
             'TestAbsentPriceIsReadAsZeroOnTheProductPath/sales.order_line.quantity_at_most_price_unmapped'
@@ -1666,7 +1655,6 @@ jobs:
             'TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry'
             'TestTheDetailDigestRefusesAParentThatDoesNotExist'
             'TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize'
-            'TestTheDetailGuardAndThePermissionCheckShareOneSave'
             'TestTheExactTextCastIsWhatTheCanonicalFormTakes'
             'TestTheFixedCandidateFixtureAnswersRealPostgresRows'
             'TestTheGeneratedAppFromAnOlderWorkspaceIsRefusedByTheHost'
@@ -1696,9 +1684,7 @@ jobs:
             'TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget'
             'TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling'
             'TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank'
-            'TestTheNormalHostStartConfirmsThePermissionInsideTheSave'
             'TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates'
-            'TestTheNormalHostStartServesADeclaredCreatePage'
             'TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow'
             'TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched'
             'TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp'
@@ -1720,7 +1706,6 @@ jobs:
             'TestTheReferenceTypedPredicatesDecideRealPostgresRows'
             'TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows'
             'TestTheRunnerReadsABlankPaddedColumnWithoutItsPadding'
-            'TestTheSaveConfirmsTheAuthorityInItsOwnTransaction'
             'TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase'
             'TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck'
             'TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres'

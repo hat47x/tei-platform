@@ -130,44 +130,6 @@ sort operations by (target, kind rank)   # kind rank: list < read < create < upd
 
 提示は、既存の第一Web実行先（`tools/reference-first-web-target`）の経路に載せる。新しい Web の仕組みを作らない。
 
-### 4.1 宣言した新規作成の画面（実装あり、[#9399](https://github.com/hat47x/tei-platform/pull/9399)）
-
-`bind http-api` を宣言した作成を、1件の入力画面から保存する。人が知りたいのは「保存できたか」と「次に何をするか」なので、結果は次の4つに分けて画面に出す。分からない時に「保存していない」とは言わない。
-
-| 画面の答え | いつ | 行 | 人が次にすること | Hostの答え |
-| --- | --- | --- | --- | --- |
-| 保存した | 1行の確定まで終わった | 1行増える | なし | 200 `applied` |
-| 保存していない | 必須・キー・値の形が合わない | 変わらない | 項目を直して、もう一度押す | 送る前に画面で止める。または `INVALID_REQUEST`・`KEY_INCOMPLETE`・`INVALID_COMMAND_INPUT` |
-| 受け付けられなかった | 対象の権限がない、対象の権限を確かめられない、同じキーの行がある | この要求では増えない | 保存済みかを確かめてから決める | `COMMAND_UNAUTHORIZED`・`TARGET_PERMISSION_UNAVAILABLE`・`COMMAND_BUSINESS_DENIED` など |
-| 分からない | 応答が届かない、確定の成否が不明、理由を特定できない失敗。入口で断った時（セッション切れ・合言葉の不一致・操作の権限なし）も、今はここに入る | 不明（入口で断った時は変わらない） | 送り直さず、保存済みかを確かめる | `COMMAND_EFFECT_UNKNOWN`・`COMMAND_EXECUTION_FAILED`・`TIMEOUT`、応答なし、JSONでない401・403・503 |
-
-「受け付けられなかった」でも保存済みかを確かめてもらうのは、接続が切れた時に、ブラウザーが同じ要求を自分で送り直すことがあるためである。1回目で保存され、2回目が「同じキーがある」と断られた場合、画面に届くのは2回目の答えだけである。
-
-```mermaid
-sequenceDiagram
-  actor 人
-  participant 画面
-  participant 入口 as 入口（Host）
-  participant DB
-  人->>画面: 開く
-  画面->>入口: GET（セッションを確かめる）
-  入口-->>画面: 入力画面と、送信用の合言葉（CSRF）
-  人->>画面: 値を入れて押す（答えが出るまで、もう一度は押せない）
-  画面->>入口: POST（画面に出ている項目をすべて）
-  Note over 入口: セッション・合言葉・権限 → 項目の過不足と必須 → 値（属性操作契約 §3.2）
-  入口->>DB: 取引を開始
-  Note over 入口,DB: 権限を取引の中でもう一度確かめる（Hostが確認を差し込んだ時）
-  入口->>DB: 1行を追加して確定
-  入口-->>画面: 上の表のどれか
-```
-
-- **値の規則**は[属性操作契約](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)の §3.2、時差のない日時の読み方と起動の設定は[第一Web実行先のREADME](../../tools/reference-first-web-target/README.md)を正本とする。ここでは繰り返さない。
-- **キーは人が入れる。** 採番はしない（§2のとおり #1129）。同じキーの行があればDBが断る。
-- **空にした任意の項目**は、列の既定値ではなくNULL（文字は空文字）で保存する。人が見た空と、保存した値を変えないためである。作成の入力にない列は送らず、DBの既定値に任せる。
-- **画面と作成の入力がそろわない定義では、起動しない。** 画面にだけある項目は入れた値が失われ、入力にだけある項目は人が入れられないためである。
-- **まだできないこと**：入力中にセッションが切れた時に、「保存していない。ログインし直す」と分けて伝えること、参照先を選ぶ項目がある画面（起動を止める）、明細つきの作成、保存済みかを画面から照会すること、`tei target create` で生成したアプリからの作成。
-- **試験**：`TestTheNormalHostStartServesADeclaredCreatePage`（通常の起動からHTTPと実Chromeで保存し、実PostgreSQLを別に読む）、`TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart`。
-
 ## 5. 受入
 
 ### 5.1 正常系（P-1127-01〜03）

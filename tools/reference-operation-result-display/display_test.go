@@ -559,11 +559,11 @@ func TestUnclassifiedCommandExecutionFailureDoesNotOfferBlindRetry(t *testing.T)
 	}
 }
 
-// A conflict that is visible only inside the Invoker's catch-all does not prove
-// that an Executor did not write before the save found it. The producer reports
-// a proven conflict with COMMAND_RESOURCE_CONFLICT; the generic display must
-// not turn a wrapped BusinessRejection back into a no-write conflict.
-func TestSaveUnitExpectedStateConflictUnderTheCatchAllIsNotProven(t *testing.T) {
+// TestSaveUnitExpectedStateConflictIsAKnownConflict uses the actual save-unit
+// conflict type through the same command wrapper the Invoker builds. The new
+// business-version/state precondition work reports this type; the display must
+// show it as a known conflict with no write, not as a generic failure.
+func TestSaveUnitExpectedStateConflictIsAKnownConflict(t *testing.T) {
 	conflict := &saveunit.ExpectedStateConflict{
 		Data: "sales.order_line",
 		Key:  "order_line_id=3",
@@ -575,16 +575,12 @@ func TestSaveUnitExpectedStateConflictUnderTheCatchAllIsNotProven(t *testing.T) 
 		EffectUnknown: command.EffectMayBeUnknown(conflict),
 	}
 	view := mustClassify(t, Evidence{Error: wrapped})
-	if view.Category != CategoryFailed || view.Write != WriteNotEstablished || view.ResendAllowed {
-		t.Fatalf("wrapped saveunit ExpectedStateConflict = %+v, want failed write not established", view)
+	if view.Category != CategoryKnownConflict || view.Write != WriteNotAppliedConfirmed ||
+		view.Action != ActionRereadTargetThenNewOperation || view.ResendAllowed {
+		t.Fatalf("wrapped saveunit ExpectedStateConflict = %+v", view)
 	}
-	proven := &command.ExecutionError{
-		Code: "COMMAND_RESOURCE_CONFLICT", Message: conflict.Error(), Cause: conflict,
-	}
-	provenView := mustClassify(t, Evidence{Error: proven})
-	if provenView.Category != CategoryKnownConflict || provenView.Write != WriteNotAppliedConfirmed ||
-		provenView.ResendAllowed {
-		t.Fatalf("proven saveunit ExpectedStateConflict = %+v, want known conflict and no resend", provenView)
+	if strings.Contains(view.Display, "結果不明") {
+		t.Fatalf("known conflict was reported as unknown: %q", view.Display)
 	}
 }
 

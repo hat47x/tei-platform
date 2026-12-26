@@ -429,20 +429,6 @@ func requiredFacet(attribute semantic.Attribute, input ContractField, key bool) 
 	return facet
 }
 
-// requiredValueSources reports whether the required sources ask for a value
-// that cannot be empty. "operation-input" asks for the request item itself and
-// is stated by the API's required array; a create input the operation alone
-// names may still be sent empty (date and number as NULL, text as empty text).
-// Only the attribute's own requirement and the business key require a value.
-func requiredValueSources(sources []string) bool {
-	for _, source := range sources {
-		if source == "attribute" || source == "business-key" {
-			return true
-		}
-	}
-	return false
-}
-
 // editableFacet states whether the operation may write the attribute's stored
 // value, from the write basis of each kind (ADR-0051 §2.5):
 //

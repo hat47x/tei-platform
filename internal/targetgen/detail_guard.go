@@ -248,18 +248,34 @@ func addGuardedHeaderRead(b *bytes.Buffer, guard DetailGuardRead) error {
 	for i := range cells {
 		destinations[i] = &cells[i]
 	}
-	err := tx.QueryRowContext(ctx, %s, guardedArguments(values, %s)...).Scan(destinations...)
-	if err == sql.ErrNoRows {
-		return unavailable("the header row does not exist")
+	header, err := tx.QueryContext(ctx, %s, guardedArguments(values, %s)...)
+	if err != nil {
+		return unavailable("the header row could not be read: " + err.Error())
+	}
+	defer header.Close()
+	columnTypes, err := header.ColumnTypes()
+	if err != nil {
+		return unavailable("the header row could not be read: " + err.Error())
+	}
+	found := header.Next()
+	if found {
+		err = header.Scan(destinations...)
+	}
+	header.Close()
+	if err == nil {
+		err = header.Err()
 	}
 	if err != nil {
 		return unavailable("the header row could not be read: " + err.Error())
+	}
+	if !found {
+		return unavailable("the header row does not exist")
 	}
 	reading.Header = readerRow{}
 	for i, attribute := range attributes {
 		reading.Header[attribute] = nil
 		if cells[i] != nil {
-			text := formatCell(cells[i])
+			text := formatCell(cells[i], columnTypes[i].DatabaseTypeName())
 			reading.Header[attribute] = &text
 		}
 	}

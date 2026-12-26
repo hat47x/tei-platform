@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"tei/internal/database/physical"
@@ -83,7 +82,7 @@ func (p Provider) Introspect(ctx context.Context, instance environment.DatabaseI
 	for _, meta := range fks {
 		if i, ok := byName[meta.Schema+"."+meta.Table]; ok {
 			t := &snapshot.Tables[i]
-			t.ForeignKeys = append(t.ForeignKeys, physical.ForeignKey{Name: meta.Name, NameGenerated: true, Columns: append([]string(nil), meta.Columns...), ReferencedSchema: meta.Schema, ReferencedTable: tableName(snapshot, meta.ReferencedTable), ReferencedColumns: append([]string(nil), meta.ReferencedColumns...), OnDelete: meta.OnDelete, OnUpdate: meta.OnUpdate})
+			t.ForeignKeys = append(t.ForeignKeys, physical.ForeignKey{Name: meta.Name, NameGenerated: true, Columns: append([]string(nil), meta.Columns...), ReferencedSchema: meta.Schema, ReferencedTable: meta.ReferencedTable, ReferencedColumns: append([]string(nil), meta.ReferencedColumns...), OnDelete: meta.OnDelete})
 		}
 	}
 	for _, meta := range indexes {
@@ -104,26 +103,6 @@ func (p Provider) Introspect(ctx context.Context, instance environment.DatabaseI
 	}
 	snapshot.CapturedAt = now().UTC().Format(time.RFC3339)
 	return snapshot.Normalize(), nil
-}
-
-// tableName returns the table's own spelling: REFERENCES keeps the one it was
-// written with. SQLite ignores the case of ASCII letters only, so "Ä" and "ä" are
-// two tables, and a reference to a missing one is left as it is written.
-func tableName(snapshot physical.SchemaSnapshot, name string) string {
-	lower := func(s string) string {
-		return strings.Map(func(r rune) rune {
-			if 'A' <= r && r <= 'Z' {
-				return r + 'a' - 'A'
-			}
-			return r
-		}, s)
-	}
-	for _, table := range snapshot.Tables {
-		if lower(table.Name) == lower(name) {
-			return table.Name
-		}
-	}
-	return name
 }
 
 // physicalIndex converts one observed SQLite index into the physical model.

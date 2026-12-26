@@ -24,8 +24,8 @@
 //     refused, so a typo cannot silently write a value the model never declared.
 //   - It does not add concurrency control the contract did not derive. An
 //     expected-state update is expressed as a WHERE condition on the current
-//     value, because that is what `concurrency: expected-state` means. A version
-//     is compared and advanced only when the mapping declares one (version.go).
+//     value, because that is what `concurrency: expected-state` means; a version
+//     column is a second method the model has not asked for.
 //   - It does not grant authority. A successful write here is an implementation
 //     result; Meaning acceptance and Grant stay with their owners.
 package standardadapter
@@ -38,7 +38,6 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"slices"
 	"strings"
-	"time"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
@@ -354,34 +353,20 @@ func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, m
 	if err := requirePrimaryKeyIdentity(a.World, mapping); err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
-	version, err := versionColumnOf(mapping)
-	if err != nil {
-		return capabilityinvoke.BusinessResult{}, err
-	}
 	columns := make([]string, 0, len(mapping.Columns))
 	args := make([]string, 0, len(mapping.Columns))
 	bound := make(map[string]any, len(mapping.Columns))
 	for _, column := range mapping.Columns {
 		value, ok := values[string(column.Attribute)]
-		if column.Column == version {
-			if ok {
-				return capabilityinvoke.BusinessResult{}, versionAsValueError(mapping)
-			}
-			value, ok = firstVersion, true
-		}
 		if !ok {
 			// A column the caller did not supply is left to the database's
 			// default. A required column with no value is the schema's
 			// refusal, not this adapter's, so it is not silently filled.
 			continue
 		}
-		boundValue, canonicalErr := canonicalAdapterValue(column, value)
-		if canonicalErr != nil {
-			return capabilityinvoke.BusinessResult{}, fmt.Errorf("bind %s.%s: %w", mapping.SemanticData, column.Column, canonicalErr)
-		}
 		columns = append(columns, column.Column)
 		args = append(args, column.Column)
-		bound[column.Column] = boundValue
+		bound[column.Column] = value
 	}
 	if len(columns) == 0 {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("create of %s carries no value the persistence mapping stores", mapping.SemanticData)
@@ -465,17 +450,10 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		allowed[attribute] = true
 	}
 
-	version, err := versionColumnOf(mapping)
-	if err != nil {
-		return capabilityinvoke.BusinessResult{}, err
-	}
 	assignments := map[string]any{}
 	where, err := a.keyConditions(mapping, values)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
-	}
-	if _, named := values[string(mapping.VersionAttribute)]; version != "" && named {
-		return capabilityinvoke.BusinessResult{}, versionAsValueError(mapping)
 	}
 	for _, column := range mapping.Columns {
 		value, ok := values[string(column.Attribute)]
@@ -495,43 +473,20 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 				"update of %s names %s, which the derived update scope does not include (scope: %s)",
 				mapping.SemanticData, column.Attribute, scopeAttributesText(scope.Attributes))
 		}
-		// The contract does not offer an immutable attribute as an input, so naming
-		// one is refused without reading the stored value.
-		if declaredImmutable(a.World, mapping.SemanticData, column.Attribute) {
-			return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s names %s, which is declared immutable", mapping.SemanticData, column.Attribute)
-		}
-		boundValue, canonicalErr := canonicalAdapterValue(column, value)
-		if canonicalErr != nil {
-			return capabilityinvoke.BusinessResult{}, fmt.Errorf("bind %s.%s: %w", mapping.SemanticData, column.Column, canonicalErr)
-		}
-		assignments[column.Column] = boundValue
+		assignments[column.Column] = value
 	}
 	for attribute, value := range values {
 		if !isExpectedStateName(attribute) {
 			continue
 		}
-		column, ok := columnMappingForAttribute(mapping, core.CanonicalID(trimExpectedPrefix(attribute)))
+		column, ok := columnForAttribute(mapping, core.CanonicalID(trimExpectedPrefix(attribute)))
 		if !ok {
 			return capabilityinvoke.BusinessResult{}, fmt.Errorf("expected state names %s, which mapping %s does not store", attribute, mapping.ID)
 		}
-		boundValue, canonicalErr := expectedAdapterValue(column, value)
-		if canonicalErr != nil {
-			return capabilityinvoke.BusinessResult{}, fmt.Errorf("bind expected %s: %w", attribute, canonicalErr)
-		}
-		where = append(where, sqlgen.Condition{Column: column.Column, Operator: "=", Value: boundValue})
+		where = append(where, sqlgen.Condition{Column: column, Operator: "=", Value: value})
 	}
 	if len(assignments) == 0 {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s names no column to change", mapping.SemanticData)
-	}
-	if version != "" {
-		// The WHERE clause pins the stored version to the one the caller read, so
-		// that value plus one is the stored value plus one.
-		read, err := statedVersion(mapping, values)
-		if err != nil {
-			return capabilityinvoke.BusinessResult{}, err
-		}
-		where = append(where, sqlgen.Condition{Column: version, Operator: "=", Value: read})
-		assignments[version] = read + 1
 	}
 
 	// BOTH outcome words are checked BEFORE the write runs. The adapter can
@@ -569,22 +524,6 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
 		Outcome: updatedWord, Payload: map[string]any{"table": mapping.Table, "affected": affected},
 	}, nil
-}
-
-func declaredImmutable(world ir.World, data, attribute core.CanonicalID) bool {
-	for _, namespace := range world.Semantics {
-		for _, candidate := range namespace.Data {
-			if candidate.ID != data {
-				continue
-			}
-			for _, declared := range candidate.Attributes {
-				if declared.ID == attribute {
-					return declared.Immutable
-				}
-			}
-		}
-	}
-	return false
 }
 
 // updateScopeForCapability finds the operation contract bound to this capability
@@ -720,41 +659,6 @@ func (a *Adapter) keyConditions(mapping persistence.Mapping, values map[string]a
 		conditions = append(conditions, sqlgen.Condition{Column: column, Operator: "=", Value: value})
 	}
 	return conditions, nil
-}
-
-// canonicalAdapterValue returns the value the single-row adapter binds for one
-// column. A calendar day and a moment are canonicalized by the same definition
-// as the detail-set digest: the connection's DateStyle or TimeZone must not
-// decide what a value means. Other storages keep the caller's value unchanged.
-// The primary-key conditions and the version preconditions do not go through
-// this helper; their accepted spellings stay unchanged.
-func canonicalAdapterValue(column persistence.ColumnMapping, value any) (any, error) {
-	switch column.Storage {
-	case persistence.StorageDate, persistence.StorageDateTimeTZ:
-		canonical, err := canonicalInputValue(column, value)
-		if err != nil {
-			return nil, err
-		}
-		if canonical == nil {
-			return nil, nil
-		}
-		return *canonical, nil
-	default:
-		return value, nil
-	}
-}
-
-// expectedAdapterValue is the value a stored column is compared with. A moment
-// held as a time.Time means the same in every session, so a stored one before
-// the years a caller may write is still compared (C01 8080713430). A text
-// expected value keeps the canonical-moment rule; strings that do not name an
-// in-range UTC instant are refused (C01 8081850818). Date and other storages
-// keep the same canonicalization as a written value.
-func expectedAdapterValue(column persistence.ColumnMapping, value any) (any, error) {
-	if _, instant := value.(time.Time); instant && column.Storage == persistence.StorageDateTimeTZ {
-		return value, nil
-	}
-	return canonicalAdapterValue(column, value)
 }
 
 // exec runs one statement in its own transaction and reports how many rows it

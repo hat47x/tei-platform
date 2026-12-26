@@ -172,7 +172,6 @@ func TestDiffApplicationsSeesEveryPartOfTheApplicationBody(t *testing.T) {
 		"database requirement": func(w *ir.World) {
 			w.Applications[0].Databases[0].RequiredContracts[0].CompatibleMajor++
 		},
-		"time zone": func(w *ir.World) { w.Applications[0].TimeZone = "Asia/Tokyo" },
 		"uses validation": func(w *ir.World) {
 			w.Applications[0].Validations = append(w.Applications[0].Validations, core.CanonicalID("sales.order_line.quantity_positive"))
 		},

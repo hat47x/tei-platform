@@ -3,12 +3,10 @@ package studiohost
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"tei/internal/core"
 	"tei/internal/driver"
-	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/semantic/capabilityinvoke"
 	"tei/internal/sourceindex"
@@ -137,30 +135,6 @@ func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operation
 	if failure := runnableDerivedOperation(named); failure != nil {
 		return DerivedOperationRunResponse{Failure: failure}
 	}
-	if failure := refuseMalformedVersion(loaded.World, named, inputs); failure != nil {
-		return DerivedOperationRunResponse{Failure: failure}
-	}
-	// A create whose operation form cannot be derived cannot be checked against
-	// the declaration. Do not invoke a write with inputs nobody could check:
-	// refuse it before the service sees it.
-	if named.Kind == "create" {
-		if _, formErr := operations.BuildOperationForm(loaded.World, core.CanonicalID(trimmedApplication), core.CanonicalID(named.ID)); formErr != nil {
-			return DerivedOperationRunResponse{Failure: businessRejection(
-				"OPERATION_NOT_DERIVED",
-				"the create operation form cannot be derived, so its inputs cannot be checked: "+formErr.Error(),
-			)}
-		}
-	}
-	// A create request is checked against the operation's own form before the
-	// execution service runs, so a missing input, an empty required value or a
-	// value of the wrong declared type is a business input refusal with no
-	// write attempted instead of a database constraint failure after the DML
-	// started.
-	checked, failure := validateDerivedCreateInputs(loaded.World, core.CanonicalID(trimmedApplication), core.CanonicalID(named.ID), inputs)
-	if failure != nil {
-		return DerivedOperationRunResponse{Failure: failure}
-	}
-	inputs = checked
 
 	result, err := service.Invoke(
 		context.Background(),
@@ -224,28 +198,6 @@ func runnableDerivedOperation(operation *operations.Operation) *Failure {
 			"OPERATION_UNBOUND",
 			"the derived operation declares no execution binding; no capability is wired to it",
 		)
-	}
-	return nil
-}
-
-// refuseMalformedVersion refuses a stated row version that no int64 column can
-// hold. It looks at the text the caller typed before the service is invoked, so
-// it can say nothing was written; an error the service returns proves no such
-// thing and stays unknown.
-func refuseMalformedVersion(world ir.World, operation *operations.Operation, inputs map[string]any) *Failure {
-	const name = operations.DeclaredUpdateExpectedVersionField
-	text, ok := inputs[name].(string)
-	if !ok || operation.Kind != "update" {
-		return nil
-	}
-	for _, mapping := range world.Persistence {
-		if string(mapping.SemanticData) != operation.Target || mapping.VersionAttribute == "" {
-			continue
-		}
-		if _, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64); err != nil {
-			return businessRejection("INVALID_ARGUMENT", fmt.Sprintf(
-				"%s（読んだときの版）は整数で入力してください（受け取った値: %q）。何も書き込んでいません", name, text))
-		}
 	}
 	return nil
 }

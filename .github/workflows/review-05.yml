@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [before, ops, web, cmd, internal, reference]
+        part: [text-only-blank, text-only-guard, blank, guard, guard2, targetgen, web]
     services:
       postgres:
         image: postgres:16-alpine
@@ -25,14 +25,15 @@ jobs:
         with: {go-version-file: go.mod}
       - env:
           PART: ${{ matrix.part }}
-          TEI_TEST_POSTGRES_DSN: ${{ (matrix.part == 'web' || matrix.part == 'before') && 'postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable' || '' }}
+          TEI_TEST_POSTGRES_DSN: ${{ (matrix.part != 'targetgen' && matrix.part != 'web') && 'postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable' || '' }}
           TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
         run: |
+          case "$PART" in text-only-*) git checkout d1d5461755b8895faf4b134899da60206f0b6a1d -- internal/targetgen/reader_source.go internal/targetgen/blank_padded_real_db_test.go ;; esac
           case "$PART" in
-          before) git checkout 0d4b4ec72d715ba0d7891142f379b7377f5677b5 -- internal/operations/operation_contract.go; go test ./tools/reference-first-web-target -count=1 -v -run '^TestThePublishedCreateRequestNamesWhatTheHostTakes$' ;;
-          ops) go test ./internal/operations ./internal/studiohost ./internal/targetgen ./internal/opsmanual ./internal/applicationview ./internal/command -count=1 -v ;;
-          web) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestThePublishedCreateRequestNamesWhatTheHostTakes|TestTheNormalHostStartServesADeclaredCreatePage)$' ;;
-          cmd) go test ./cmd/... -count=1 -v ;;
-          internal) go test $(go list ./internal/... | grep -vE '/internal/(operations|studiohost|targetgen|opsmanual|applicationview|command)$') -count=1 -v ;;
-          reference) go test ./reference/... ./tools/reference-declared-mechanism-wiring/... ./tools/repository-ci-selection/... -count=1 -v ;;
+          *blank) go test ./internal/targetgen -count=1 -v -run '^TestABlankPaddedColumnReadsTheSameThroughEveryPath$' ;;
+          text-only-guard) go test ./tools/reference-first-web-target -count=1 -v -run '^TestTheDeclaredDetailGuardComparesFixedLengthText$' ;;
+          guard) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestTheDeclaredDetailGuardComparesFixedLengthText|TestTheDeclaredDetailGuardComparesDaysAndMoments)$' ;;
+          guard2) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestTheDeclaredDetailGuard|TestADeclaredTransition|TestTheDeclaredTransition)' -skip 'ComparesFixedLengthText|ComparesDaysAndMoments' ;;
+          targetgen) go test ./internal/... -count=1 -v ;;
+          web) go test ./tools/reference-first-web-target ./tools/repository-ci-selection/... ./reference/... -count=1 -v ;;
           esac

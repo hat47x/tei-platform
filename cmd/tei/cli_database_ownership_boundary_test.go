@@ -253,54 +253,6 @@ func TestManagedHereExtraTableIsKeptAndNamed(t *testing.T) {
 	}
 }
 
-// A mapping cannot state an update action. The plan has nothing to change, and
-// says that the database does something the mapping does not describe.
-func TestPlanMigrationNamesAnUpdateActionTheMappingCannotState(t *testing.T) {
-	root := ownershipWorkspace(t, "managed-here")
-	writeWorkspaceFile(t, root, "databases/sales-core/persistence/orders.tei", `persist sales_core.orders {
-    database sales_core
-    semantic sales.orders
-    table public.orders
-
-    column sales.orders.order_id -> order_id storage int64 required
-    column sales.orders.code -> code storage text required
-
-    primary-key sales.orders.order_id
-
-    foreign-key f_self {
-        source sales.orders.order_id
-        references sales_core.orders
-        target sales.orders.order_id
-    }
-}
-`)
-	for _, provider := range []string{"sqlite", "postgres"} {
-		code, out, errOut := ownershipCLI(t, "desired-schema", "-workspace", root, "-database", "sales_core", "-provider", provider)
-		const table = `"referencedTable": "orders"`
-		if code != 0 || strings.Count(out, table) != 1 {
-			t.Fatalf("%s desired-schema: code=%d out=%s err=%s", provider, code, out, errOut)
-		}
-		for action, named := range map[string]bool{"cascade": true, "no-action": false} {
-			actual := filepath.Join(t.TempDir(), "actual.json")
-			if err := os.WriteFile(actual, []byte(strings.Replace(out, table, table+`, "onUpdate": "`+action+`"`, 1)), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			code, planned, errOut := ownershipCLI(t, "plan-migration", "-workspace", root, "-database", "sales_core", "-provider", provider, "-actual", actual, "-version", "1")
-			if code != 0 || strings.Contains(planned, "ALTER") || strings.Contains(errOut, `foreign-key-on-update f_self`) != named || strings.Contains(errOut, `"cascade"`) != named {
-				t.Fatalf("%s %s: code=%d out=%s err=%s", provider, action, code, planned, errOut)
-			}
-			if provider == "sqlite" { // it refuses a plan that drops a foreign key
-				continue
-			}
-			unmapped := ownershipWorkspace(t, "managed-here")
-			code, planned, errOut = ownershipCLI(t, ownershipPlanArgs(unmapped, actual)...)
-			if code != 0 || !strings.Contains(planned, "DROP CONSTRAINT") || strings.Contains(errOut, "neither rewrites") || strings.Contains(errOut, `foreign-key-on-update f_self on public.orders (order_id): the database has "cascade": matching the mapping means dropping the foreign key`) != named {
-				t.Fatalf("dropped, %s: code=%d out=%s err=%s", action, code, planned, errOut)
-			}
-		}
-	}
-}
-
 // Reconciliation reads what the mapping omits as a removal, so it stops at the
 // same ownership boundary as planning. The managed-here control is
 // TestMappedColumnDifferenceIsReportedAndNothingIsRewritten.

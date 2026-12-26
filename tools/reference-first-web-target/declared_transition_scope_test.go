@@ -132,7 +132,7 @@ func TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG(t
 
 	wiring, err := buildDeclaredUpdateWiring(
 		configPath, "order_entry", loaded, root,
-		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil,
 	)
 	if err != nil {
 		t.Fatal(err)
