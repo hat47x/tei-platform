@@ -76,7 +76,7 @@ func TestUnknownTokenKeepsItsNarrowerMessage(t *testing.T) {
 		src   string
 		want  string
 	}{
-		{parseApplicationForTest, "application order_entry {\n    frobnicate\n}\n", "expected database, uses, or binds"},
+		{parseApplicationForTest, "application order_entry {\n    frobnicate\n}\n", "expected database, uses, binds, or time-zone"},
 		{parseDatabaseForTest, "database sales_core {\n    kind relational\n    frobnicate\n}\n", "expected kind, ownership, or uses"},
 		{parseSemanticFileForTest, "namespace sales\n\nfrobnicate\n", "expected type, data, capability, validation, calendar, period, effect-rule, or run-plan"},
 		{parseDatabaseForTest, "database sales_core {\n    kind relational\n}\n\nfrobnicate\n", `unexpected trailing token "frobnicate"`},
