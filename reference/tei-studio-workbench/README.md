@@ -78,3 +78,21 @@ Source Indexの`references`が0件、またはGoのnil slice由来でnullだっ�
 **このモジュールはまだWorkbench画面やWailsの埋込Bundleから利用されない。** パスをFile URL・絶対パスに変換せず、原文を読み取らず、Source Write／Grant／Disclosure／Meaning Acceptanceを推定しない。実画面のS-LOC表示と、実Root・原文byteをHostが再確認するS-OPENは、Desktop製品契約§0.18.6の独立した後続段階である。
 
 `npm test`に`source-locations.test.mjs`を追加しており、対象不一致、複数Role、20件超、0件、旧版、相対Path・範囲の不正、HTML風Pathを含むSourceメタデータを検証する。通常の`npm run typecheck`と同じソースを使用する。純粋投影のCI成功と、Node/esbuildの生成Asset／Wails実Windowの受領は別の資格として扱う。
+
+## `.xead`の観察が返す診断
+
+`ObserveXead`は、読めなかったものや確かめられないものを、分類ごとの件数で返す。診断があっても観察は失敗にならない。
+
+| コード | 知らせること | 件数 |
+| --- | --- | --- |
+| `table-id-duplicate` | 同じIDの`Table`が二つ以上ある | そのIDを持つ`Table`の数。重なったIDが複数あれば合計 |
+| `field-id-duplicate` | 一つの`Table`の中に、同じIDの`TableField`が二つ以上ある | 上と同じ数え方 |
+| `missing-source-id` | `Table`か`TableField`に`ID`が無い、または空 | 該当する要素の数 |
+| `missing-source-type-id` | `TableField`に`DataTypeID`が無い、または空 | 該当する要素の数 |
+| `unsupported-element` | `Table`と`TableField`以外の要素。子の要素も数える | 要素名ごとの数 |
+| `unsupported-attribute` | 観察が使わない属性 | 要素名と属性名の組ごとの数 |
+
+- IDが重なっていても、どちらかを選ばず、すべてのテーブルと項目を返す。どれが正しいかは、人が原典を見て決める。
+- IDは書かれたとおりに比べる。大文字と小文字の違いや空白の有無があれば、別のIDとして扱う。
+- 別のテーブルにある同じ項目IDは、重複として数えない。
+- 診断が無いことは、内容の正しさを示さない。同じIDが前の版と違う意味で使われていても、知らせない。
