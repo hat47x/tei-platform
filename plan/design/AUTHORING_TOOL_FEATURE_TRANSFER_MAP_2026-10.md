@@ -135,6 +135,32 @@ Editorは、Modelerの機能定義から実行用の機能定義を作り込み�
 
 根拠: [XEAD固定source](https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogImportXEAD.java#L609-L685)（blob `691f5e3c4071a23825f26012f71ebfa3a864e47c`）、[XEAF固定source](https://github.com/xead/XeadModeler/blob/68f1535b1c5dd80a327dfced37be401ecd3093c9/src/xeadModeler/DialogImportXEAF.java#L341-L509)（blob `2ebd83e61595c1195311472039a8ffd90bfb9936`）。M50配布JARでの同一性、GUI実行、TEIのwrite/upsert実装済み保証は未確認。
 
+#### 今のTEIで受理までつながる範囲（2026-12-26、実装と試験）
+
+まとめて取り込む機能は無い。設計資料の要素を一つずつ観察し、その証拠を添えた変更案を、人が一つずつ受理する。使うのは[参照Adapter](../../tools/reference-xead-source-adapter/README.md)と[共有受入](../../tools/reference-shared-acceptance/README.md)だけで、取込み専用の受理口は作らない。
+
+```mermaid
+flowchart LR
+    A[設計資料の要素] -->|参照Adapterが観察| B[証拠：どの要素を見たか]
+    C[人が決めた変更案] --> D[証拠を添付]
+    B --> D
+    D --> E[レビュー] -->|人が受理| F[TEIの定義と決定記録]
+    F -.->|資料の指紋とtokenで戻る| A
+```
+
+次の三つは、合成の設計資料から受理と再読込みまでを試験で固定している（[#950](https://github.com/hat47x/tei-platform/issues/950)、`tools/sharedacceptance/xead_observation_to_acceptance_test.go`）。
+
+| 観察する要素 | 受理できる変更 | 人が決めること（証拠には無い） |
+| --- | --- | --- |
+| `TableField` | 既存の属性を必須にする（`set-attribute-required`） | どの属性に当たるか。必須にするか |
+| `TableKey` | 既存のデータへ候補キーを足す（`add-candidate-key`） | キーにする属性と順序。旧キーをそのまま業務の識別子にしない |
+| `Relationship` | 既存のデータへ関連を足す（`add-relation`） | 参照先と多重度。条件があるときは[6.1節](#61-条件付きの関連の扱い) |
+
+- 証拠が示すのは「どの要素を見たか」だけで、項目の値は持たない。変更案が原典の内容と合っているかは、人が原典を読んで確かめる。どのコマンドも、この一致を検査しない。
+- `System`と`Table`は、公開の合成の対応表で証拠を作れるが、受理までの試験は無い。業務（`Task`など）と機能（`Function`など）の要素は、この対応表では証拠を作れない。
+- 上の「守る境界」のうち、同じ識別子で意味が違う場合の検出、依存先が欠けた定義の保持、再取込みの冪等性は、この経路では確かめていない。
+- 実際の設計資料での受理は確かめていない。
+
 #### 固定M49の証拠：未選択参照・entity-kind・部分適用（2026-10-26、静的照合）
 
 本追補は既存[#950](https://github.com/hat47x/tei-platform/issues/950)・[#1805](https://github.com/hat47x/tei-platform/issues/1805)の責務を変更せず、追加の一般Importerを設計しない。過去#2会話・archiveの全文を回収したという意味ではない。
