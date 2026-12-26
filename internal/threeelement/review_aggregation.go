@@ -29,7 +29,8 @@ const (
 	ReviewChoiceKeepOurs = "keep-ours"
 	// ReviewChoiceKeepTheirs: take their side's declaration.
 	ReviewChoiceKeepTheirs = "keep-theirs"
-	// ReviewChoiceOmit: leave the identity out of the merged model.
+	// ReviewChoiceOmit: leave a conflicted element out or keep a conflicted
+	// header field's base value, taking neither side's change.
 	ReviewChoiceOmit = "omit"
 	// ReviewChoiceDefer: the reviewer declines to choose.
 	ReviewChoiceDefer = "defer"
