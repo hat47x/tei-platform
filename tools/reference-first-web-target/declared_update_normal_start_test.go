@@ -2355,6 +2355,8 @@ func checkNextGeneration(t *testing.T, p *writerProbe, attempt string) {
 // must not send a save; only a later explicit save may change the row.
 func checkActualRegeneration(t *testing.T, p *writerProbe, cli, root, appAddress, hostAddress, selectedName, selectedWriter, reader string, app **exec.Cmd) {
 	t.Helper()
+	_ = hostAddress
+	t.Logf("regeneration: nextHost %s", p.nextHost)
 	headers, cookies := map[string]string{}, map[string]string{}
 	for name := range p.headers {
 		if !strings.EqualFold(name, "Cookie") {
@@ -2427,7 +2429,6 @@ func checkActualRegeneration(t *testing.T, p *writerProbe, cli, root, appAddress
 		t.Fatalf("after the lost answer row=%s, want 110/13/12", got)
 	}
 	t.Logf("regeneration: the dropped answer's save committed, row=%s", row())
-	send(map[string]any{"attempt": attempt})
 
 	// This is a real generation of the changed Workspace, not an edited
 	// data-recovery attribute. The app binary is swapped in at the same URL.
@@ -2468,7 +2469,7 @@ func checkActualRegeneration(t *testing.T, p *writerProbe, cli, root, appAddress
 	newApp.Env = append(os.Environ(),
 		"TEI_TARGET_ADDR="+appAddress,
 		"TEI_TARGET_PG_DSN=dbname="+selectedName,
-		"TEI_TARGET_HOST_URL=http://"+hostAddress,
+		"TEI_TARGET_HOST_URL="+strings.TrimSuffix(p.nextHost, "/"),
 	)
 	newApp.Stderr = os.Stderr
 	if err := newApp.Start(); err != nil {
@@ -2497,6 +2498,7 @@ func checkActualRegeneration(t *testing.T, p *writerProbe, cli, root, appAddress
 		t.Logf("regeneration: GET %d regenerated app's page recovery source starts %q", i, text[i:i+min(80, len(text)-i)])
 	}
 
+	send(map[string]any{"attempt": attempt})
 	next("reloaded")
 	if got := row(); got != "110/13/12" {
 		t.Fatalf("after reload row=%s, want 110/13/12", got)
