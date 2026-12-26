@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,8 +120,9 @@ func TestLookupProposalTextWritesValuesUnambiguously(t *testing.T) {
 	}
 }
 
-// With two lookups that declare outputs, the given key names decide which one
-// is read; naming neither or both is refused instead of guessed.
+// With several lookups that declare outputs, the given key names decide which are
+// read. Naming none, or a name no picked key holds, is refused instead of guessed;
+// only a page holds more than one selection.
 func TestLookupProposalSelectsTheLookupByItsKey(t *testing.T) {
 	loaded := loadReferenceFixture(t, lookupOutputFixture(t))
 	world := loaded.World
@@ -153,23 +155,100 @@ func TestLookupProposalSelectsTheLookupByItsKey(t *testing.T) {
 	order := []core.CanonicalID{"sale_entry.customer_reference", "sale_entry.payer_reference", "sale_entry.branch_reference"}
 	for _, c := range []struct {
 		names []string
-		want  core.CanonicalID
+		want  string // lookup[key attributes], in declaration order
 	}{
-		{[]string{"sale.order.customer_id"}, order[0]},
-		{[]string{"sale.order.payer_id"}, order[1]},
-		{[]string{"sale.order.customer_id", "sale.order.branch_no"}, order[2]},
-		{[]string{"sale.order.branch_no"}, ""},
+		{[]string{"customer_id"}, "customer[customer_id]"},
+		{[]string{"payer_id"}, "payer[payer_id]"},
+		{[]string{"customer_id", "branch_no"}, "branch[branch_no customer_id]"},
+		{[]string{"branch_no"}, ""},
 		{nil, ""},
-		{[]string{"sale.order.customer_id", "sale.order.payer_id"}, ""},
+		{[]string{"customer_id", "payer_id"}, "customer[customer_id] payer[payer_id]"},
+		{[]string{"customer_id", "branch_no", "payer_id"}, "payer[payer_id] branch[branch_no customer_id]"},
+		{[]string{"payer_id", "branch_no"}, ""},
+		{[]string{"customer_id", "payer_id", "unknown"}, ""},
 	} {
 		inputs := map[string]string{}
 		for _, name := range c.names {
-			inputs[name] = "C-1"
+			inputs["sale.order."+name] = "value of " + name
 		}
-		if got, err := selectedLookup(world, "sale_entry", order, inputs); got != c.want || (err == nil) != (c.want != "") {
-			t.Errorf("%v: got %q err=%v", c.names, got, err)
+		for _, page := range []bool{true, false} {
+			want := c.want
+			if !page && strings.Contains(want, "] ") {
+				want = ""
+			}
+			selected, err := selectedLookups(world, "sale_entry", order, inputs, page)
+			var got []string
+			for _, one := range selected {
+				var names []string
+				for name, value := range one.key {
+					name = strings.TrimPrefix(name, "sale.order.")
+					if value != "value of "+name {
+						t.Errorf("%v: %s holds %q", c.names, name, value)
+					}
+					names = append(names, name)
+				}
+				slices.Sort(names)
+				got = append(got, strings.TrimSuffix(strings.TrimPrefix(string(one.lookup), "sale_entry."), "_reference")+"["+strings.Join(names, " ")+"]")
+			}
+			if strings.Join(got, " ") != want || (err == nil) != (want != "") {
+				t.Errorf("%v page=%v: got %q want %q err=%v", c.names, page, got, want, err)
+			}
 		}
 	}
+	// Two lookups over one complete key both answer on a page; neither contains the other.
+	shared := loadReferenceFixture(t, sharedKeyFixture(t)).World
+	for page, want := range map[bool]int{true: 2, false: 0} {
+		selected, err := selectedLookups(shared, "sale_entry", []core.CanonicalID{"sale_entry.customer_reference", "sale_entry.payer_reference"}, map[string]string{"sale.order.customer_id": "C-1", "sale.order.payer_id": "C-2"}, page)
+		if len(selected) != want || (err == nil) != page {
+			t.Errorf("same key page=%v: got %v err=%v", page, selected, err)
+		}
+	}
+}
+
+// payerLookupFixture adds a second lookup with an output of its own: the payer,
+// who proposes the address.
+func payerLookupFixture(t *testing.T) string {
+	t.Helper()
+	root := orderEntryFixture(t)
+	patterns := filepath.Join(root, "applications", "sale_entry", "patterns")
+	replaceInFixture(t, filepath.Join(root, "semantic", "sale", "order.tei"), "    attribute shipPostal type std.code\n", "    attribute payerId type sale.customer_id\n    attribute shipPostal type std.code\n    relation payer to sale.customer one\n        key sale.order.payer_id -> sale.customer.customer_id\n")
+	text, err := os.ReadFile(filepath.Join(patterns, "customer-reference.tei"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payer := strings.NewReplacer("sale_entry.customer_reference", "sale_entry.payer_reference", "sale.order.customer", "sale.order.payer").Replace(string(text))
+	if err := os.WriteFile(filepath.Join(patterns, "payer-reference.tei"), []byte(payer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	replaceInFixture(t, filepath.Join(patterns, "order-record.tei"), "        item sale.order.ship_postal\n",
+		"        item sale.order.payer_id lookup sale_entry.payer_reference sale.customer.customer_id {\n output sale.customer.address_line1 -> sale.order.ship_address\n }\n        item sale.order.ship_postal\n")
+	return root
+}
+
+// sharedKeyFixture gives the customer and the payer lookups one complete key: each
+// row also names the other party, so both items together select both rows.
+func sharedKeyFixture(t *testing.T) string {
+	t.Helper()
+	root := payerLookupFixture(t)
+	const id = "customer_id"
+	order := filepath.Join(root, "semantic", "sale", "order.tei")
+	for own, other := range map[string]string{id: "payer_id", "payer_id": id} {
+		line := "        key sale.order." + own + " -> sale.customer.customer_id\n"
+		replaceInFixture(t, order, line, line+"        key sale.order."+other+" -> sale.customer.group_id\n")
+	}
+	replaceInFixture(t, filepath.Join(root, "semantic", "sale", "customer.tei"), "    attribute name type std.text\n", "    attribute groupId type sale.customer_id\n    attribute name type std.text\n")
+	for _, name := range []string{"customer", "payer"} {
+		replaceInFixture(t, filepath.Join(root, "applications", "sale_entry", "patterns", name+"-reference.tei"), "sale.customer.customer_id -> customer_id\n", "sale.customer.customer_id -> customer_id\n        input sale.customer.group_id -> group_id\n")
+	}
+	database := filepath.Join(root, "databases", "sale_core")
+	replaceInFixture(t, filepath.Join(database, "contracts", "customer.tei"), "input customer_id type sale.customer_id\n", "input customer_id type sale.customer_id\n        input group_id type sale.customer_id\n")
+	replaceInFixture(t, filepath.Join(database, "persistence", "customer.tei"), "customer_id storage varchar required\n", "customer_id storage varchar required\n    column sale.customer.group_id -> group_id storage varchar optional\n")
+	find := filepath.Join(database, "query-realizations", "customer-find-by-key")
+	replaceInFixture(t, find+".tei", "input customer_id -> customer_id\n", "input customer_id -> customer_id\n    input group_id -> group_id\n")
+	replaceInFixture(t, find+".tei", "column customer_id -> sale.customer.customer_id\n", "column customer_id -> sale.customer.customer_id\n        column group_id -> sale.customer.group_id\n")
+	replaceInFixture(t, find+".sql", "SELECT customer_id,", "SELECT customer_id, group_id,")
+	replaceInFixture(t, find+".sql", "customer_id = :customer_id", "customer_id = :customer_id AND group_id = :group_id")
+	return root
 }
 
 func TestLookupProposalPageNeedsTheWholeKey(t *testing.T) {
@@ -296,6 +375,7 @@ func TestEntryPageInitialValuesComeLast(t *testing.T) {
 		"typed":            {1, []lookupProposalItem{phone}, map[string]string{"sale.order.ship_address": "港区", "sale.order.ship_phone": "090"}, "港区", "090"},
 		"emptied":          {1, []lookupProposalItem{phone}, map[string]string{"sale.order.ship_address": ""}, "", ""},
 		"no such customer": {0, nil, nil, "店頭", ""},
+		"one row missing":  {0, []lookupProposalItem{phone}, nil, "店頭", ""},
 	} {
 		var page bytes.Buffer
 		proposal := lookupProposal{Application: "sale_entry", Pattern: "sale_entry.order_record", RowCount: c.rows, Items: c.items}
@@ -306,6 +386,10 @@ func TestEntryPageInitialValuesComeLast(t *testing.T) {
 			if !strings.Contains(page.String(), `name="sale.order.`+name+`" type="text" value="`+want+`"`) {
 				t.Errorf("%s: %s is not %q in %s", label, name, want, page.String())
 			}
+		}
+		// No row at all, and no row for one of several lookups, are told apart.
+		if none, some := strings.Contains(page.String(), "選んだキーの行がないため"), strings.Contains(page.String(), "選んだキーの行がない参照があります"); none != (c.rows == 0 && c.items == nil) || some != (c.rows == 0 && c.items != nil) {
+			t.Errorf("%s: wrong note in %s", label, page.String())
 		}
 	}
 }
@@ -477,6 +561,64 @@ func checkLookupProposalOnRealPostgreSQL(t *testing.T, db *sql.DB, digest func()
 		!strings.Contains(page, `name="sale.order.ship_postal" type="text" value="100-0001">`) ||
 		!strings.Contains(page, "提案なし: sale.customer.phone に値がありません") || !strings.Contains(page, "まだ保存されていません") {
 		t.Errorf("entry page: code=%d err=%v page=%s", code, err, page)
+	}
+	// A page holds the customer and the payer together, each with its own proposals.
+	two := payerLookupFixture(t)
+	if _, err := db.ExecContext(context.Background(), "UPDATE public.customers SET address_line1 = 'Payer' WHERE customer_id = 'C-2'"); err != nil {
+		t.Fatal(err)
+	}
+	for label, c := range map[string]struct {
+		inputs []string
+		fields map[string]string
+	}{
+		"both":           {[]string{"customer_id=C-1", "payer_id=C-2"}, map[string]string{"customer_id": "C-1", "payer_id": "C-2", "ship_postal": "100-0001", "ship_address": "Payer"}},
+		"other customer": {[]string{"customer_id=C-3", "payer_id=C-2", "ship_postal=9"}, map[string]string{"customer_id": "C-3", "payer_id": "C-2", "ship_postal": "9", "ship_phone": "03-0000", "ship_address": "Payer"}},
+		"payer only":     {[]string{"payer_id=C-2"}, map[string]string{"customer_id": "", "payer_id": "C-2", "ship_postal": "", "ship_address": "Payer"}},
+		"no such payer":  {[]string{"customer_id=C-1", "payer_id=C-9"}, nil},
+	} {
+		var inputs []string
+		for _, input := range c.inputs {
+			inputs = append(inputs, "sale.order."+input)
+		}
+		code, page, err := viewLookupProposal(two, "html", inputs...)
+		if (code == 0) != (c.fields != nil) || code != 0 && strings.Contains(page, "<input") {
+			t.Errorf("%s: code=%d err=%v page=%s", label, code, err, page)
+		}
+		for name, want := range c.fields {
+			if !strings.Contains(page, `name="sale.order.`+name+`" type="text" value="`+want+`"`) {
+				t.Errorf("%s: %s is not %q in %s", label, name, want, page)
+			}
+		}
+	}
+	if code, out, _ := viewLookupProposal(two, "json", "sale.order.customer_id=C-1", "sale.order.payer_id=C-2"); code != 2 || !strings.Contains(out, "2 match") {
+		t.Errorf("json answers one lookup: code=%d out=%s", code, out)
+	}
+	// Two lookups over one complete key: exchanging the parties exchanges the rows.
+	shared := sharedKeyFixture(t)
+	for _, statement := range []string{
+		"ALTER TABLE public.customers ADD group_id varchar",
+		"UPDATE public.customers SET group_id = CASE customer_id WHEN 'C-1' THEN 'C-2' WHEN 'C-2' THEN 'C-1' END",
+	} {
+		if _, err := db.ExecContext(context.Background(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct{ customer, payer, postal, address string }{{"C-1", "C-2", "100-0001", "Payer"}, {"C-2", "C-1", "200-0002", ""}} {
+		code, page, err := viewLookupProposal(shared, "html", "sale.order.customer_id="+c.customer, "sale.order.payer_id="+c.payer)
+		for name, want := range map[string]string{"customer_id": c.customer, "payer_id": c.payer, "ship_postal": c.postal, "ship_address": c.address} {
+			if code != 0 || !strings.Contains(page, `name="sale.order.`+name+`" type="text" value="`+want+`"`) {
+				t.Errorf("one key, %s and %s: %s is not %q: code=%d err=%v page=%s", c.customer, c.payer, name, want, code, err, page)
+			}
+		}
+	}
+	if code, out, _ := viewLookupProposal(shared, "html", "sale.order.customer_id=C-1"); code != 2 || !strings.Contains(out, "0 match") {
+		t.Errorf("half of the one key was accepted: code=%d out=%s", code, out)
+	}
+	if _, err := db.ExecContext(context.Background(), "ALTER TABLE public.customers DROP group_id"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(context.Background(), "UPDATE public.customers SET address_line1 = NULL WHERE customer_id = 'C-2'"); err != nil {
+		t.Fatal(err)
 	}
 	// Changing the customer keeps what was typed, also an emptied item, and moves the rest.
 	for _, c := range []struct{ typed, postal, phone string }{
