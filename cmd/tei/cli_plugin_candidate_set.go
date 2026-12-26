@@ -57,6 +57,9 @@ func pluginCandidateSetJSON(
 			"the package bytes were refused, so its declared requirements were not looked up")
 	}
 	catalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
-	report := plugin.ResolveCandidates(*verification.Definition, catalog, requirement)
+	report, err := plugin.ResolveCandidates(*verification.Definition, catalog, requirement)
+	if err != nil {
+		return resultInvalidArgument(out, "plugin-candidate-set", err.Error())
+	}
 	return emitResult(out, resultEnvelopeWithWorkspace("plugin-candidate-set", "", report, identity), 0)
 }

@@ -12,6 +12,7 @@ import (
 	"tei/internal/knowledgecontext"
 	"tei/internal/operations"
 	"tei/internal/plugin"
+	"tei/internal/plugin/management"
 	pluginruntime "tei/internal/plugin/runtime"
 	"tei/internal/validation"
 	"tei/internal/workspace"
@@ -603,7 +604,14 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 					Error:         pluginResolveFailure(resultCodePluginResolveFailed, err),
 				}, 2)
 			}
-			return emitResult(out, resultEnvelopeWithWorkspace(command, "", r, identity), 0)
+			if r.Plugins == nil {
+				r.Plugins = []plugin.Identity{}
+			}
+			report := struct {
+				plugin.ResolvedSet
+				Resolver management.ResolverOutcome `json:"resolver"`
+			}{ResolvedSet: r, Resolver: management.ProjectResolverOutcome(nil)}
+			return emitResult(out, resultEnvelopeWithWorkspace(command, "", report, identity), 0)
 		}
 		lock, lockErr := decodePluginLockFile(pluginLockPath)
 		if lockErr != nil {

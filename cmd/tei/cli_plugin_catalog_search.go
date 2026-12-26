@@ -27,6 +27,9 @@ func pluginCatalogSearchJSON(out io.Writer, workspacePath, worldPath string, que
 		return resultLoadFailure(out, "plugin-catalog-search", err)
 	}
 	catalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
-	report := plugin.SearchCatalog(catalog, query)
+	report, err := plugin.SearchCatalog(catalog, query)
+	if err != nil {
+		return resultInvalidArgument(out, "plugin-catalog-search", err.Error())
+	}
 	return emitResult(out, resultEnvelopeWithWorkspace("plugin-catalog-search", "", report, identity), 0)
 }
