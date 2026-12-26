@@ -92,16 +92,17 @@ sequenceDiagram
 | 時点 | Studioの作成 | 宣言した作成ページ（生成Web） | 更新 |
 | --- | --- | --- | --- |
 | ①打つ時 | `FormField.typing` を使う | 止めない（別の変更。[設計](https://github.com/hat47x/tei-platform/pull/9399#issuecomment-8081522124)） | 止めない。保存済みの古い値が、今の宣言に収まらないことがある |
-| ②保存の前 | `CheckInputValue`。数の前後の空白と `TRUE` などは、この入口で読み替えてから渡す | [#9399](https://github.com/hat47x/tei-platform/pull/9399) は自前の検査を持つ。#9442 の後に `CheckInputValue` へ置き換える | 宣言した更新は、置き換えの後、**送られた項目だけ**を検査し、読んだ時と同じ値なら長さと桁を見ない（型は見る）。Studioの更新は③だけ |
+| ②保存の前 | `CheckInputValue`。数の前後の空白と `TRUE` などは、この入口で読み替えてから渡す | `CheckInputValue`。保存の計画（`checkInput`）から呼ぶ | 宣言した更新は、同じ計画で**送られた項目だけ**を検査する。読んだ時の値と同じ文字列なら、長さと桁だけを見ない（型は見る）。文字以外の空は断る（保存済みの値を消すことになるため）。Studioの更新は③だけ |
 | ③書く直前 | [#9425](https://github.com/hat47x/tei-platform/pull/9425) | `saveunit` が型だけを確かめる（長さと桁は見ない） | #9425。比べる値（`expected:`）は、保存済みの範囲外の日時とも比べられる |
 
 `TypingPattern` は②が受ける値をすべて通すので、`typing` がある欄では、画面だけで断られる値はない。打つ途中では決められないもの（実在する日か、UTCで何年か）は②で断る。
 
-- **値の集合**は `CheckInputValue` の外で検査する。Studioは入口（`validateDerivedCreateInputs`）、宣言した作成は `checkValueDomains`。任意の文字の項目の空は、この節の「空」の行に従う。宣言した作成は今、それも集合の外として断るので、そろえる。
+- **値の集合**は `CheckInputValue` の外で検査する。Studioは入口（`validateDerivedCreateInputs`）、宣言した作成と更新は `checkValueDomains`。省略できる文字の項目の空は、どれも受ける。更新でも受けるのは、空で作った行をそのまま送り返せるようにするためである。操作が決める固定値（状態の遷移など）は、空も集合と照合する。
 - **残る重複**：対話の `dialoguePrimitiveRefusal` は、数と真偽を自分で読む。Studioの作成はこの節の検査も通すので、広く受けることはない。ただし、値が必須の文字の項目に空白だけを入れると、`CheckInputValue` は受けるが、対話の検査が断る（宣言した作成は受ける）。対話だけの入口では、桁・日付・日時を見ない。
 - **API文書（`operation-api`）の投影は別の契約**：整数と真偽をJSONの数・真偽として書き、小数の形も `.5`・`5.`・`+1` を含まない。Studioの入口は、今は文字列でない値を断る。投影と実行の照合はこれからである（#1127）。
 - **対象外**：`json` の列（画面は従来どおり `maxlength` で止めるので、絵文字などを短く数える）、文字の列に置いた数や時刻の長さ（DBが断る）、PostgreSQL以外のDB、明細の集合。
-- **試験**：`TestTheSharedValueCheck`（値ごとの期待。①が②より狭くないことも見る）、`TestAnInputIsHeldToTheDeclaredLengthOfItsAttribute`（2つの長さ）。
+- **「読んだ時の値」の渡し方**は、型付きの `ExpectedState` と予約名 `expected:<属性>`（完全名・局所名）の3通りある。どれで渡しても②の答えは同じである。型付きと予約名が同じ項目で食い違えば断る。この値は、書く時に保存済みの行とも比べるので、違う値を渡して長さと桁の検査を外しても書き込まれない。省くのは検査だけで、書込みは省かない。同じ値を送っても版は進む。
+- **試験**：`TestTheSharedValueCheck`（値ごとの期待。①が②より狭くないことも見る）、`TestAnInputIsHeldToTheDeclaredLengthOfItsAttribute`（2つの長さ）、`TestAnUpdateChecksOnlyAChangedValueAgainstItsColumn`（更新で見る範囲）、`TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres`（渡し方）、`TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues`（保存される値）。
 
 ### 3.3 書く値・比べる値・表示・同値／不変（2026-12-26 統合）
 
