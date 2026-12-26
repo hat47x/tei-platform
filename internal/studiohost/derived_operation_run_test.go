@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"tei/internal/core"
+	"tei/internal/database/persistence"
+	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/semantic/capabilityinvoke"
 )
@@ -489,6 +491,18 @@ func TestAnUpdateWithoutTheReadValueNeverReachesTheWriter(t *testing.T) {
 		if !c.ran && (r.Failure.Code != "PRECONDITION_REQUIRED" || r.Failure.Kind != "business_rejection" || r.Failure.EffectUnknown ||
 			!strings.Contains(r.Failure.Message, "sales.order.status")) {
 			t.Errorf("%s: failure=%+v", c.name, r.Failure)
+		}
+	}
+}
+
+// A save_collection states the version of its header, so a malformed one is
+// refused there as well.
+func TestAMalformedHeaderVersionIsRefusedForACollectionSave(t *testing.T) {
+	world := ir.World{Persistence: []persistence.Mapping{{SemanticData: "sales.order", VersionAttribute: "sales.order.revision"}}}
+	for text, refused := range map[string]bool{"abc": true, "": true, "3": false} {
+		failure := refuseMalformedVersion(world, &operations.Operation{Kind: "save_collection", Target: "sales.order"}, map[string]any{"expectedVersion": text})
+		if (failure != nil) != refused {
+			t.Errorf("%q: failure=%+v, want refused=%t", text, failure, refused)
 		}
 	}
 }

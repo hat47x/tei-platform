@@ -192,9 +192,22 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 			out.Versioned = true
 		}
 	}
-	out.Pattern, err = recordPatternRunning(world, applicationID, operationID, op)
+	pattern, bindings, err := recordPatternRunning(world, applicationID, operationID, op)
 	if err != nil {
 		return DeclaredUpdate{}, err
+	}
+	out.Pattern = pattern
+	propertyAttributes := map[string]core.CanonicalID{}
+	for name, property := range schema.Properties {
+		if property.Attribute != "" {
+			propertyAttributes[name] = core.CanonicalID(property.Attribute)
+		}
+	}
+	routeBindings := updateCommandInputBindings(world, applicationID, op.Binding, routeBasis(op.Basis, op.OverriddenBy))
+	for _, inputs := range [][]application.CommandInputBinding{bindings, routeBindings} {
+		if err := validateUpdateCapabilityInputs(world, operationID, op.Binding, inputs, out, propertyAttributes); err != nil {
+			return DeclaredUpdate{}, err
+		}
 	}
 	return out, nil
 }
@@ -221,9 +234,11 @@ func declaredPostRoute(api OperationAPI, operationID core.CanonicalID) (string, 
 }
 
 // recordPatternRunning returns the record pattern the Command path runs: it
-// carries the Capability as a command of the target Data.
-func recordPatternRunning(world ir.World, applicationID, operationID core.CanonicalID, op APIOperationRef) (string, error) {
+// carries the Capability as a command of the target Data. The bindings are the
+// ones that command declares for its inputs.
+func recordPatternRunning(world ir.World, applicationID, operationID core.CanonicalID, op APIOperationRef) (string, []application.CommandInputBinding, error) {
 	var patterns []string
+	var bindings []application.CommandInputBinding
 	for _, app := range world.Applications {
 		if app.ID != applicationID {
 			continue
@@ -235,13 +250,14 @@ func recordPatternRunning(world ir.World, applicationID, operationID core.Canoni
 			for _, command := range pattern.Interaction.Commands {
 				if string(command.Capability) == op.Binding {
 					patterns = append(patterns, string(pattern.ID))
+					bindings = command.Inputs
 				}
 			}
 		}
 	}
 	sort.Strings(patterns)
 	if len(patterns) != 1 {
-		return "", fmt.Errorf("operation %s: want exactly one record pattern of %s running %s, found %v", operationID, op.Target, op.Binding, patterns)
+		return "", nil, fmt.Errorf("operation %s: want exactly one record pattern of %s running %s, found %v", operationID, op.Target, op.Binding, patterns)
 	}
-	return patterns[0], nil
+	return patterns[0], bindings, nil
 }
