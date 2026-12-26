@@ -103,7 +103,29 @@ func TestOIDCBrowserNonceAndForwarding(t *testing.T) {
 	cfg.CSRFKey = browserRandom()
 	type transaction struct{ nonce, challenge string }
 	auth := make(chan transaction, 1)
+	answers := make(chan string, 1)
 	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/protocol/openid-connect/userinfo" {
+			if r.Header.Get("Authorization") != "Bearer live" || r.Method != "GET" {
+				t.Error("wrong UserInfo credentials")
+			}
+			select {
+			case answer := <-answers:
+				if answer == "offline" {
+					w.WriteHeader(503)
+					return
+				}
+				if answer == "redirect" {
+					http.Redirect(w, r, "/other", 302)
+					return
+				}
+				_, _ = w.Write([]byte(answer))
+			default:
+				t.Error("unexpected UserInfo request")
+				w.WriteHeader(500)
+			}
+			return
+		}
 		tx := <-auth
 		sum := sha256.Sum256([]byte(r.PostFormValue("code_verifier")))
 		if r.Method != "POST" || r.URL.Path != "/protocol/openid-connect/token" || r.PostFormValue("redirect_uri") != origin+"/callback" || encode(sum[:]) != tx.challenge {
@@ -114,12 +136,12 @@ func TestOIDCBrowserNonceAndForwarding(t *testing.T) {
 		now := time.Now()
 		payload, _ := json.Marshal(map[string]any{"iss": "http://" + r.Host, "sub": "owner", "azp": "browser", "aud": "browser", "iat": now.Unix(), "exp": now.Add(time.Minute).Unix(), "nonce": tx.nonce})
 		data := encode([]byte(`{"alg":"EdDSA","kid":"fixture","typ":"JWT"}`)) + "." + encode(payload)
-		_ = json.NewEncoder(w).Encode(map[string]string{"id_token": data + "." + encode(ed25519.Sign(priv, []byte(data)))})
+		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "live", "id_token": data + "." + encode(ed25519.Sign(priv, []byte(data)))})
 	}))
 	defer issuer.Close()
 	cfg.Session.Issuer = issuer.URL
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Count(r.Header.Get("X-Session"), ".") != 2 || r.Header.Get("X-Tei-Writer") != "" || r.Header.Get("X-Tei-Lookup") != "1" || strings.Contains(r.Header.Get("Cookie"), "tei_session") || r.Header.Get("X-CSRF-Token") == "" {
+		if r.Header.Get("Authorization") != "" || strings.Count(r.Header.Get("X-Session"), ".") != 2 || r.Header.Get("X-Tei-Writer") != "" || r.Header.Get("X-Tei-Lookup") != "1" || strings.Contains(r.Header.Get("Cookie"), "tei_session") || r.Header.Get("X-CSRF-Token") == "" {
 			t.Error("invalid edge forwarding")
 		}
 		w.WriteHeader(204)
@@ -166,10 +188,21 @@ func TestOIDCBrowserNonceAndForwarding(t *testing.T) {
 		post.Header.Set("X-Session", "spoof")
 		post.Header.Set("X-Tei-Writer", "spoof")
 		post.Header.Set("X-Tei-Lookup", "1")
-		result := httptest.NewRecorder()
-		h.ServeHTTP(result, post)
-		if result.Code != 204 {
-			t.Fatal("forwarded status", result.Code)
+		for _, test := range []struct {
+			answer string
+			status int
+		}{
+			{`{"sub":"owner"}`, 204}, {"offline", 503}, {"redirect", 503}, {"{}", 503}, {`{"sub":"owner"} trailing`, 503},
+			{`{"sub":"owner"}`, 204}, {`{"sub":"peer"}`, 401}, {"", 401},
+		} {
+			if test.answer != "" {
+				answers <- test.answer
+			}
+			result := httptest.NewRecorder()
+			h.ServeHTTP(result, post)
+			if result.Code != test.status || len(answers) != 0 {
+				t.Fatalf("UserInfo %q: got %d, want %d", test.answer, result.Code, test.status)
+			}
 		}
 	}
 }

@@ -24,7 +24,7 @@
   ],
   "users": [
     {
-      "id": "sub-editor",
+      "id": "00000000-0000-4000-8000-000000000101",
       "username": "editor",
       "firstName": "Synthetic",
       "lastName": "Editor",
@@ -33,7 +33,7 @@
       "enabled": true
     },
     {
-      "id": "sub-peer",
+      "id": "00000000-0000-4000-8000-000000000102",
       "username": "viewer",
       "firstName": "Synthetic",
       "lastName": "Peer",

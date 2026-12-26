@@ -30,6 +30,7 @@ import (
 // two normal Host processes. The independent SQL connections never use the
 // application's writer selection or read route.
 type writerProbe struct {
+	changeAccount                                                       func(*testing.T, string)
 	oidc                                                                map[string]string
 	reboundHost, deniedHost, outOfScopeHost                             string
 	appURL, route, selectedHost, otherHost, selectedWriter, otherWriter string
@@ -51,6 +52,10 @@ func TestGeneratedWriterPair(t *testing.T) {
 	if os.Getenv("TEI_TEST_POSTGRES_CONFIRM_ISOLATED") != "tei_fixture" || os.Getenv("PGHOST") != "127.0.0.1" || os.Getenv("PGPASSWORD") == "" {
 		t.Fatal("requires disposable pair")
 	}
+	// Only the test coordinator may administer the disposable realm.
+	secret := os.Getenv("TEI_OIDC_FIXTURE_SECRET")
+	t.Setenv("TEI_OIDC_FIXTURE_SECRET", "")
+	changeAccount := func(t *testing.T, action string) { t.Helper(); changeKeycloakAccount(t, action, secret) }
 	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
 	build := func(pkg string) string {
 		binary := filepath.Join(t.TempDir(), "binary")
@@ -63,7 +68,7 @@ func TestGeneratedWriterPair(t *testing.T) {
 	}
 	hostBinary, cli := build("./tools/reference-first-web-target"), build("./cmd/tei")
 	for _, scenario := range []string{"forward", "reverse", "legacy"} {
-		t.Run(scenario, func(t *testing.T) { runWriterPair(t, scenario, hostBinary, cli) })
+		t.Run(scenario, func(t *testing.T) { runWriterPair(t, scenario, hostBinary, cli, changeAccount) })
 	}
 }
 func dualWriterWorkspace(t *testing.T, legacy bool) string {
@@ -239,7 +244,7 @@ func openWriterDB(t *testing.T, name string, legacy bool) *sql.DB {
 	return db
 }
 
-func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
+func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount func(*testing.T, string)) {
 	legacy := scenario == "legacy"
 	selectedName, otherName := "tei_fixture_"+scenario+"_a", "tei_fixture_"+scenario+"_b"
 	selectedWriter, otherWriter := "development/sales/sales_core.order_line", "development/other/other_core.order_line"
@@ -250,7 +255,7 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		reader = "other_core/other_core.order_line/find_by_order/sql/postgres"
 	}
 	selectedDB, otherDB := openWriterDB(t, selectedName, legacy), openWriterDB(t, otherName, false)
-	p := &writerProbe{selectedDB: selectedDB, otherDB: otherDB, selectedWriter: selectedWriter, otherWriter: otherWriter, lookupResults: make(chan string, 8)}
+	p := &writerProbe{changeAccount: changeAccount, selectedDB: selectedDB, otherDB: otherDB, selectedWriter: selectedWriter, otherWriter: otherWriter, lookupResults: make(chan string, 8)}
 	base := []string{
 		"1|1001|1|A-100|2.00|100.00||v1", "2|1001|2|B-200|0.00|250.00||v1", "3|1001|2|C-300|5.00|0.00||v1",
 		"4|1002|1|A-100|3.00|100.00||v1", "5|1002|2|B-200|12.00|250.00||v1",

@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Add a disposable Keycloak to the normal two-database browser suite.
-# No administrator account is created. Only the published loopback port is used.
+# Only the published loopback port is used. A separate fixture client manages
+# users in this realm; the public browser client has no management grants.
 set -euo pipefail
 cd "$(dirname "$0")"
 : "${TEI_PLAYWRIGHT_ROOT:?set to the Playwright installation}"
 : "${TEI_BROWSER_BINARY:?set to the Chromium binary}"
-export TEI_OIDC_EDITOR_SUB=sub-editor TEI_OIDC_VIEWER_SUB=sub-peer TEI_OIDC_CLIENT_ID=tei-writer
+export TEI_OIDC_EDITOR_SUB=00000000-0000-4000-8000-000000000101 TEI_OIDC_VIEWER_SUB=00000000-0000-4000-8000-000000000102 TEI_OIDC_CLIENT_ID=tei-writer
 TEI_OIDC_EDITOR_PASSWORD=$(openssl rand -hex 24)
 TEI_OIDC_VIEWER_PASSWORD=$(openssl rand -hex 24)
+TEI_OIDC_FIXTURE_SECRET=$(openssl rand -hex 32)
+export TEI_OIDC_FIXTURE_SECRET
 TEI_OIDC_REDIRECT_URI=$(python3 - <<'PY'
 import socket
 with socket.socket() as s:
@@ -30,6 +33,17 @@ realm["clients"][0]["redirectUris"] = [os.environ["TEI_OIDC_REDIRECT_URI"]]
 for user in realm["users"]:
     password = os.environ["TEI_OIDC_" + user["username"].upper() + "_PASSWORD"]
     user["credentials"] = [{"type": "password", "value": password, "temporary": False}]
+realm["clients"].append({
+    "clientId": "writer-fixture", "protocol": "openid-connect", "enabled": True,
+    "secret": os.environ["TEI_OIDC_FIXTURE_SECRET"], "publicClient": False,
+    "serviceAccountsEnabled": True, "standardFlowEnabled": False,
+    "directAccessGrantsEnabled": False, "implicitFlowEnabled": False,
+})
+realm["users"].append({
+    "username": "service-account-writer-fixture", "enabled": True,
+    "serviceAccountClientId": "writer-fixture",
+    "clientRoles": {"realm-management": ["manage-users"]},
+})
 data = json.dumps(realm).encode()
 with tarfile.open(mode="w|", fileobj=sys.stdout.buffer) as stream:
     entry = tarfile.TarInfo("import/writer-realm.json")

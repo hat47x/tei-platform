@@ -283,6 +283,30 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		expect(p.otherDB, copied)
 		t.Logf("browser: %s, no IDs disclosed (%s), known ID lookup and acknowledgement refused (%s), receipts unchanged", phase, list, known)
 	}
+	if p.oidc != nil {
+		p.target.Store(p.selectedHost)
+		for _, action := range []string{"logout", "disable", "enable"} {
+			if action != "enable" {
+				phase := action + "-ready"
+				send(phase)
+				read(phase)
+				for i := 0; i < 3; i++ {
+					checkHost(phase, "200 pending")
+				}
+				expect(p.selectedDB, true)
+				expect(p.otherDB, false)
+			}
+			p.changeAccount(t, action)
+			send(action)
+			read(action)
+			if len(p.lookupResults) != 0 {
+				t.Fatal("revoked request reached Host")
+			}
+			expect(p.selectedDB, true)
+			expect(p.otherDB, false)
+			t.Logf("Keycloak %s: pending, resume and acknowledge each returned 401 on existing cookies; no Host lookup, both DBs unchanged", action)
+		}
+	}
 	refuse("peer", p.selectedHost, "200 pending", "409 LOOKUP_NOT_RECORDED", false)
 	refuse("wrong", p.otherHost, "409 WRITER_MISMATCH", "409 WRITER_MISMATCH", false)
 	insert(p.otherDB)
