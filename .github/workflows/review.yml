@@ -14,15 +14,15 @@ jobs:
     env: {PGPASSWORD: local_fixture_only}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "d781cf186656e8d22e17aa3a9d26b717b08895eb", fetch-depth: 0}
+        with: {ref: "dc25ac7aae1fe31103da01ab2a5a49365ebec73f", fetch-depth: 0}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          set -e; X=0; git checkout -q 8c37d7dc8a7fb00096cb88c2ab523853efe7f1c7; go build -o /tmp/tei-main ./cmd/tei; git checkout -q d781cf186656e8d22e17aa3a9d26b717b08895eb; go build -o /tmp/tei ./cmd/tei; gofmt -l internal/database
+          set -e; X=0; git checkout -q 8c37d7dc8a7fb00096cb88c2ab523853efe7f1c7; go build -o /tmp/tei-main ./cmd/tei; git checkout -q dc25ac7aae1fe31103da01ab2a5a49365ebec73f; go build -o /tmp/tei ./cmd/tei; gofmt -l internal/database
           P="./internal/database/... ./cmd/tei"; go vet ./internal/database/...
           python3 review/checks/unres.py "$PWD" pr=/tmp/tei main=/tmp/tei-main || X=1
-          go test -count=1 ./internal/database/... | grep -v 'no test files' ; [ ${PIPESTATUS[0]} = 0 ] || X=1
+          go test -count=1 ./internal/database/... ./tools/reference-declared-mechanism-wiring | grep -v 'no test files' ; [ ${PIPESTATUS[0]} = 0 ] || X=1
           exit $X
