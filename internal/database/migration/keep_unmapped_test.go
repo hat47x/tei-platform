@@ -151,6 +151,68 @@ func TestKeepUnmappedKeepsTheUniqueKeyAKeptForeignKeyReferences(t *testing.T) {
 	}
 }
 
+// A foreign key the mapping states too is no difference, and still needs the key it references.
+func TestKeepUnmappedKeepsTheUniqueKeyAMappedForeignKeyReferences(t *testing.T) {
+	index := func(unique bool, column string) []physical.Index {
+		return []physical.Index{{Name: "u", Unique: unique, Keys: []physical.IndexKey{physical.ColumnIndexKey(column)}}}
+	}
+	parent := physical.Table{Schema: "main", Name: "o", Columns: []physical.Column{{Name: "code", PhysicalType: "TEXT"}, {Name: "other", PhysicalType: "TEXT"}}}
+	child := physical.Table{Schema: "main", Name: "c", Columns: []physical.Column{{Name: "x", PhysicalType: "TEXT"}},
+		ForeignKeys: []physical.ForeignKey{{Name: "f", Columns: []string{"x"}, ReferencedSchema: "main", ReferencedTable: "o", ReferencedColumns: []string{"code"}}}}
+	childWithoutKey := child
+	childWithoutKey.ForeignKeys = nil
+	for _, test := range []struct {
+		name          string
+		child         physical.Table
+		indexes       []physical.Index
+		kept, refused bool
+	}{
+		{"removed", child, nil, true, false},
+		{"another column", child, index(true, "other"), false, true},
+		{"not unique", child, index(false, "code"), false, true},
+		{"removed with the foreign key", childWithoutKey, nil, false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			before, after := parent, parent
+			before.Indexes, after.Indexes = index(true, "code"), test.indexes
+			observed := physical.SchemaSnapshot{Tables: []physical.Table{before, child}}
+			diff, err := schemadiff.Compare(physical.SchemaSnapshot{Tables: []physical.Table{after, test.child}}, observed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, kept, err := KeepUnmapped(diff, observed)
+			if (err != nil) != test.refused || (len(kept) == 1) != test.kept {
+				t.Fatalf("kept=%q err=%v", kept, err)
+			}
+		})
+	}
+}
+
+// The mapping states neither the foreign key nor one of the columns it references, so both stay.
+func TestKeepUnmappedRefusesToNarrowAUniqueKeyOnAnUnmappedColumn(t *testing.T) {
+	column := func(name string) physical.Column { return physical.Column{Name: name, PhysicalType: "TEXT"} }
+	index := func(columns ...string) []physical.Index {
+		out := physical.Index{Name: "u", Unique: true}
+		for _, name := range columns {
+			out.Keys = append(out.Keys, physical.ColumnIndexKey(name))
+		}
+		return []physical.Index{out}
+	}
+	parent := physical.Table{Schema: "main", Name: "p", Columns: []physical.Column{column("a")}, Indexes: index("a")}
+	child := physical.Table{Schema: "main", Name: "c", Columns: []physical.Column{column("x"), column("y")}}
+	observedParent, observedChild := parent, child
+	observedParent.Columns, observedParent.Indexes = []physical.Column{column("a"), column("b")}, index("a", "b")
+	observedChild.ForeignKeys = []physical.ForeignKey{{Name: "f", Columns: []string{"x", "y"}, ReferencedSchema: "main", ReferencedTable: "p", ReferencedColumns: []string{"a", "b"}}}
+	observed := physical.SchemaSnapshot{Tables: []physical.Table{observedParent, observedChild}}
+	diff, err := schemadiff.Compare(physical.SchemaSnapshot{Tables: []physical.Table{parent, child}}, observed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, kept, err := KeepUnmapped(diff, observed); err == nil || !strings.Contains(err.Error(), "index u on main.p") {
+		t.Fatalf("kept=%q err=%v", kept, err)
+	}
+}
+
 func TestKeepUnmappedRefusesToReplaceAReferencedUniqueKey(t *testing.T) {
 	index := func(unique bool, keys ...physical.IndexKey) []physical.Index {
 		return []physical.Index{{Name: "u", Unique: unique, Keys: keys}}
@@ -158,9 +220,17 @@ func TestKeepUnmappedRefusesToReplaceAReferencedUniqueKey(t *testing.T) {
 	code, other := physical.ColumnIndexKey("code"), physical.ColumnIndexKey("other")
 	descending := code
 	descending.Order = physical.IndexOrderDesc
+	nocase, nocaseDescending := code, descending
+	nocase.Collation, nocaseDescending.Collation = "NOCASE", "NOCASE"
+	// u moves to another column and v takes the referenced one.
+	moved := func(key physical.IndexKey) []physical.Index {
+		return append(index(true, other), physical.Index{Name: "v", Unique: true, Keys: []physical.IndexKey{key}})
+	}
 	table := physical.Table{Schema: "main", Name: "o", Columns: []physical.Column{{Name: "code", PhysicalType: "TEXT"}, {Name: "other", PhysicalType: "TEXT"}}}
 	observedTable := table
 	observedTable.Indexes = index(true, code)
+	observedNocase := table
+	observedNocase.Indexes = index(true, nocase)
 	audit := physical.Table{Schema: "main", Name: "audit", Columns: []physical.Column{{Name: "x", PhysicalType: "TEXT"}},
 		ForeignKeys: []physical.ForeignKey{{Name: "f", Columns: []string{"x"}, ReferencedTable: "o", ReferencedColumns: []string{"code"}}}}
 
@@ -169,16 +239,23 @@ func TestKeepUnmappedRefusesToReplaceAReferencedUniqueKey(t *testing.T) {
 		mapped   []physical.Index
 		observed []physical.Table
 		refused  bool
+		unique   []physical.UniqueConstraint
 	}{
-		{"another column", index(true, other), []physical.Table{observedTable, audit}, true},
-		{"not unique", index(false, code), []physical.Table{observedTable, audit}, true},
-		{"more columns", index(true, code, other), []physical.Table{observedTable, audit}, true},
-		{"the same column in another order", index(true, descending), []physical.Table{observedTable, audit}, false},
-		{"nothing references it", index(true, other), []physical.Table{observedTable}, false},
+		{"another column", index(true, other), []physical.Table{observedTable, audit}, true, nil},
+		{"not unique", index(false, code), []physical.Table{observedTable, audit}, true, nil},
+		{"more columns", index(true, code, other), []physical.Table{observedTable, audit}, true, nil},
+		{"the same column in another order", index(true, descending), []physical.Table{observedTable, audit}, false, nil},
+		{"nothing references it", index(true, other), []physical.Table{observedTable}, false, nil},
+		{"another collation", index(true, nocaseDescending), []physical.Table{observedTable, audit}, true, nil},
+		{"a second index in another collation", moved(nocase), []physical.Table{observedTable, audit}, true, nil},
+		{"a second index in the column's collation", moved(code), []physical.Table{observedTable, audit}, false, nil},
+		{"a second index in the replaced collation", moved(nocase), []physical.Table{observedNocase, audit}, false, nil},
+		{"the replaced collation to the column's", moved(code), []physical.Table{observedNocase, audit}, false, nil},
+		{"a unique constraint", index(true, other), []physical.Table{observedTable, audit}, false, []physical.UniqueConstraint{{Name: "c", Columns: []string{"code"}}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			mapped := table
-			mapped.Indexes = test.mapped
+			mapped.Indexes, mapped.UniqueConstraints = test.mapped, test.unique
 			observed := physical.SchemaSnapshot{Tables: test.observed}
 			diff, err := schemadiff.Compare(physical.SchemaSnapshot{Tables: []physical.Table{mapped}}, observed)
 			if err != nil {

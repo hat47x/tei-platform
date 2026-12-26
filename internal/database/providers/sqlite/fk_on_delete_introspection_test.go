@@ -46,6 +46,7 @@ func onDeleteTable(policy string) physical.Table {
 		Name:              "orders_customer_fk",
 		NameGenerated:     true,
 		Columns:           []string{"customer_id"},
+		ReferencedSchema:  "main",
 		ReferencedTable:   "customers",
 		ReferencedColumns: []string{"customer_id"},
 	}
