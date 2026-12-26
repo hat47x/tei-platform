@@ -1,5 +1,0 @@
-database school_core {
-    kind relational
-    ownership managed-here
-    uses semantic school
-}
