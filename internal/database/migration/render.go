@@ -14,7 +14,7 @@ import (
 // common migration layer retains the cross-provider safety boundary and
 // provider selection; provider-specific SQL grammar lives with each provider.
 func Render(provider environment.DatabaseProvider, diff schemadiff.Diff) ([]string, error) {
-	if err := diff.RequireResolved(); err != nil {
+	if err := schemadiff.RequireResolved(diff); err != nil {
 		return nil, err
 	}
 	switch provider {
@@ -49,7 +49,7 @@ func Render(provider environment.DatabaseProvider, diff schemadiff.Diff) ([]stri
 // is the same for every provider and the caller never special-cases one. PostgreSQL
 // reads it only to refuse a foreign key whose two column types it cannot join.
 func RenderWithDesired(provider environment.DatabaseProvider, diff schemadiff.Diff, desired *physical.SchemaSnapshot) ([]string, error) {
-	if err := diff.RequireResolved(); err != nil {
+	if err := schemadiff.RequireResolved(diff); err != nil {
 		return nil, err
 	}
 	switch provider {
