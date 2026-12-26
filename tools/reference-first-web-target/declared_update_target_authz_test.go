@@ -1706,7 +1706,13 @@ func TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone(t *testing.T) {
 	}
 	// The Host's own role, without the right to clear pending_owner yet.
 	const role = "tei_resume_host"
-	drop := `drop table if exists public.tei_update_receipts; drop table if exists public.shelf_labels; drop role if exists ` + role
+	const dropRole = `do $$ begin
+		if exists (select 1 from pg_catalog.pg_roles where rolname = '` + role + `') then
+			drop owned by ` + role + `;
+			drop role ` + role + `;
+		end if;
+	end $$`
+	drop := `drop table if exists public.tei_update_receipts; drop table if exists public.shelf_labels; ` + dropRole
 	t.Cleanup(func() {
 		if _, err := db.Exec(drop); err != nil {
 			t.Error(err)
@@ -1715,7 +1721,9 @@ func TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone(t *testing.T) {
 	for _, q := range []string{
 		`drop table if exists public.tei_update_receipts`, ddl,
 		`alter table public.tei_update_receipts add column if not exists resume_request bytea, add column if not exists pending_owner text`,
-		`drop role if exists ` + role, `create role ` + role,
+		dropRole, `create role ` + role,
+		// A recreated public schema grants nothing to everyone.
+		`grant usage on schema public to ` + role,
 		`grant select, update on public.shelf_labels to ` + role,
 		`grant select, insert on public.tei_update_receipts to ` + role,
 	} {
