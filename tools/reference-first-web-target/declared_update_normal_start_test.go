@@ -618,7 +618,7 @@ func theNormalGeneratedPageCanChangeADate(t *testing.T) {
 		{"infinity can be corrected", "infinity", "2026-11-06", "200", "2026-11-06 v2"},
 		{"a date typed ambiguously is refused", "2026-11-05", "05/11/2026", "400", "2026-11-05 v1"},
 		{"a change after the page was shown conflicts", "2026-11-05", "changed after shown", "409", "2026-11-07 v1"},
-		{"the page's own shown date is not a writable spelling", "2026-11-05", "as shown", "400", "2026-11-05 v1"},
+		{"a moment is not a writable spelling of a day", "2026-11-05", "2026-11-05T00:00:00Z", "400", "2026-11-05 v1"},
 	} {
 		t.Run(scene.name, func(t *testing.T) {
 			if _, err := db.Exec(`update public.order_lines set shipped_on = $1::text::date, row_version = 1 where order_line_id = 3`, scene.stored); err != nil {
@@ -641,7 +641,6 @@ func theNormalGeneratedPageCanChangeADate(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch scene.entered {
-			case "as shown":
 			case "changed after shown":
 				body["shipped_on"] = "2026-11-06"
 				if _, err := db.Exec(`update public.order_lines set shipped_on = '2026-11-07' where order_line_id = 3`); err != nil {
