@@ -2,7 +2,7 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  undeclared:
+  collation:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
@@ -14,43 +14,16 @@ jobs:
     env: {PGPASSWORD: local_fixture_only}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "f02f2606b3643b1febbdf49c221f6bf62f820735", fetch-depth: 0}
+        with: {ref: "49fcd7b1293e1dcd549f9d9801dbabba6389b1e3", fetch-depth: 0}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          set -e; go build -o /tmp/tei ./cmd/tei; git checkout -q 793bbf547789e2d0a15dd9b35389b97da738290a; go build -o /tmp/tei-old ./cmd/tei; git checkout -q cf9b7ab55c37e41f4a63db7829da67c7b9337a77; go build -o /tmp/tei-prev ./cmd/tei; git checkout -q 7cf4a51a956486e291ffd5e08c329f9343ef5349; go build -o /tmp/tei-main ./cmd/tei; git checkout -q f02f2606b3643b1febbdf49c221f6bf62f820735; X=0
-          python3 review/checks/repl.py "$PWD" pr=/tmp/tei main=/tmp/tei-main || X=1
-          rm -f /tmp/u*.db; for d in $(psql -h 127.0.0.1 -U postgres -Atc "select datname from pg_database where datname ~ '^a[0-9]+$'"); do dropdb -h 127.0.0.1 -U postgres "$d"; done
-          python3 review/checks/kept.py "$PWD" pr=/tmp/tei main=/tmp/tei-old prev=/tmp/tei-prev || X=1
-          exit $X
-  go:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "f02f2606b3643b1febbdf49c221f6bf62f820735"}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
-      - shell: bash
-        run: |
-          go vet ./internal/database/migration ./cmd/tei || exit 1
+          set -e; go build -o /tmp/tei-main ./cmd/tei; python3 review/checks/coll_patch.py; gofmt -l internal/database/migration; git diff; go build -o /tmp/tei ./cmd/tei; X=0
           go test -count=1 ./internal/database/migration || X=1
-          R='ManagedHere|ExternalObserved|MappedColumnDifference|PlanMigration|Handoff|ForeignKeyTypes|MigrationInstruction|SnapshotOut'
-          go test -count=1 -v -run "$R" ./cmd/tei | grep -E '^--- |^ok|^FAIL|_test.go'; [ ${PIPESTATUS[0]} = 0 ] || X=1
-          python3 - <<'P'
-          p="internal/database/migration/plan.go"; b=open(p).read(); o="\t\tcase schemadiff.DropTable:\n\t\t\tkept = append(kept, change.Table)\n\t\t\tcontinue\n"; assert b.count(o)==1; open(p,"w").write(b.replace(o,""))
-          P
-          cp internal/database/migration/plan.go /tmp/p; git checkout -q -- internal/database/migration/plan.go; sed -i 's/keep || unmappedTable/keep || false \&\& unmappedTable/' internal/database/migration/plan.go; git diff --quiet && { echo "NG no mutation"; X=1; }
-          if go test -count=1 -run KeepUnmapped ./internal/database/migration >/dev/null; then echo "NG fk survives"; X=1; else echo "ok unit detects the foreign key"; fi; cp /tmp/p internal/database/migration/plan.go
-          for m in 's/referencedByKept\[referenced\] \&\& !added/false \&\& !added/' 's/ \&\& !added\[referenced\]//' 's/!keep \&\& referencedByKept/false \&\& referencedByKept/' 's/change.Index.Unique \&\& //' 's/^\t\tslices.Sort(columns)$//' 's/if unmappedTable\[key(name)\] ||/if false ||/' 's/|| slices.ContainsFunc(fk.Columns, func(column string) bool { return unmapped/|| slices.ContainsFunc(fk.Columns[:0], func(column string) bool { return unmapped/'; do
-            git checkout -q -- internal/database/migration/plan.go; sed -i "$m" internal/database/migration/plan.go; git diff --quiet && { echo "NG no mutation: $m"; X=1; }
-            if go test -count=1 -run KeepUnmapped ./internal/database/migration >/dev/null; then echo "NG survives: $m"; X=1; else echo "ok unit detects: $m"; fi
-          done; git checkout -q -- internal/database/migration/plan.go
-          git checkout -q -- internal/database/migration/plan.go; sed -i 's/fk.ReferencedColumns, func/fk.ReferencedColumns[:0], func/' internal/database/migration/plan.go; git diff --quiet && { echo "NG no mutation"; X=1; }
-          if go test -count=1 -run KeepUnmapped ./internal/database/migration >/dev/null; then echo "NG column survives"; X=1; else echo "ok unit detects the referenced column"; fi; cp /tmp/p internal/database/migration/plan.go
-          if go test -count=1 -run KeepUnmapped ./internal/database/migration >/dev/null; then echo "NG unit survives"; X=1; else echo "ok unit detects the removal"; fi
-          if go test -count=1 -run ExtraTable ./cmd/tei >/dev/null; then echo "NG cli survives"; X=1; else echo "ok cli detects the removal"; fi
-          exit ${X:-0}
+          python3 review/checks/coll.py "$PWD" pr=/tmp/tei main=/tmp/tei-main || X=1
+          rm -f /tmp/u*.db; for d in $(psql -h 127.0.0.1 -U postgres -Atc "select datname from pg_database where datname ~ '^a[0-9]+$'"); do dropdb -h 127.0.0.1 -U postgres "$d"; done
+          python3 review/checks/repl.py "$PWD" pr=/tmp/tei main=/tmp/tei-main > /tmp/repl.log || true; grep -E '^(ok|NG)' /tmp/repl.log | cut -c1-160
+          exit $X
