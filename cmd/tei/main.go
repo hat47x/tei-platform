@@ -2024,7 +2024,7 @@ func main() {
 			if slices.ContainsFunc(diff.Changes, func(change schemadiff.Change) bool {
 				return change.Kind == schemadiff.DropForeignKey && change.Table == item.Table && change.ForeignKey.Name == item.ObjectName
 			}) {
-				reason = "this plan drops the foreign key, and that action with it. A mapping cannot state one"
+				reason = "matching the mapping means dropping the foreign key, and that action goes with it. A mapping cannot state one"
 			}
 			fmt.Fprintf(os.Stderr, "not compared %s %s on %s (%s): the database has %q: %s\n", item.Kind, item.ObjectName, item.Table, strings.Join(item.Columns, ", "), item.ActualValue, reason)
 		}
