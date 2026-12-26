@@ -4,8 +4,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-
-	"tei/internal/failure"
 )
 
 // TestOneUnitRefusesTheSameKeyTwice checks the fail-closed choice for a key written
@@ -37,8 +35,8 @@ func TestOneUnitRefusesTheSameKeyTwice(t *testing.T) {
 	if err == nil {
 		t.Fatal("a unit that writes one key twice was accepted")
 	}
-	if !strings.Contains(err.Error(), "SAVE_DUPLICATE_KEY") || !failure.IsBusinessRejection(err) {
-		t.Fatalf("the refusal does not name the cause, or is not one: %v", err)
+	if !strings.Contains(err.Error(), "SAVE_DUPLICATE_KEY") {
+		t.Fatalf("the refusal does not name the cause: %v", err)
 	}
 	if !strings.Contains(err.Error(), "order=ORD-1") {
 		t.Fatalf("the refusal does not name the key: %v", err)

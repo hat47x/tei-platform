@@ -193,8 +193,7 @@ type DetailSetRef struct {
 // DetailDigestReader is the optional capability a store needs in order to honour
 // a declared detailGuard digest. It reads the current digest of one detail set
 // inside the caller's transaction, so the comparison and the write happen in
-// one transaction. Which concurrent writers that keeps out is the store's to say
-// (PostgresStore.DetailDigest: those that lock the parent row).
+// one transaction and a concurrent change cannot slip between them.
 //
 // A store that does not implement this capability cannot honour the guard. The
 // Saver refuses a change that states an expected digest rather than applying it

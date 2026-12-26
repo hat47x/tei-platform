@@ -212,7 +212,7 @@ func buildGuardWiring(t *testing.T, root string, operationID, actionID string, d
 	appendAuthorizationRule(t, authzPath, actionID)
 	wiring, err := buildDeclaredUpdateWiring(
 		configPath, "order_entry", loaded, root,
-		legacyFixturePath(t, "users.json"), authzPath, db, nil, afterGuardRead, nil,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, afterGuardRead,
 	)
 	if err != nil {
 		t.Fatal(err)

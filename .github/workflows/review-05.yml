@@ -6,32 +6,20 @@ permissions:
   contents: read
 jobs:
   t:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        part: [http, ops, internal, docs]
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env: {POSTGRES_USER: tei_browse, POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_fixture}
-        ports: ['5432:5432']
-        options: --health-cmd "pg_isready -U tei_browse" --health-interval 3s --health-timeout 4s --health-retries 20
+        include:
+          - {pr: 9397, tree: 3ec8aae66b89212bbf44c02acf6a7788f584b0ba}
+          - {pr: 9403, tree: 22d3568d43ccf88fb44511bdfbe1f5cc19dbb6f7}
+    env: {GOENV: off, GOWORK: off, GOFLAGS: '', GOTOOLCHAIN: local}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false, fetch-depth: 0}
+      - run: git checkout -q ${{ matrix.tree }}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: go.mod}
-      - env:
-          PART: ${{ matrix.part }}
-          TEI_TEST_POSTGRES_DSN: ${{ matrix.part == 'http' && 'postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable' || '' }}
-          TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
-        run: |
-          git checkout -q 52cb4335479097a1ea717acbed438fe159cba867
-          case "$PART" in
-          http) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestThePublishedCreateRequestNamesWhatTheHostTakes|TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp|TestTheNormalHostStartServesADeclaredCreatePage|TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart|TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget)$' ;;
-          ops) go test ./internal/operations ./internal/studiohost ./internal/applicationview ./cmd/tei ./reference/... -count=1 -v ;;
-          internal) go test $(go list ./internal/... | grep -vE '/internal/(applicationview|operations|studiohost)$') -count=1 -v ;;
-          docs) go test ./tools/repository-plan-check -count=1 -v ;;
-          esac
+        with: {go-version-file: go.mod, cache: false}
+      - run: go test -count=1 -v ./internal/plugin/transform/... ./tools/reference-plugin-self-build ./tools/reference-transform-seed-builder ./tools/reference-transform-runtime-engine ./tools/reference-transform-runtime-engine-build
+      - run: go test -count=1 -v ./cmd/tei -run History

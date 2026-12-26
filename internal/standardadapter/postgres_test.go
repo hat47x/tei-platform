@@ -125,9 +125,8 @@ func TestTheAdapterWritesAgainstRealPostgres(t *testing.T) {
 	// update with expected state: a stale caller is refused and the row keeps the
 	// other writer's value; a matching caller is applied.
 	if _, err := adapter.Invoke(ctx, "school.student.save", map[string]any{
-		"school.student.student_id":     int64(1),
-		"school.student.score":          int64(97),
-		"expected:school.student.score": int64(91),
+		"school.student.student_id": int64(1),
+		"school.student.score":      int64(97),
 	}); err != nil {
 		t.Fatalf("second writer: %v", err)
 	}
