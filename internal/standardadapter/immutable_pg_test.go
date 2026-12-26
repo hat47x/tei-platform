@@ -138,7 +138,7 @@ func TestASingleRowUpdateRefusesAnImmutableAttribute(t *testing.T) {
 		want       string
 	}{
 		{"school.student.save", map[string]any{"school.student.student_id": int64(1), "school.student.score": int64(70), code: "ZZ"}, true, "1:50:F1"},
-		{"school.student.save", map[string]any{"school.student.student_id": int64(1), "school.student.score": int64(70)}, false, "1:70:F1"},
+		{"school.student.save", map[string]any{"school.student.student_id": int64(1), "school.student.score": int64(70), "expected:school.student.score": int64(50)}, false, "1:70:F1"},
 		{"school.student.register", map[string]any{"school.student.student_id": int64(2), "school.student.full_name": "Bob", "school.student.score": int64(60), code: "N1"}, false, "1:70:F1 2:60:N1"},
 	} {
 		if _, err := adapter.Invoke(context.Background(), write.capability, write.input); (err != nil) != write.refused {
