@@ -16,9 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "generated candidate outage", pg: "18", sha: 668255ba5f18a41eb9c6ec50e47c60979a3697ee, overlay: "", run: 'python3 ../review/checks/ended.py outage && bash tools/reference-first-web-target/run-oidc-writer.sh'}
-          - {name: "generated candidate disable", pg: "18", sha: 668255ba5f18a41eb9c6ec50e47c60979a3697ee, overlay: "", run: 'python3 ../review/checks/ended.py disable && bash tools/reference-first-web-target/run-oidc-writer.sh'}
-          - {name: "generated real head as is", pg: "18", sha: 7dca670253ac9a12f9e7c0a70edc67ec16232c8c, overlay: "", run: 'bash tools/reference-first-web-target/run-oidc-writer.sh'}
+          - {name: "generated candidate outage", pg: "18", sha: 616d602d49be83c986facd649c5dca949a37acbb, overlay: "", run: 'python3 ../review/checks/ended.py outage && bash tools/reference-first-web-target/run-oidc-writer.sh'}
+          - {name: "generated candidate disable", pg: "18", sha: 616d602d49be83c986facd649c5dca949a37acbb, overlay: "", run: 'python3 ../review/checks/ended.py disable && bash tools/reference-first-web-target/run-oidc-writer.sh'}
+          - {name: "generated candidate as is", pg: "18", sha: 616d602d49be83c986facd649c5dca949a37acbb, overlay: "", run: 'bash tools/reference-first-web-target/run-oidc-writer.sh'}
     services:
       postgres:
         image: postgres:${{ matrix.pg }}
