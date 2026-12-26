@@ -211,7 +211,12 @@ try {
   input.relogin = await receive();
   if (input.oidc) {
     const { launchDevice } = await import("./isolated_device.mjs");
-    device = await launchDevice({ chromium, ports: [Number(url.port), Number(new URL(input.oidc.issuer).port)] });
+    device = await launchDevice({ chromium, ports: [Number(url.port), Number(new URL(input.oidc.issuer).port)] }).catch(error => {
+      // No page is open yet, so this holds no form value. Without it the
+      // failure below names neither the reason nor the step.
+      console.error("the isolated device did not start: " + error.message);
+      throw Error("the isolated device did not start");
+    });
     browser = device.browser;
   } else {
     browser = await launch();
