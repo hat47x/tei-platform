@@ -2468,6 +2468,7 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	lookup("same-tab-scope", "403 TARGET_OUT_OF_SCOPE", true, false)
 	p.target.Store(p.otherHost)
 	lookup("other", "409 WRITER_MISMATCH", true, false)
+	checkHost("other list", "409 WRITER_MISMATCH")
 	t.Log("browser: closed original tab, resumed the same attempt on order 1002 without a form or plaintext business input")
 	insert(p.otherDB)
 	lookup("copy", "409 WRITER_MISMATCH", true, true)
@@ -2480,6 +2481,7 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	p.target.Store(p.selectedHost)
 	remove(p.selectedDB)
 	lookup("missing", "409 LOOKUP_NOT_RECORDED", false, true)
+	checkHost("missing list", "200 pending")
 	insert(p.selectedDB)
 	remove(p.otherDB)
 	// Preserve the stored identity, owner and result. Only what a resumed
@@ -2556,6 +2558,8 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	// A resume request has no row key. A changed scope already fails the
 	// receipt owner check, before the original row could be reconstructed.
 	lookup("scope", "409 LOOKUP_NOT_RECORDED", true, false)
+	p.target.Store(p.selectedHost)
+	lookup("listed", "200 pending", true, false)
 	read("browser-exited")
 	if p.oidc != nil {
 		send("editor")
