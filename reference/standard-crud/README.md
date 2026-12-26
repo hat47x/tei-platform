@@ -10,9 +10,8 @@
 | 宣言 | 期待する結果 | 何を示すか |
 | --- | --- | --- |
 | `sales.note` に主キーも候補キーも無い | `read`・`create` が `missing-semantics` | 識別子が無いと一件参照も登録も導けない |
-| `sales.order` は識別キーがある | `update` が `concurrency: expected-state` で導出される | 後勝ちを避ける方法を、宣言を足さずに既定で持つ（仮説H1） |
-| `sales.order` に `effect update` の能力はあるが、ライフサイクルの宣言が無い | `retire` が `missing-input` | 状態遷移の意図はあるが、製品側にライフサイクルの宣言がまだ無い |
-| `sales_archive` を `access write` で使う | `list` が `conflict`（`create`・`update` は導出する） | 書込み専用の経路から読めない |
+| `sales.order` を sales と archive の両方へ書ける | `create`・`update` が `conflict` | Alias順で保存先を選ばない |
+| archive は書込専用 | archive の `list` が `conflict`。sales で一覧と単票を導出 | 書込の曖昧さは読取を妨げない |
 
 ## 宣言の構成
 
@@ -34,9 +33,9 @@ reference/standard-crud/workspace/
 
 ## 保存先が複数ある Data（archive 構成）は意図した曖昧さ
 
-`sales.order` は `sales_core` と `sales_archive` の二つに保存先があり、`list` が `conflict` になります。これは直すべき不具合ではなく、意図した曖昧さの負例です。上の表のとおり、表面は `create`・`update` を導出します。拒まれるのは、操作の契約を組むときです（保存先が一つに決まらない）。根拠は #2611 の判断1・2です。ただし判断1は「導出せず曖昧と診断」と決めており、表面が導出する今の挙動はその未実装部分です。
+`sales.order` は `sales_core` と `sales_archive` の二つに書けるため、`create`・`update` が `conflict` になります。これは直すべき不具合ではなく、意図した曖昧さの負例です。根拠は #2611 の判断1（導出せず、曖昧と診断する）です。
 
-今できる解決は、保存先を一つに絞ることだけです（別名を外すか、一つの DB に向ける）。実行用の形は #8871 の fixture（Studio入口の実PostgreSQL試験が使う実行用ワークスペース）を見てください。宣言で書込み先を選ぶ方法は #2611 の判断2で、未実装です。この作業領域は負例のまま変えません。
+今できる解決は、書込み先を一つに絞ることだけです（別名を外すか、一つの DB に向ける）。実行用の形は #8871 の fixture（Studio入口の実PostgreSQL試験が使う実行用ワークスペース）を見てください。宣言で書込み先を選ぶ方法は #2611 の判断2で、未実装です。この作業領域は負例のまま変えません。
 
 ## 実行
 
@@ -54,13 +53,12 @@ operations
   ledger.list.sales.note
   ledger.list.sales.order
   ledger.read.sales.order
-  ledger.create.sales.order
-  ledger.update.sales.order
 gaps
   sales.note/create/missing-semantics
   sales.note/read/missing-semantics
+  sales.order/create/conflict
   sales.order/list/conflict
-  sales.order/retire/missing-input
+  sales.order/update/conflict
 ```
 
 ## 非目標と限界

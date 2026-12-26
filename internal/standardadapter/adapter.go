@@ -432,7 +432,7 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 	if err := requirePrimaryKeyIdentity(a.World, mapping); err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
-	scope, err := a.updateScopeForCapability(declaration.ID)
+	scope, err := a.updateScopeForCapability(declaration.ID, mapping.SemanticData)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
@@ -544,14 +544,23 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 // derive no scope, or any of whose bound operations has no buildable contract
 // (ambiguous even if another operation derives a scope), returns a scope with
 // Derived=false whose Reason says why, so the caller refuses with the real cause
-// rather than inventing a scope.
-func (a *Adapter) updateScopeForCapability(capability core.CanonicalID) (*operations.UpdateScope, error) {
+// rather than inventing a scope. An update the surface suppressed as a conflict
+// for this data counts as such a refusal.
+func (a *Adapter) updateScopeForCapability(capability, data core.CanonicalID) (*operations.UpdateScope, error) {
 	var first *operations.UpdateScope
 	var firstOperation string
 	var different, reasons []string
 	unbuildable := false
 	for _, app := range a.World.Applications {
 		surface := operations.DeriveOperationSurface(a.World, string(app.ID))
+		// A suppressed update has no operation to visit below. Do not let a
+		// successful contract in another application hide that refusal (#8872).
+		for _, gap := range surface.Gaps {
+			if gap.Kind == "update" && gap.Target == string(data) && gap.Reason == "conflict" {
+				unbuildable = true
+				reasons = append(reasons, fmt.Sprintf("operation %s.update.%s: %s", app.ID, data, gap.Detail))
+			}
+		}
 		for i := range surface.Operations {
 			operation := surface.Operations[i]
 			if operation.Binding != string(capability) {
