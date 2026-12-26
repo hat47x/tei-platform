@@ -1,8 +1,0 @@
-{
-  "schemaVersion": "tei.cli.plugin-plan-recheck/v0",
-  "ok": false,
-  "error": {
-    "code": "INVALID_ARGUMENT",
-    "message": "the recorded plan's source fingerprint came from a Source Index; recheck requires -source-index"
-  }
-}
