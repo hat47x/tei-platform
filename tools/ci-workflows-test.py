@@ -520,6 +520,99 @@ class AutoWorkflowPushPath(unittest.TestCase):
         self.check(self.post, False)
 
 
+@SKIP_NO_BASH
+class AutoWorkflowPullRequestPath(unittest.TestCase):
+    """Compare the event base with the first parent of the exact merge SHA.
+
+    The base recorded in a GitHub event can advance independently of the
+    already-created merge commit (run 50062156176). Local Git fixtures test
+    the actual pre/post scripts, not the scheduling behavior of GitHub.
+    """
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='tei-ci-pr-')
+        self.addCleanup(self.temp.cleanup)
+        self.checkout = Path(self.temp.name)
+        command('git', 'init', '-q', '-b', 'main', str(self.checkout))
+        git(self.checkout, 'config', 'user.name', 'TEI CI Fixture')
+        git(self.checkout, 'config', 'user.email', 'test@example.invalid')
+        self.older_base = self.commit('root.txt')
+        git(self.checkout, 'switch', '-qc', 'candidate')
+        self.pr_head = self.commit('candidate.txt')
+        git(self.checkout, 'switch', '-q', 'main')
+        self.checked_base = self.commit('base.txt')
+        git(self.checkout, 'switch', '-qc', 'virtual-merge')
+        git(self.checkout, 'merge', '--no-ff', '-qm', 'virtual merge', 'candidate')
+        self.merge_sha = git(self.checkout, 'rev-parse', 'HEAD')
+        git(self.checkout, 'switch', '-q', 'main')
+        self.newer_base = self.commit('newer-main.txt')
+        git(self.checkout, 'switch', '-q', '--detach', self.merge_sha)
+        self.pre, self.post = auto_push_scripts()
+        self.env = dict(os.environ, GITHUB_EVENT_NAME='pull_request',
+                        GITHUB_REF='refs/pull/1/merge', GITHUB_SHA=self.merge_sha,
+                        PR_HEAD_SHA=self.pr_head, PR_BASE_SHA=self.checked_base)
+
+    def commit(self, filename):
+        (self.checkout / filename).write_text(filename + '\n', encoding='utf-8')
+        git(self.checkout, 'add', filename)
+        git(self.checkout, 'commit', '-qm', filename)
+        return git(self.checkout, 'rev-parse', 'HEAD')
+
+    def check_both(self, success, relation=None, **overrides):
+        env = dict(self.env, **overrides)
+        for name, script in (('pre', self.pre), ('post', self.post)):
+            with self.subTest(step=name):
+                result = command(BASH, '-c', script, cwd=self.checkout,
+                                 env=env, check=False)
+                self.assertEqual(result.returncode == 0, success,
+                                 f'exit={result.returncode}\n'
+                                 f'stdout={result.stdout}\nstderr={result.stderr}')
+                if relation:
+                    self.assertIn(f'pr-base-relation={relation}\n', result.stdout)
+                    self.assertIn(f'pr-checked-base={self.checked_base}\n', result.stdout)
+                    self.assertIn(f"pr-event-base={env['PR_BASE_SHA']}\n", result.stdout)
+
+    def test_matching_base_passes(self):
+        self.check_both(True, 'exact')
+
+    def test_event_base_older_than_checked_base_passes(self):
+        self.check_both(True, 'event-behind', PR_BASE_SHA=self.older_base)
+
+    def test_event_base_newer_than_checked_base_passes(self):
+        self.check_both(True, 'event-ahead', PR_BASE_SHA=self.newer_base)
+
+    def test_candidate_parent_is_not_a_valid_event_base(self):
+        # This commit is an ancestor of the merge itself, but is not on
+        # the first parent's history. The merge alone is not a base check.
+        self.check_both(False, PR_BASE_SHA=self.pr_head)
+
+    def test_missing_or_malformed_event_base_rejected(self):
+        for sha in ('', 'not-a-sha', '0' * 40):
+            with self.subTest(sha=sha):
+                self.check_both(False, PR_BASE_SHA=sha)
+
+    def test_non_commit_event_base_rejected(self):
+        blob = git(self.checkout, 'rev-parse', 'HEAD:root.txt')
+        self.check_both(False, PR_BASE_SHA=blob)
+
+    def test_other_event_head_rejected(self):
+        self.check_both(False, PR_HEAD_SHA=self.checked_base)
+
+    def test_other_event_merge_sha_rejected(self):
+        self.check_both(False, GITHUB_SHA=self.newer_base)
+
+    def test_non_merge_checkout_rejected(self):
+        git(self.checkout, 'switch', '-q', '--detach', self.checked_base)
+        self.check_both(False, GITHUB_SHA=self.checked_base)
+
+    def test_wrong_event_ref_rejected(self):
+        self.check_both(False, GITHUB_REF='refs/heads/main')
+
+    def test_dirty_merge_checkout_rejected(self):
+        (self.checkout / 'unexpected.tmp').write_text('dirty', encoding='utf-8')
+        self.check_both(False)
+
+
 class StaticWorkflowContract(unittest.TestCase):
     def test_health_script_syntax_and_permissions(self):
         text, blocks = scripts(HEALTH)
