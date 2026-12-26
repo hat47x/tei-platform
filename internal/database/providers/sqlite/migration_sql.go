@@ -654,6 +654,9 @@ func renderCreateIndex(table string, index *physical.Index) (string, error) {
 	if index.Predicate != nil {
 		return "", fmt.Errorf("sqlite cannot render a WHERE predicate for index %s: a partial index is not representable in the physical model", name)
 	}
+	if index.UniqueNullTreatment == physical.UniqueNullTreatmentNotDistinct {
+		return "", fmt.Errorf("sqlite cannot render null-treatment not-distinct for index %s: a SQLite unique index accepts any number of NULLs", name)
+	}
 	if index.Method != "" && !strings.EqualFold(index.Method, "sqlite") {
 		return "", fmt.Errorf("index %s declares access method %q; SQLite has only its own B-tree", name, index.Method)
 	}
