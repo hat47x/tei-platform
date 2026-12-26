@@ -551,6 +551,9 @@ func TestGeneratedWriterPair(t *testing.T) {
 	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
 	build := func(pkg string) string {
 		binary := filepath.Join(t.TempDir(), "binary")
+		if runtime.GOOS == "windows" {
+			binary += ".exe"
+		}
 		cmd := exec.Command("go", "build", "-o", binary, pkg)
 		cmd.Dir = repo
 		if out, err := cmd.CombinedOutput(); err != nil {
