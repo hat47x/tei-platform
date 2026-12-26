@@ -430,7 +430,7 @@ func serve() {
 		writeIdentityHandler(&b, reader)
 		if detailReader != nil {
 			var detail bytes.Buffer
-			if err := writeScreenHandler(&detail, detailReader, nil, "/detail", true, nil, operations); err != nil {
+			if err := writeScreenHandler(&detail, detailReader, nil, "/detail", true, nil, offeredFrom(operations, detailReader)); err != nil {
 				return nil, err
 			}
 			writeIdentityHandler(&detail, detailReader)

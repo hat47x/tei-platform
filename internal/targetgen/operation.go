@@ -51,7 +51,22 @@ type Operation struct {
 	TransitionFrom string
 	// Revision is the Workspace revision this generation read.
 	Revision string
-	Writer   string
+	// Writer is the explicit environment/alias/mapping this update goes to, and
+	// WriterDatabase its database definition. Both are empty without a selection.
+	Writer         string
+	WriterDatabase core.CanonicalID
+}
+
+// offeredFrom drops the operations whose explicit writer uses another database
+// definition than reader: equal keys and versions there may be other rows.
+func offeredFrom(operations []Operation, reader *Reader) []Operation {
+	var out []Operation
+	for _, operation := range operations {
+		if operation.Writer == "" || operation.WriterDatabase == reader.Database {
+			out = append(out, operation)
+		}
+	}
+	return out
 }
 
 // deriveOperation resolves the operation ID against the Workspace.
@@ -124,6 +139,9 @@ func deriveOperation(root string, loaded workspace.Result, operationID, writer s
 		Revision:          sourceindex.ModelRevision(index),
 		Writer:            writer,
 	}
+	if writer != "" {
+		op.WriterDatabase = reader.Database
+	}
 	attributeByName := make(map[string]core.CanonicalID, len(form.Fields))
 	for _, field := range form.Fields {
 		attributeByName[string(field.Name)] = field.Attribute
@@ -189,7 +207,9 @@ func operationSource(op Operation) []byte {
 	b.WriteString("// The declared update route. It validates the request against the declaration\n")
 	b.WriteString("// and forwards it to the Host; it holds no store, no principal and no grant.\n\n")
 	b.WriteString("package main\n\nimport (\n\t\"bytes\"\n\t\"encoding/json\"\n\t\"io\"\n\t\"net/http\"\n\t\"os\"\n\t\"strings\"\n\t\"time\"\n)\n\n")
-	fmt.Fprintf(&b, "const opWriter = %s\n\n", strconv.Quote(op.Writer))
+	if op.Writer != "" {
+		fmt.Fprintf(&b, "const opWriter = %s\n\n", strconv.Quote(op.Writer))
+	}
 	fmt.Fprintf(&b, "const (\n\topOperation = %s\n\topRoute     = %s\n\topVersioned = %t\n\t// opTransitionInput is the server-bound transition input. It is never accepted from the caller.\n\topTransitionInput = %s\n\topTransitionFrom  = %s\n\topTransitionTo    = %s\n\topTransitionToJSON = %s\n\t// opRevision is the Workspace revision this program was generated from.\n\topRevision = %s\n)\n\n",
 		strconv.Quote(op.ID), strconv.Quote(op.Route), op.Versioned,
 		strconv.Quote(transitionInput), strconv.Quote(transitionFrom), strconv.Quote(transitionTo),
@@ -198,6 +218,12 @@ func operationSource(op Operation) []byte {
 	handler := operationHandlerSource
 	if op.DetailRelation != "" {
 		handler = guardedOperationHandlerSource
+	}
+	if op.Writer != "" {
+		handler = mustReplaceOnce(handler,
+			`"Host", "Connection":`, `"Host", "Connection", "X-Tei-Writer":`,
+			"\tforward.Header.Set(\"Content-Type\", \"application/json\")\n",
+			"\tforward.Header.Set(\"Content-Type\", \"application/json\")\n\tforward.Header.Set(\"X-Tei-Writer\", opWriter)\n")
 	}
 	b.WriteString(handler)
 	return b.Bytes()
@@ -212,7 +238,7 @@ func suffixOperationSource(source, suffix string) []byte {
 	for _, name := range []string{
 		"operationAnswer", "operationHandler", "opTransitionToJSON",
 		"opTransitionInput", "opTransitionFrom", "opTransitionTo",
-		"opOperation", "opWriter", "opVersioned", "opRevision", "opMutable", "opRoute", "opKey", "answer",
+		"opOperation", "opVersioned", "opRevision", "opMutable", "opRoute", "opKey", "answer",
 	} {
 		source = strings.ReplaceAll(source, name, name+suffix)
 	}
@@ -325,7 +351,7 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 	// The caller's credentials travel unchanged; the Host decides who they are.
 	for name, values := range r.Header {
 		switch http.CanonicalHeaderKey(name) {
-		case "Content-Length", "Content-Type", "Host", "Connection", "X-Tei-Writer":
+		case "Content-Length", "Content-Type", "Host", "Connection":
 			continue
 		}
 		for _, value := range values {
@@ -333,9 +359,6 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	forward.Header.Set("Content-Type", "application/json")
- if opWriter != "" {
-  forward.Header.Set("X-Tei-Writer", opWriter)
- }
 	unknown := operationAnswer{Status: "unknown", Code: "HOST_OUTCOME_UNKNOWN", Message: "the change may or may not have been applied; read the row before deciding, do not resend"}
 	// One attempt only: a resend after an unknown outcome could apply twice.
 	// Without GetBody the transport cannot replay the POST by itself, which it
