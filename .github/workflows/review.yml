@@ -14,15 +14,17 @@ jobs:
     env: {PGPASSWORD: local_fixture_only}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "dc25ac7aae1fe31103da01ab2a5a49365ebec73f", fetch-depth: 0}
+        with: {ref: "9cee9d04f1818f8be78fe3fd841836941f093b02", fetch-depth: 0}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          set -e; X=0; git checkout -q 8c37d7dc8a7fb00096cb88c2ab523853efe7f1c7; go build -o /tmp/tei-main ./cmd/tei; git checkout -q dc25ac7aae1fe31103da01ab2a5a49365ebec73f; go build -o /tmp/tei ./cmd/tei; gofmt -l internal/database
-          P="./internal/database/... ./cmd/tei"; go vet ./internal/database/...
-          python3 review/checks/unres.py "$PWD" pr=/tmp/tei main=/tmp/tei-main || X=1
-          go test -count=1 ./internal/database/... ./tools/reference-declared-mechanism-wiring | grep -v 'no test files' ; [ ${PIPESTATUS[0]} = 0 ] || X=1
+          set -e; X=0; go build -o /tmp/tei-main ./cmd/tei; git checkout -q 15d793333410b652f13e3d13051ad99e89cc71e5; go build -o /tmp/tei-nd ./cmd/tei; go vet ./internal/database/providers/sqlite
+          go test -count=1 ./internal/database/providers/sqlite ./internal/database/migration ./internal/database/realization || X=1
+          git checkout -q 9cee9d04f1818f8be78fe3fd841836941f093b02; git config user.name x; git config user.email x@example.invalid
+          for r in 48e442d298866d5e68e36a4a46267c03db9e77c2 15d793333410b652f13e3d13051ad99e89cc71e5 origin/fix/7154-name-unresolved-comparison; do git merge -q --no-edit $r; done; go build -o /tmp/tei ./cmd/tei
+          go test -count=1 ./internal/database/... | grep -v 'no test files\|^ok'; [ ${PIPESTATUS[0]} = 0 ] || X=1
+          python3 review/checks/comp.py "$PWD" pr=/tmp/tei main=/tmp/tei-main nd=/tmp/tei-nd || X=1
           exit $X
