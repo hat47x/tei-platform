@@ -153,10 +153,12 @@ sequenceDiagram
 | --- | --- | --- |
 | N-1127-01 | 主キーも候補キーも無いデータ | `read` と `update` が `missing-semantics` の gap になり、操作面に現れない |
 | N-1127-02 | 読み取り専用のデータソースに `record` パターンがある | `create`・`update` が `conflict` になり、受理を止める |
-| N-1127-03 | 期待状態を伴わない更新要求 | 拒否し、後勝ちで上書きしない（仮説H1） |
+| N-1127-03 | 期待状態を伴わない更新要求 | 拒否し、後勝ちで上書きしない（仮説H1）。満たさない入口がある（下記） |
 | N-1127-04 | 他データから参照されているデータの削除 | `conflict`。状態遷移による廃止だけを候補にする |
 | N-1127-05 | `validation` に違反する入力 | 業務結果（拒否）として返し、実行エラーにしない（ADR-0020） |
 | N-1127-06 | 意味を変更した後に、古い操作面で実行する | `OPERATION_SURFACE_STALE` で停止し、暗黙に最新の意味で実行しない |
+
+**N-1127-03 の現状（2026-12-26 実測）。** Studioの実行入口が使う標準アダプター（`internal/standardadapter`）は、送られた `expected` は比べるが、`expected` のない更新を断らない。版を宣言していないデータでは、そのまま上書きする。版を宣言したデータでは版が必須なので、後勝ちにはならない。Studioの画面も、読んだ値を前提として送っていない。生成したWeb画面の保存入口（`internal/targetgen`）は、同じ要求を断る。どの前提が必須かは操作フォームの `readPreconditions` が既に示しているので、直すときは新しい規則を足さず、書込み側と画面がこれに従うようにする。
 
 ### 5.3 検証コマンド
 
@@ -359,7 +361,19 @@ Adapter は**宣言外の語を拒否する**（黙って別の語を返さな�
 
 操作面（`operations.DeriveOperationSurface`）は、**表示と識別**にだけ使う。具体的には、呼び手が名指した operation ID から、その操作の種別・binding・origin を解決するために読む。これは「この画面に何が出ていたか」を実行側でも同じ identity にするための読みであり、権限判断ではない。
 
-実行可否は操作面以外が決める。順に、Workspace allowlist、実行サービスの合成（未合成なら `EXECUTION_UNSERVICEABLE`）、derived operation の binding 解決（未解決なら `OPERATION_UNBOUND`）、効果・ガード（digest 照合など）、Grant が判断する。**digest の取得に成功したことや `usable` の表示は、実行権限ではない。** 読取り専用の投影は書込み入口では `OPERATION_NOT_WRITE` として拒否し、これは「操作面が read と分類した」事実の反映であって、read に書込み許可を与える判断ではない。
+実行可否は操作面以外が決める。Studioの実行入口（`internal/studiohost/derived_operation_run.go`）は次の順に確かめ、最初に合わないところで止まる。1〜6で止まった要求は、実行サービスへ届かない。
+
+| 順 | 確かめること | 合わないときの答え |
+| --- | --- | --- |
+| 1 | 許可されたWorkspaceか、書込みサービスが合成されているか、IDが空でないか、Workspaceを読めるか | 入口の拒否、`EXECUTION_UNSERVICEABLE`、`INVALID_ARGUMENT`、読込みの失敗 |
+| 2 | 画面が読んだモデルと、書込みサービスを合成したモデルが同じか（サービスが合成元のモデルを示す場合） | `EXECUTION_WORLD_MISMATCH` |
+| 3 | 導出された書込み操作で、実行先が結線されているか | `OPERATION_NOT_DERIVED`、`OPERATION_NOT_WRITE`、`OPERATION_UNBOUND` |
+| 4 | 登録：入力を照合するフォームを導出できるか | `OPERATION_NOT_DERIVED` |
+| 5 | 登録：入力が操作のフォームに合うか。`expectedVersion` のように登録が受け取らない入力も断る。明細集合を持つ登録は、ここでは照合しない | `INVALID_COMMAND_INPUT` |
+| 6 | 更新：版の宣言があり、版が文字列で送られた場合、整数として読めるか（版がない要求は7で断る） | `INVALID_ARGUMENT` |
+| 7 | 書込み側：更新範囲、変更不可の属性、値の形、前提と版の一致、効果・ガード | 業務結果（`conflict` など）、または失敗 |
+
+4・5は登録、6は更新だけを見るので、4・5と6の順を入れ替えても結果は変わらない。7で失敗した場合、入口は書き込まれたかを判断できないので、結果不明として返す。実行可否にはGrantの判断も要るが、この経路にはまだ無い（2026-12-26 コード確認）。**digest の取得に成功したことや `usable` の表示は、実行権限ではない。** 読取り専用の投影は書込み入口では `OPERATION_NOT_WRITE` として拒否し、これは「操作面が read と分類した」事実の反映であって、read に書込み許可を与える判断ではない。
 
 この境界は、入口の試験 `internal/studiohost/derived_operation_run_test.go` が固定する。Surface が出さなかった operation は `OPERATION_NOT_DERIVED`、read は `OPERATION_NOT_WRITE`、binding 未解決の write は `OPERATION_UNBOUND` として理由を区別し、いずれも実行サービスへ到達しないことを確かめる。refactor はこの記録の上で再判断し、本Issueでは行わない。
 
