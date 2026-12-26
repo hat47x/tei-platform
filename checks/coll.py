@@ -110,9 +110,14 @@ for label,line,col in (("u moves, u2 plain",P+"\n    "+N,"TEXT"),("u itself desc
 print("## recorded, no expectation")
 for label,line,col in (("u2 states BINARY",P+"\n    "+ux("u2","note",'collation "BINARY"'),"TEXT"),):
     for who,x in (("main",M),("fix",B)): rec(label+": "+who,lite(line,x,col)[:2])
+for label,line,col,idx in (("UNCHANGED plain u","unique-index u on s.o.note","TEXT","note"),("UNCHANGED NOCASE u on a NOCASE column",ux("u","note",NC),"TEXT COLLATE NOCASE","note"),("CONTROL unchanged non-unique u","index u on s.o.note","TEXT","plain")):
+    for who,x in (("main",M),("fix",B)):
+        sql=OT.replace("note TEXT","note "+col)%I; sql=sql.replace("UNIQUE INDEX","INDEX") if idx=="plain" else sql+AU
+        p=db2(sql); rec(label+": "+who,plan2("sqlite",iws(line)[0],p,b=x)[:2])
 print("## postgres")
 line=P+"\n    "+ux("u2","note",'collation "pg_catalog.C"')
 db=pg(OT%("bigint","bigint")+AU); w=iws(line); g=plan2("postgres",w[0],dsn(db),"-write-version",b=M); rec("main plans",g[:2]); rec("main applies",run(M,db,w,V(1)))
 g=plan2("postgres",iws(line)[0],dsn(db)); ck("fix: refused by name",g[0]==2 and MSG%"public" in g[2],g)
 line=P+"\n    "+N; w=iws(line); g=plan2("postgres",w[0],dsn(db),"-write-version",b=M); rec("control, plain u2: main plans",g[:2]); rec("control, plain u2: main applies",run(M,db,w,V(1)))
+db=pg("CREATE TABLE o(id bigint NOT NULL, pid bigint, note TEXT, PRIMARY KEY(id)); CREATE UNIQUE INDEX u ON o(note);"); rec("postgres UNCHANGED plain u: main",plan2("postgres",iws("unique-index u on s.o.note")[0],dsn(db),b=M)[:2])
 print("NG:",bad); sys.exit(bool(bad))
