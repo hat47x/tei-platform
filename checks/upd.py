@@ -148,10 +148,22 @@ for act,named in (("",0),(" ON UPDATE CASCADE",1)):
 print("## postgres: the plan drops the key, or keeps it for another reason")
 def nofk():
     w=fkws(); a=w[0]+"/databases/sales-core/persistence/o.tei"; t=open(a).read(); i=t.index("    foreign-key"); open(a,"w").write(t[:i].rstrip()+"\n}\n"); return w
-G="this plan drops the foreign key"; Q="CREATE TABLE p(id bigint PRIMARY KEY); CREATE TABLE q(id bigint PRIMARY KEY); CREATE TABLE o(id bigint PRIMARY KEY, pid bigint NOT NULL, note text, CONSTRAINT f_same FOREIGN KEY(pid) REFERENCES %s(id) ON UPDATE CASCADE%s);"
+G="matching the mapping means dropping the foreign key"; Q="CREATE TABLE p(id bigint PRIMARY KEY); CREATE TABLE q(id bigint PRIMARY KEY); CREATE TABLE o(id bigint PRIMARY KEY, pid bigint NOT NULL, note text, CONSTRAINT f_same FOREIGN KEY(pid) REFERENCES %s(id) ON UPDATE CASCADE%s);"
 for who,x in list(AB.items())[1:]:
     g=plan2("postgres",nofk()[0],dsn(pg(Q%("p",""))),b=x); ck(who+": the mapping has no key",g[0]==0 and "DROP CONSTRAINT" in " ".join(g[1]) and G in g[2] and "neither rewrites" not in g[2],g)
     g=plan2("postgres",nofk()[0],dsn(pg(Q%("q",""))),b=x); ck(who+": kept, it references an unmapped table",g[0]==0 and g[1]==[] and G not in g[2] and "kept foreign key f_same" in g[2] and "neither rewrites" in g[2],g)
     g=plan2("postgres",fkws()[0],dsn(pg(Q%("p"," ON DELETE CASCADE"))),b=x); ck(who+": on-delete differs too",G in g[2] and "neither rewrites" not in g[2],g)
     g=plan2("sqlite",fkws()[0],db2(DB%(", note TEXT","(id) ON UPDATE CASCADE",",NULL")),b=x); ck(who+": sqlite names the column","fk_o_0 on main.o (pid)" in g[2],g)
+print("## sqlite folds ASCII letters only")
+def ref(x,sql):
+    p=db2(sql); f=p+".json"; r=subprocess.run([x,"db-introspect","-provider","sqlite","-dsn",p,"-database","sales_core","-snapshot-out",f],capture_output=True,text=True)
+    if r.returncode: return r.returncode,r.stderr.strip()[-160:]
+    t=[t for t in json.load(open(f))["tables"] if t["name"]=="c"][0]["foreignKeys"][0]; return t["referencedTable"],t["referencedColumns"]
+A='CREATE TABLE "Ä"(k1 INTEGER PRIMARY KEY); '; a='CREATE TABLE "ä"(k2 INTEGER PRIMARY KEY); '
+for who,x in list(AB.items())[1:]:
+    ck(who+": both exist",ref(x,A+a+'CREATE TABLE c(x INTEGER REFERENCES "ä"(k2) ON UPDATE CASCADE);')==("ä",["k2"]),ref(x,A+a+'CREATE TABLE c(x INTEGER REFERENCES "ä"(k2) ON UPDATE CASCADE);'))
+    ck(who+": the parent is missing",ref(x,A+'CREATE TABLE c(x INTEGER REFERENCES "ä"(k1));')==("ä",["k1"]),"")
+    ck(who+": ASCII",ref(x,'CREATE TABLE p(id INTEGER PRIMARY KEY); CREATE TABLE c(x INTEGER REFERENCES P(id));')==("p",["id"]),"")
+ck("with #9453: no columns named",ref(B,A+a+'CREATE TABLE c(x INTEGER REFERENCES "ä");')==("ä",["k2"]),ref(B,A+a+'CREATE TABLE c(x INTEGER REFERENCES "ä");'))
+g=ref(B,A+'CREATE TABLE c(x INTEGER REFERENCES "ä");'); ck("with #9453: no columns named, the parent is missing",g[0]==1 and "ä" in g[1],g)
 print("NG:",bad); sys.exit(bool(bad))
