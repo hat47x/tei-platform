@@ -1615,3 +1615,157 @@ func TestDeclaredResumeChecksOwnerBeforeScope(t *testing.T) {
 		}
 	}
 }
+
+// A lookup from another tab carries no request of its own: the receipt gives
+// back the key and nothing else. The per-target rules and the embedding Host's
+// check must still judge the same target as the save, as they stand now.
+func TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone(t *testing.T) {
+	db := normalStartDB(t)
+	shelfTables(t, db)
+	root := shelfWorkspace(t, shelfShape{caption: true})
+	// A Writer binds to a standard update only, so the caption is a plain edit.
+	for _, edit := range [][3]string{
+		{"applications/order-entry/patterns/approve-shelf-label.tei", "    transition sales.shelf_label.status from draft -> approved\n", ""},
+		{"databases/sales-core/contracts/shelf-label.tei", "    write sales.shelf_label.status\n", ""},
+		{"semantic/sales/shelf.tei", "    outcome approved sales.shelf_label\n", "    output sales.shelf_label\n"},
+	} {
+		full := filepath.Join(root, filepath.FromSlash(edit[0]))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), edit[1]) != 1 {
+			t.Fatalf("%s does not hold %q exactly once", edit[0], edit[1])
+		}
+		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), edit[1], edit[2], 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const operation = "order_entry.update.sales.shelf_label"
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath, authzPath, sessionKey, csrfIssuer := shelfConfig(t, root)
+	rewriteDeclaredOperation(t, configPath, operation, normalStartHostAction)
+	// The label holds a separator, so its resource is the escaped spelling.
+	const target = "sales.shelf_label/escaped/label_code=SL%2F3"
+	appendRule(t, authzPath, "ORDER_EDITOR", update.Operation, shelfResource+"SL-2")
+	another, err := os.ReadFile(authzPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendRule(t, authzPath, "ORDER_EDITOR", update.Operation, target)
+	granted, err := os.ReadFile(authzPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal(raw, &config); err != nil {
+		t.Fatal(err)
+	}
+	var database, system string
+	if err := db.QueryRow(`select current_database(), system_identifier::text from pg_catalog.pg_control_system()`).Scan(&database, &system); err != nil {
+		t.Fatal(err)
+	}
+	const writer = "development/sales/sales_core.shelf_label"
+	config["writer"], config["writerDatabase"], config["writerSystemId"] = writer, database, system
+	raw, _ = json.Marshal(config)
+	if err := os.WriteFile(configPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ddl, err := saveunit.ReceiptTableDDL(declaredReceipts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.tei_update_receipts`) })
+	for _, q := range []string{
+		`drop table if exists public.tei_update_receipts`, ddl,
+		`alter table public.tei_update_receipts add column if not exists resume_request bytea`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	var asked []string
+	var embedding error
+	wiring, err := buildDeclaredUpdateWiring(configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
+		func(_ context.Context, _, resource string) error { asked = append(asked, resource); return embedding })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(wiring.closeWriter)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("X-Tei-Writer", writer)
+		r.Header.Set("X-Tei-Attempt", strings.Repeat("c", 32))
+		if strings.HasSuffix(r.URL.Path, "/result") {
+			r.Header.Set("X-Tei-Lookup", "1")
+			wiring.resultHandler.ServeHTTP(w, r)
+			return
+		}
+		r.Header.Set("X-Tei-Resume-Required", "1")
+		wiring.Handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	revision := sourceindex.ModelRevision(index)
+	saved := shelfPost(t, server.URL+update.Route, sessionKey, csrfIssuer, "editor", map[string]any{
+		"label_code": "SL/3", "caption": "new", "expected": map[string]string{"caption": "old"},
+		"expectedVersion": "1", "workspaceRevision": revision,
+	})
+	if saved.status != http.StatusOK || saved.answer.Status != "applied" {
+		t.Fatalf("save: status=%d body=%s", saved.status, saved.raw)
+	}
+	after := shelfSnapshot(t, db)
+	if !strings.Contains(after, "(SL/3,draft,2,new)") {
+		t.Fatalf("the save did not change its row: %s", after)
+	}
+	for _, c := range []struct {
+		name      string
+		subject   string
+		rules     []byte
+		embedding error
+		status    int
+		code      string
+		asked     bool
+	}{
+		{"granted", "editor", granted, nil, http.StatusOK, "LOOKUP_CONFIRMED", true},
+		{"granted for another target", "editor", another, nil, http.StatusForbidden, "TARGET_PERMISSION_DENIED", false},
+		{"refused by the embedding Host", "editor", granted, errHostEffectDenied, http.StatusForbidden, "TARGET_PERMISSION_DENIED", true},
+		{"unreadable rules", "editor", []byte("{"), nil, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", false},
+		{"another subject", "viewer", granted, nil, http.StatusConflict, "LOOKUP_NOT_RECORDED", false},
+		{"granted again", "editor", granted, nil, http.StatusOK, "LOOKUP_CONFIRMED", true},
+	} {
+		if err := os.WriteFile(authzPath, c.rules, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		asked, embedding = nil, c.embedding
+		got := shelfPost(t, server.URL+update.Route+"/result", sessionKey, csrfIssuer, c.subject,
+			map[string]any{"resume": true, "workspaceRevision": revision})
+		if got.status != c.status || got.answer.Code != c.code {
+			t.Errorf("%s: status=%d body=%s, want %d %s", c.name, got.status, got.raw, c.status, c.code)
+		}
+		if (len(asked) != 0) != c.asked || c.asked && asked[0] != target {
+			t.Errorf("%s: the embedding Host was asked about %q", c.name, asked)
+		}
+		if strings.Contains(got.raw, "SL/3") || strings.Contains(got.raw, "SL%2F3") {
+			t.Errorf("%s: the answer names the target: %s", c.name, got.raw)
+		}
+	}
+	if got := shelfSnapshot(t, db); got != after {
+		t.Errorf("a lookup changed the rows: %s", got)
+	}
+}
