@@ -2031,6 +2031,7 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		p.nextRevision = sourceindex.ModelRevision(index)
 		p.nextHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1001", authzPath)
 		checkWriterRelease(t, p)
+		checkActualRegeneration(t, p, cli, root, appAddress, address, selectedName, selectedWriter, reader, &app)
 	}
 }
 
@@ -2343,6 +2344,152 @@ func checkNextGeneration(t *testing.T, p *writerProbe, attempt string) {
 	ask(attempt, map[string]any{"resume": true}, absent)
 	ask(attempt, map[string]any{"acknowledge": true}, absent)
 	ask(attempt, map[string]any{"order_line_id": "3", "unit_price": "90", "expectedVersion": "10", "expected": map[string]string{"unit_price": "80"}}, absent)
+}
+
+// checkActualRegeneration runs the CLI generation again from the changed
+// Workspace, serves that new binary at the same URL and carries the old
+// generation's browser hint into it. The new screen's list and a resume lookup
+// must not send a save; only a later explicit save may change the row.
+func checkActualRegeneration(t *testing.T, p *writerProbe, cli, root, appAddress, hostAddress, selectedName, selectedWriter, reader string, app **exec.Cmd) {
+	t.Helper()
+	headers, cookies := map[string]string{}, map[string]string{}
+	for name := range p.headers {
+		if !strings.EqualFold(name, "Cookie") {
+			headers[name] = p.headers.Get(name)
+		}
+	}
+	for _, c := range (&http.Request{Header: p.headers}).Cookies() {
+		cookies[c.Name] = c.Value
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", filepath.Join("testdata", "writer_regeneration.mjs"))
+	cmd.Stderr = os.Stderr
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = input.Close()
+		if cmd.ProcessState == nil {
+			_ = cmd.Wait()
+		}
+	}()
+	send := func(value any) {
+		if err := json.NewEncoder(input).Encode(value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events := json.NewDecoder(output)
+	next := func(want string) string {
+		t.Helper()
+		var event struct {
+			Phase   string `json:"phase"`
+			Attempt string `json:"attempt"`
+		}
+		if err := events.Decode(&event); err != nil || event.Phase != want {
+			t.Fatalf("regeneration browser at %q, want %q: %v", event.Phase, want, err)
+		}
+		return event.Attempt
+	}
+	row := func() string {
+		t.Helper()
+		table, key := "public.order_lines", "order_line_id"
+		if p.legacy {
+			table, key = "public.legacy_items", "legacy_line_id"
+		}
+		var got string
+		if err := p.selectedDB.QueryRow("select trim_scale(unit_price)::text||'/'||row_version::text||'/'||(select count(*) from public.writer_audit) from " + table + " where " + key + "=3").Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	send(map[string]any{"url": p.appURL, "route": p.route, "headers": headers, "cookies": cookies})
+	p.drop.Store(true)
+	attempt := next("lost")
+	if len(attempt) != 32 {
+		t.Fatalf("the lost regeneration save did not carry its attempt: %q", attempt)
+	}
+	p.drop.Store(false)
+	// The Host committed the save whose answer was dropped.
+	if got := row(); got != "110/13/12" {
+		t.Fatalf("after the lost answer row=%s, want 110/13/12", got)
+	}
+	t.Logf("regeneration: the dropped answer's save committed, row=%s", row())
+	send(map[string]any{"attempt": attempt})
+
+	// This is a real generation of the changed Workspace, not an edited
+	// data-recovery attribute. The app binary is swapped in at the same URL.
+	dest := filepath.Join(t.TempDir(), "app-regenerated")
+	out, err := exec.Command(cli, "target",
+		"-workspace", root, "-out", dest, "-module", "example.com/normal-command-proof",
+		"-reader", reader,
+		"-operation", normalStartOperationID, "-writer", selectedWriter, "-build", "-no-checkout",
+	).CombinedOutput()
+	if err != nil {
+		t.Fatalf("regenerate the application: %v\n%s", err, out)
+	}
+	var envelope struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			BinaryPath string `json:"binaryPath"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(out, &envelope); err != nil || !envelope.OK || envelope.Result.BinaryPath == "" {
+		t.Fatalf("regenerated tei target did not answer an OK envelope: %v\n%s", err, out)
+	}
+	generated, err := os.ReadFile(filepath.Join(dest, envelope.Result.BinaryPath))
+	if err != nil {
+		t.Fatalf("read the regenerated binary: %v", err)
+	}
+	appBinary := filepath.Join(t.TempDir(), "app-regenerated.exe")
+	if err := os.WriteFile(appBinary, generated, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := *app
+	_ = old.Process.Kill()
+	_, _ = old.Process.Wait()
+	newApp := exec.Command(appBinary, "-serve")
+	newApp.Env = append(os.Environ(),
+		"TEI_TARGET_ADDR="+appAddress,
+		"TEI_TARGET_PG_DSN=dbname="+selectedName,
+		"TEI_TARGET_HOST_URL=http://"+hostAddress,
+	)
+	newApp.Stderr = os.Stderr
+	if err := newApp.Start(); err != nil {
+		t.Fatalf("start the regenerated application: %v", err)
+	}
+	*app = newApp
+	normalStartWaitHTTP(t, "http://"+appAddress+"/healthz", 20*time.Second)
+	t.Logf("regeneration: a real tei target generated the changed Workspace; sha256=%x now serves the same %s", sha256.Sum256(generated), p.appURL)
+
+	next("reloaded")
+	if got := row(); got != "110/13/12" {
+		t.Fatalf("after reload row=%s, want 110/13/12", got)
+	}
+	send("reloaded")
+	next("listed")
+	send("listed")
+	next("looked")
+	send("looked")
+	next("saved")
+	if got := row(); got != "120/14/13" {
+		t.Fatalf("after the explicit new attempt row=%s, want 120/14/13", got)
+	}
+	t.Logf("regeneration: old hint/list/lookup made no save; the explicit new attempt made row=%s", row())
+	send("saved")
+	_ = input.Close()
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("regeneration browser: %v", err)
+	}
 }
 
 func legacyWriterSnapshot(t *testing.T, db *sql.DB) []string {
