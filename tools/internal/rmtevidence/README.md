@@ -52,4 +52,13 @@ schema v0では、これらを長さ上限のあるASCII tokenに限定します
 
 `authorityLimits`は、Evidenceを作った側の申告です。Shared Acceptanceは添付のときに、Evidenceの形とfingerprintを検査しますが、元のsourceとは照合しません。そのため、tokenを足したり消したりしてfingerprintを作り直したEvidenceも添付できます。見つけるには、同じsourceとmapping contractを使い、Source Adapterの[`-verify-candidate-evidence`](../../reference-xead-source-adapter/README.md)で照合します。
 
+| 段階 | 確かめること | 確かめないこと |
+| --- | --- | --- |
+| 添付 | Evidenceの形と、内容とfingerprintの一致 | 元のsourceとの一致、申告の正しさ |
+| 照合（`-verify-candidate-evidence`） | 今のsource・mapping contract・Adapterから作り直したEvidenceとの一致 | 断った理由が改ざんか、Adapterやcontractの更新か |
+| レビュー | 記録の内容を人に見せる | 申告の正しさ。申告がないことも、条件がないことの証拠にならない |
+| 受理 | 渡されたレビューのfingerprintが、今の候補のレビューと一致すること | 元のsourceとの照合をしたか、人がレビューを読んだか |
+
+受理のときに照合を強制しません。Shared Acceptanceはsourceを持たない候補も扱い、照合に使うcontractは呼び出す側が渡すためです。また、照合はAdapterの更新前に正しく作られたEvidenceも断ります。照合が必要な受理では、受理する人がレビューの前に照合します。人のレビューを通らない受理を作るときは、この判断を見直します。
+
 この制約は、悪意あるproducerがtokenへ情報を符号化することまで防ぐ仕組みではありません。また、tokenが構文上妥当でも、そのExtensionが実際にqualified Providerへ結び付くことは証明しません。Provider Conformanceとobserver authorityは#951側の別境界です。
