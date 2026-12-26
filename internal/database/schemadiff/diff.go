@@ -89,7 +89,7 @@ type Diff struct {
 // RequireResolved refuses a diff with an unresolved comparison, because a
 // migration rendered from it would leave that difference out. It names each one
 // with both values, so a person can find the declaration to correct.
-func (d Diff) RequireResolved() error {
+func RequireResolved(d Diff) error {
 	if len(d.Unresolved) == 0 {
 		return nil
 	}

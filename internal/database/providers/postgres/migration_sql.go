@@ -29,7 +29,7 @@ func RenderMigrationSQL(diff schemadiff.Diff) ([]string, error) {
 }
 
 func validateResolvedMigrationDiff(diff schemadiff.Diff) error {
-	if err := diff.RequireResolved(); err != nil {
+	if err := schemadiff.RequireResolved(diff); err != nil {
 		return err
 	}
 	for _, change := range diff.Changes {

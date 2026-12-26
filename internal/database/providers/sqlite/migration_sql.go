@@ -48,7 +48,7 @@ func RenderMigrationSQLWithDesired(diff schemadiff.Diff, desired physical.Schema
 }
 
 func renderMigrationSQL(diff schemadiff.Diff, desired *physical.SchemaSnapshot) ([]string, error) {
-	if err := diff.RequireResolved(); err != nil {
+	if err := schemadiff.RequireResolved(diff); err != nil {
 		return nil, err
 	}
 	// A table created by this same diff is empty, so its columns and constraints
