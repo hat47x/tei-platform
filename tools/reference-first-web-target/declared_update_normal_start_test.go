@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -1142,7 +1143,15 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 	if got := send(nil); got.status != http.StatusOK || got.answer.Status != "applied" || stored() != first+"db" {
 		t.Fatalf("create: status=%d body=%s rows=%s", got.status, got.raw, stored())
 	}
-	refused("the same number again", send(map[string]any{"memo": "other"}), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", first+"db")
+	// PostgreSQL repeats the refused key in its error; the Host log must not.
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	duplicate := send(map[string]any{"memo": "other"})
+	log.SetOutput(os.Stderr)
+	refused("the same number again", duplicate, http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", first+"db")
+	if text := logged.String(); strings.Contains(text, "N-1") || !strings.Contains(text, "SQLSTATE 23505") {
+		t.Fatalf("the log of a refused duplicate: %s", text)
+	}
 	refused("too long", send(map[string]any{"note_code": "N-1234567"}), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", first+"db")
 	// PostgreSQL refuses the value that is too long while it plans the insert.
 	attempted := inserts()
