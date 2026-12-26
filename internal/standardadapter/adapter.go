@@ -38,6 +38,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"slices"
 	"strings"
+	"time"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
@@ -374,9 +375,13 @@ func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, m
 			// refusal, not this adapter's, so it is not silently filled.
 			continue
 		}
+		boundValue, canonicalErr := canonicalAdapterValue(column, value)
+		if canonicalErr != nil {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf("bind %s.%s: %w", mapping.SemanticData, column.Column, canonicalErr)
+		}
 		columns = append(columns, column.Column)
 		args = append(args, column.Column)
-		bound[column.Column] = value
+		bound[column.Column] = boundValue
 	}
 	if len(columns) == 0 {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("create of %s carries no value the persistence mapping stores", mapping.SemanticData)
@@ -495,17 +500,25 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		if declaredImmutable(a.World, mapping.SemanticData, column.Attribute) {
 			return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s names %s, which is declared immutable", mapping.SemanticData, column.Attribute)
 		}
-		assignments[column.Column] = value
+		boundValue, canonicalErr := canonicalAdapterValue(column, value)
+		if canonicalErr != nil {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf("bind %s.%s: %w", mapping.SemanticData, column.Column, canonicalErr)
+		}
+		assignments[column.Column] = boundValue
 	}
 	for attribute, value := range values {
 		if !isExpectedStateName(attribute) {
 			continue
 		}
-		column, ok := columnForAttribute(mapping, core.CanonicalID(trimExpectedPrefix(attribute)))
+		column, ok := columnMappingForAttribute(mapping, core.CanonicalID(trimExpectedPrefix(attribute)))
 		if !ok {
 			return capabilityinvoke.BusinessResult{}, fmt.Errorf("expected state names %s, which mapping %s does not store", attribute, mapping.ID)
 		}
-		where = append(where, sqlgen.Condition{Column: column, Operator: "=", Value: value})
+		boundValue, canonicalErr := expectedAdapterValue(column, value)
+		if canonicalErr != nil {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf("bind expected %s: %w", attribute, canonicalErr)
+		}
+		where = append(where, sqlgen.Condition{Column: column.Column, Operator: "=", Value: boundValue})
 	}
 	if len(assignments) == 0 {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s names no column to change", mapping.SemanticData)
@@ -707,6 +720,41 @@ func (a *Adapter) keyConditions(mapping persistence.Mapping, values map[string]a
 		conditions = append(conditions, sqlgen.Condition{Column: column, Operator: "=", Value: value})
 	}
 	return conditions, nil
+}
+
+// canonicalAdapterValue returns the value the single-row adapter binds for one
+// column. A calendar day and a moment are canonicalized by the same definition
+// as the detail-set digest: the connection's DateStyle or TimeZone must not
+// decide what a value means. Other storages keep the caller's value unchanged.
+// The primary-key conditions and the version preconditions do not go through
+// this helper; their accepted spellings stay unchanged.
+func canonicalAdapterValue(column persistence.ColumnMapping, value any) (any, error) {
+	switch column.Storage {
+	case persistence.StorageDate, persistence.StorageDateTimeTZ:
+		canonical, err := canonicalInputValue(column, value)
+		if err != nil {
+			return nil, err
+		}
+		if canonical == nil {
+			return nil, nil
+		}
+		return *canonical, nil
+	default:
+		return value, nil
+	}
+}
+
+// expectedAdapterValue is the value a stored column is compared with. A moment
+// held as a time.Time means the same in every session, so a stored one before
+// the years a caller may write is still compared (C01 8080713430). A text
+// expected value keeps the canonical-moment rule; strings that do not name an
+// in-range UTC instant are refused (C01 8081850818). Date and other storages
+// keep the same canonicalization as a written value.
+func expectedAdapterValue(column persistence.ColumnMapping, value any) (any, error) {
+	if _, instant := value.(time.Time); instant && column.Storage == persistence.StorageDateTimeTZ {
+		return value, nil
+	}
+	return canonicalAdapterValue(column, value)
 }
 
 // exec runs one statement in its own transaction and reports how many rows it
