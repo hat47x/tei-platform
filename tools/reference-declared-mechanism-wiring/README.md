@@ -81,6 +81,7 @@ go run ./tools/reference-declared-mechanism-wiring -write-baseline tools/referen
 - #8563: `internal/saveunit` 56→59（`EncodeKey`・`KeyText`・`KeyResource`）、`internal/standardadapter` 5→11（`UnsupportedKeyError` の `failure.Failure` 実装6メソッド）。
   `KeyResource` は参照Host（`tools/reference-first-web-target`）が行ごとの認可に使うが、測定の起点は `cmd/` だけなので数えられる。
   ほかはどれも本番で呼ばれるが、呼出し元が Store・`failure.Failure` の interface 経由で、この呼出しグラフが辿れない偽陽性。呼出しを足すためだけの呼出しは作らず、水位を上げた。
+- #1127: `internal/operations` 40→41（`UnstatedReads`）。偽陽性。読んだ値を述べない更新を断るために、3つの書込み入口（`command` のStore、`standardadapter`、Studioの実行入口）が呼ぶ（どれもメソッドの中から呼ぶため、このグラフが辿れない）。
 - #9368: `internal/saveunit` 59→62（`CheckDefaultIsolation`・`ReadCommittedUnitOfWork`・`DetailDigestUnsupported`）。どれも偽陽性。
   1つ目は参照Hostの起動時検査（`tools/reference-first-web-target`、測定の起点の外）が呼び、残る2つは `PostgresDataExecutor.Execute` が呼ぶ（`Executor` の interface 経由で、このグラフが辿れない）。
 - #9368: `internal/database/blankpadded` 0→3（`Columns`・`Text`・`Values`）。偽陽性。`CollectionAdapter` の保存と要約値の読取りが呼ぶ（adapterのメソッド経由で、このグラフが辿れない）。
