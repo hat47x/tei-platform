@@ -23,13 +23,18 @@ const (
 	// ExpectedStateInputPrefix prefixes one attribute whose read value is a
 	// precondition, for example "expected:sales.order_line.unit_price".
 	ExpectedStateInputPrefix = "expected:"
+	// ExpectedNullInputPrefix states that the attribute had no value when the
+	// caller read it, for example "expected_null:sales.order_line.unit_price".
+	// An input map holds text only, so NULL needs its own name; its value is empty.
+	ExpectedNullInputPrefix = "expected_null:"
 )
 
 // IsCheckInputName reports whether an input name belongs to the precondition
 // namespace rather than to the capability's write parameters.
 func IsCheckInputName(name string) bool {
 	return name == ExpectedVersionInput || name == ExpectedVersionAlias ||
-		(strings.HasPrefix(name, ExpectedStateInputPrefix) && len(name) > len(ExpectedStateInputPrefix))
+		(strings.HasPrefix(name, ExpectedStateInputPrefix) && len(name) > len(ExpectedStateInputPrefix)) ||
+		(strings.HasPrefix(name, ExpectedNullInputPrefix) && len(name) > len(ExpectedNullInputPrefix))
 }
 
 // extractCheckInputs removes the reserved precondition names from the write
@@ -55,16 +60,29 @@ func extractCheckInputs(plan applicationview.CommandPlan, inputs map[string]stri
 			}
 			versionValue := value
 			version = &versionValue
-		case strings.HasPrefix(name, ExpectedStateInputPrefix):
+		case strings.HasPrefix(name, ExpectedStateInputPrefix), strings.HasPrefix(name, ExpectedNullInputPrefix):
 			if declared[name] {
 				return nil, nil, nil, fmt.Errorf("input %s is both a capability input and an expected-state value; the name collision is refused", name)
 			}
-			attribute := strings.TrimPrefix(name, ExpectedStateInputPrefix)
+			attribute, null := strings.CutPrefix(name, ExpectedNullInputPrefix)
+			if !null {
+				attribute = strings.TrimPrefix(name, ExpectedStateInputPrefix)
+			}
 			if attribute == "" {
 				return nil, nil, nil, fmt.Errorf("check input %s names no attribute", name)
 			}
 			if state == nil {
 				state = map[string]*string{}
+			}
+			if _, stated := state[attribute]; stated {
+				return nil, nil, nil, fmt.Errorf("the value read for %s is stated both as a value and as NULL", attribute)
+			}
+			if null {
+				if value != "" {
+					return nil, nil, nil, fmt.Errorf("check input %s carries a value; NULL has none", name)
+				}
+				state[attribute] = nil
+				continue
 			}
 			stateValue := value
 			state[attribute] = &stateValue

@@ -330,3 +330,38 @@ test("an update of a versioned row asks for the version that was read and sends 
     assert.equal(h.calls[1].args[3][names[2]], "3");
   }
 });
+
+test("an update without a version sends the value read for each edited field", async () => {
+  const raw = {
+    effect: "read-only",
+    operation: "roster.update.school.student",
+    title: "student",
+    kind: "update",
+    fields: [
+      {name: "student_id", attribute: "school.student.student_id", control: "text", required: true, readOnly: true, key: true},
+      {name: "status", attribute: "school.student.status", control: "text"},
+      {name: "note", attribute: "school.student.note", control: "text"},
+    ],
+    updateScope: {derived: true, attributes: ["school.student.status", "school.student.note"]},
+    readPreconditions: [{name: "expected", role: "read-state", required: true, fields: ["note", "status"]}],
+    businessKey: ["student_id"],
+    binding: "school.student.save",
+    authorityLimits: ["form-is-not-execution-authority"],
+  };
+  const h = await boot();
+  const shown = h.element("view-operation-form").emit("click")[0];
+  h.calls[0].resolve(success(raw));
+  await shown;
+  const typed = {
+    "school.student.status": "active", "expected:school.student.status": "pending",
+    "school.student.note": "", "expected:school.student.note": "left over",
+    "school.student.student_id": "1",
+  };
+  const controls = h.form().querySelectorAll("input[data-attribute]");
+  assert.deepEqual(controls.map((control) => control.getAttribute("data-attribute")), Object.keys(typed));
+  for (const control of controls) control.value = typed[control.getAttribute("data-attribute")];
+  const [, note] = h.form().querySelectorAll("input[data-read-null]");
+  note.checked = true;
+  h.form().emit("submit", {preventDefault() {}});
+  assert.equal(JSON.stringify(h.calls[1].args[3]), JSON.stringify({...typed, "expected:school.student.note": null}));
+});

@@ -230,12 +230,31 @@ func TestCLIAppliesADeclaredEffectToRealPostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("an update that does not state what it read changes nothing", func(t *testing.T) {
+		for _, stated := range [][]string{nil, {"-input", "expected_null:status="}} {
+			args := []string{"view", "-workspace", workspace,
+				"-application", "order_entry", "-pattern", "order_entry.order_update",
+				"-command", "sales.update_order_status",
+				"-input", "order_id=9001", "-input", "status=cancelled", "-input", "order_date=2026-12-07",
+				"-period-state", periodState, "-execute", "-postgres-store", "-format", "json"}
+			code, out := run(t, append(args, stated...)...)
+			if code == 0 || stated == nil && !strings.Contains(out, "does not state the value read for sales.order.status") {
+				t.Errorf("stated=%v: code=%d out=%s", stated, code, out)
+			}
+			var status string
+			if err := db.QueryRowContext(ctx, `select status from public.xtea_orders where order_id = 9001`).Scan(&status); err != nil || status != "open" {
+				t.Errorf("stated=%v: stored status=%q err=%v, want open", stated, status, err)
+			}
+		}
+	})
+
 	t.Run("a declared update changes only the column it names", func(t *testing.T) {
 		code, out := run(t, "view", "-workspace", workspace,
 			"-application", "order_entry", "-pattern", "order_entry.order_update",
 			"-command", "sales.update_order_status",
 			"-input", "order_id=9001",
 			"-input", "status=cancelled",
+			"-input", "expected:status=open",
 			"-input", "order_date=2026-12-07",
 			"-period-state", periodState,
 			"-execute", "-postgres-store", "-format", "json")
