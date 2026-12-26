@@ -63,11 +63,11 @@ func CheckInputValue(primitive core.CanonicalID, column *persistence.ColumnMappi
 		if raw == "" && valueRequired {
 			return nil, refuseInputValue(InputValueRequired, "a value is required")
 		}
-		if column != nil && storage == persistence.StorageVarchar && column.MaxLength != nil {
+		if column != nil && column.MaxLength != nil {
 			// PostgreSQL drops spaces past the width without a word, so they are counted.
 			if utf8.RuneCountInString(raw) > *column.MaxLength {
 				return nil, refuseInputValue(InputValueTooLong,
-					fmt.Sprintf("the column holds at most %d characters", *column.MaxLength))
+					fmt.Sprintf("the declared length is at most %d characters", *column.MaxLength))
 			}
 		}
 		return &raw, nil
@@ -131,7 +131,7 @@ func TypingPattern(primitive core.CanonicalID, column *persistence.ColumnMapping
 	switch {
 	case primitive == "std.time":
 		return `^[0-9]{0,2}(:[0-9]{0,2})?$`
-	case kind == persistence.StorageVarchar && column != nil && column.MaxLength != nil:
+	case (kind == persistence.StorageVarchar || kind == persistence.StorageText) && column != nil && column.MaxLength != nil:
 		return fmt.Sprintf(`^[\s\S]{0,%d}$`, *column.MaxLength)
 	case kind == persistence.StorageInt64:
 		return `^ *[+-]?[0-9]* *$`
@@ -153,7 +153,9 @@ func TypingPattern(primitive core.CanonicalID, column *persistence.ColumnMapping
 }
 
 // InputColumn finds the persisted column the contract named for this
-// attribute. Matching columns that disagree name none.
+// attribute. Matching columns that disagree name none. The answer is held to the
+// attribute's max-length as well, for the database gets its width from there
+// when the mapping states none, and a text column carries none at all.
 func InputColumn(world ir.World, attribute core.CanonicalID, storage, column string) *persistence.ColumnMapping {
 	var found *persistence.ColumnMapping
 	for i := range world.Persistence {
@@ -168,7 +170,16 @@ func InputColumn(world ir.World, attribute core.CanonicalID, storage, column str
 			found = candidate
 		}
 	}
-	return found
+	if found == nil || found.Storage != persistence.StorageVarchar && found.Storage != persistence.StorageText {
+		return found
+	}
+	declared := semanticAttributeIndex(world)[attribute].MaxLength
+	if declared == nil || found.MaxLength != nil && *found.MaxLength <= *declared {
+		return found
+	}
+	held := *found
+	held.MaxLength = declared
+	return &held
 }
 
 // isTextValue reports whether an empty value is a value. The storage decides

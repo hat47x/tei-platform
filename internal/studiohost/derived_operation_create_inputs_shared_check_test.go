@@ -114,3 +114,27 @@ func TestAStudioCreateRefusalNamesItsInput(t *testing.T) {
 		}
 	}
 }
+
+// TestAStudioCreateStoresOnlyADeclaredChoice: a value of blanks reads like "no
+// answer" in a dialogue, but this entrance would store the blanks.
+func TestAStudioCreateStoresOnlyADeclaredChoice(t *testing.T) {
+	world, operation := sharedCheckWorld(t)
+	for namespace := range world.Semantics {
+		for data := range world.Semantics[namespace].Data {
+			attributes := world.Semantics[namespace].Data[data].Attributes
+			for i := range attributes {
+				if attributes[i].ID == "sales.order.code" {
+					attributes[i].TypeRef = "sales.rank"
+					world.Semantics[namespace].Types = append(world.Semantics[namespace].Types,
+						semantic.Type{ID: "sales.rank", Symbol: "Rank", Kind: semantic.TypeAlias, Underlying: "std.text", Values: []string{"A", "B"}})
+				}
+			}
+		}
+	}
+	for raw, stored := range map[string]bool{"A": true, "": true, "C": false, " ": false, "  ": false, "A ": false} {
+		_, failure := validateDerivedCreateInputs(world, "order_entry", operation, sharedCheckInputs(map[string]any{"sales.order.code": raw}))
+		if (failure == nil) != stored || failure != nil && failure.Input != "sales.order.code" {
+			t.Errorf("%q: failure %+v, want stored %v", raw, failure, stored)
+		}
+	}
+}
