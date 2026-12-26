@@ -292,6 +292,22 @@ test("a stale-digest conflict is displayed as the declared business answer", asy
   assert.match(result.textContent, /conflict/, "the declared conflict word is shown, not a generic failure");
 });
 
+test("a collection save asks for the header version that was read and sends it with the digest", async () => {
+  const {h, form, key, digest} = await saveFormWith({
+    ...plan(),
+    readPreconditions: [{name: "expectedVersion", role: "read-version", required: true, attribute: "school.course.revision"}],
+  });
+  const version = form.querySelector('input[data-attribute="expectedVersion"]');
+  assert.ok(version && version.required, "the version control is offered and required");
+  key.value = "17";
+  version.value = "3";
+  digest.value = "sha256:one";
+  form.emit("submit", {preventDefault() {}});
+  assert.equal(h.calls[1].method, "main.StudioBridge.ExecuteDerivedOperation");
+  assert.equal(h.calls[1].args[3].expectedVersion, "3");
+  assert.equal(h.calls[1].args[3].detail_digest, "sha256:one");
+});
+
 test("an update of a versioned row asks for the version that was read and sends it", async () => {
   const versioned = {
     effect: "read-only",
