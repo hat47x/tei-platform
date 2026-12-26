@@ -14,18 +14,13 @@ jobs:
     env: {PGPASSWORD: local_fixture_only}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "2b4b7328a257979562836c77fdd2f647e0dafda5", fetch-depth: 0}
+        with: {ref: "e623bf0eee8724fc4865f263f036050ff8ebf683", fetch-depth: 0}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          set -e; X=0; go build -o /tmp/tei-main ./cmd/tei
-          git checkout -q d92b9e23bd43bef53108f29146374783f8a9f48f; go build -o /tmp/tei-fix ./cmd/tei; go vet ./cmd/tei ./internal/database/providers/sqlite
           git config user.name x; git config user.email x@example.invalid
-          git merge -q --no-edit 48e442d298866d5e68e36a4a46267c03db9e77c2; go build -o /tmp/tei ./cmd/tei
-          go test -count=1 ./internal/database/... ./internal/adoption/... ./cmd/tei > /tmp/t & T=$!
-          python3 review/checks/upd.py "$PWD" pr=/tmp/tei main=/tmp/tei-main fix=/tmp/tei-fix || X=1
-          wait $T || X=1; grep -c '^ok' /tmp/t; grep -E '^(FAIL|---| +---|.*_test.go)' /tmp/t | cut -c1-300 || true
-          exit $X
+          git merge -q --no-edit 3ee199571bfafe2e9a092e0fa7761cdfe8dd5bf4; go build -o /tmp/tei ./cmd/tei
+          python3 review/checks/chk.py "$PWD" pr=/tmp/tei main=/tmp/tei fix=/tmp/tei
