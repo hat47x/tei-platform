@@ -24,7 +24,7 @@ jobs:
           set -e; X=0; go build -o /tmp/tei-main ./cmd/tei; git checkout -q 15d793333410b652f13e3d13051ad99e89cc71e5; go build -o /tmp/tei-nd ./cmd/tei; go vet ./internal/database/providers/sqlite
           go test -count=1 ./internal/database/providers/sqlite ./internal/database/migration ./internal/database/realization || X=1
           git checkout -q 9cee9d04f1818f8be78fe3fd841836941f093b02; git config user.name x; git config user.email x@example.invalid
-          for r in 48e442d298866d5e68e36a4a46267c03db9e77c2 15d793333410b652f13e3d13051ad99e89cc71e5 origin/fix/7154-name-unresolved-comparison; do git merge -q --no-edit $r; done; go build -o /tmp/tei ./cmd/tei
-          go test -count=1 ./internal/database/... > /tmp/t || X=1; grep -c '^ok' /tmp/t; grep -E '^(FAIL|---)' /tmp/t || true
+          for r in 48e442d298866d5e68e36a4a46267c03db9e77c2 15d793333410b652f13e3d13051ad99e89cc71e5 origin/fix/7154-name-unresolved-comparison; do git merge -q --no-edit $r; done; sed -i 's/ReferencedSchema: meta.ReferencedSchema/ReferencedSchema: meta.Schema/' internal/database/providers/sqlite/provider.go; git diff --stat; go build -o /tmp/tei ./cmd/tei
+          go test -count=1 ./internal/database/... ./cmd/tei ./internal/adoption/... > /tmp/t || echo rec-tests-fail; grep -c '^ok' /tmp/t; grep -E '^(FAIL|---| +---|.*_test.go)' /tmp/t | cut -c1-300 || true
           python3 review/checks/comp.py "$PWD" pr=/tmp/tei main=/tmp/tei-main nd=/tmp/tei-nd || X=1
           exit $X

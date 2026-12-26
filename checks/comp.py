@@ -114,7 +114,10 @@ def fkws():
     f("databases/sales-core/persistence/p.tei","persist sales_core.p {\n    database sales_core\n    semantic s.p\n    table public.p\n\n    column s.p.id -> id storage int64 required\n\n    primary-key s.p.id\n}\n")
     f("databases/sales-core/persistence/o.tei","persist sales_core.o {\n    database sales_core\n    semantic s.o\n    table public.o\n\n    column s.o.id -> id storage int64 required\n    column s.o.pid -> pid storage int64 required\n    column s.o.note -> note storage text optional\n\n    primary-key s.o.id\n\n    foreign-key f_same {\n        source s.o.pid\n        references sales_core.p\n        target s.p.id\n    }\n}\n")
     return w
-ND=os.path.abspath(BIN["nd"]); H='CREATE TABLE tei_migration_history("database" text NOT NULL,"id" text NOT NULL,"state" text NOT NULL,"checksum" text NOT NULL,PRIMARY KEY("database","id"));'
+ND=os.path.abspath(BIN["nd"]); H='CREATE TABLE tei_migration_history("database" text NOT NULL,"id" text NOT NULL,"state" text NOT NULL,"checksum" text NOT NULL,"applied_at" text NOT NULL,"tool" text NOT NULL,PRIMARY KEY("database","id"));'
+print("## main alone: a database TEI's own SQL created, model unchanged")
+w=fkws(); r0=subprocess.run([M,"desired-schema","-workspace",w[0],"-database","sales_core","-provider","sqlite","-format","sql"],capture_output=True,text=True); assert r0.returncode==0,r0.stderr
+for who,x in (("main",M),("patched",B)): p=db2(r0.stdout); g=plan2("sqlite",w[0],p,b=x); ck("own database: "+who,g[0]==2 and "table rebuild" in g[2] if who=="main" else g[0]==0 and g[1]==[],g)
 print("## #9453 composed: a key without its columns plans like one that names them")
 DB="CREATE TABLE p(id INTEGER NOT NULL, PRIMARY KEY(id)); INSERT INTO p VALUES(5); CREATE TABLE o(id INTEGER NOT NULL, pid INTEGER NOT NULL%s, PRIMARY KEY(id), CONSTRAINT f_same FOREIGN KEY(pid) REFERENCES p%s); INSERT INTO o VALUES(7,5%s);"
 def pair(label,make,w,want):
@@ -151,4 +154,7 @@ for who,x in (("alone",ND),("composed",B)):
     r=subprocess.run([x,"desired-schema","-workspace",w[0],"-database","sales_core","-provider","sqlite","-format","sql"],capture_output=True,text=True); ck("desired-schema refuses too: "+who,r.returncode!=0 and "not-distinct for index u" in r.stderr,(r.returncode,r.stderr.strip()[-160:]))
     for v in ("distinct",None): g=plan2("sqlite",iws(nt(v))[0],db2(X),b=x); ck(f"control {v}: {who}",g[0]==0 and len(g[1])==1,g[:2])
 g=[plan2("postgres",iws(nt("not-distinct"))[0],dsn(pg("CREATE TABLE o(id bigint NOT NULL, pid bigint, note text, PRIMARY KEY(id));")),b=x) for x in (M,ND)]; ck("postgres is unchanged",g[0]==g[1] and "NULLS NOT DISTINCT" in " ".join(g[1][1]),g[1][:2])
+print("## a real foreign key difference is still a difference")
+other="CREATE TABLE q(id INTEGER NOT NULL, PRIMARY KEY(id)); "+DB%(", note TEXT","(id)",",NULL")
+g=plan2("sqlite",fkws()[0],db2(other.replace("REFERENCES p","REFERENCES q").replace("INSERT INTO p","INSERT INTO q VALUES(5); INSERT INTO p"))); ck("another target: refused as before",g[0]==2 and "table rebuild" in g[2],g)
 print("NG:",bad); sys.exit(bool(bad))
