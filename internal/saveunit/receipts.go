@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"tei/internal/core"
 )
@@ -91,14 +92,14 @@ func (s *PostgresStore) WithReceipts(table ReceiptTable) (*ReceiptableStore, err
 // because the save's transaction has already committed by the time a confirmed
 // result exists.
 func (r *ReceiptableStore) RecordReceipt(ctx context.Context, receipt SaveReceipt) error {
-	return r.insertReceipt(ctx, r.db, receipt, nil)
+	return r.insertReceipt(ctx, r.db, receipt, nil, "")
 }
 
 type receiptWriter interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-func (r *ReceiptableStore) insertReceipt(ctx context.Context, db receiptWriter, receipt SaveReceipt, resume []byte) error {
+func (r *ReceiptableStore) insertReceipt(ctx context.Context, db receiptWriter, receipt SaveReceipt, resume []byte, pendingOwner string) error {
 	if receipt.OperationID == "" {
 		return &SaveError{Code: "SAVE_RECEIPT_NO_IDENTITY", Message: "a confirmed result needs an operation identity"}
 	}
@@ -113,7 +114,10 @@ func (r *ReceiptableStore) insertReceipt(ctx context.Context, db receiptWriter, 
 	query := fmt.Sprintf(
 		`INSERT INTO %s (operation_id, owner, generation, application, pattern, applied) VALUES ($1,$2,$3,$4,$5,$6)`,
 		r.table)
-	if resume != nil {
+	if pendingOwner != "" {
+		query = fmt.Sprintf(`INSERT INTO %s (operation_id, owner, generation, application, pattern, applied, resume_request, pending_owner) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, r.table)
+		args = append(args, resume, pendingOwner)
+	} else if resume != nil {
 		query = fmt.Sprintf(`INSERT INTO %s (operation_id, owner, generation, application, pattern, applied, resume_request) VALUES ($1,$2,$3,$4,$5,$6,$7)`, r.table)
 		args = append(args, resume)
 	}
@@ -189,6 +193,7 @@ func (r *ReceiptableStore) ForAttempt(operationID, owner string, generation int)
 }
 
 type transactionReceipt struct {
+	pendingOwner       string
 	resume             []byte
 	journal            *ReceiptableStore
 	operationID, owner string
@@ -199,7 +204,7 @@ func (a *transactionReceipt) record(ctx context.Context, tx *sql.Tx, unit *SaveU
 	return a.journal.insertReceipt(ctx, tx, SaveReceipt{
 		OperationID: a.operationID, Owner: a.owner, Generation: a.generation,
 		Application: unit.Application, Pattern: unit.Pattern, Applied: applied,
-	}, a.resume)
+	}, a.resume, a.pendingOwner)
 }
 
 // ForResumableAttempt is the explicit opt-in to retaining what the Host needs
@@ -208,6 +213,19 @@ func (a *transactionReceipt) record(ctx context.Context, tx *sql.Tx, unit *SaveU
 // resume_request bytea column. Check it before the caller starts the command;
 // a schema change after this check still aborts the transaction at INSERT.
 func (r *ReceiptableStore) ForResumableAttempt(ctx context.Context, operationID, owner string, generation int, request []byte) (*PostgresStore, error) {
+	return r.forResumableAttempt(ctx, operationID, owner, generation, request, "")
+}
+
+// ForPendingAttempt opts in to discovery after login on another device. The
+// candidate index is stored on the same row as the resumable request.
+func (r *ReceiptableStore) ForPendingAttempt(ctx context.Context, operationID, owner string, generation int, request []byte, pendingOwner string) (*PostgresStore, error) {
+	if pendingOwner == "" {
+		return nil, &SaveError{Code: "SAVE_RECEIPT_INVALID", Message: "no pending owner"}
+	}
+	return r.forResumableAttempt(ctx, operationID, owner, generation, request, pendingOwner)
+}
+
+func (r *ReceiptableStore) forResumableAttempt(ctx context.Context, operationID, owner string, generation int, request []byte, pendingOwner string) (*PostgresStore, error) {
 	store, err := r.ForAttempt(operationID, owner, generation)
 	if err != nil {
 		return nil, err
@@ -216,10 +234,14 @@ func (r *ReceiptableStore) ForResumableAttempt(ctx context.Context, operationID,
 	err = r.db.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid=pg_catalog.to_regclass($1)
 		AND attname='resume_request' AND NOT attisdropped AND atttypid='pg_catalog.bytea'::regtype
-	)`, r.table).Scan(&enabled)
+	) AND (NOT $2::boolean OR EXISTS (
+		SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid=pg_catalog.to_regclass($1)
+		AND attname='pending_owner' AND NOT attisdropped AND NOT attnotnull AND atttypid='pg_catalog.text'::regtype
+	))`, r.table, pendingOwner != "").Scan(&enabled)
 	if err != nil || !enabled || len(request) == 0 {
 		return nil, &SaveError{Code: "SAVE_RECEIPT_UNAVAILABLE", Message: "a resumable receipt requires a request and a configured journal"}
 	}
+	store.attempt.pendingOwner = pendingOwner
 	store.attempt.resume = append([]byte(nil), request...)
 	return store, nil
 }
@@ -239,4 +261,78 @@ func (r *ReceiptableStore) ResumeRequest(ctx context.Context, operationID string
 		return "", nil, &SaveError{Code: "SAVE_PG_READ_FAILED", Message: "the receipt request could not be read"}
 	}
 	return owner, request, nil
+}
+
+// PendingAttempts walks a private candidate index newest first. Neither the
+// index nor the operation ID authorizes disclosure. Close each page before
+// verification so even a single-connection pool can read the actual receipt.
+// Only verified attempts count towards the result limit.
+func (r *ReceiptableStore) PendingAttempts(ctx context.Context, owner string, verify func(string) (bool, error)) ([]string, error) {
+	const page = 100
+	query := fmt.Sprintf(`SELECT operation_id, recorded_at FROM %s
+		WHERE pending_owner=$1 AND ($2::timestamptz IS NULL OR (recorded_at,operation_id)<($2,$3))
+		ORDER BY recorded_at DESC, operation_id DESC LIMIT %d`, r.table, page)
+	var before *time.Time
+	var last string
+	out := []string{}
+	for {
+		rows, err := r.db.QueryContext(ctx, query, owner, before, last)
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]string, 0, page)
+		for rows.Next() {
+			var at time.Time
+			if err := rows.Scan(&last, &at); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			ids = append(ids, last)
+			before = &at
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			include, err := verify(id)
+			if err != nil {
+				return nil, err
+			}
+			if include {
+				out = append(out, id)
+				if len(out) == page {
+					return out, nil
+				}
+			}
+		}
+		if len(ids) < page {
+			return out, nil
+		}
+	}
+}
+
+// AcknowledgeReceipt clears only the private index. Match all fields checked
+// by the caller so a changed receipt cannot be acknowledged by a stale read.
+// If the response was lost, the same verified receipt with a cleared index
+// already satisfies the request. In particular, a retry performs no UPDATE.
+func (r *ReceiptableStore) AcknowledgeReceipt(ctx context.Context, receipt SaveReceipt, request []byte, pendingOwner string) (bool, error) {
+	applied, err := json.Marshal(receipt.Applied)
+	if err != nil {
+		return false, err
+	}
+	args := []any{receipt.OperationID, receipt.Owner, receipt.Generation, string(receipt.Application), string(receipt.Pattern), string(applied), request}
+	const match = `operation_id=$1 AND owner=$2 AND generation=$3 AND application=$4
+		AND pattern=$5 AND applied=$6::jsonb AND resume_request=$7`
+	q := fmt.Sprintf(`UPDATE %s SET pending_owner=NULL WHERE %s AND pending_owner=$8 RETURNING pending_owner IS NULL`, r.table, match)
+	var ok bool
+	err = r.db.QueryRowContext(ctx, q, append(args, pendingOwner)...).Scan(&ok)
+	if errors.Is(err, sql.ErrNoRows) {
+		q = fmt.Sprintf(`SELECT EXISTS(SELECT 1 FROM %s WHERE %s AND pending_owner IS NULL)`, r.table, match)
+		err = r.db.QueryRowContext(ctx, q, args...).Scan(&ok)
+	}
+	return ok, err
 }

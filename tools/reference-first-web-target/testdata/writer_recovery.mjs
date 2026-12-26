@@ -1,5 +1,6 @@
 // The Go test owns the relay and both DB observers. No response is supplied
-// by Playwright. Only explicit clicks in the generated screen send POSTs.
+// by Playwright. Known-ID refusal probes additionally use the same page's
+// credentials and generated HTTP endpoint, without a discoverable button.
 import assert from "node:assert/strict";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -13,19 +14,26 @@ const executablePath = process.env.TEI_BROWSER_BINARY;
 if (!root || !executablePath) throw Error("Set TEI_PLAYWRIGHT_ROOT and TEI_BROWSER_BINARY");
 const entry = path.join(root, "node_modules", "playwright-core", "index.mjs");
 const { chromium } = await import(pathToFileURL(entry).href);
-const browser = await chromium.launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+const launch = () => chromium.launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+let browser = await launch();
 try {
-  const context = await browser.newContext({ extraHTTPHeaders: input.headers });
   const url = new URL(input.url);
   url.searchParams.set("order_id", "1001");
   url.searchParams.set("selected", JSON.stringify({ "sales.order_line.order_line_id": "3" }));
-  await context.addCookies(Object.entries(input.cookies).map(([name, value]) => ({ name, value, url: url.origin })));
-  context.setDefaultTimeout(10000);
+  const differentOrder = new URL(input.url);
+  differentOrder.searchParams.set("order_id", "1002");
   const errors = [], posts = [];
-  context.on("page", tab => tab.on("pageerror", error => errors.push(error.message)));
-  context.on("request", request => {
-    if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
-  });
+  const login = async ({ headers, cookies }) => {
+    const context = await browser.newContext({ extraHTTPHeaders: headers });
+    await context.addCookies(Object.entries(cookies).map(([name, value]) => ({ name, value, url: url.origin })));
+    context.setDefaultTimeout(10000);
+    context.on("page", tab => tab.on("pageerror", error => errors.push(error.message)));
+    context.on("request", request => {
+      if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
+    });
+    return context;
+  };
+  let context = await login(input.initial);
   let page = await context.newPage();
   const form = page.locator("form.operation");
   const price = form.locator('input[name="unit_price"]');
@@ -44,7 +52,7 @@ try {
   await price.fill("35");
   const lost = await click(save, input.route);
   const attempt = lost.request().headers()["x-tei-attempt"];
-  assert.equal(lost.request().headers()["x-tei-resume-required"], "1");
+  assert.equal(lost.request().headers()["x-tei-resume-required"], "2");
   const original = lost.request().postDataJSON();
   assert.match(attempt, /^[0-9a-f]{32}$/);
   assert.deepEqual(original, { order_line_id: "3", unit_price: "35", expected: { unit_price: "25" }, expectedVersion: "2" });
@@ -75,13 +83,11 @@ try {
   await checkDurableHint();
   assert.deepEqual(posts, [input.route]);
   checkpoint("lost");
-  const phases = ["same-tab", "same-tab-scope", "other", "copy", ...(input.rebound ? ["rebound"] : []), "missing", "altered", "signed-out", "revoked", "scope", "original"];
+  const phases = ["same-tab", "same-tab-scope", "other", "copy", ...(input.rebound ? ["rebound"] : []), "missing", "altered", "signed-out", "revoked", "scope"];
   for (const phase of phases) {
     assert.equal(await receive(), phase);
     const resume = !phase.startsWith("same-tab");
     if (phase === "other") {
-      const differentOrder = new URL(input.url);
-      differentOrder.searchParams.set("order_id", "1002");
       // The original tab no longer shows the selected row.
       await page.goto(differentOrder.href);
       assert.equal(await page.locator("form.operation").count(), 0);
@@ -104,7 +110,7 @@ try {
       await panel.locator('.operation-answer[data-category="outcome-unknown"]').waitFor();
       await checkDurableHint();
     }
-    await context.setExtraHTTPHeaders(phase === "signed-out" ? {} : input.headers);
+    await context.setExtraHTTPHeaders(phase === "signed-out" ? {} : input.initial.headers);
     const result = await click(panel.locator("button.operation-lookup"), input.route + "/result");
     assert.equal(result.request().headers()["x-tei-attempt"], attempt);
     if (resume) assert.equal(result.request().headers()["x-tei-lookup"], "1");
@@ -116,27 +122,120 @@ try {
         timer = setTimeout(() => reject(Error(phase + ": lookup response body timed out (HTTP " + result.status() + ")")), 10000);
       }),
     ]).finally(() => clearTimeout(timer));
-    if (phase === "original") {
-      assert.equal(result.status(), 200);
-      assert.equal(answer.code, "LOOKUP_CONFIRMED");
-      await panel.locator('.operation-answer[data-category="confirmed"]').waitFor();
-      await page.goto(url.href);
-      assert.equal(await page.locator('form.operation input[name="unit_price"]').inputValue(), "35");
-      assert.equal(await page.locator("button.operation-lookup").count(), 0);
-      assert.equal(await page.locator('.operation-answer[data-category="outcome-unknown"]').count(), 0);
-      assert.equal(await page.evaluate(id => JSON.stringify(localStorage).includes(id), attempt), false);
+    assert.equal(result.status(), 502);
+    assert.equal(answer.code, ["rebound", "missing", "altered", "scope"].includes(phase) ? "LOOKUP_NOT_RECORDED" : "LOOKUP_UNAVAILABLE");
+    await panel.locator('.operation-answer[data-category="outcome-unknown"][data-lookup-failed="true"]').waitFor();
+    await checkDurableHint();
+    if (!resume) assert.equal(await save.isDisabled(), true);
+    // The answer to the save was lost, so no lookup lets it be given up.
+    assert.equal(await page.locator(".operation-release").count(), 0);
+    checkpoint(phase);
+  }
+  const endpoint = input.route + "/result";
+  const assertPosts = n => assert.deepEqual(posts, [input.route, ...Array(n).fill(endpoint)]);
+  assertPosts(phases.length);
+  await page.evaluate(() => { sessionStorage.clear(); localStorage.clear(); });
+  await context.clearCookies();
+  await context.close();
+  await browser.close();
+  checkpoint("browser-exited");
+  input.relogin = await receive();
+  browser = await launch();
+  context = null;
+  const fresh = async credentials => {
+    if (context) {
+      await page.evaluate(() => { sessionStorage.clear(); localStorage.clear(); });
+      await context.clearCookies();
+      await context.close();
+    }
+    context = await login(credentials);
+    page = await context.newPage();
+    await page.goto(differentOrder.href);
+    assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
+    assert.equal(await page.locator("form.operation, button.operation-lookup").count(), 0);
+  };
+  const assertRequest = (response, body, id) => {
+    const request = response.request();
+    assert.equal(request.headers()["x-tei-lookup"], "1");
+    assert.equal(request.headers()["x-tei-attempt"], id);
+    assert.deepEqual(request.postDataJSON(), body);
+  };
+  const discover = async ids => {
+    const response = await click(page.locator("button.operation-discover"), endpoint);
+    assertRequest(response, { pending: true }, undefined);
+    const payload = await response.json();
+    if (ids === null) {
+      assert.equal(response.status(), 502);
+      assert.equal(payload.code, "LOOKUP_UNAVAILABLE");
+      assert.ok(!JSON.stringify(payload).includes(attempt));
     } else {
-      assert.equal(result.status(), 502);
-      assert.equal(answer.code, ["rebound", "missing", "altered", "scope"].includes(phase) ? "LOOKUP_NOT_RECORDED" : "LOOKUP_UNAVAILABLE");
-      await panel.locator('.operation-answer[data-category="outcome-unknown"][data-lookup-failed="true"]').waitFor();
-      await checkDurableHint();
-      if (!resume) assert.equal(await save.isDisabled(), true);
-      // The answer to the save was lost, so no lookup lets it be given up.
-      assert.equal(await page.locator(".operation-release").count(), 0);
+      assert.equal(response.status(), 200);
+      assert.equal(payload.status, "pending");
+      assert.deepEqual(payload.attempts, ids);
+    }
+    if (!ids?.length) assert.equal(await page.locator("button.operation-lookup").count(), 0);
+  };
+  const refused = ["peer", "wrong", "copied", ...(input.rebound ? ["moved"] : []), "denied"];
+  for (const phase of refused) {
+    assert.equal(await receive(), phase);
+    await fresh(phase === "peer" ? input.peer : input.relogin);
+    await discover(["peer", "moved"].includes(phase) ? [] : null);
+    for (const body of [{ resume: true }, { acknowledge: true }]) {
+      const result = await page.evaluate(async ({ endpoint, attempt, body }) => {
+        const response = await fetch(endpoint, {
+          method: "POST", credentials: "same-origin", redirect: "error",
+          headers: { "Content-Type": "application/json", "X-Tei-Lookup": "1", "X-Tei-Attempt": attempt },
+          body: JSON.stringify(body),
+        });
+        return { status: response.status, answer: await response.json() };
+      }, { endpoint, attempt, body });
+      assert.equal(result.status, 502);
+      assert.equal(result.answer.code, body.resume && ["peer", "moved"].includes(phase) ? "LOOKUP_NOT_RECORDED" : "LOOKUP_UNAVAILABLE");
     }
     checkpoint(phase);
   }
-  assert.deepEqual(posts, [input.route, ...Array(phases.length).fill(input.route + "/result")]);
+  const negativeCount = phases.length + 3 * refused.length;
+  assertPosts(negativeCount);
+  assert.equal(await receive(), "discover");
+  await fresh(input.relogin);
+  await discover([attempt]);
+  const panel = page.locator("[data-recovery-list]");
+  await panel.locator('.operation-answer[data-category="outcome-unknown"]').waitFor();
+  assertPosts(negativeCount + 1);
+  checkpoint("discover");
+  assert.equal(await receive(), "revoked-after-list");
+  const revoked = await click(panel.locator("button.operation-lookup"), endpoint);
+  assertRequest(revoked, { resume: true }, attempt);
+  assert.equal(revoked.status(), 502);
+  assert.equal((await revoked.json()).code, "LOOKUP_UNAVAILABLE");
+  await panel.locator('.operation-answer[data-category="outcome-unknown"][data-lookup-failed="true"]').waitFor();
+  assertPosts(negativeCount + 2);
+  checkpoint("revoked-after-list");
+  assert.equal(await receive(), "original");
+  const [ack, result] = await Promise.all([
+    page.waitForResponse(r => r.url() === url.origin + endpoint && r.request().postDataJSON()?.acknowledge === true),
+    click(panel.locator("button.operation-lookup"), endpoint),
+  ]);
+  assertRequest(result, { resume: true }, attempt);
+  assert.equal(result.status(), 200);
+  assert.equal((await result.json()).code, "LOOKUP_CONFIRMED");
+  assertRequest(ack, { acknowledge: true }, attempt);
+  assert.equal(ack.status(), 200);
+  assert.equal(ack.headers()["x-tei-attempt"], attempt);
+  assert.equal((await ack.json()).status, "acknowledged");
+  await panel.locator('.operation-answer[data-category="confirmed"][data-acknowledged="true"]').waitFor();
+  await page.goto(url.href);
+  assert.equal(await page.locator('form.operation input[name="unit_price"]').inputValue(), "35");
+  assert.equal(await page.locator("button.operation-lookup").count(), 0);
+  assert.equal(await page.locator('.operation-answer[data-category="outcome-unknown"]').count(), 0);
+  assert.equal(await page.evaluate(id => JSON.stringify(localStorage).includes(id), attempt), false);
+  assertPosts(negativeCount + 4);
+  checkpoint("original");
+  assert.equal(await receive(), "empty");
+  await fresh(input.relogin);
+  await discover([]);
+  assertPosts(negativeCount + 5);
+  checkpoint("empty");
 } catch (error) {
   console.error("writer recovery browser failure", error);
   throw error;

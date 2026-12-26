@@ -70,13 +70,14 @@ try {
     assert.equal(looked.request().headers()["x-tei-attempt"], attempt);
     assert.equal((await looked.json()).code, c.lookup);
     if (c.lookup === "LOOKUP_CONFIRMED") {
-      await form.locator('.operation-answer[data-category="confirmed"][data-reread-applied="true"]').waitFor();
+      await form.locator('.operation-answer[data-category="confirmed"][data-reread-applied="true"][data-acknowledged="true"]').waitFor();
       assert.equal(await release.count(), 0);
       await step(c.name + " looked");
       await page.reload();
       await shows(c.old, c.shownVersion);
       assert.equal(await lookup.count(), 0);
-      assert.deepEqual(posts, [input.route, input.route + "/result"]);
+      // The lookup that confirmed the save, then the notice that it was seen.
+      assert.deepEqual(posts, [input.route, input.route + "/result", input.route + "/result"]);
       continue;
     }
     if (c.answer) {
@@ -111,7 +112,7 @@ try {
       assert.equal(await fresh.locator('input[name="unit_price"]').inputValue(), c.from);
       await fresh.locator('input[name="unit_price"]').fill(c.next);
       await fresh.locator('button[type="submit"]').click();
-      await fresh.locator('.operation-answer[data-category="confirmed"][data-reread-applied="true"]').waitFor();
+      await fresh.locator('.operation-answer[data-category="confirmed"][data-reread-applied="true"][data-acknowledged="true"]').waitFor();
       assert.deepEqual(posts, [input.route, input.route + "/result"]);
       await step(c.name + " new tab saved");
       continue;
@@ -138,7 +139,7 @@ try {
     assert.equal(saved.status(), 200);
     assert.notEqual(saved.request().headers()["x-tei-attempt"], attempt);
     assert.deepEqual(saved.request().postDataJSON(), { order_line_id: "3", unit_price: c.next, expected: { unit_price: c.shown }, expectedVersion: c.shownVersion });
-    await form.locator('.operation-answer[data-category="confirmed"][data-reread-applied="true"]').waitFor();
+    await form.locator('.operation-answer[data-category="confirmed"][data-reread-applied="true"][data-acknowledged="true"]').waitFor();
     await step(c.name + " saved");
     await page.reload();
   }

@@ -177,4 +177,81 @@ func TestPostgresRecordsAConfirmedResult(t *testing.T) {
 	if _, err := store.WithReceipts(""); err == nil {
 		t.Fatal("a store accepted the capability without a table")
 	}
+
+	t.Run("pending attempts", func(t *testing.T) { checkPendingReceiptPages(t, db, recorder) })
+}
+
+func checkPendingReceiptPages(t *testing.T, db *sql.DB, journal *saveunit.ReceiptableStore) {
+	ctx := context.Background()
+	const owner = "session-independent-owner"
+	if _, err := db.Exec(`ALTER TABLE public.sl_receipts ADD COLUMN IF NOT EXISTS resume_request bytea`); err != nil {
+		t.Fatal(err)
+	}
+	material := []byte("input")
+	if _, err := journal.ForResumableAttempt(ctx, "v1", "attempt", 1, material); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := journal.ForPendingAttempt(ctx, "v2", "attempt", 1, material, owner); err == nil {
+		t.Fatal("accepted a pending save without the column")
+	}
+	if _, err := db.Exec(`ALTER TABLE public.sl_receipts ADD COLUMN pending_owner text`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := journal.ForPendingAttempt(ctx, "v2", "attempt", 1, material, owner); err != nil {
+		t.Fatal(err)
+	}
+
+	// All candidates have the same timestamp. The 101 newest candidates
+	// are denied and must not hide the 101 visible attempts behind them.
+	if _, err := db.Exec(`INSERT INTO public.sl_receipts
+		(operation_id,owner,generation,application,pattern,applied,resume_request,pending_owner)
+		SELECT lpad(i::text,3,'0'),'attempt',1,'orders','edit','[]'::jsonb,$1,$2
+		FROM generate_series(1,202) AS i`, material, owner); err != nil {
+		t.Fatal(err)
+	}
+	allowed := func(id string) (bool, error) { return id <= "101", nil }
+	ids, err := journal.PendingAttempts(ctx, owner, allowed)
+	if err != nil || len(ids) != 100 || ids[0] != "101" || ids[99] != "002" {
+		t.Fatalf("first page: %v err=%v", ids, err)
+	}
+	for i := 1; i < len(ids); i++ {
+		if ids[i-1] <= ids[i] {
+			t.Fatal("IDs missing or repeated", ids)
+		}
+	}
+	if other, err := journal.PendingAttempts(ctx, "another owner", allowed); err != nil || other == nil || len(other) != 0 {
+		t.Fatalf("other owner: %v err=%v", other, err)
+	}
+	receipt, found, err := journal.LookupReceipt(ctx, "101")
+	if err != nil || !found {
+		t.Fatal("lost receipt during discovery", err)
+	}
+	if ok, err := journal.AcknowledgeReceipt(ctx, receipt, []byte("changed"), owner); err != nil || ok {
+		t.Fatal("accepted changed request", err)
+	}
+	if ok, err := journal.AcknowledgeReceipt(ctx, receipt, material, "another owner"); err != nil || ok {
+		t.Fatal("accepted wrong index", err)
+	}
+	var before, after string
+	readVersion := func(out *string) {
+		if err := db.QueryRow(`SELECT ctid::text FROM public.sl_receipts WHERE operation_id='101'`).Scan(out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, version := range []*string{&before, &after} {
+		if ok, err := journal.AcknowledgeReceipt(ctx, receipt, material, owner); err != nil || !ok {
+			t.Fatal("acknowledgment failed", err)
+		}
+		readVersion(version)
+	}
+	if before != after {
+		t.Fatal("acknowledgment retry rewrote the row")
+	}
+	ids, err = journal.PendingAttempts(ctx, owner, allowed)
+	if err != nil || len(ids) != 100 || ids[0] != "100" || ids[99] != "001" {
+		t.Fatalf("after acknowledgment: %v err=%v", ids, err)
+	}
+	if binding, raw, err := journal.ResumeRequest(ctx, "101", 100); err != nil || binding != "attempt" || string(raw) != "input" {
+		t.Fatal("acknowledgment removed the original receipt", err)
+	}
 }

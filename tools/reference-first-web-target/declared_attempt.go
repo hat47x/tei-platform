@@ -26,7 +26,7 @@ const declaredReceipts saveunit.ReceiptTable = "public.tei_update_receipts"
 // the write. The lookup path never returns a runnable command. In particular,
 // the current price and version are neither evidence nor inputs to a lookup.
 // resumed is what the journal kept for a lookup that sent no request of its own.
-func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, resumed *declaredResumeMaterial, call command.Invoker) (command.Invoker, bool) {
+func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup, acknowledge bool, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, resumed *declaredResumeMaterial, call command.Invoker) (command.Invoker, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	var stop command.Invoker
 	id, ok := declaredAttemptID(r.Header)
@@ -89,7 +89,7 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 		return stop, false
 	}
 	if !lookup {
-		if r.Header.Get("X-Tei-Resume-Required") == "1" {
+		if mode := r.Header.Get("X-Tei-Resume-Required"); mode != "" {
 			// Keep the key and a digest of the validated request. The values
 			// written, the values read, the version, transport credentials and
 			// browser state are never retained.
@@ -98,7 +98,12 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 				refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_REQUEST", "the original request cannot be retained")
 				return stop, false
 			}
-			executor.Store, err = journal.ForResumableAttempt(r.Context(), id, owner, 1, kept)
+			if mode == "2" {
+				pending := declaredPendingOwner(config, principal, subjectID, revision, update)
+				executor.Store, err = journal.ForPendingAttempt(r.Context(), id, owner, 1, kept, pending)
+			} else {
+				executor.Store, err = journal.ForResumableAttempt(r.Context(), id, owner, 1, kept)
+			}
 			if err != nil {
 				refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "RECEIPT_UNAVAILABLE", "this journal does not support resumption")
 				return stop, false
@@ -123,6 +128,19 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 	if !found || receipt.Owner != owner || receipt.Generation != 1 || receipt.Application != request.Application || receipt.Pattern != request.Pattern || !confirmedDeclaredChange(call, request, receipt.Applied) {
 		w.WriteHeader(http.StatusConflict)
 		_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "unknown", Code: "LOOKUP_NOT_RECORDED"})
+		return stop, false
+	}
+	if acknowledge {
+		// An acknowledgement comes with a restored material, so its encoding is
+		// what the save kept. A changed column is not acknowledged.
+		kept, _ := json.Marshal(material)
+		pending := declaredPendingOwner(config, principal, subjectID, revision, update)
+		if ok, err := journal.AcknowledgeReceipt(r.Context(), receipt, kept, pending); err != nil || !ok {
+			lookupUnavailable(w)
+			return stop, false
+		}
+		w.Header().Set("X-Tei-Attempt", id)
+		_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "acknowledged"})
 		return stop, false
 	}
 	w.Header().Set("X-Tei-Attempt", id)
@@ -203,24 +221,25 @@ func validResumeMode(h http.Header, lookup bool, writer string) bool {
 		return true
 	}
 	_, valid := declaredAttemptID(h)
-	return !lookup && writer != "" && len(values) == 1 && values[0] == "1" && valid
+	return !lookup && writer != "" && len(values) == 1 && (values[0] == "1" || values[0] == "2") && valid
 }
 
 // A resume envelope never supplies a business key. Read the kept key privately
 // and check its binding before any target-specific read. Normal scope, live
 // permissions and receipt verification still run afterward; the body becomes the
 // key alone, because that is all the scope check reads.
-func restoreDeclaredAttempt(w http.ResponseWriter, r *http.Request, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, store *saveunit.PostgresStore) (*declaredResumeMaterial, bool) {
+func restoreDeclaredAttempt(w http.ResponseWriter, r *http.Request, config declaredUpdateStartupConfig, update operations.DeclaredUpdate, revision, subjectID string, store *saveunit.PostgresStore) (resumed *declaredResumeMaterial, acknowledge, ok bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16+1))
 	var body map[string]json.RawMessage
 	if err != nil || len(raw) > 1<<16 || json.Unmarshal(raw, &body) != nil {
 		refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid lookup")
-		return nil, false
+		return nil, false, false
 	}
-	if string(body["resume"]) != "true" {
+	acknowledge = string(body["acknowledge"]) == "true"
+	if !acknowledge && string(body["resume"]) != "true" {
 		r.Body = io.NopCloser(bytes.NewReader(raw))
-		return nil, true
+		return nil, false, true
 	}
 	id, valid := declaredAttemptID(r.Header)
 	principal, ok := webcomposition.PrincipalFromContext(r.Context())
@@ -228,29 +247,29 @@ func restoreDeclaredAttempt(w http.ResponseWriter, r *http.Request, config decla
 	if !valid || !ok || subjectID == "" || config.Writer == "" || len(body) != 2 ||
 		json.Unmarshal(body[operations.DeclaredUpdateWorkspaceRevisionField], &generation) != nil || generation == "" || generation != revision {
 		refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_ATTEMPT", "invalid resume request")
-		return nil, false
+		return nil, false, false
 	}
 	journal, err := store.WithReceipts(declaredReceipts)
 	if err != nil {
 		refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "LOOKUP_UNAVAILABLE", "no receipt journal")
-		return nil, false
+		return nil, false, false
 	}
 	owner, kept, err := journal.ResumeRequest(r.Context(), id, 1<<16)
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "unknown", Code: "LOOKUP_UNAVAILABLE"})
-		return nil, false
+		return nil, false, false
 	}
 	material, matched := matchesDeclaredMaterial(kept, owner, config, principal, subjectID, id, revision, update)
 	if !matched {
 		w.WriteHeader(http.StatusConflict)
 		_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "unknown", Code: "LOOKUP_NOT_RECORDED"})
-		return nil, false
+		return nil, false, false
 	}
 	key, _ := json.Marshal(material.Key)
 	r.Body = io.NopCloser(bytes.NewReader(key))
-	return &material, true
+	return &material, acknowledge, true
 }
 
 // matchesDeclaredMaterial accepts only the exact kept form, with the complete

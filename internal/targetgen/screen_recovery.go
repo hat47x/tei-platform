@@ -27,7 +27,7 @@ function screenRemember(form, body, headers) {
       sessionStorage.removeItem(key);
       throw error;
     }
-    headers["X-Tei-Resume-Required"] = "1";
+    headers["X-Tei-Resume-Required"] = "2";
     headers["X-Tei-Attempt"] = attempt;
   } catch (error) {
     form.querySelector(".operation-answer").textContent = "このタブに試行を記録できないため送信しませんでした。";
@@ -62,8 +62,12 @@ function screenRecoveryResult(form, view, stale) {
     // Only an answer that settles the write settles the attempt. A conflict or
     // refusal may be the answer to a repeated POST whose first copy wrote.
     var settled = view.write !== "unknown" && view.write !== "not-established";
+    var saved = JSON.parse(sessionStorage.getItem(key));
+    if (saved && view.category === "confirmed") {
+      screenAcknowledge(form.getAttribute("action"), saved.attempt, slot);
+    }
     if (settled || (view.category !== "outcome-unknown" && view.category !== "failed")) {
-      screenForgetResume(JSON.parse(sessionStorage.getItem(key)));
+      screenForgetResume(saved);
     }
     if (settled) {
       sessionStorage.removeItem(key);
@@ -212,6 +216,26 @@ if (typeof document !== "undefined" && document.querySelectorAll) {
 // Browser storage is a locator, never proof. Neither the original inputs nor
 // credentials are needed here. Hashes partition the UI, not authorization.
 const screenResumeStorage = `
+// A result notification is separate from the write. If its delivery is
+// uncertain, the same receipt may be shown again; never retry the save.
+async function screenAcknowledge(route, attempt, slot) {
+  try {
+    var reply = await fetch(route + "/result", {
+      method:"POST", credentials:"same-origin", cache:"no-store", redirect:"error", keepalive:true,
+      headers:{"Content-Type":"application/json","X-Tei-Attempt":attempt,"X-Tei-Lookup":"1"},
+      body:JSON.stringify({acknowledge:true})
+    });
+    var result = await reply.json();
+    if (reply.status !== 200 || reply.headers.get("X-Tei-Attempt") !== attempt || result.status !== "acknowledged") {
+      throw new Error();
+    }
+    slot.dataset.acknowledged = "true";
+  } catch (error) {
+    slot.dataset.acknowledged = "false";
+    slot.appendChild(document.createTextNode(" 確認通知が届いたか不明です。一覧に再表示される場合があります。"));
+  }
+}
+
 function screenResumeEntries(source) {
   var entries = [];
   for (var i = 0; i < localStorage.length; i++) {
@@ -239,49 +263,44 @@ function screenUnresolved(source, row) {
 // A resumed confirmation belongs to the attempt, never to the current search.
 const screenResumePanel = `
 {{range $route, $source := .RecoverySources}}
-<section hidden data-recovery-list data-source="{{$source}}" data-route="{{$route}}">
+<section data-recovery-list data-source="{{$source}}" data-route="{{$route}}">
 <h2>保存結果の照会</h2>
-<p>このブラウザに残っている試行です。現在の検索結果とは別に、保存時の記録を照会します。</p>
+<p>端末を変えた場合や履歴を消した場合も、ログイン中の本人がこの保存先の記録を確認できます。</p>
+<button class="operation-discover" type="button">未確認の保存を探す</button>
+<p class="discovery-status" role="status"></p>
+<div class="recovery-entries"></div>
 </section>
 {{end}}
 {{if .RecoverySources}}<script>
 {{if not .OperationForms}}` + screenResumeStorage + `{{end}}
 document.querySelectorAll("[data-recovery-list]").forEach(function(panel) {
-  var entries;
-  try { entries = screenResumeEntries(panel.dataset.source); }
-  catch (error) {
-    panel.hidden = false;
-    panel.textContent = "このブラウザの未確認の保存を読み出せません。";
-    return;
-  }
-  entries.forEach(function(entry) {
-    var form = document.querySelector("form.operation[data-recovery]");
-    if (form) {
-      try {
-        var sameTab = JSON.parse(sessionStorage.getItem(screenAttemptKey(form)));
-        if (sameTab && sameTab.attempt === entry.attempt) { return; }
-      } catch (error) { return; }
-    }
-    panel.hidden = false;
+  var find = panel.querySelector(".operation-discover");
+  var note = panel.querySelector(".discovery-status");
+  var rows = panel.querySelector(".recovery-entries");
+  var route = panel.dataset.route;
+  var busy = false;
+  function show(entry) {
     var slot = document.createElement("div");
     slot.className = "operation-answer";
     slot.setAttribute("role", "status");
     slot.dataset.category = "outcome-unknown";
     slot.dataset.resendAllowed = "false";
-    var label = "試行 " + entry.attempt.slice(-8) + "　";
+    // Local hints have not yet been matched to the signed-in subject.
+    var label = entry.key ? "このブラウザの試行　" : "試行 " + entry.attempt.slice(-8) + "　";
     slot.textContent = label + "結果不明";
     var button = document.createElement("button");
     button.type = "button";
     button.className = "operation-lookup";
     button.textContent = "保存結果を照会";
-    panel.appendChild(slot);
-    panel.appendChild(button);
+    rows.appendChild(slot);
+    rows.appendChild(button);
     button.onclick = async function() {
-      if (button.disabled) { return; }
-      button.disabled = true;
+      if (busy || button.disabled) { return; }
+      busy = true;
+      find.disabled = button.disabled = true;
       try {
-        if (localStorage.getItem(entry.key) !== entry.raw) { throw new Error(); }
-        var response = await fetch(panel.dataset.route + "/result", {
+        if (entry.key && localStorage.getItem(entry.key) !== entry.raw) { throw new Error(); }
+        var response = await fetch(route + "/result", {
           method:"POST", credentials:"same-origin", cache:"no-store", redirect:"error",
           headers:{"Content-Type":"application/json", "X-Tei-Attempt":entry.attempt, "X-Tei-Lookup":"1"},
           body:JSON.stringify({resume:true})
@@ -289,19 +308,66 @@ document.querySelectorAll("[data-recovery-list]").forEach(function(panel) {
         var result = await response.json();
         if (response.status !== 200 || response.headers.get("X-Tei-Attempt") !== entry.attempt ||
             result.status !== "applied" || result.code !== "LOOKUP_CONFIRMED" ||
-            localStorage.getItem(entry.key) !== entry.raw) { throw new Error(); }
-        localStorage.removeItem(entry.key);
+            (entry.key && localStorage.getItem(entry.key) !== entry.raw)) { throw new Error(); }
         slot.removeAttribute("data-lookup-failed");
         slot.dataset.category = "confirmed";
         slot.textContent = label + "保存が確定しました。現在の内容は再検索して確認してください。";
         button.remove();
+        try {
+          localStorage.removeItem("tei.resume.v1." + entry.attempt);
+          var form = document.querySelector("form.operation[data-recovery]");
+          if (form) {
+            var key = screenAttemptKey(form);
+            var cached = JSON.parse(sessionStorage.getItem(key));
+            if (cached && cached.attempt === entry.attempt) { sessionStorage.removeItem(key); }
+          }
+        } catch (error) { /* An unavailable browser store cannot undo a confirmed result. */ }
+        await screenAcknowledge(route, entry.attempt, slot);
       } catch (error) {
         slot.dataset.lookupFailed = "true";
         slot.textContent = label + "元の保存結果を確認できません。再送せず、照会先と権限を確認してください。";
         button.disabled = false;
+      } finally {
+        busy = find.disabled = false;
       }
     };
-  });
+  }
+  find.onclick = async function() {
+    if (busy) { return; }
+    busy = find.disabled = true;
+    rows.replaceChildren();
+    note.textContent = "未確認の保存を確認しています。";
+    try {
+      var reply = await fetch(route + "/result", {
+        method:"POST", credentials:"same-origin", cache:"no-store", redirect:"error",
+        headers:{"Content-Type":"application/json","X-Tei-Lookup":"1"},
+        body:JSON.stringify({pending:true})
+      });
+      var list = await reply.json();
+      if (reply.status !== 200 || list.status !== "pending" || !Array.isArray(list.attempts)) { throw new Error(); }
+      list.attempts.forEach(function(id) { show({attempt:id}); });
+      note.textContent = list.attempts.length ?
+        "試行ごとに結果を照会してください。一度に最大100件表示します。" :
+        "この保存先で現在照会できる未確認の記録はありません。保存が行われなかったことを示すものではありません。";
+    } catch (error) {
+      rows.replaceChildren();
+      note.textContent = "一覧を取得できません。保存先と現在の権限を確認してください。";
+    } finally {
+      busy = find.disabled = false;
+    }
+  };
+  try {
+    screenResumeEntries(panel.dataset.source).forEach(function(entry) {
+      var form = document.querySelector("form.operation[data-recovery]");
+      if (form) {
+        var sameTab = JSON.parse(sessionStorage.getItem(screenAttemptKey(form)));
+        if (sameTab && sameTab.attempt === entry.attempt) { return; }
+      }
+      show(entry);
+    });
+  } catch (error) {
+    note.textContent = "ブラウザの記録を読み出せません。保存先から一覧を取得できます。";
+  }
 });
 </script>{{end}}
 `
