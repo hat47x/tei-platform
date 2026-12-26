@@ -1,10 +1,13 @@
 package operations
 
 import (
+	"regexp"
 	"testing"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	"tei/internal/ir"
+	"tei/internal/semantic"
 )
 
 var (
@@ -51,8 +54,8 @@ func TestTheSharedValueCheck(t *testing.T) {
 		{"std.text", text5, false, "あいうえお", "あいうえお"},
 		{"std.text", text5, false, "あいうえおか", refuse},
 		{"std.text", text5, false, "12345", "12345"},
-		{"std.text", text5, false, "12345 ", "12345 "},
-		{"std.text", text5, false, "12345  ", "12345  "},
+		{"std.text", text5, false, "12345 ", refuse},
+		{"std.text", text5, false, "12345  ", refuse},
 		{"std.text", text, false, "あいうえおか", "あいうえおか"},
 		// Decimal spelling.
 		{"std.decimal", number, false, "-1.50", "-1.50"},
@@ -109,6 +112,14 @@ func TestTheSharedValueCheck(t *testing.T) {
 		if refusal != nil {
 			got = refuse
 		}
+		// What the check accepts can be typed, one character after another.
+		if pattern := regexp.MustCompile(TypingPattern(core.CanonicalID(c.primitive), &c.column)); got != refuse {
+			for end := range c.raw + "." {
+				if !pattern.MatchString(c.raw[:end]) {
+					t.Errorf("%s %q is accepted but cannot be typed past %q (%s)", c.column.Storage, c.raw, c.raw[:end], pattern)
+				}
+			}
+		}
 		if got != c.want {
 			t.Errorf("%s valueRequired=%v %q = %v (%v), want %v", c.column.Storage, c.valueRequired, c.raw, got, refusal, c.want)
 		}
@@ -146,5 +157,80 @@ func TestTheSharedValueCheckNamesTheRefusalKind(t *testing.T) {
 		if refusal == nil || refusal.Code != c.code || refusal.Detail == "" {
 			t.Fatalf("%s %q: refusal=%+v, want code %q with a detail", c.primitive, c.raw, refusal, c.code)
 		}
+	}
+}
+
+// TestADigitPastTheDeclarationCannotBeTyped: a screen stops these at the key.
+func TestADigitPastTheDeclarationCannotBeTyped(t *testing.T) {
+	const opt = persistence.Optional
+	text5, number12, whole := column(persistence.StorageVarchar, opt, 5), column(persistence.StorageDecimal, opt, 12, 3), column(persistence.StorageInt64, opt)
+	number, moment := column(persistence.StorageDecimal, opt), column(persistence.StorageDateTimeTZ, opt)
+	for _, c := range []struct {
+		primitive core.CanonicalID
+		column    persistence.ColumnMapping
+		raw       string
+	}{
+		{"std.text", text5, "あいうえおか"},
+		{"std.text", text5, "12345 "},
+		{"std.decimal", number12, "1.2345"},
+		{"std.decimal", number12, "1000000000"},
+		{"std.decimal", number, "1e"},
+		{"std.decimal", number, "1_"},
+		{"std.identifier", whole, "1."},
+		{"std.datetime", moment, "2026-12-25T09:00:00.1234567"},
+		{"std.datetime", moment, "10000"},
+	} {
+		if pattern := TypingPattern(c.primitive, &c.column); pattern == "" || regexp.MustCompile(pattern).MatchString(c.raw) {
+			t.Errorf("%s %q can be typed (%s)", c.primitive, c.raw, pattern)
+		}
+	}
+}
+
+// The database gets varchar(n) from the attribute's max-length when the mapping
+// states no width, so the entrance reads the same n. Where both are stated, a
+// value has to satisfy both.
+func TestAnInputIsHeldToTheDeclaredLengthOfItsAttribute(t *testing.T) {
+	const varchar, text = persistence.StorageVarchar, persistence.StorageText
+	for _, c := range []struct {
+		name              string
+		storage           persistence.StorageType
+		attribute, column int // 0 states none
+		longest           int // 0 is without a limit
+	}{
+		{"the mapping leaves the width open", varchar, 3, 0, 3},
+		{"the column is wider", varchar, 3, 5, 3},
+		{"the column is narrower", varchar, 5, 3, 3},
+		{"the storage carries no width", text, 3, 0, 3},
+		{"only the column states one", varchar, 0, 3, 3},
+		{"neither states one", varchar, 0, 0, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			attribute := semantic.Attribute{ID: "shop.item.name"}
+			mapped := column(c.storage, persistence.Required)
+			mapped.Attribute = attribute.ID
+			if c.attribute > 0 {
+				attribute.MaxLength = &c.attribute
+			}
+			if c.column > 0 {
+				mapped.MaxLength = &c.column
+			}
+			world := ir.World{
+				Semantics:   []semantic.Namespace{{Data: []semantic.Data{{Attributes: []semantic.Attribute{attribute}}}}},
+				Persistence: []persistence.Mapping{{Columns: []persistence.ColumnMapping{mapped}}},
+			}
+			found := InputColumn(world, attribute.ID, string(c.storage), "")
+			for _, raw := range []string{"あいう", "あいうえ", "あいうえおか"} {
+				fits := c.longest == 0 || len([]rune(raw)) <= c.longest
+				if _, refusal := CheckInputValue("std.text", found, false, raw); (refusal == nil) != fits {
+					t.Errorf("save %q: refusal %v, want fits %v", raw, refusal, fits)
+				}
+				if typed := regexp.MustCompile(TypingPattern("std.text", found)).MatchString(raw); typed != fits {
+					t.Errorf("type %q: admitted %v, want %v", raw, typed, fits)
+				}
+			}
+			if stated := world.Persistence[0].Columns[0].MaxLength; (stated == nil) != (c.column == 0) || stated != nil && *stated != c.column {
+				t.Errorf("the mapping's own width became %v", stated)
+			}
+		})
 	}
 }
