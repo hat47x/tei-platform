@@ -59,6 +59,8 @@ type Preview struct {
 	UnchangedCollections []string                       `json:"unchangedCollections,omitempty"`
 	Impact               []changeanalysis.ImpactEdge    `json:"impact,omitempty"`
 	Unresolved           []changeanalysis.Unresolved    `json:"unresolved,omitempty"`
+	// ValidationWarnings are review evidence, not stage failures or Decision.Refusals.
+	ValidationWarnings []Diagnostic `json:"validationWarnings,omitempty"`
 }
 
 type evaluation struct {
@@ -202,21 +204,47 @@ func evaluate(root string, data []byte) (evaluation, error) {
 	})
 
 	run("validate", func() []Diagnostic {
-		known := map[string]bool{}
+		// 判断2: Error 側の注記と Review 指紋に使う鍵は、従来どおり
+		// code + "\x00" + message のままにする。subject を含めるのは
+		// 警告の「変更前から存在する」照合だけ。
+		knownErrors := map[string]bool{}
+		knownWarnings := map[Diagnostic]bool{}
 		for _, d := range before.diagnostics() {
-			known[d.Code+"\x00"+d.Message] = true
+			switch d.Severity {
+			case validation.Error:
+				knownErrors[d.Code+"\x00"+d.Message] = true
+			case validation.Warning:
+				knownWarnings[Diagnostic{Code: d.Code, Message: d.Message, Subject: formatSubject(d.Subject)}] = true
+			}
 		}
 		var out []Diagnostic
 		for _, d := range after.diagnostics() {
-			if d.Severity != validation.Error {
-				continue
+			switch d.Severity {
+			case validation.Warning:
+				item := Diagnostic{Code: d.Code, Message: d.Message, Subject: formatSubject(d.Subject)}
+				if knownWarnings[item] {
+					item.Message += "（変更前から存在する警告）"
+				}
+				ev.preview.ValidationWarnings = append(ev.preview.ValidationWarnings, item)
+			case validation.Error:
+				message := d.Message
+				if knownErrors[d.Code+"\x00"+d.Message] {
+					message += "（変更前から存在するerror）"
+				}
+				out = append(out, Diagnostic{Code: d.Code, Message: message, Subject: formatSubject(d.Subject)})
 			}
-			message := d.Message
-			if known[d.Code+"\x00"+d.Message] {
-				message += "（変更前から存在するerror）"
-			}
-			out = append(out, Diagnostic{Code: d.Code, Message: message, Subject: formatSubject(d.Subject)})
 		}
+		// A change in validator iteration order must not invalidate a confirmed Review.
+		warnings := ev.preview.ValidationWarnings
+		sort.Slice(warnings, func(i, j int) bool {
+			if warnings[i].Code != warnings[j].Code {
+				return warnings[i].Code < warnings[j].Code
+			}
+			if warnings[i].Subject != warnings[j].Subject {
+				return warnings[i].Subject < warnings[j].Subject
+			}
+			return warnings[i].Message < warnings[j].Message
+		})
 		return out
 	})
 

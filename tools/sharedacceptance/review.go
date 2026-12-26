@@ -127,18 +127,29 @@ func buildReviewProjection(ev evaluation) ReviewProjection {
 		Title:    "例外・診断",
 		Coverage: reviewCoveragePartial,
 		Sources:  []string{"preview.stages[*].diagnostics", "candidate.evidence[*].artifact"},
-		Note:     "受入stageと添付Evaluation artifactのdiagnosticを表示します。Evaluationのpass / fail / unknownは根拠であり、それ自体からAccept / Rejectを自動導出しません",
+		Note:     "受入stageと添付Evaluation artifactのdiagnosticを表示します。Evaluationのpass / fail / unknownは根拠であり、それ自体からAccept / Rejectを自動導出しません。validate warning: は保存を妨げない警告、validate: などの stage 診断は拒否の根拠です",
 	}
-	diagnosticCount := 0
+	errorCount := 0
+	warningCount := 0
 	evaluationCount := 0
+	addDiagnostic := func(label string, diagnostic Diagnostic) {
+		item := label + ": " + diagnostic.Code + " - " + diagnostic.Message
+		if diagnostic.Subject != "" {
+			item += " (" + diagnostic.Subject + ")"
+		}
+		a3.Items = append(a3.Items, item)
+	}
 	for _, stage := range p.Stages {
 		for _, diagnostic := range stage.Diagnostics {
-			diagnosticCount++
-			item := stage.Name + ": " + diagnostic.Code + " - " + diagnostic.Message
-			if diagnostic.Subject != "" {
-				item += " (" + diagnostic.Subject + ")"
-			}
-			a3.Items = append(a3.Items, item)
+			errorCount++
+			addDiagnostic(stage.Name, diagnostic)
+		}
+	}
+	if len(p.ValidationWarnings) > 0 {
+		a3.Sources = append(a3.Sources, "preview.validationWarnings")
+		for _, warning := range p.ValidationWarnings {
+			warningCount++
+			addDiagnostic("validate warning", warning)
 		}
 	}
 	for _, evidence := range ev.candidate.Evidence {
@@ -158,13 +169,13 @@ func buildReviewProjection(ev evaluation) ReviewProjection {
 			evidence.Artifact.ArtifactFingerprint,
 		))
 		for _, diagnostic := range evaluation.Diagnostics {
-			diagnosticCount++
+			errorCount++
 			a3.Items = append(a3.Items, "semantic evaluation: "+diagnostic.Code+" - "+diagnostic.Message)
 		}
 	}
-	a3.Summary = fmt.Sprintf("diagnostic %d件 / semantic evaluation %d件", diagnosticCount, evaluationCount)
+	a3.Summary = fmt.Sprintf("error %d件 / warning %d件 / semantic evaluation %d件", errorCount, warningCount, evaluationCount)
 	if len(a3.Items) == 0 {
-		a3.Items = []string{"受入stageのerror diagnosticなし / semantic evaluation artifactなし"}
+		a3.Items = []string{"受入stageのerror diagnosticなし / warningなし / semantic evaluation artifactなし"}
 	}
 	review.Sections = append(review.Sections, a3)
 
