@@ -3,11 +3,13 @@ package command_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"testing"
 
 	"tei/internal/command"
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/saveunit"
 	"tei/internal/semantic"
 )
@@ -107,6 +109,102 @@ func TestSpellingsOfOneIntegerKeyNameOneRow(t *testing.T) {
 			t.Logf("OBS|%s|rows=%s|err=%v", trial.name, got, err)
 			if got != trial.want || (err == nil) != trial.ok {
 				t.Errorf("rows=%q err=%v, want %q and success=%t", got, err, trial.want, trial.ok)
+			}
+		})
+	}
+	otherKeySpellings(t, dsn)
+}
+
+// The same holds for every other type whose column reads several spellings as
+// one value. A spelling without a canonical text is refused before any write.
+func otherKeySpellings(t *testing.T, dsn string) {
+	for _, trial := range []struct {
+		storage                     persistence.StorageType
+		column, one, again, another string
+		want                        string // the resource of one and again
+		refused                     []string
+	}{
+		{persistence.StorageDecimal, "numeric(10,2)", "1.0", "+01.00", "1.01", "partner=A/line=1", []string{"1e0", "1_0", "NaN", ""}},
+		{persistence.StorageDate, "date", "2026-12-01", "2026-12-01", "2026-12-02", "partner=A/line=2026-12-01", []string{"20261201", "2026-12-01T00:00:00Z", "Dec 1 2026"}},
+		{persistence.StorageDateTimeTZ, "timestamptz", "2026-12-01T00:00:00Z", "2026-12-01T09:00:00+09:00", "2026-12-01T00:00:00.000001Z", "partner=A/line=2026-12-01T00:00:00.000000Z", []string{"2026-12-01 00:00:00"}},
+		{persistence.StorageBoolean, "boolean", "true", "t", "false", "partner=A/line=true", []string{"yes", "on"}},
+	} {
+		t.Run(string(trial.storage), func(t *testing.T) {
+			// A connection keeps the statements it prepared for the last column type.
+			db, err := sql.Open("pgx", dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			world := compositeTextKeyWorld(false)
+			world.Persistence[0].Columns[1].Storage = trial.storage
+			mappings, err := command.PostgresMappingsFromWorld(world)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store, err := saveunit.NewPostgresStore(db, compositeTextKeySemantics{world}, mappings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := func(line string) (string, error) {
+				return command.PostgresEffectKey(world, command.Request{Application: "orders", Pattern: "orders.line_delete", Capability: "orders.line.delete",
+					Inputs: map[string]string{"partner": "A", "line": line}}, &semantic.DataEffect{Kind: semantic.DataEffectDelete, Data: "orders.line"})
+			}
+			for _, line := range []string{trial.one, trial.again} {
+				encoded, err := key(line)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, _ := saveunit.KeyResource(encoded); got != trial.want {
+					t.Errorf("resource of %q = %q, want %q", line, got, trial.want)
+				}
+			}
+			for _, line := range trial.refused {
+				if got, err := key(line); err == nil {
+					t.Errorf("%q named %q, want a refusal", line, got)
+				}
+			}
+			for _, statement := range []string{
+				`drop table if exists public.pg_ctk_lines`,
+				`create table public.pg_ctk_lines (partner varchar(32) not null, line ` + trial.column + ` not null, note varchar(32) not null, primary key (partner, line))`,
+				`insert into public.pg_ctk_lines values ('A','` + trial.one + `','before'), ('A','` + trial.another + `','before')`,
+			} {
+				if _, err := db.Exec(statement); err != nil {
+					t.Fatal(err)
+				}
+			}
+			save := func(lines ...string) string {
+				unit := &saveunit.SaveUnit{Application: "orders", Pattern: "orders.line_update", World: command.WorldSemantics{World: world}}
+				for _, line := range lines {
+					encoded, err := key(line)
+					if err != nil {
+						t.Fatal(err)
+					}
+					unit.Changes = append(unit.Changes, saveunit.EntityChange{Data: "orders.line", Kind: saveunit.ChangeKindUpdate, Key: encoded,
+						Fields: saveunit.PatchSet{"orders.line.note": {Value: &line}}})
+				}
+				_, err := saveunit.NewSaver(saveunit.WithStore(store), saveunit.WithUnitOfWork(store.UnitOfWork()), saveunit.WithWorld(command.WorldSemantics{World: world})).Save(context.Background(), unit)
+				var got string
+				if scan := db.QueryRow(`select string_agg(note, ' ' order by line = '` + trial.another + `') from public.pg_ctk_lines`).Scan(&got); scan != nil {
+					t.Fatal(scan)
+				}
+				if err != nil {
+					var refused *saveunit.SaveError
+					if errors.As(err, &refused) {
+						return refused.Code + " " + got
+					}
+					return err.Error() + " " + got
+				}
+				return got
+			}
+			if got, want := save(trial.one, trial.again), "SAVE_DUPLICATE_KEY before before"; got != want {
+				t.Errorf("one row twice: %q, want %q", got, want)
+			}
+			if got, want := save(trial.again), trial.again+" before"; got != want {
+				t.Errorf("the other spelling: %q, want %q", got, want)
+			}
+			if got, want := save(trial.one, trial.another), trial.one+" "+trial.another; got != want {
+				t.Errorf("two rows: %q, want %q", got, want)
 			}
 		})
 	}
