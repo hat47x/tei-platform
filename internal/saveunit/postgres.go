@@ -656,18 +656,12 @@ func (s *PostgresStore) ReadSnapshot(keys []EntityKey) (StoreSnapshot, error) {
 }
 
 // DetailDigest reads the current digest of one detail set inside the caller's
-// transaction, so the comparison and the write cannot be separated by a
-// concurrent change.
+// transaction.
 //
-// The digest is this store's own canonicalization: the child table's rows
-// rendered by the database in a fixed order (the child key's columns) and
-// concatenated, then hashed here. It is derived from the declarations — the
-// mapping names the table and the columns, the relation names the parent/child
-// key correspondence — so no application-side SQL is involved.
-//
-// A caller must present a digest this store produced. The value is opaque: it
-// is a guard over the read-to-save window, not a row version (a set restored to
-// its original rows reproduces the digest).
+// The value is defined by internal/detaildigest, and the statement by
+// DetailDigestQueryFor; both come from the declarations, so no application-side
+// SQL is involved. It is a guard over the read-to-save window, not a row version
+// (a set restored to its original rows reproduces the digest).
 //
 // The parent row is locked before the set is read, in a statement of its own: a
 // writer that also locks the parent is waited for, and its rows are then seen.
