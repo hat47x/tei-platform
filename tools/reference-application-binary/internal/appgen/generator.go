@@ -11,10 +11,6 @@ const templatesDir = "templates"
 
 // Generate writes generated Go source files into outDir.
 func Generate(ctx *GenerationContext, outDir string) ([]string, error) {
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return nil, fmt.Errorf("mkdir output: %w", err)
-	}
-
 	if ctx.BuildArtifactDigest == "" {
 		ctx.BuildArtifactDigest = "sha256:PLACEHOLDER"
 	}
@@ -31,18 +27,27 @@ func Generate(ctx *GenerationContext, outDir string) ([]string, error) {
 		"migrations.go":  "migrations.go.tmpl",
 	}
 
-	var written []string
+	// Render everything before writing anything: a template that fails must not
+	// leave new files next to the ones of an earlier generation.
+	rendered := map[string]string{}
 	for dst, tmpl := range files {
 		src, err := os.ReadFile(filepath.Join(templatesDir, tmpl))
 		if err != nil {
 			return nil, fmt.Errorf("read template %s: %w", tmpl, err)
 		}
-		rendered, err := renderTemplate(tmpl, string(src), ctx)
+		rendered[dst], err = renderTemplate(tmpl, string(src), ctx)
 		if err != nil {
 			return nil, fmt.Errorf("render %s: %w", tmpl, err)
 		}
+	}
+
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return nil, fmt.Errorf("mkdir output: %w", err)
+	}
+	var written []string
+	for dst, content := range rendered {
 		path := filepath.Join(outDir, dst)
-		if err := os.WriteFile(path, []byte(rendered), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 			return nil, fmt.Errorf("write %s: %w", path, err)
 		}
 		written = append(written, path)
