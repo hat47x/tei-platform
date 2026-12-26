@@ -19446,7 +19446,8 @@ function previewRequiredEditDraft(inspection, selected2, catalog, workspaceHint,
 var EXPECTED_LIMIT_PHRASES = [
   "no current operational value",
   "read-only",
-  "the initial value is design data"
+  "the initial value is design data",
+  "authoring candidate; this view is not accepted meaning and carries no Owner acceptance"
 ];
 var OWNER_MARKS = ["design", "operation", "environment"];
 function readSettingsDesignView(raw) {
@@ -19477,6 +19478,10 @@ function readSettingsDesignView(raw) {
       const r = row;
       if (typeof r.name !== "string" || typeof r.type !== "string") return null;
       if (typeof r.required !== "boolean" || typeof r.hasInitial !== "boolean")
+        return null;
+      if (r.secret !== void 0 && typeof r.secret !== "boolean")
+        return null;
+      if (r.secret === true && (r.hasInitial || r.initial !== void 0))
         return null;
       rows.push({
         name: r.name,
@@ -20246,6 +20251,8 @@ async function loadWorkspace() {
   pinnedVersion = null;
   element("xead-result").replaceChildren();
   element("xead-status").textContent = "\u672A\u53D6\u5F97";
+  element("settings-result").replaceChildren();
+  element("settings-status").textContent = "\u672A\u53D6\u5F97";
   commandContext = panel.beginContext();
   ++inspectionEpoch;
   selected = null;

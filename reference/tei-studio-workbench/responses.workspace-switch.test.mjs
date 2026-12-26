@@ -108,3 +108,25 @@ for (const lateOutcome of ["success", "failure"]) {
     scope.dispose();
   });
 }
+
+for (const lateOutcome of ["success", "failure"]) {
+  test("Workspace switch discards the previous settings result and late " + lateOutcome, async () => {
+    const scope = createResponseScope();
+    const old = deferred();
+    const view = { rows: ["A previous settings"], status: "A read" };
+    const success = rows => { view.rows = rows; view.status = "read"; };
+    const failure = () => { view.rows = []; view.status = "failed"; };
+    const pending = scope.run("settings", () => old.promise, success, failure);
+
+    scope.reset();
+    view.rows = [];
+    view.status = "未取得";
+    assert.deepEqual(view, { rows: [], status: "未取得" });
+    await scope.run("settings", async () => ["B settings"], success, failure);
+    if (lateOutcome === "success") old.resolve(["A stale settings"]);
+    else old.reject(new Error("A Host failed"));
+    assert.equal(await pending, false);
+    assert.deepEqual(view, { rows: ["B settings"], status: "read" });
+    scope.dispose();
+  });
+}
