@@ -1239,6 +1239,9 @@ func Generate(opts Options) (Application, error) {
 			}
 			detailBindings[input.Parameter] = source
 		}
+		if warning := detailLinkKeyWarning(*reader, selected, detailBindings); warning != "" {
+			warnings = append(warnings, warning)
+		}
 	}
 	// The Filter owns the initial value. A caller that wants the generated list
 	// screen to use it names that Application Pattern explicitly; the reader's
@@ -1699,4 +1702,36 @@ func (r Resources) anyRowBinding(rule semantic.Validation, operator semantic.Ope
 		binding.PartialWrite = "confirms on some rows"
 	}
 	return binding, nil
+}
+
+// detailLinkKeyWarning reports a detail link that does not carry the list row's
+// whole business key. Such a link is not refused: a detail about the row's
+// parent or another related entity passes that entity's key instead. Without
+// the warning, though, nothing says that several list rows can open the same
+// detail and that the detail cannot tell which of them was chosen.
+//
+// It compares the bindings only. That the detail Query uses the values it is
+// given to find the same row is not established here.
+func detailLinkKeyWarning(list, detail Reader, bindings map[string]string) string {
+	if len(list.KeyAttributes) == 0 {
+		return fmt.Sprintf(
+			"reader %s has no resolved business key, so for the detail reader %s whether the link identifies the list row is not established",
+			list.ID, detail.ID)
+	}
+	carried := make(map[string]bool, len(bindings))
+	for _, source := range bindings {
+		carried[source] = true
+	}
+	var missing []string
+	for _, key := range list.KeyAttributes {
+		if !carried[string(key)] {
+			missing = append(missing, string(key))
+		}
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(
+		"the link from reader %s to the detail reader %s does not carry the whole business key of the list row (not bound: %s), so different list rows can open the same detail and it cannot tell which row was chosen; bind them if the detail is about the chosen row",
+		list.ID, detail.ID, strings.Join(missing, ", "))
 }
