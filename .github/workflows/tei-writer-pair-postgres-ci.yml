@@ -12,6 +12,7 @@ on:
     branches: [main]
     paths:
       - 'tools/reference-first-web-target/**'
+      - 'internal/command/**'
       - 'internal/operations/**'
       - 'internal/targetgen/**'
       - 'internal/saveunit/**'
@@ -25,6 +26,7 @@ on:
     branches: [main]
     paths:
       - 'tools/reference-first-web-target/**'
+      - 'internal/command/**'
       - 'internal/operations/**'
       - 'internal/targetgen/**'
       - 'internal/saveunit/**'
