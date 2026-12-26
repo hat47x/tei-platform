@@ -107,6 +107,12 @@ func runDecideCommandWithRecord(workspacePath, operatorID, values, recordPath st
 		}
 	}
 	writeDecisionText(out, decision, inference)
+	if len(derivedInputs) != 0 {
+		report := makeDecisionReport(decision, inference, ordered.Predecessors, derivedInputs)
+		if err := writeDecisionDerivedCausesText(out, report); err != nil {
+			return decideFailure(resultCodeDecideFailed, 2, err)
+		}
+	}
 	return nil
 }
 
@@ -282,13 +288,25 @@ type decisionReport struct {
 //
 // Rules are the references the mark declares, in written order. They are not
 // the set the evaluation reached: an earlier rule that is not satisfied ends the
-// conjunction, so a later declared rule may not have been read at all. The
-// separate record of which rules were evaluated is #8141's remaining item.
+// conjunction, so a later declared rule may not have been read at all.
+// EvaluatedRules and UndecidedReasons describe this derivation, not a later
+// value supplied by a predecessor. ReplacedByPredecessor names that source
+// even when it could not supply an answer.
 type decisionDerivedReport struct {
-	Input     string   `json:"input"`
-	Rules     []string `json:"rules"`
-	Value     string   `json:"value,omitempty"`
-	Undecided string   `json:"undecided,omitempty"`
+	Input                 string                           `json:"input"`
+	Rules                 []string                         `json:"rules"`
+	Value                 string                           `json:"value,omitempty"`
+	Undecided             string                           `json:"undecided,omitempty"`
+	EvaluatedRules        []string                         `json:"evaluatedRules"`
+	UndecidedReasons      []decisionDerivedUndecidedReport `json:"undecidedReasons,omitempty"`
+	ReplacedByPredecessor string                           `json:"replacedByPredecessor,omitempty"`
+}
+
+type decisionDerivedUndecidedReport struct {
+	Rule      string `json:"rule"`
+	Reason    string `json:"reason"`
+	Attribute string `json:"attribute,omitempty"`
+	Relation  string `json:"relation,omitempty"`
 }
 
 // decisionRowReasonReport is why one row applies or does not.
@@ -368,12 +386,28 @@ func makeDecisionReport(decision workspace.DecisionTable, inference workspace.De
 		report.Predecessors = append(report.Predecessors, makeDecisionPredecessor(predecessor))
 	}
 	for _, input := range derived {
-		report.Derived = append(report.Derived, decisionDerivedReport{
-			Input:     input.Input,
-			Rules:     decisionDerivedRuleNames(input.Rules),
-			Value:     input.Value,
-			Undecided: input.Undecided,
-		})
+		entry := decisionDerivedReport{
+			Input:          input.Input,
+			Rules:          decisionDerivedRuleNames(input.Rules),
+			Value:          input.Value,
+			Undecided:      input.Undecided,
+			EvaluatedRules: decisionDerivedRuleNames(input.EvaluatedRules),
+		}
+		for _, cause := range input.UndecidedReasons {
+			entry.UndecidedReasons = append(entry.UndecidedReasons, decisionDerivedUndecidedReport{
+				Rule:      string(cause.Rule),
+				Reason:    string(cause.Cause.Reason),
+				Attribute: string(cause.Cause.Attribute),
+				Relation:  string(cause.Cause.Relation),
+			})
+		}
+		for _, predecessor := range report.Predecessors {
+			if predecessor.Input == entry.Input {
+				entry.ReplacedByPredecessor = predecessor.Operator
+				break
+			}
+		}
+		report.Derived = append(report.Derived, entry)
 	}
 	return report
 }
@@ -440,6 +474,43 @@ func writeDecisionText(out io.Writer, decision workspace.DecisionTable, inferenc
 		}
 		fmt.Fprintf(out, "%s\tundecided (%s)\n", decision.Operator, strings.Join(parts, "; "))
 	}
+}
+
+// writeDecisionDerivedCausesText supplements the final undecided answer with
+// observed record causes only when the record still supplies the input.
+func writeDecisionDerivedCausesText(out io.Writer, report decisionReport) error {
+	if report.Outcome != string(workspace.DecisionUndecided) {
+		return nil
+	}
+	for _, input := range report.Derived {
+		if input.Value != "" || input.ReplacedByPredecessor != "" {
+			continue
+		}
+		unresolved := false
+		for _, name := range report.Unread {
+			unresolved = unresolved || name == input.Input
+		}
+		for _, name := range report.Missing {
+			unresolved = unresolved || name == input.Input
+		}
+		if !unresolved {
+			continue
+		}
+		for _, cause := range input.UndecidedReasons {
+			if _, err := fmt.Fprintf(out, "derived %s: rule %s: %s (attribute %s", input.Input, cause.Rule, cause.Reason, cause.Attribute); err != nil {
+				return err
+			}
+			if cause.Relation != "" {
+				if _, err := fmt.Fprintf(out, ", relation %s", cause.Relation); err != nil {
+					return err
+				}
+			}
+			if _, err := fmt.Fprintln(out, ")"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // joinDecisionRows writes row numbers for a business reader.
