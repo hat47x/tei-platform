@@ -38,12 +38,12 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"slices"
 	"strings"
+	"time"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/database/sqlgen"
 	postgresdialect "tei/internal/database/sqlgen/postgres"
-	"tei/internal/detaildigest"
 	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/operations"
@@ -492,7 +492,7 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		if !ok {
 			return capabilityinvoke.BusinessResult{}, fmt.Errorf("expected state names %s, which mapping %s does not store", attribute, mapping.ID)
 		}
-		boundValue, canonicalErr := canonicalAdapterValue(column, value)
+		boundValue, canonicalErr := expectedAdapterValue(column, value)
 		if canonicalErr != nil {
 			return capabilityinvoke.BusinessResult{}, fmt.Errorf("bind expected %s: %w", attribute, canonicalErr)
 		}
@@ -683,10 +683,7 @@ func (a *Adapter) keyConditions(mapping persistence.Mapping, values map[string]a
 func canonicalAdapterValue(column persistence.ColumnMapping, value any) (any, error) {
 	switch column.Storage {
 	case persistence.StorageDate, persistence.StorageDateTimeTZ:
-		canonical, err := detaildigest.CanonicalValue(detaildigest.Column{
-			Attribute: string(column.Attribute),
-			Storage:   column.Storage,
-		}, value)
+		canonical, err := canonicalInputValue(column, value)
 		if err != nil {
 			return nil, err
 		}
@@ -697,6 +694,19 @@ func canonicalAdapterValue(column persistence.ColumnMapping, value any) (any, er
 	default:
 		return value, nil
 	}
+}
+
+// expectedAdapterValue is the value a stored column is compared with. A moment
+// held as a time.Time means the same in every session, so a stored one before
+// the years a caller may write is still compared (C01 8080713430). A text
+// expected value keeps the canonical-moment rule; strings that do not name an
+// in-range UTC instant are refused (C01 8081850818). Date and other storages
+// keep the same canonicalization as a written value.
+func expectedAdapterValue(column persistence.ColumnMapping, value any) (any, error) {
+	if _, instant := value.(time.Time); instant && column.Storage == persistence.StorageDateTimeTZ {
+		return value, nil
+	}
+	return canonicalAdapterValue(column, value)
 }
 
 // exec runs one statement in its own transaction and reports how many rows it

@@ -30,4 +30,38 @@ func TestADateAndAMomentValueUseTheCanonicalFormBeforeBinding(t *testing.T) {
 	if got, err := canonicalAdapterValue(persistence.ColumnMapping{Column: "score", Storage: persistence.StorageInt64}, int64(7)); err != nil || got != int64(7) {
 		t.Fatalf("another storage changed: %#v (%v)", got, err)
 	}
+
+	// #9447: a stored moment before the years a caller may write still has a
+	// canonical text for comparison; the same time.Time must not pass as a value
+	// to write. A text moment outside the years is refused for comparison too.
+	oldMoments := []time.Time{
+		time.Date(0, 12, 31, 15, 0, 0, 0, time.UTC),
+		time.Date(-1, 1, 2, 0, 0, 0, 0, time.UTC),
+		time.Date(10000, 1, 2, 0, 0, 0, 0, time.UTC),
+	}
+	for _, instant := range oldMoments {
+		if _, err := canonicalAdapterValue(momentColumn, instant); err == nil {
+			t.Fatalf("a written moment outside the years was accepted: %v", instant)
+		}
+		got, err := expectedAdapterValue(momentColumn, instant)
+		if err != nil {
+			t.Fatalf("an expected stored moment outside the years was refused: %v: %v", instant, err)
+		}
+		if expectedTime, ok := got.(time.Time); !ok || !expectedTime.Equal(instant) {
+			t.Fatalf("expected moment %v became %#v, want the same time.Time", instant, got)
+		}
+	}
+	for _, text := range []string{"0001-01-01T00:00:00+09:00", "9999-12-31T23:59:59-09:00"} {
+		if _, err := expectedAdapterValue(momentColumn, text); err == nil {
+			t.Fatalf("a text moment outside the UTC years was accepted as an expectation: %q", text)
+		}
+	}
+	if got, err := expectedAdapterValue(momentColumn, "9999-12-31T23:59:59Z"); err != nil || got != "9999-12-31T23:59:59.000000Z" {
+		t.Fatalf("the last in-range moment became %#v (%v)", got, err)
+	}
+	for _, instant := range []time.Time{time.Date(1, 1, 2, 0, 0, 0, 0, time.UTC), time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC)} {
+		if _, err := canonicalAdapterValue(momentColumn, instant); err != nil {
+			t.Fatalf("an in-range moment was refused for writing: %v: %v", instant, err)
+		}
+	}
 }
