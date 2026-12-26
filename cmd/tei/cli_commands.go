@@ -535,9 +535,10 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "  -database string\n    \tdatabase ID the Contract Query belongs to\n")
 			fmt.Fprintf(&out, "  -query string\n    \tQuery name to call\n")
 			fmt.Fprintf(&out, "  -provider string\n    \tdatabase provider; this binary composes PostgreSQL only (default postgres)\n")
+			fmt.Fprintf(&out, "  -execution-form string\n    \texecution form to call: database-function (default) or native-sql; never inferred from what is declared\n")
 			fmt.Fprintf(&out, "  -input-json string\n    \tJSON object of Contract Query inputs; type and nullability come from the declaration\n")
 			fmt.Fprintf(&out, "  -out string\n    \twrite the answer here instead of stdout\n")
-			fmt.Fprintf(&out, "\ncalls one declared PostgreSQL database-function realization through the same\nSQL runner and result mapping the product read path uses, inside a server-enforced\nread-only transaction. The DSN comes from TEI_DB_CALL_PG_DSN, not from the Workspace.\nThe answer lists the rows the function returned; it does not prove the function body,\nits grant coverage or its semantics.\n")
+			fmt.Fprintf(&out, "\ncalls one declared PostgreSQL database-function (or, with -execution-form native-sql, native SQL) realization through the same\nSQL runner and result mapping the product read path uses, inside a server-enforced\nread-only transaction. The DSN comes from TEI_DB_CALL_PG_DSN, not from the Workspace.\nThe answer lists the rows the function or SQL returned; it does not prove its body,\nits grant coverage or its semantics.\n")
 			return out.String()
 		}
 		if command == "db-measure" {
@@ -803,7 +804,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"database-compatibility":            {"application", "deployment", "state"},
 	"database-reconcile":                {"actual", "database", "history", "history-dsn", "observation", "provider"},
 	"db-realization-plan":               {"database", "measurement", "out", "provider", "query", "workspace"},
-	"db-call":                           {"database", "input-json", "out", "provider", "query", "workspace"},
+	"db-call":                           {"database", "execution-form", "input-json", "out", "provider", "query", "workspace"},
 	"db-callables":                      {"catalog-schema", "check-declarations", "out", "workspace"},
 	"db-measure":                        {"database", "dataset-digest", "expected-rows", "input-json", "out", "provider", "query", "records-dir", "samples", "workload-digest", "workspace"},
 	"dbcheck":                           {"dsn"},
