@@ -97,7 +97,8 @@ export async function launchDevice({ ports, chromium }) {
     child = spawn("docker", [
       "run", "--pull=never", "--rm", "-i", "--init", "--name", name,
       "--network", name, "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-      "--user", process.getuid() + ":" + process.getgid(), "--pids-limit=192",
+      // The limit also counts threads. Chromium was measured at 196 to 200 here.
+      "--user", process.getuid() + ":" + process.getgid(), "--pids-limit=512",
       "--tmpfs", "/tmp:rw,nosuid,nodev,size=384m,mode=1777", "--env", "HOME=/tmp",
       ...mount(links, "/links"), ...mount(fileURLToPath(import.meta.url), "/guest.mjs"),
       ...mount(process.execPath, "/node"), ...mount(root, "/chromium"),
