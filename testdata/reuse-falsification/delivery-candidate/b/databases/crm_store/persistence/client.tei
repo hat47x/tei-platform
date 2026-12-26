@@ -1,0 +1,14 @@
+persist crm_store.client {
+    database crm_store
+    semantic crm.client
+    table app.clients
+
+    column crm.client.building -> bld storage varchar optional
+    column crm.client.street -> st storage varchar optional
+    column crm.client.tel -> tel storage varchar optional
+    column crm.client.zip -> zip storage varchar optional
+    column crm.client.label -> label storage varchar required
+    column crm.client.client_ref -> cref storage varchar required
+
+    primary-key crm.client.client_ref
+}

@@ -11,12 +11,19 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"html"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +33,7 @@ import (
 	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/driver"
+	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/realization"
 	"tei/internal/saveunit"
@@ -514,4 +522,778 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 		t.Fatalf("normal-start declared update changed the wrong rows:\n got %v\nwant %v", after, want)
 	}
 	_ = stderr
+}
+
+// A Capability input whose name is bound to another attribute is refused where
+// the declaration becomes a declared update: CLI generation and Host wiring.
+// The positive declaration is exercised by the existing generated-app -> Host
+// tests.
+func TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring(t *testing.T) {
+	root := normalStartWorkspace(t)
+	patternPath := filepath.Join(root, "applications", "order-entry", "patterns", "line-update-http.tei")
+	raw, err := os.ReadFile(patternPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const original = "            input unit_price sales.order_line.unit_price\n"
+	const misbound = "            input unit_price sales.order_line.quantity\n"
+	if strings.Count(string(raw), original) != 1 {
+		t.Fatalf("line-update-http does not hold the original unit_price binding exactly once")
+	}
+	if err := os.WriteFile(patternPath, []byte(strings.Replace(string(raw), original, misbound, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The misbound declaration still loads and validates; only the update
+	// derivation refuses it, before either entry can generate or listen.
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatalf("the misbound declaration no longer reaches the derivation boundary: %v", err)
+	}
+	db := normalStartDB(t)
+	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+	want := "input unit_price is bound to attribute sales.order_line.quantity"
+	_, err = buildDeclaredUpdateWiring(
+		configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
+	)
+	if err == nil || !strings.Contains(err.Error(), want) ||
+		!strings.Contains(err.Error(), "request field named unit_price is attribute sales.order_line.unit_price") {
+		t.Fatalf("Host wiring error=%v, want the misbound Capability input refused with both attributes", err)
+	}
+
+	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
+	cli := filepath.Join(t.TempDir(), "tei")
+	if runtime.GOOS == "windows" {
+		cli += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", cli, "./cmd/tei")
+	build.Dir = repo
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build tei CLI: %v\n%s", err, out)
+	}
+	dest := filepath.Join(t.TempDir(), "app")
+	out, err := exec.Command(cli, "target",
+		"-workspace", root, "-out", dest, "-module", "example.com/misbound-proof",
+		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
+		"-operation", normalStartOperationID, "-build", "-no-checkout",
+	).CombinedOutput()
+	if err == nil {
+		t.Fatalf("CLI generated a misbound declared update: %s", out)
+	}
+	if !strings.Contains(string(out), want) {
+		t.Fatalf("CLI generation error does not name the misbinding: %v\n%s", err, out)
+	}
+}
+
+// An attribute that the Contract permits writing but no Capability input names
+// is not this operation's request field. It is removed from the request
+// projection, so CLI generation and Host wiring stay usable for operations
+// sharing that write scope, while an explicit memo field is refused before any
+// write instead of being silently dropped.
+func TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest(t *testing.T) {
+	root := normalStartWorkspace(t)
+	edit := func(path, old, replacement string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), old) != 1 {
+			t.Fatalf("%s does not hold %q exactly once", path, old)
+		}
+		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), old, replacement, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Add a writable attribute to the Contract and mapping but to no Capability
+	// input or command binding. It stays a permitted Database Contract write,
+	// but this operation's request must not offer it.
+	edit("semantic/sales/order.tei",
+		"    attribute version type std.integer\n}",
+		"    attribute version type std.integer\n    attribute memo type std.text\n}")
+	edit("databases/sales-core/persistence/order-line.tei",
+		"    column sales.order_line.version -> row_version storage int64 required\n",
+		"    column sales.order_line.version -> row_version storage int64 required\n    column sales.order_line.memo -> memo storage varchar optional\n")
+	edit("databases/sales-core/contracts/order-line.tei",
+		"    write sales.order_line.unit_price\n",
+		"    write sales.order_line.unit_price\n    write sales.order_line.memo\n")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatalf("the write-scope declaration no longer reaches the derivation boundary: %v", err)
+	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("a shared write scope whose Capability omits memo must derive: %v", err)
+	}
+	if _, offered := update.Mutable["memo"]; offered {
+		t.Fatalf("DeclaredUpdate.Mutable still offers memo: %v", update.Mutable)
+	}
+	if update.Mutable["unit_price"] != "sales.order_line.unit_price" {
+		t.Fatalf("the supported mutable field unit_price is missing: %v", update.Mutable)
+	}
+	db := normalStartDB(t)
+	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+	_, err = buildDeclaredUpdateWiring(
+		configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
+	)
+	if err != nil {
+		t.Fatalf("Host wiring must still accept the shared write scope: %v", err)
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision := sourceindex.ModelRevision(index)
+	bodyText := `{"order_line_id":"3","unit_price":"25","memo":"x","expected":{"unit_price":"0"},"expectedVersion":"1"}`
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(bodyText), &body); err != nil {
+		t.Fatal(err)
+	}
+	if _, status, answer := webcomposition.ValidateDeclaredUpdateRequest(update, revision, body); status != http.StatusBadRequest ||
+		answer == nil || answer.Code != "INVALID_REQUEST" || !strings.Contains(answer.Message, "field memo is not part of this operation") {
+		t.Fatalf("explicit memo field: status=%d answer=%+v, want 400 INVALID_REQUEST naming memo", status, answer)
+	}
+	delete(body, "memo")
+	body["workspaceRevision"], _ = json.Marshal(revision)
+	if _, status, answer := webcomposition.ValidateDeclaredUpdateRequest(update, revision, body); status != 0 || answer != nil {
+		t.Fatalf("the supported request without memo: status=%d answer=%+v", status, answer)
+	}
+
+	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
+	cli := filepath.Join(t.TempDir(), "tei")
+	if runtime.GOOS == "windows" {
+		cli += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", cli, "./cmd/tei")
+	build.Dir = repo
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build tei CLI: %v\n%s", err, out)
+	}
+	dest := filepath.Join(t.TempDir(), "app")
+	out, err := exec.Command(cli, "target",
+		"-workspace", root, "-out", dest, "-module", "example.com/write-scope-only-proof",
+		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
+		"-operation", normalStartOperationID, "-build", "-no-checkout",
+	).CombinedOutput()
+	if err != nil {
+		t.Fatalf("CLI must generate the shared-write-scope operation without memo in its request: %v\n%s", err, out)
+	}
+}
+
+func declaredUpdateProjectionInputNames(t *testing.T, world ir.World) (formField, preconditionField, dialogueField, apiField bool) {
+	t.Helper()
+	form, err := operations.BuildOperationForm(world, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("form: %v", err)
+	}
+	for _, field := range form.Fields {
+		if string(field.Name) == "unit_price" && !field.ReadOnly {
+			formField = true
+		}
+	}
+	for _, pre := range form.ReadPreconditions {
+		for _, name := range pre.Fields {
+			if string(name) == "unit_price" {
+				preconditionField = true
+			}
+		}
+	}
+	channel, err := operations.BuildDialogueChannel(world, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("dialogue: %v", err)
+	}
+	for _, slot := range channel.Slots {
+		if string(slot.Name) == "unit_price" && !slot.ReadOnly {
+			dialogueField = true
+		}
+	}
+	api, err := operations.BuildOperationAPI(world, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("api: %v", err)
+	}
+	schema, _ := api.Components.Schemas[api.Operation+"Input"].(map[string]any)
+	props, _ := schema["properties"].(map[string]any)
+	if _, ok := props["unit_price"]; ok {
+		apiField = true
+	}
+	return
+}
+
+func declaredUpdateBuildCLI(t *testing.T) string {
+	t.Helper()
+	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
+	cli := filepath.Join(t.TempDir(), "tei")
+	if runtime.GOOS == "windows" {
+		cli += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", cli, "./cmd/tei")
+	build.Dir = repo
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build tei CLI: %v\n%s", err, out)
+	}
+	return cli
+}
+
+func declaredUpdateGenerate(t *testing.T, cli, root string) ([]byte, error) {
+	t.Helper()
+	dest := filepath.Join(t.TempDir(), "app")
+	return exec.Command(cli, "target",
+		"-workspace", root, "-out", dest, "-module", "example.com/binding-contract-proof",
+		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
+		"-operation", normalStartOperationID, "-build", "-no-checkout",
+	).CombinedOutput()
+}
+
+// A Capability input whose name differs from the attribute it is bound to is
+// still that attribute's binding. The update scope and the API/Form/Dialogue/
+// ReadPreconditions all name the attribute's field, but the generated route can
+// only send the Capability's own input names: it is refused before generation
+// and before Host wiring, not silently mis-written.
+func TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused(t *testing.T) {
+	root := normalStartWorkspace(t)
+	edit := func(path, old, replacement string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), old) != 1 {
+			t.Fatalf("%s does not hold %q exactly once", path, old)
+		}
+		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), old, replacement, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit("semantic/sales/line-actions.tei", "    input unit_price std.money\n", "    input price std.money\n")
+	edit("applications/order-entry/patterns/line-update.tei",
+		"            input unit_price sales.order_line.unit_price\n",
+		"            input price sales.order_line.unit_price\n")
+	edit("applications/order-entry/patterns/line-update-http.tei",
+		"            input unit_price sales.order_line.unit_price\n",
+		"            input price sales.order_line.unit_price\n")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contract, err := operations.BuildOperationContract(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("contract: %v", err)
+	}
+	if contract.UpdateScope == nil || !contract.UpdateScope.Derived {
+		t.Fatalf("the aliased binding lost the derived scope: %+v", contract.UpdateScope)
+	}
+	scoped := false
+	for _, attribute := range contract.UpdateScope.Attributes {
+		if attribute == "sales.order_line.unit_price" {
+			scoped = true
+		}
+	}
+	if !scoped {
+		t.Fatalf("an input bound under another name left the update scope: %v", contract.UpdateScope.Attributes)
+	}
+	formField, preconditionField, dialogueField, apiField := declaredUpdateProjectionInputNames(t, loaded.World)
+	if !formField || !preconditionField || !dialogueField || !apiField {
+		t.Fatalf("the projections do not agree on the aliased attribute's field: form=%v expected=%v dialogue=%v api=%v",
+			formField, preconditionField, dialogueField, apiField)
+	}
+	want := "Capability sales.update_line input price is not a Key or client-mutable field of the declared update request"
+	if _, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID)); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("the alias declaration must be refused before the route can be generated: %v", err)
+	}
+	db := normalStartDB(t)
+	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+	if _, err := buildDeclaredUpdateWiring(
+		configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
+	); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Host wiring error=%v, want the alias declaration refused before listening", err)
+	}
+	cli := declaredUpdateBuildCLI(t)
+	out, err := declaredUpdateGenerate(t, cli, root)
+	if err == nil || !strings.Contains(string(out), want) {
+		t.Fatalf("CLI generation must refuse the alias declaration and name the capability input: err=%v\n%s", err, out)
+	}
+}
+
+// A Pattern may bind only some of a Capability's inputs. An unbound input keeps
+// its attribute-local name, which is the request field's own attribute; the
+// projections and normal generation/Host wiring agree on it.
+func TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput(t *testing.T) {
+	root := normalStartWorkspace(t)
+	patternPath := filepath.Join(root, "applications", "order-entry", "patterns", "line-update.tei")
+	raw, err := os.ReadFile(patternPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const bound = "            input unit_price sales.order_line.unit_price\n"
+	if strings.Count(string(raw), bound) != 1 {
+		t.Fatalf("line-update does not hold the unit_price binding exactly once")
+	}
+	if err := os.WriteFile(patternPath, []byte(strings.Replace(string(raw), bound, "", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	formField, preconditionField, dialogueField, apiField := declaredUpdateProjectionInputNames(t, loaded.World)
+	if !formField || !preconditionField || !dialogueField || !apiField {
+		t.Fatalf("the projections do not agree on the unbound input's attribute field: form=%v expected=%v dialogue=%v api=%v",
+			formField, preconditionField, dialogueField, apiField)
+	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("a partially bound update must derive: %v", err)
+	}
+	if update.Mutable["unit_price"] != "sales.order_line.unit_price" {
+		t.Fatalf("the unbound input did not resolve by its attribute-local name: %v", update.Mutable)
+	}
+	db := normalStartDB(t)
+	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+	if _, err := buildDeclaredUpdateWiring(
+		configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
+	); err != nil {
+		t.Fatalf("Host wiring refused a partially bound update: %v", err)
+	}
+	cli := declaredUpdateBuildCLI(t)
+	if out, err := declaredUpdateGenerate(t, cli, root); err != nil {
+		t.Fatalf("CLI refused to generate a partially bound update: %v\n%s", err, out)
+	}
+}
+
+const (
+	noteOperation = "order_entry.create.sales.shelf_note"
+	noteRoute     = "/shelf-notes"
+	omitted       = "(the item is not sent)"
+)
+
+// shelfNoteWorkspace adds one public synthetic Data whose create the application
+// declares for HTTP. extraItem is one more item of the entry page.
+func shelfNoteWorkspace(t *testing.T, extraItem string) string {
+	t.Helper()
+	root := normalStartWorkspace(t)
+	write := func(path, content string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := []string{"note_code", "urgent", "due", "weight", "memo", "seen"}
+	types := []string{"sales.note_code", "std.boolean", "std.date", "std.decimal", "std.text", "sales.seen_at"}
+	inputs, items, bindings := "", "", ""
+	for i, name := range names {
+		inputs += "    input " + name + " " + types[i] + "\n"
+		items += "        item sales.shelf_note." + name + "\n"
+		bindings += "            input " + name + " sales.shelf_note." + name + "\n"
+	}
+	write("semantic/sales/shelf-note.tei", `namespace sales
+
+type NoteCode from std.code
+type SeenAt from std.datetime
+
+data ShelfNote {
+    attribute noteCode type sales.note_code required
+    attribute urgent type std.boolean required
+    attribute due type std.date
+    attribute weight type std.decimal
+    attribute memo type std.text
+    attribute seen type sales.seen_at
+    attribute writtenBy type std.text
+}
+
+capability sales.shelf_note.add {
+`+inputs+`    output sales.shelf_note
+    effect create sales.shelf_note
+}
+`)
+	write("databases/sales-core/persistence/shelf-note.tei", `persist sales_core.shelf_note {
+    database sales_core
+    semantic sales.shelf_note
+    table public.shelf_notes
+
+    column sales.shelf_note.note_code -> note_code storage varchar required
+    column sales.shelf_note.urgent -> urgent storage boolean required
+    column sales.shelf_note.due -> due storage date optional
+    column sales.shelf_note.weight -> weight storage decimal optional
+    column sales.shelf_note.memo -> memo storage varchar optional
+    column sales.shelf_note.seen -> seen storage datetime-tz optional
+    column sales.shelf_note.written_by -> written_by storage varchar optional
+
+    primary-key sales.shelf_note.note_code
+}
+`)
+	write("applications/order-entry/patterns/shelf-note-record.tei", `pattern order_entry.shelf_note_record record {
+    data sales.shelf_note
+    interaction {
+`+items+extraItem+`        command sales.shelf_note.add {
+`+bindings+`        }
+    }
+}
+`)
+	write("applications/order-entry/patterns/add-shelf-note.tei", `pattern order_entry.add_shelf_note command {
+    capability sales.shelf_note.add
+    interaction {
+        command sales.shelf_note.add {
+`+bindings+`            bind http-api {
+                route "`+noteRoute+`"
+                method post
+                body json
+            }
+        }
+    }
+}
+`)
+	appPath := filepath.Join(root, "applications", "order-entry", "application.tei")
+	app, err := os.ReadFile(appPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("applications/order-entry/application.tei", strings.Replace(string(app), "application order_entry {", "application order_entry {\n    time-zone Asia/Tokyo", 1))
+	write("applications/order-entry/realizations/add-shelf-note.tei", "realize sales.shelf_note.add with custom go\n")
+	return root
+}
+
+func page(t *testing.T, route, token string) []byte {
+	t.Helper()
+	request, err := http.NewRequest(http.MethodGet, route, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set(normalStartHostHeader, token)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	raw, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// The normal Host start serves the entry page of a declared create on its own
+// route, and the page's button saves what the page shows. The permission is asked
+// before the save and again inside its transaction.
+func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
+	db := normalStartDB(t)
+	run := func(statement string) {
+		t.Helper()
+		if _, err := db.Exec(statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = db.Exec(`drop table if exists public.shelf_notes, public.note_permission; drop sequence if exists public.shelf_note_inserts; drop function if exists public.count_shelf_note_insert()`)
+	})
+	run(`drop table if exists public.shelf_notes, public.note_permission`)
+	run(`create table public.shelf_notes (note_code varchar(6) primary key, urgent boolean not null, due date default '2000-01-01', weight numeric(6,2) default 9, memo varchar, seen timestamptz default now(), written_by varchar default 'db')`)
+	run(`create table public.note_permission (subject varchar primary key, enabled boolean not null)`)
+	// A sequence keeps its count through a rollback, so it tells a refusal before the
+	// insert from an insert that was undone.
+	run(`drop sequence if exists public.shelf_note_inserts`)
+	run(`create sequence public.shelf_note_inserts`)
+	run(`create or replace function public.count_shelf_note_insert() returns trigger language plpgsql as $$ begin perform nextval('public.shelf_note_inserts'); return null; end $$`)
+	run(`create trigger count_insert before insert on public.shelf_notes for each statement execute function public.count_shelf_note_insert()`)
+	inserts := func() (count int) {
+		t.Helper()
+		if err := db.QueryRow(`select case when is_called then last_value else 0 end from public.shelf_note_inserts`).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	run(`insert into public.note_permission values ('subject-order-editor', true)`)
+	stored := func() string {
+		t.Helper()
+		var rows sql.NullString
+		if err := db.QueryRow(`select string_agg(concat_ws('|', note_code, urgent, coalesce(due::text,'null'), coalesce(weight::text,'null'), '['||memo||']', coalesce(to_char(seen at time zone 'UTC', 'YYYY-MM-DD HH24:MI'),'null'), written_by), ' ' order by note_code) from public.shelf_notes`).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows.String
+	}
+
+	root := shelfNoteWorkspace(t, "")
+	configPath, authzPath, sessionKey, csrfIssuer := normalStartCommandConfig(t, root)
+	rewriteDeclaredOperation(t, configPath, noteOperation, normalStartHostAction)
+	setShelfScope(t, configPath, "")
+	granted, err := os.ReadFile(authzPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutRule := granted
+	appendRule(t, authzPath, "ORDER_EDITOR", noteOperation, "sales.shelf_note")
+	if granted, err = os.ReadFile(authzPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// decided runs after the first permission answer and before the save.
+	decided := func() {}
+	confirmError := error(nil)
+	t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	start := func(root, authzPath, configPath string) (address string) {
+		t.Helper()
+		address = freeLoopbackAddress(t)
+		arguments := []string{
+			"-workspace", root, "-application", "order_entry",
+			"-baseline-id", testBaselineID, "-baseline-revision", testBaselineRevision,
+			"-target-revision", testTargetRevision, "-listen", address,
+			"-legacy-users", legacyFixturePath(t, "users.json"),
+			"-legacy-authorization", authzPath,
+			"-serve-read-from-db",
+			"-declared-update-config", configPath,
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- runCombinedWebTargetWithHost(ctx, webHostWiring{
+				hostEffect: func(_ context.Context, subjectID, resourceID string) error {
+					if resourceID != "sales.shelf_note" {
+						return fmt.Errorf("asked about %s", resourceID)
+					}
+					decided()
+					return nil
+				},
+				confirmEffect: func(ctx context.Context, tx *sql.Tx, subjectID, resourceID string) error {
+					if confirmError != nil {
+						return confirmError
+					}
+					var enabled bool
+					if err := tx.QueryRowContext(ctx, `select enabled from public.note_permission where subject = $1 for update`, subjectID).Scan(&enabled); err != nil {
+						return err
+					}
+					if !enabled || resourceID != "sales.shelf_note" {
+						return errHostEffectDenied
+					}
+					return nil
+				},
+			}, arguments)
+		}()
+		t.Cleanup(func() {
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Error("the Host did not stop")
+			}
+		})
+		var stderr bytes.Buffer
+		waitHTTPWithStderr(t, "http://"+address+"/healthz", 25*time.Second, &stderr)
+		return address
+	}
+	address := start(root, authzPath, configPath)
+	route := "http://" + address + noteRoute
+
+	if raw := string(page(t, route, normalStartToken(t, sessionKey, "editor"))); !strings.Contains(raw, "seen（Asia/Tokyo）</label>") || !strings.Contains(raw, `name="sales.shelf_note.seen" type="datetime-local"`) {
+		t.Fatalf("the page does not say which zone its date-time is in: %s", raw)
+	}
+	response, err := http.Get(route)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("the page without a session: %d", response.StatusCode)
+	}
+
+	send := func(change map[string]any) shelfAnswer {
+		body := map[string]any{"note_code": "N-1", "urgent": "true", "due": "", "weight": "", "memo": "", "seen": ""}
+		for name, value := range change {
+			if body[name] = value; value == omitted {
+				delete(body, name)
+			}
+		}
+		return shelfPost(t, route, sessionKey, csrfIssuer, "editor", body)
+	}
+	refused := func(name string, got shelfAnswer, status int, code, rows string) {
+		t.Helper()
+		if got.status != status || got.answer.Status != "rejected" || got.answer.Code != code || strings.Contains(got.raw, "SQLSTATE") {
+			t.Fatalf("%s: status=%d body=%s, want %d %s", name, got.status, got.raw, status, code)
+		}
+		if now := stored(); now != rows {
+			t.Fatalf("%s changed the table: %s, want %s", name, now, rows)
+		}
+	}
+
+	if err := os.WriteFile(authzPath, withoutRule, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused("no rule for this create", send(nil), http.StatusForbidden, "COMMAND_UNAUTHORIZED", "")
+	if err := os.WriteFile(authzPath, granted, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	decided = func() { run(`update public.note_permission set enabled = false`) }
+	refused("revoked after the decision", send(nil), http.StatusForbidden, "COMMAND_UNAUTHORIZED", "")
+	decided = func() {}
+	run(`update public.note_permission set enabled = true`)
+	confirmError = fmt.Errorf("directory offline")
+	refused("permission cannot be read", send(nil), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "")
+	confirmError = nil
+
+	const first = "N-1|t|null|null|[]|null|"
+	if got := send(nil); got.status != http.StatusOK || got.answer.Status != "applied" || stored() != first+"db" {
+		t.Fatalf("create: status=%d body=%s rows=%s", got.status, got.raw, stored())
+	}
+	refused("the same number again", send(map[string]any{"memo": "other"}), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", first+"db")
+	refused("too long", send(map[string]any{"note_code": "N-1234567"}), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", first+"db")
+	// PostgreSQL refuses the value that is too long while it plans the insert.
+	attempted := inserts()
+	if attempted != 2 {
+		t.Fatalf("the insert counter reads %d after one save and one duplicate", attempted)
+	}
+	for _, tc := range []struct {
+		name, item string
+		value      any
+		status     int
+		code       string
+	}{
+		{"a required item is empty", "urgent", "", http.StatusUnprocessableEntity, "INVALID_REQUEST"},
+		{"the key is empty", "note_code", "", http.StatusUnprocessableEntity, "KEY_INCOMPLETE"},
+		{"a required item is missing", "urgent", omitted, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
+		{"the key is missing", "note_code", omitted, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
+		{"an optional item is missing", "due", omitted, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
+		{"null", "due", nil, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
+		{"a JSON boolean", "urgent", false, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
+		{"an item the create does not take", "written_by", "x", http.StatusUnprocessableEntity, "INVALID_REQUEST"},
+		{"another spelling of yes", "urgent", "t", http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
+		{"no such day", "due", "2026-02-30", http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
+		{"not a number", "weight", "1,5", http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
+		{"a number only Go reads", "weight", "NaN", http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
+		{"a year PostgreSQL does not have", "due", "0000-01-01", http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
+		{"a moment before year 1", "seen", "0001-01-01T00:00", http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
+		// Tokyo kept summer time in 1948.
+		{"a time the declared zone skips", "seen", "1948-05-02T00:30", http.StatusUnprocessableEntity, "INVALID_COMMAND_INPUT"},
+		{"a time the declared zone repeats", "seen", "1948-09-12T00:30", http.StatusUnprocessableEntity, "INVALID_COMMAND_INPUT"},
+	} {
+		got := send(map[string]any{"note_code": "N-2", tc.item: tc.value})
+		refused(tc.name, got, tc.status, tc.code, first+"db")
+		if now := inserts(); now != attempted {
+			t.Fatalf("%s reached the insert (%d, want %d)", tc.name, now, attempted)
+		}
+		t.Logf("%s: %s=%v -> %d %s", tc.name, tc.item, tc.value, got.status, strings.TrimSpace(got.raw))
+	}
+
+	t.Run("no declared time zone", func(t *testing.T) {
+		root := shelfNoteWorkspace(t, "")
+		appPath := filepath.Join(root, "applications", "order-entry", "application.tei")
+		app, err := os.ReadFile(appPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(appPath, bytes.Replace(app, []byte("    time-zone Asia/Tokyo\n"), nil, 1), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		configPath, authzPath, sessionKey, csrfIssuer := normalStartCommandConfig(t, root)
+		rewriteDeclaredOperation(t, configPath, noteOperation, normalStartHostAction)
+		setShelfScope(t, configPath, "")
+		appendRule(t, authzPath, "ORDER_EDITOR", noteOperation, "sales.shelf_note")
+		route := "http://" + start(root, authzPath, configPath) + noteRoute
+		if raw := string(page(t, route, normalStartToken(t, sessionKey, "editor"))); !strings.Contains(raw, `name="sales.shelf_note.seen" type="text"`) {
+			t.Fatalf("the page offers a date-time without an offset: %s", raw)
+		}
+		send := func(seen string) shelfAnswer {
+			return shelfPost(t, route, sessionKey, csrfIssuer, "editor", map[string]any{"note_code": "Z-1", "urgent": "false", "due": "", "weight": "", "memo": "", "seen": seen})
+		}
+		refused("a date-time without an offset", send("2027-01-31T08:15"), http.StatusBadRequest, "INVALID_COMMAND_INPUT", first+"db")
+		if got, rows := send("2027-01-31T08:15:00-05:00"), first+"db Z-1|f|null|null|[]|2027-01-31 13:15|db"; got.status != http.StatusOK || stored() != rows {
+			t.Fatalf("a stated offset: status=%d body=%s rows=%s", got.status, got.raw, stored())
+		}
+	})
+
+	t.Run("in a browser", func(t *testing.T) {
+		browser := os.Getenv("TEI_VIEW_BROWSER_BINARY")
+		if browser == "" {
+			t.Skip("TEI_VIEW_BROWSER_BINARY is unset; the page's button was not pressed")
+		}
+		run(`delete from public.shelf_notes`)
+		// The proxy stands for the deployment's gateway, which adds the session
+		// header, and appends the hands of the person at the page.
+		target, _ := url.Parse("http://" + address)
+		proxy := httputil.NewSingleHostReverseProxy(target)
+		direct := proxy.Director
+		proxy.Director = func(r *http.Request) {
+			direct(r)
+			r.Header.Set(normalStartHostHeader, normalStartToken(t, sessionKey, "editor"))
+			r.Header.Del("Accept-Encoding")
+		}
+		cut := false
+		proxy.ModifyResponse = func(r *http.Response) error {
+			hands := r.Request.URL.Query().Get("hands")
+			if r.Request.Method == http.MethodPost {
+				if cut {
+					return fmt.Errorf("the answer is lost")
+				}
+				return nil
+			}
+			raw, err := io.ReadAll(r.Body)
+			if err != nil {
+				return err
+			}
+			page := strings.Replace(string(raw), "</body>", "<script>const item = name => document.getElementsByName('sales.shelf_note.' + name)[0];"+hands+"</script></body>", 1)
+			r.Body = io.NopCloser(strings.NewReader(page))
+			r.ContentLength = int64(len(page))
+			r.Header.Set("Content-Length", strconv.Itoa(len(page)))
+			return nil
+		}
+		gateway := httptest.NewServer(proxy)
+		defer gateway.Close()
+		const press = "button.click();"
+		full := `item("note_code").value="B-1";item("urgent").checked=true;item("due").value="2027-01-31";item("weight").value="12.50";item("seen").value="2027-01-31T08:15";item("memo").value=" <a> & \"b\" ";`
+		rows := ""
+		for _, tc := range []struct {
+			name, hands, state, says, adds string
+			cut                            bool
+		}{
+			{name: "all values", hands: full + press, state: "saved", says: "保存しました", adds: `B-1|t|2027-01-31|12.50|[ <a> & "b" ]|2027-01-30 23:15|db`},
+			{name: "nothing but the number, pressed twice", hands: `item("note_code").value="B-2";` + press + press, state: "saved", adds: " B-2|f|null|null|[]|null|db"},
+			{name: "the same number again", hands: `item("note_code").value="B-2";` + press, state: "refused", says: "COMMAND_BUSINESS_DENIED"},
+			{name: "no number", hands: press, state: "not-saved"},
+			{name: "a number the browser cannot read", hands: `item("note_code").value="B-3";item("weight").focus();document.execCommand("insertText",false,"1e");` + press, state: "not-saved"},
+			{name: "the answer is lost", hands: `item("note_code").value="B-4";` + press, state: "unknown", says: "送り直さず", adds: " B-4|f|null|null|[]|null|db", cut: true},
+		} {
+			cut = tc.cut
+			command := exec.Command(browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-sandbox", "--user-data-dir="+t.TempDir(),
+				"--virtual-time-budget=5000", "--dump-dom", gateway.URL+noteRoute+"?hands="+url.QueryEscape(tc.hands))
+			out, err := command.Output()
+			if err != nil {
+				t.Fatalf("%s: the browser failed: %v", tc.name, err)
+			}
+			got := regexp.MustCompile(`(?s)<p id="create-answer"[^>]*data-state="([^"]*)"[^>]*>(.*?)</p>`).FindStringSubmatch(string(out))
+			if got == nil || got[1] != tc.state || !strings.Contains(html.UnescapeString(got[2]), tc.says) {
+				t.Fatalf("%s: the page says %q, want %s %q", tc.name, got, tc.state, tc.says)
+			}
+			rows += tc.adds
+			if now := stored(); now != rows {
+				t.Fatalf("%s: the table holds %s, want %s", tc.name, now, rows)
+			}
+		}
+	})
+}
+
+// A page that shows a value the create would lose does not start.
+func TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart(t *testing.T) {
+	normalStartDB(t)
+	root := shelfNoteWorkspace(t, "        item sales.shelf_note.written_by\n")
+	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+	rewriteDeclaredOperation(t, configPath, noteOperation, normalStartHostAction)
+	setShelfScope(t, configPath, "")
+	t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	err := runCombinedWebTargetWithHost(context.Background(), webHostWiring{}, []string{
+		"-workspace", root, "-application", "order_entry",
+		"-baseline-id", testBaselineID, "-baseline-revision", testBaselineRevision,
+		"-target-revision", testTargetRevision, "-listen", freeLoopbackAddress(t),
+		"-legacy-users", legacyFixturePath(t, "users.json"), "-legacy-authorization", authzPath,
+		"-serve-read-from-db", "-declared-update-config", configPath,
+	})
+	if err == nil || !strings.Contains(err.Error(), "sales.shelf_note.written_by, which the create does not take") {
+		t.Fatalf("err=%v", err)
+	}
 }

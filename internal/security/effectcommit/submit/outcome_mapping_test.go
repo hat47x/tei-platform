@@ -31,8 +31,8 @@ func TestOutcomeMappingKeepsEveryDispositionVisible(t *testing.T) {
 		if meaning.Reason == "" {
 			t.Fatalf("disposition %s has no reading", meaning.Disposition)
 		}
-		// EffectKnown is false exactly for the two that do not establish the effect.
-		wantKnown := meaning.Disposition != submit.Uncertain && meaning.Disposition != submit.Failed
+		// EffectKnown is false exactly for the ones that do not establish the effect.
+		wantKnown := meaning.Disposition != submit.Uncertain && meaning.Disposition != submit.Failed && meaning.Disposition != submit.NotRecorded
 		if meaning.EffectKnown != wantKnown {
 			t.Fatalf("disposition %s effectKnown=%v", meaning.Disposition, meaning.EffectKnown)
 		}
@@ -111,9 +111,9 @@ func TestDispositionsCoverBothEntries(t *testing.T) {
 			t.Fatalf("entry vocabulary names %s, which is not a disposition", disposition)
 		}
 	}
-	// Lookup does not write, so it cannot report Committed or Uncertain.
+	// Lookup does not write, so it cannot report Committed, NotCommitted or Uncertain.
 	for _, disposition := range submit.LookupDispositions {
-		if disposition == submit.Committed || disposition == submit.Uncertain {
+		if disposition == submit.Committed || disposition == submit.NotCommitted || disposition == submit.Uncertain {
 			t.Fatalf("lookup vocabulary includes %s", disposition)
 		}
 	}

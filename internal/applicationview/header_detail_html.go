@@ -31,7 +31,7 @@ h2{font-size:1.05rem;margin-top:1.75rem}
 <h2>見出し</h2>
 {{range .HeaderItems}}<div class="entry">
 <label for="{{.Attribute}}">{{.Label}}</label>
-{{if .Values}}<select id="{{.Attribute}}" name="{{.Attribute}}"{{if .Immutable}} disabled{{end}}>{{range .Values}}<option value="{{.}}">{{.}}</option>{{end}}</select>{{else}}<input id="{{.Attribute}}" name="{{.Attribute}}" type="{{.Input}}"{{if .Required}} required{{end}}{{if .Immutable}} readonly{{end}}>{{end}}
+{{if .Values}}<select id="{{.Attribute}}" name="{{.Attribute}}"{{if .Immutable}} disabled{{end}}>{{range .Values}}<option value="{{.}}">{{.}}</option>{{end}}</select>{{else}}<input id="{{.Attribute}}" name="{{.Attribute}}" type="{{.Input}}"{{if and .Required (ne .Input "checkbox")}} required{{end}}{{if .Immutable}} readonly{{end}}>{{end}}
 </div>
 {{end}}
 <h2>明細</h2>
