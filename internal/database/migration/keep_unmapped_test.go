@@ -151,6 +151,43 @@ func TestKeepUnmappedKeepsTheUniqueKeyAKeptForeignKeyReferences(t *testing.T) {
 	}
 }
 
+// A foreign key the mapping states too is no difference, and still needs the key it references.
+func TestKeepUnmappedKeepsTheUniqueKeyAMappedForeignKeyReferences(t *testing.T) {
+	index := func(unique bool, column string) []physical.Index {
+		return []physical.Index{{Name: "u", Unique: unique, Keys: []physical.IndexKey{physical.ColumnIndexKey(column)}}}
+	}
+	parent := physical.Table{Schema: "main", Name: "o", Columns: []physical.Column{{Name: "code", PhysicalType: "TEXT"}, {Name: "other", PhysicalType: "TEXT"}}}
+	child := physical.Table{Schema: "main", Name: "c", Columns: []physical.Column{{Name: "x", PhysicalType: "TEXT"}},
+		ForeignKeys: []physical.ForeignKey{{Name: "f", Columns: []string{"x"}, ReferencedSchema: "main", ReferencedTable: "o", ReferencedColumns: []string{"code"}}}}
+	childWithoutKey := child
+	childWithoutKey.ForeignKeys = nil
+	for _, test := range []struct {
+		name          string
+		child         physical.Table
+		indexes       []physical.Index
+		kept, refused bool
+	}{
+		{"removed", child, nil, true, false},
+		{"another column", child, index(true, "other"), false, true},
+		{"not unique", child, index(false, "code"), false, true},
+		{"removed with the foreign key", childWithoutKey, nil, false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			before, after := parent, parent
+			before.Indexes, after.Indexes = index(true, "code"), test.indexes
+			observed := physical.SchemaSnapshot{Tables: []physical.Table{before, child}}
+			diff, err := schemadiff.Compare(physical.SchemaSnapshot{Tables: []physical.Table{after, test.child}}, observed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, kept, err := KeepUnmapped(diff, observed)
+			if (err != nil) != test.refused || (len(kept) == 1) != test.kept {
+				t.Fatalf("kept=%q err=%v", kept, err)
+			}
+		})
+	}
+}
+
 func TestKeepUnmappedRefusesToReplaceAReferencedUniqueKey(t *testing.T) {
 	index := func(unique bool, keys ...physical.IndexKey) []physical.Index {
 		return []physical.Index{{Name: "u", Unique: unique, Keys: keys}}
