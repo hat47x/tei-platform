@@ -51,52 +51,34 @@ func LockGuardedHeaders(ctx context.Context, tx *sql.Tx, write DetailRowWrite) e
 		if err != nil {
 			return err
 		}
-		if len(write.Key) > 0 {
-			// The row may move to another header while this waits. shortcut: a row
-			// that belongs to no header has nothing to lock, so one attached right
-			// after this read is not covered, lock the row too if that matters.
-			for before := ""; ; {
-				now, err := write.lockHeader(ctx, tx, header, pairs, false)
-				if err != nil {
-					return err
-				}
-				if now == before {
-					break
-				}
-				before = now
-			}
-		}
-		moves := false
-		for _, pair := range pairs {
-			_, written := write.Written[pair.column]
-			moves = moves || written
-		}
-		if moves {
-			if _, err := write.lockHeader(ctx, tx, header, pairs, true); err != nil {
+		// The row may move to another header while this waits, so it is read
+		// again until nothing changed. shortcut: a row that belongs to no header
+		// has nothing to lock, so one attached right after this read is not
+		// covered, lock the row too if that matters.
+		for before := ""; ; {
+			now, err := write.lockHeaders(ctx, tx, header, pairs)
+			if err != nil {
 				return err
 			}
+			if now == before {
+				break
+			}
+			before = now
 		}
 	}
 	return nil
 }
 
-// lockHeader locks the header of the stored row, or the header the written
-// values name, and returns the keys it locked.
-func (w DetailRowWrite) lockHeader(ctx context.Context, tx *sql.Tx, header persistence.Mapping, pairs []headerColumn, written bool) (string, error) {
-	var keys, where []string
+// lockHeaders locks the header of the stored row and the header the written
+// values name, and returns the keys it locked. One statement takes both in key
+// order, so two rows that swap headers do not deadlock.
+func (w DetailRowWrite) lockHeaders(ctx context.Context, tx *sql.Tx, header persistence.Mapping, pairs []headerColumn) (string, error) {
+	var keys, stored, target []string
 	var args []any
-	bind := func(column string, value any) error {
-		placeholder, err := w.Placeholder(len(args) + 1)
-		if err != nil {
-			return err
-		}
-		where = append(where, column+" = "+placeholder)
+	bind := func(column string, value any) (string, error) {
 		args = append(args, value)
-		return nil
-	}
-	from := header.Table + " h"
-	if len(w.Key) > 0 {
-		from += ", " + w.Mapping.Table + " d"
+		placeholder, err := w.Placeholder(len(args))
+		return column + " = " + placeholder, err
 	}
 	for _, pair := range pairs {
 		mapped, ok := columnForAttribute(header, pair.header)
@@ -108,25 +90,37 @@ func (w DetailRowWrite) lockHeader(ctx context.Context, tx *sql.Tx, header persi
 		}
 		key := "h." + mapped.Column
 		keys = append(keys, key)
-		value, names := w.Written[pair.column]
-		switch {
-		case written && names:
-			if err := bind(key, value); err != nil {
+		same := key + " = d." + pair.column
+		stored = append(stored, same)
+		if value, names := w.Written[pair.column]; names {
+			bound, err := bind(key, value)
+			if err != nil {
 				return "", err
 			}
-		case len(w.Key) > 0:
-			where = append(where, key+" = d."+pair.column)
-		default:
+			target = append(target, bound)
+		} else if len(w.Key) > 0 {
+			target = append(target, same)
+		} else {
 			return "", nil // a created row without the whole key names no header
 		}
 	}
-	for _, key := range w.Key {
-		if err := bind("d."+key.Column, key.Value); err != nil {
-			return "", err
+	from, where := header.Table+" h", strings.Join(target, " AND ")
+	if len(w.Key) > 0 {
+		from += ", " + w.Mapping.Table + " d"
+		if len(args) > 0 {
+			where = "(" + where + " OR " + strings.Join(stored, " AND ") + ")"
+		}
+		for _, key := range w.Key {
+			bound, err := bind("d."+key.Column, key.Value)
+			if err != nil {
+				return "", err
+			}
+			where += " AND " + bound
 		}
 	}
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s FOR UPDATE OF h",
-		strings.Join(keys, ", "), from, strings.Join(where, " AND ")), args...)
+	columns := strings.Join(keys, ", ")
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s FOR UPDATE OF h",
+		columns, from, where, columns), args...)
 	if err != nil {
 		return "", err
 	}
