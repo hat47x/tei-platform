@@ -1,9 +1,0 @@
-workspace: codegen_within
-formatVersion: 1
-sources:
-  - semantic
-languages:
-  - tei.authoring/v1
-implementations:
-  - operator: sales.within
-    use: tei.number.within

@@ -1,5 +1,0 @@
-database shop_core {
-    kind relational
-    ownership managed-here
-    uses semantic shop
-}
