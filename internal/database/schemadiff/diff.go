@@ -86,6 +86,30 @@ type Diff struct {
 	Undeclared []UndeclaredAction `json:"undeclared,omitempty"`
 }
 
+// RequireResolved refuses a diff with an unresolved comparison, because a
+// migration rendered from it would leave that difference out. It names each one
+// with both values, so a person can find the declaration to correct.
+func RequireResolved(d Diff) error {
+	if len(d.Unresolved) == 0 {
+		return nil
+	}
+	state := func(value string, expression *physical.ProviderExpression) string {
+		if expression != nil {
+			value = expression.Source
+		}
+		if value == "" {
+			return "none"
+		}
+		return strconv.Quote(value)
+	}
+	items := make([]string, len(d.Unresolved))
+	for i, u := range d.Unresolved {
+		items[i] = fmt.Sprintf("%s %s on %s: %s: the mapping states %s, the database has %s", u.ObjectKind, u.ObjectName, u.Table, u.FieldPath,
+			state(u.DesiredValue, u.DesiredExpression), state(u.ActualValue, u.ActualExpression))
+	}
+	return fmt.Errorf("migration SQL rendering requires a fully resolved schema diff: %d unresolved comparison(s): %s", len(items), strings.Join(items, "; "))
+}
+
 // UndeclaredForeignKeyOnUpdate is a foreign key whose update-time action the
 // database enforces but the declaration language cannot express.
 const UndeclaredForeignKeyOnUpdate = "foreign-key-on-update"
@@ -99,12 +123,14 @@ const UndeclaredForeignKeyOnUpdate = "foreign-key-on-update"
 // would destroy a behaviour the author may rely on; reporting equality would
 // claim the model describes something it does not.
 type UndeclaredAction struct {
-	Kind        string `json:"kind"`
-	Table       string `json:"table"`
-	ObjectName  string `json:"objectName"`
-	FieldPath   string `json:"fieldPath"`
-	ActualValue string `json:"actualValue"`
-	Reason      string `json:"reason"`
+	Kind       string `json:"kind"`
+	Table      string `json:"table"`
+	ObjectName string `json:"objectName"`
+	// Columns tells apart keys whose name the database does not report (SQLite).
+	Columns     []string `json:"columns,omitempty"`
+	FieldPath   string   `json:"fieldPath"`
+	ActualValue string   `json:"actualValue"`
+	Reason      string   `json:"reason"`
 }
 
 func Compare(desired, actual physical.SchemaSnapshot) (Diff, error) {
@@ -335,7 +361,7 @@ func diffUniqueConstraints(table string, desired, actual []physical.UniqueConstr
 			drops = append(drops, Change{Kind: DropUniqueConstraint, Table: table, UniqueConstraint: &uc})
 		}
 		for _, p := range pairs {
-			if nameDeclaredDifferently(p.desired.Name, p.desired.NameGenerated, p.actual.Name) {
+			if nameDeclaredDifferently(p.desired.Name, p.desired.NameGenerated || p.actual.NameGenerated, p.actual.Name) {
 				uc := p.desired
 				renames = append(renames, Change{Kind: RenameConstraint, Table: table, UniqueConstraint: &uc, BeforeName: strings.TrimSpace(p.actual.Name)})
 			}
@@ -382,6 +408,7 @@ func diffForeignKeys(table string, desired, actual []physical.ForeignKey) ([]Cha
 			Kind:        UndeclaredForeignKeyOnUpdate,
 			Table:       table,
 			ObjectName:  fk.Name,
+			Columns:     fk.Columns,
 			FieldPath:   "onUpdate",
 			ActualValue: action,
 			Reason:      "the declaration language states no update-time related-row policy, so this enforced action is undeclared: TEI neither rewrites it nor treats the model as describing it",
@@ -422,7 +449,7 @@ func diffForeignKeys(table string, desired, actual []physical.ForeignKey) ([]Cha
 				adds = append(adds, Change{Kind: AddForeignKey, Table: table, ForeignKey: &declared})
 				continue
 			}
-			if nameDeclaredDifferently(p.desired.Name, p.desired.NameGenerated, p.actual.Name) {
+			if nameDeclaredDifferently(p.desired.Name, p.desired.NameGenerated || p.actual.NameGenerated, p.actual.Name) {
 				fk := p.desired
 				renames = append(renames, Change{Kind: RenameConstraint, Table: table, ForeignKey: &fk, BeforeName: strings.TrimSpace(p.actual.Name)})
 			}

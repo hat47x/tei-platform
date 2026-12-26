@@ -79,13 +79,14 @@ type submitConsumer struct {
 }
 
 func lookupLabel(o submit.Outcome) string {
+	if o.Disposition == submit.Failed && o.Status == effectcommit.StatusDenied {
+		return "refused"
+	}
 	switch o.Disposition {
 	case submit.Replayed:
 		return "already"
 	case submit.NotRecorded:
 		return "norecord"
-	case submit.NotCommitted:
-		return "refused"
 	default:
 		return "failed"
 	}
@@ -175,8 +176,11 @@ func cliConsumer(t *testing.T, e *runnerPGEnv, lossy bool) submitConsumer {
 				return "already", op
 			case cliExitNotRecorded:
 				return "norecord", ""
-			case cliExitNotCommitted:
-				return "refused", ""
+			case cliExitFailed:
+				if strings.Contains(line, "(denied)") {
+					return "refused", ""
+				}
+				return "failed", ""
 			default:
 				return "failed", ""
 			}

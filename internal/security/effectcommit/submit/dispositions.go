@@ -17,9 +17,10 @@ func (d Disposition) Valid() bool {
 	return false
 }
 
-// ExecuteDispositions is what Execute can answer. Lookup cannot answer Committed or
-// Uncertain: it does not write, and it does not lose a commit answer.
+// ExecuteDispositions is what Execute can answer. Lookup cannot answer Committed,
+// NotCommitted or Uncertain: it does not write, and refusing it proves nothing
+// about the attempt it asks after.
 var ExecuteDispositions = []Disposition{Committed, Replayed, NotCommitted, Uncertain, Failed}
 
 // LookupDispositions is what Lookup can answer.
-var LookupDispositions = []Disposition{Replayed, NotCommitted, NotRecorded, Failed}
+var LookupDispositions = []Disposition{Replayed, NotRecorded, Failed}

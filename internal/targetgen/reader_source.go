@@ -507,6 +507,11 @@ func recordOf(row readerRow) record {
 	return out
 }
 `)
+	if reader.Guard != nil {
+		if err := addGuardedHeaderRead(&b, *reader.Guard); err != nil {
+			return nil, err
+		}
+	}
 	return formatSource(&b)
 }
 
@@ -589,6 +594,7 @@ var readerIdentifierNames = []string{
 	"readerPhysicalSchema", "readerPhysicalTable", "readerPhysicalColumns",
 	"readerColumn", "readerRow", "readerRead", "openReader", "readerDatabaseName",
 	"readRows", "readerPhysicalReadQualifies", "formatCell", "recordOf",
+	"readGuardedHeader", "guardedArguments",
 }
 
 // screenIdentifierNames are the top-level names the generated screen and
@@ -599,7 +605,8 @@ var screenIdentifierNames = []string{
 	"screenRow", "screenAnswer", "screenAttributes", "screenProjectionAttributes", "screenRules",
 	"screenRelationRules", "screenKeyAttributes", "screenTemplateSource",
 	"screenOperationField", "screenOperationSpec", "screenOperationControl", "screenOperationForm",
-	"screenOperations", "screenOperationFormsFor",
+	"screenOperations", "screenOperationFormsFor", "screenGuardedOperations", "screenGuardedFormsFor",
+	"screenGuardedKey", "screenGuardedAttributes",
 	"screenTemplate", "screenPage", "identityValue", "identityRow",
 	"identityResult", "identityHandler",
 }
