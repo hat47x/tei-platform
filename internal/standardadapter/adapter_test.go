@@ -580,3 +580,114 @@ func TestCreateWithNoStorableColumnIsRefused(t *testing.T) {
 		t.Fatal("a create whose input the mapping does not store must be refused")
 	}
 }
+
+// twoApplicationWorld adds a second Application that binds the same update
+// capability and requires its own Database Contract writing `writes`. The
+// expected scopes are stated here, not read back from the adapter.
+func twoApplicationWorld(writes ...core.CanonicalID) ir.World {
+	world := testWorld()
+	world.Applications = append(world.Applications, application.Application{
+		ID:           "billing",
+		SemanticUses: []core.CanonicalID{"school"},
+		Databases: []application.DatabaseRequirement{{
+			Alias:          "school",
+			TargetDatabase: "school_core",
+			Access:         "read-write",
+			RequiredContracts: []database.ContractRequirement{{
+				ContractID:      "school_core.profile",
+				CompatibleMajor: 1,
+			}},
+		}},
+	})
+	world.Databases[0].Contracts = append(world.Databases[0].Contracts, database.Contract{
+		ID:      "school_core.profile",
+		Version: database.ContractVersion{Major: 1},
+		Reads:   []core.CanonicalID{"school.student"},
+		Writes:  writes,
+	})
+	world.Bindings = append(world.Bindings, realization.CustomGoBinding{
+		Application: "billing",
+		Capability:  "school.student.save",
+	})
+	return world
+}
+
+func newAdapterFor(t *testing.T, world ir.World, writer *sql.DB) *standardadapter.Adapter {
+	t.Helper()
+	adapter, err := standardadapter.New(world, writer, sqlitedialect.NewDialect(), "school_core")
+	if err != nil {
+		t.Fatalf("compose adapter: %v", err)
+	}
+	return adapter
+}
+
+// Two operations bound to one capability derive {status} and {full_name, score}.
+// Picking either would let one caller's contract govern the other's write, so the
+// update is refused and the refusal names both operations.
+func TestUpdateIsRefusedWhenBoundOperationsDeriveDifferentScopes(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		writes []core.CanonicalID
+	}{
+		{"different sizes", []core.CanonicalID{"school.student.full_name", "school.student.score"}},
+		{"same size", []core.CanonicalID{"school.student.full_name"}},
+	} {
+		for _, reverse := range []bool{false, true} {
+			name := tc.name
+			if reverse {
+				name += " reversed"
+			}
+			t.Run(name, func(t *testing.T) {
+				world := twoApplicationWorld(tc.writes...)
+				if reverse {
+					world.Applications[0], world.Applications[1] = world.Applications[1], world.Applications[0]
+				}
+				writer, reader, _ := openTestDatabase(t)
+				if _, err := writer.Exec(`INSERT INTO students (student_id, full_name, status) VALUES (1, 'Ada Lovelace', 'active')`); err != nil {
+					t.Fatal(err)
+				}
+				adapter := newAdapterFor(t, world, writer)
+				_, err := adapter.Invoke(context.Background(), "school.student.save", map[string]any{
+					"school.student.student_id": int64(1),
+					"school.student.status":     "graduated",
+				})
+				if err == nil {
+					t.Fatal("operations deriving different scopes must make the update ambiguous")
+				}
+				for _, want := range []string{"school.student.save", "ambiguous", "roster.", "billing.", "school.student.status", "school.student.full_name"} {
+					if !strings.Contains(err.Error(), want) {
+						t.Fatalf("the refusal must contain %q: %v", want, err)
+					}
+				}
+				var status string
+				if err := reader.QueryRow(`SELECT status FROM students WHERE student_id = 1`).Scan(&status); err != nil || status != "active" {
+					t.Fatalf("refused update changed row: status = %q, %v", status, err)
+				}
+			})
+		}
+	}
+}
+
+// Two operations that derive the same scope are not ambiguous: the write works as
+// it did with one operation.
+func TestUpdateWorksWhenBoundOperationsDeriveTheSameScope(t *testing.T) {
+	writer, reader, _ := openTestDatabase(t)
+	adapter := newAdapterFor(t, twoApplicationWorld("school.student.status"), writer)
+	ctx := context.Background()
+	if _, err := adapter.Invoke(ctx, "school.student.register", map[string]any{
+		"school.student.student_id": int64(1),
+		"school.student.full_name":  "Ada Lovelace",
+	}); err != nil {
+		t.Fatalf("seed create: %v", err)
+	}
+	if _, err := adapter.Invoke(ctx, "school.student.save", map[string]any{
+		"school.student.student_id": int64(1),
+		"school.student.status":     "active",
+	}); err != nil {
+		t.Fatalf("same scopes must still write: %v", err)
+	}
+	var status string
+	if err := reader.QueryRow(`SELECT status FROM students WHERE student_id = 1`).Scan(&status); err != nil || status != "active" {
+		t.Fatalf("status = %q, %v; want active", status, err)
+	}
+}

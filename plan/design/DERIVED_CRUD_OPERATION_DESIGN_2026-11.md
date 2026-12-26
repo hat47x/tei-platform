@@ -7,15 +7,15 @@ its declared outcomes are conflict, saved (set Outcomes on this adapter or fix t
 ```
 
 これはAdapterの宣言照合が**正しく働いている**証拠である（宣言外の語で書いたふりをしない）。したがって、update実行の残りの阻害要因は1点に絞られた。**Host合成（`-write-dsn`）が契約の語を設定していない**ことである。選べる道と意味は次のとおりで、判断は #1127 の Owner のもの。**私は採用を決めていない。**
-**複数mappingの作業領域は、語彙の前に契約導出が拒む（2026-12-09 実測）。** `reference/standard-crud/workspace` の update（`ledger.update.sales.order` → `sales.order.cancel`、宣言語は `cancelled`/`conflict`）を実行経路に載せようとして、語彙に届く前に次の拒否を実測した。
+**書込み先が複数ある作業領域では、更新を操作面にも出さない（規則v7、#9412）。** `reference/standard-crud/workspace` の `sales.order` は、`sales-core`（読書き）と `sales-archive`（書込み専用）の両方へ書ける。`ledger.update.sales.order` を求めると、候補を名指して次のように断る。
 
 ```
-data sales.order has more than one persistence mapping, so no contract can choose one
+operation ledger.update.sales.order is not derived for application ledger (conflict: more than one persistence mapping reachable for update: archive -> sales_archive.order, sales -> sales_core.order)
 ```
 
-この作業領域は負例を固定するために `sales-core`（読書き）と `sales-archive`（書込み専用）の2つの保存先を持ち、`sales.order` に2つの persistence mapping がある。契約導出はあいまいさを選ばない（`operation_contract.go` の複数mapping拒否）ので、**操作面は出ても契約が出ず、実行UIは動かない**。実Chromiumで formパネルを開くと `OPERATION_NOT_DERIVED` が返ることを実測した。
+2026-12-09の実測では、操作面には出て契約の導出で断っていた。今は両方が同じ経路の規則（2章「経路の選び方」）を使うため、この食い違いはない。読取りの経路は `sales` だけなので、`list` と `read` は導出する。
 
-したがって、語彙導出の一般性を実測できるのは**単一mappingの作業領域だけ**である（`reference/model-driven-pattern/workspace` の `roster` がそれ）。複数mappingの作業領域で導出書込みを実行可能にするには、**別名を指定して契約を選ぶ**仕組みが要る。これは「どの保存先に書くか」を意味として決める判断であり、#1127 の Owner のものである。**私は採用を決めていない。**
+したがって、語彙導出の一般性を実測できるのは**書込みの経路が1つの作業領域だけ**である（`reference/model-driven-pattern/workspace` の `roster` がそれ）。書込みの経路が複数ある作業領域で導出書込みを実行可能にするには、**別名を指定して契約を選ぶ**仕組みが要る。これは「どの保存先に書くか」を意味として決める判断であり、#1127 の Owner のものである。**私は採用を決めていない。**
 **実験の結果（2026-12-08、選択肢1を実装して実測）。** 業務キーの入力欄を足した renderer（#7563）と、宣言から語彙を導出する合成（規則: 拒否語は create なら `duplicate`・update なら `conflict`、成功語は宣言順で最初の非拒否語）で、update を実Chromium＋実PostgreSQL 17.12 で実行した。
 
 | 手順 | 実測 |
@@ -81,30 +81,47 @@ pattern order_entry.order_record record {
 
 ```text
 for each application A:
-  for each datasource alias a in A:                       # a.access: read | write | read-write
-    db = database definition bound by a.target
-    for each data D with a persistence entry p in db:
-      if a.access == "write": gap(list, conflict); continue   # 書込み専用から読めない
-      key = first candidateKey of D, else p.primaryKey
+  for each data D reachable through the datasource aliases of A:
+    readers = (alias, mapping) pairs whose access != write
+    writers = (alias, mapping) pairs whose access != read
+    key     = identifying key of D for the chosen mapping  # 選び方と、選べない理由(keyGap)は下の箇条書き
+    for each pair whose access == write: gap(list, conflict)  # 書込み専用から読めない
+    if |readers| > 1: gap(list, conflict); gap(read, conflict)
+    if |readers| == 1:
       emit list(D)                                        # unattended
-      if key == null: gap(read, missing-semantics)
+      if key == null: gap(read, keyGap)
       else:           emit read(D)                        # unattended
-      if a.access == "read": continue
-      emit create(D)                                      # attended
-      if key != null and concurrencyMethod(D) != null: emit update(D)
-      else:                                            gap(update, missing-semantics)
-      dependents = datas in any db that declare a foreign key to D,
-                   plus relations whose target is D
-      if dependents is not empty and lifecycle(D) == null: gap(retire, missing-semantics)
-      if lifecycle(D) != null:                             emit retire(D)
+    if |writers| > 1: gap(create, conflict); gap(update, conflict)
+    if |writers| != 1: continue
+    if key == null: gap(create, keyGap); continue
+    emit create(D)                                        # attended
+    emit update(D)                                        # attended、期待状態の比較
+    dependents = datas in any db that declare a foreign key to D,
+                 plus relations whose target is D
+    if dependents is not empty and lifecycle(D) == null: gap(retire, missing-semantics)
+    if lifecycle(D) != null:                              emit retire(D)
 
 sort operations by (target, kind rank)   # kind rank: list < read < create < update < retire
 ```
 
 `emit` は操作面へ追加することを意味し、正本を変更しません。`gap` は理由付きで未解決へ追加します。
 
-- キーは、業務上の識別子である候補キーを優先し、無い場合に物理の主キーを使います。どちらを使ったかを `basis` に残します（両者は同じものではないため）。
+- キーは、候補キーが1つならそれを、無い場合に物理の主キーを使います。候補キーが複数なら、主キーと同じ組のものだけを採り、無ければ宣言順で選ばず `ambiguous-identity-key` とします。選んだキーの属性に型か保存列が無く、行を指せない場合は `unresolved-identity-key`、キーがどちらも無い場合は `missing-semantics` です（`internal/operations/operation_contract.go` の `RecordKey`）。どちらを使ったかを `basis` に残します（両者は同じものではないため）。
 - `dependents` は `persist` の外部キーと `relation` の両方から求めます。片方だけを見ると、参照整合性の検査が抜けます。
+
+**経路の選び方（規則v7、#9412。根拠は #2611）。** 経路は、データソース別名と保存の対応（mapping）の組である。読取りと書込みを別々に数え、その向きの経路が1つのときだけ標準操作を導出する。2つ以上なら、別名の順で選ばず `conflict` として候補を並べる。同じmappingへ2つの別名から届く場合も2つと数える。別名ごとに必須Contractが違い、更新範囲が変わり得るためである。操作面と操作契約は同じ経路の一覧（`internal/operations/routes.go`）を使う。
+
+**1つの能力を複数の操作が使うときの更新範囲（#8872）。** 更新範囲は操作ごとに、選んだ別名の必須Contractから導出する。ところが能力の呼出しは、どの操作から来たかを持たない。そこで `internal/standardadapter` は、その能力に結び付く操作の範囲を比べ、次のように決める。
+
+| 結び付く操作の状態 | 更新 |
+| --- | --- |
+| 導出できた範囲がすべて同じ（順序と重複は無視） | その範囲で許す |
+| 導出できた範囲が食い違う | 断る。最も狭い範囲も共通部分も選ばず、食い違う操作と範囲を理由に示す |
+| 契約を作れない操作がある、または対象のDataの更新が経路の `conflict` で止められたアプリケーションがある | 断る |
+| 範囲を導出できない操作が混ざる | その操作は比較に入れず、残りで決める |
+| どの操作も範囲を導出できない | 断る。導出できない理由を示す |
+
+最後から2番目の行は限界である。範囲を宣言していないアプリケーションからの呼出しも、ほかの操作の範囲で更新できる。区別するには、呼出しが操作を名指す必要がある。また、比較は別のDBへ書く操作も含むので、必要以上に断ることがある。
 
 ### 2.1 同時更新の守り方：版を宣言したデータ
 
@@ -180,12 +197,14 @@ sequenceDiagram
 
 | 番号 | 状況 | 期待する結果 |
 | --- | --- | --- |
-| N-1127-01 | 主キーも候補キーも無いデータ | `read` と `update` が `missing-semantics` の gap になり、操作面に現れない |
+| N-1127-01 | 主キーも候補キーも無いデータ | `read` と `create` が `missing-semantics` の gap になる。`update` も操作面に現れない |
 | N-1127-02 | 読み取り専用のデータソースに `record` パターンがある | `create`・`update` が `conflict` になり、受理を止める |
 | N-1127-03 | 期待状態を伴わない更新要求 | 拒否し、後勝ちで上書きしない（仮説H1） |
 | N-1127-04 | 他データから参照されているデータの削除 | `conflict`。状態遷移による廃止だけを候補にする |
 | N-1127-05 | `validation` に違反する入力 | 業務結果（拒否）として返し、実行エラーにしない（ADR-0020） |
 | N-1127-06 | 意味を変更した後に、古い操作面で実行する | `OPERATION_SURFACE_STALE` で停止し、暗黙に最新の意味で実行しない |
+| N-1127-07 | 同じデータへ書ける経路が2つ以上ある | `create`・`update` が `conflict` になり、操作面と契約のどちらにも現れない。読取りの経路が1つなら `list`・`read` は残る |
+| N-1127-08 | 1つの能力に結び付く操作の更新範囲が食い違う | 更新を断り、行を変えない |
 
 ### 5.3 検証コマンド
 
@@ -216,9 +235,9 @@ W1〜W4 は独立して進められる。W5 は W1〜W4 の後、W6 は W3 と�
 - `create` は、書込み可能な別名・保存の対応・識別キーがある場合に導出し、入力（保存列の順）、前提（アプリケーションが宣言した検証のうち、そのデータの属性に付くもの）、効果（`create:<data>`）、自律区分（`attended`）を付けます。
 - `update` は、仮説H1に従い、期待状態の比較（`concurrency: expected-state`）を付けて導出します。版属性による比較はこの時点では無く、後で足しました（[2.1](#21-同時更新の守り方版を宣言したデータ)）。
 - `retire` は、そのデータへの更新の意図（`effect update`）があるのにライフサイクルの宣言が無い場合に、`missing-input` の未解決として返します。意図が無ければ何も返しません。
-- 同じ保存先へ複数の別名から届く場合、操作と未解決を重複させません。
+- 同じ保存先へ複数の別名から届く場合は、その向きの操作を導出せず、`conflict` を1件ずつ返します（2章「経路の選び方」）。
 
-`go test ./internal/operations -run Surface` が通り、参照用作業領域 `order_entry` では `list`・`read`・`create`・`update` が出ます。書き込みは、同じ効果を宣言した能力への `binding` として実行へ渡します（[PoCの仮説](../workstreams/POC_HYPOTHESES_2026-11.md) H4）。負例の作業領域では `sales.order.register`（create）と `sales.order.cancel`（update）を実現へ解決して実行し、期待状態の不一致が `outcome conflict` の業務結果として返り、行が変わらないことを合成の保存領域で確かめました。実DB・並行トランザクションの競合は、その後の実測で埋まった。internal/standardadapter/concurrent_cas_pg_test.go が、実PostgreSQL 17.12で同じ期待状態を持つ2つの書込みを**真に同時**に発行し、PostgreSQLの行ロックで1件だけ updated・他方は conflict になり、行が勝者の値で終わることを独立読取で確かめた（2026-12-09。どちらのwriterが勝つかは実行順序に依存するため、断言は結果の組と最終行に対して行う）。負例の作業領域は [`reference/standard-crud/`](../../reference/standard-crud/README.md) にあり、識別キーの欠落・ライフサイクルの欠落・書込み専用の別名を固定しています。W5（CLI）は未着手です。W7（Scenario）・W8（Web）のうちWeb側は、**Studioのserver mode（\-tags server\）が第一Web実行先として動く**ことを実測した（2026-12-10。下記の実測節を参照）。
+`go test ./internal/operations -run Surface` が通り、参照用作業領域 `order_entry` では `list`・`read`・`create`・`update` が出ます。書き込みは、同じ効果を宣言した能力への `binding` として実行へ渡します（[PoCの仮説](../workstreams/POC_HYPOTHESES_2026-11.md) H4）。書込み先を1つに絞った負例の作業領域の写しでは `sales.order.register`（create）と `sales.order.cancel`（update）を実現へ解決して実行し、期待状態の不一致が `outcome conflict` の業務結果として返り、行が変わらないことを合成の保存領域で確かめました。実DB・並行トランザクションの競合は、その後の実測で埋まった。internal/standardadapter/concurrent_cas_pg_test.go が、実PostgreSQL 17.12で同じ期待状態を持つ2つの書込みを**真に同時**に発行し、PostgreSQLの行ロックで1件だけ updated・他方は conflict になり、行が勝者の値で終わることを独立読取で確かめた（2026-12-09。どちらのwriterが勝つかは実行順序に依存するため、断言は結果の組と最終行に対して行う）。負例の作業領域は [`reference/standard-crud/`](../../reference/standard-crud/README.md) にあり、識別キーの欠落・書込み先の曖昧さ・書込み専用の別名を固定しています。W5（CLI）は未着手です。W7（Scenario）・W8（Web）のうちWeb側は、**Studioのserver mode（\-tags server\）が第一Web実行先として動く**ことを実測した（2026-12-10。下記の実測節を参照）。
 
 ### save_collectionの実行経路の実測（2026-12-10）
 

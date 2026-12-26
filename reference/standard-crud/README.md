@@ -31,6 +31,12 @@ reference/standard-crud/workspace/
       └─ persistence/order-archive.tei
 ```
 
+## 保存先が複数ある Data（archive 構成）は意図した曖昧さ
+
+`sales.order` は `sales_core` と `sales_archive` の二つに書けるため、`create`・`update` が `conflict` になります。これは直すべき不具合ではなく、意図した曖昧さの負例です。根拠は #2611 の判断1（導出せず、曖昧と診断する）です。
+
+今できる解決は、書込み先を一つに絞ることだけです（別名を外すか、一つの DB に向ける）。実行用の形は #8871 の fixture（Studio入口の実PostgreSQL試験が使う実行用ワークスペース）を見てください。宣言で書込み先を選ぶ方法は #2611 の判断2で、未実装です。この作業領域は負例のまま変えません。
+
 ## 実行
 
 ```sh

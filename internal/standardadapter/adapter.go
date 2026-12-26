@@ -553,25 +553,30 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 	}, nil
 }
 
-// updateScopeForCapability finds the operation contract bound to this capability
-// and returns its derived update scope.
+// updateScopeForCapability finds the operation contracts bound to this capability
+// and returns their derived update scope.
 //
 // The binding is what links the two: the contract carries `binding`, so the
-// operation whose binding is this capability is the one whose scope governs this
-// write. Several operations can share one capability (three applications in the
-// reference workspace bind `school.student.save`), and they may derive different
-// scopes - `roster` derives one, `courses` does not. Therefore this resolves the
-// NARROWEST derived scope across all operations bound to the capability: a write
-// that satisfies the strictest caller cannot widen another caller's contract.
+// operations whose binding is this capability are the ones whose scope governs
+// this write. Several operations can share one capability (three applications in
+// the reference workspace bind `school.student.save`). Operations that derive no
+// scope are skipped; the derived ones must all agree. When they do, that scope is
+// used. When they differ the capability is ambiguous: this does not pick the
+// smallest, and does not intersect them, because the call carries no operation to
+// say which contract it runs under. The returned scope is Derived=false and its
+// Reason names the capability and the operations whose scopes disagree, so the
+// caller refuses with the cause.
 //
 // A capability bound to no operation returns nil. One whose operations all
 // derive no scope, or any of whose bound operations has no buildable contract
-// (ambiguous even if another operation derives a scope), returns a scope with Derived=false whose Reason says why
-// (including a contract that could not be built), so the caller refuses with
-// the real cause rather than inventing a scope.
+// (ambiguous even if another operation derives a scope), returns a scope with
+// Derived=false whose Reason says why, so the caller refuses with the real cause
+// rather than inventing a scope. An update the surface suppressed as a conflict
+// for this data counts as such a refusal.
 func (a *Adapter) updateScopeForCapability(capability, data core.CanonicalID) (*operations.UpdateScope, error) {
-	var narrowest *operations.UpdateScope
-	var reasons []string
+	var first *operations.UpdateScope
+	var firstOperation string
+	var different, reasons []string
 	unbuildable := false
 	for _, app := range a.World.Applications {
 		surface := operations.DeriveOperationSurface(a.World, string(app.ID))
@@ -604,15 +609,48 @@ func (a *Adapter) updateScopeForCapability(capability, data core.CanonicalID) (*
 				}
 				continue
 			}
-			if narrowest == nil || len(contract.UpdateScope.Attributes) < len(narrowest.Attributes) {
-				narrowest = contract.UpdateScope
+			if first == nil {
+				first, firstOperation = contract.UpdateScope, operation.ID
+				continue
+			}
+			if !sameScope(first.Attributes, contract.UpdateScope.Attributes) {
+				different = append(different, fmt.Sprintf("%s [%s]", operation.ID, scopeAttributesText(contract.UpdateScope.Attributes)))
 			}
 		}
 	}
-	if (narrowest == nil || unbuildable) && len(reasons) > 0 {
+	if unbuildable {
 		return &operations.UpdateScope{Reason: strings.Join(reasons, "; ")}, nil
 	}
-	return narrowest, nil
+	if len(different) > 0 {
+		return &operations.UpdateScope{Reason: fmt.Sprintf(
+			"the operations bound to capability %s derive different update scopes (ambiguous): %s [%s] vs %s; align the writes of the Database Contracts these applications require",
+			capability, firstOperation, scopeAttributesText(first.Attributes), strings.Join(different, ", "))}, nil
+	}
+	if first == nil && len(reasons) > 0 {
+		return &operations.UpdateScope{Reason: strings.Join(reasons, "; ")}, nil
+	}
+	return first, nil
+}
+
+// sameScope compares two attribute lists as sets.
+func sameScope(a, b []core.CanonicalID) bool {
+	set := func(list []core.CanonicalID) map[core.CanonicalID]bool {
+		m := make(map[core.CanonicalID]bool, len(list))
+		for _, x := range list {
+			m[x] = true
+		}
+		return m
+	}
+	sa, sb := set(a), set(b)
+	if len(sa) != len(sb) {
+		return false
+	}
+	for x := range sa {
+		if !sb[x] {
+			return false
+		}
+	}
+	return true
 }
 
 // scopeAttributesText lists the scope for a message a reader can act on.
