@@ -15,14 +15,7 @@ on:
       - 'go.mod'
       - 'go.sum'
   push:
-    branches: [main]
-    paths:
-      - '.github/workflows/tei-order-data-realization-postgres-ci.yml'
-      - 'tools/reference-order-data-realization/**'
-      - 'tools/internal/postgresdb/**'
-      - 'reference/workspace/**'
-      - 'go.mod'
-      - 'go.sum'
+    branches: [claude06/ci-9448-after-9437-20261226]
   schedule:
     # 毎日 03:24 UTC。pathsに入れていない internal/ などの変更による失敗を、翌日までに見つける。
     - cron: '24 3 * * *'

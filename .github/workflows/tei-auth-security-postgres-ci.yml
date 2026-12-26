@@ -11,6 +11,8 @@ name: TEI 認証・認可の実PostgreSQLスイート
 # 実DBで検証する。参照ツールの中にしか無い接続を、出荷の境界側でも確かめる。
 
 on:
+  push:
+    branches: [claude06/ci-9448-after-9437-20261226]
   schedule:
     # 週1回、main上で実DB試験を繰り返す。PRのmerge時にpathsフィルタで発火す
     # るworkflowに加え、pathsに一致するmergeが無くても、実DB試験がSKIPせずに
