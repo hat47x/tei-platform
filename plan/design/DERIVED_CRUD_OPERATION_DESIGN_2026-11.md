@@ -512,7 +512,7 @@ Adapter は**宣言外の語を拒否する**（黙って別の語を返さな�
 | 3 | 導出された書込み操作で、実行先が結線されているか | `OPERATION_NOT_DERIVED`、`OPERATION_NOT_WRITE`、`OPERATION_UNBOUND` |
 | 4 | 登録：入力を照合するフォームを導出できるか | `OPERATION_NOT_DERIVED` |
 | 5 | 登録：入力が操作のフォームに合うか。`expectedVersion` のように登録が受け取らない入力も断る。明細集合を持つ登録は、ここでは照合しない。値の規則は[属性操作契約](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)の3.2 | `INVALID_COMMAND_INPUT` |
-| 6 | 更新：版の宣言があり、版が文字列で送られた場合、整数として読めるか（版がない要求は9で断る） | `INVALID_ARGUMENT` |
+| 6 | 更新・明細の一括保存：版の宣言があり、版が文字列で送られた場合、整数として読めるか（版がない要求は9で断る） | `INVALID_ARGUMENT` |
 | 7 | 更新：版の宣言がない場合、変える項目ごとに読んだ値があるか（5.2のN-1127-03） | `PRECONDITION_REQUIRED` |
 | 8 | 更新：必須の項目を、値から空かNULLにしていないか。読んだ時から空で、同じ空を送り返す場合は通す | `INVALID_COMMAND_INPUT` |
 | 9 | 書込み側：更新の可否、値、前提と版、効果・ガード。書く値の規則は[属性操作契約](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)の3.2、比べる値と調べる順は3.3 | 業務結果（`conflict` など）、または失敗 |
