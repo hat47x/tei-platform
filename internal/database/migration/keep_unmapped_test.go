@@ -3,6 +3,7 @@ package migration
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"tei/internal/database/physical"
@@ -39,7 +40,10 @@ func TestKeepUnmappedColumnsKeepsWhatIsOnThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	diff, kept := KeepUnmapped(diff, observed)
+	diff, kept, err := KeepUnmapped(diff, observed)
+	if err != nil {
+		t.Fatal(err)
+	}
 	wantKept := []string{"public.t.Legacy", "unique constraint u_legacy on public.t", "foreign key f_legacy on public.t", "foreign key shared on public.t", "index i_expression on public.t (which columns its expression or predicate reads was not observed)", "index i_included on public.t", "index i_legacy on public.t", "index i_partial on public.t (which columns its expression or predicate reads was not observed)"}
 	if !reflect.DeepEqual(kept, wantKept) {
 		t.Errorf("kept=%q\nwant %q", kept, wantKept)
@@ -57,7 +61,10 @@ func TestKeepUnmappedColumnsKeepsWhatIsOnThem(t *testing.T) {
 
 func TestKeepUnmappedColumnsPlansAnExpressionIndexOfAFullyMappedTable(t *testing.T) {
 	index := physical.Index{Name: "i", Keys: []physical.IndexKey{{Expression: &physical.ProviderExpression{Provider: "postgres", Source: "lower(code)"}}}}
-	diff, kept := KeepUnmapped(schemadiff.Diff{Changes: []schemadiff.Change{{Kind: schemadiff.DropIndex, Table: "public.t", Index: &index}}}, physical.SchemaSnapshot{})
+	diff, kept, err := KeepUnmapped(schemadiff.Diff{Changes: []schemadiff.Change{{Kind: schemadiff.DropIndex, Table: "public.t", Index: &index}}}, physical.SchemaSnapshot{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(kept) != 0 || len(diff.Changes) != 1 {
 		t.Fatalf("kept=%q changes=%+v", kept, diff.Changes)
 	}
@@ -85,7 +92,10 @@ func TestKeepUnmappedKeepsTablesAndViews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	diff, kept := KeepUnmapped(diff, observed)
+	diff, kept, err := KeepUnmapped(diff, observed)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if want := []string{"public.legacy_audit", "public.legacy_view", "foreign key f_no_schema on public.orders", "foreign key f_audit on public.orders", "foreign key f_column on public.orders", "public.parents.legacy"}; !reflect.DeepEqual(kept, want) {
 		t.Errorf("kept=%q want %q", kept, want)
 	}
@@ -121,7 +131,10 @@ func TestKeepUnmappedKeepsTheUniqueKeyAKeptForeignKeyReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	diff, kept := KeepUnmapped(diff, observed)
+	diff, kept, err := KeepUnmapped(diff, observed)
+	if err != nil {
+		t.Fatal(err)
+	}
 	const why = " on main.o (a foreign key that is kept references it)"
 	for _, want := range []string{"index u_a" + why, "index u_bc" + why, "index u_c" + why, "unique constraint q_d" + why} {
 		if !slices.Contains(kept, want) {
@@ -135,5 +148,46 @@ func TestKeepUnmappedKeepsTheUniqueKeyAKeptForeignKeyReferences(t *testing.T) {
 	}
 	if want := []string{"i_plain", "u_unreferenced"}; !reflect.DeepEqual(planned, want) {
 		t.Errorf("planned=%q want %q", planned, want)
+	}
+}
+
+func TestKeepUnmappedRefusesToReplaceAReferencedUniqueKey(t *testing.T) {
+	index := func(unique bool, keys ...physical.IndexKey) []physical.Index {
+		return []physical.Index{{Name: "u", Unique: unique, Keys: keys}}
+	}
+	code, other := physical.ColumnIndexKey("code"), physical.ColumnIndexKey("other")
+	descending := code
+	descending.Order = physical.IndexOrderDesc
+	table := physical.Table{Schema: "main", Name: "o", Columns: []physical.Column{{Name: "code", PhysicalType: "TEXT"}, {Name: "other", PhysicalType: "TEXT"}}}
+	observedTable := table
+	observedTable.Indexes = index(true, code)
+	audit := physical.Table{Schema: "main", Name: "audit", Columns: []physical.Column{{Name: "x", PhysicalType: "TEXT"}},
+		ForeignKeys: []physical.ForeignKey{{Name: "f", Columns: []string{"x"}, ReferencedTable: "o", ReferencedColumns: []string{"code"}}}}
+
+	for _, test := range []struct {
+		name     string
+		mapped   []physical.Index
+		observed []physical.Table
+		refused  bool
+	}{
+		{"another column", index(true, other), []physical.Table{observedTable, audit}, true},
+		{"not unique", index(false, code), []physical.Table{observedTable, audit}, true},
+		{"more columns", index(true, code, other), []physical.Table{observedTable, audit}, true},
+		{"the same column in another order", index(true, descending), []physical.Table{observedTable, audit}, false},
+		{"nothing references it", index(true, other), []physical.Table{observedTable}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			mapped := table
+			mapped.Indexes = test.mapped
+			observed := physical.SchemaSnapshot{Tables: test.observed}
+			diff, err := schemadiff.Compare(physical.SchemaSnapshot{Tables: []physical.Table{mapped}}, observed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = KeepUnmapped(diff, observed)
+			if (err != nil) != test.refused || err != nil && !strings.Contains(err.Error(), "index u on main.o") {
+				t.Fatalf("refused=%v err=%v", test.refused, err)
+			}
+		})
 	}
 }
