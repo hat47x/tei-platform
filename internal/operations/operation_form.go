@@ -84,6 +84,8 @@ type FormField struct {
 	FixedValue string   `json:"fixedValue,omitempty"`
 	Key        bool     `json:"key,omitempty"`
 	Values     []string `json:"values,omitempty"`
+	// Typing is the TypingPattern of a create's input.
+	Typing string `json:"typing,omitempty"`
 	// Role carries the contract's role when it is not a plain attribute. A
 	// detail-set field is a set of rows, so a screen must not render it as a
 	// scalar control.
@@ -196,6 +198,10 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 			Required:  required,
 			Key:       keyed[input.Attribute],
 			Values:    values[input.Type],
+		}
+		if contract.Kind == "create" {
+			primitive, _ := primitiveOf(input.Type, declared)
+			field.Typing = TypingPattern(primitive, InputColumn(world, input.Attribute, input.Storage, input.Column))
 		}
 		if hasFacet {
 			carried := facet
