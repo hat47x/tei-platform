@@ -2429,8 +2429,8 @@ func checkActualRegeneration(t *testing.T, p *writerProbe, cli, root, appAddress
 	t.Logf("regeneration: the dropped answer's save committed, row=%s", row())
 
 	// This is a real generation of the changed Workspace, not an edited
-	// data-recovery attribute. The changed app is served at a new address;
-	// the browser carries the old origin's localStorage over explicitly.
+	// data-recovery attribute. The changed app is swapped in at the same URL
+	// only after this generation is ready; the browser keeps its localStorage.
 	dest := filepath.Join(t.TempDir(), "app-regenerated")
 	out, err := exec.Command(cli, "target",
 		"-workspace", root, "-out", dest, "-module", "example.com/normal-command-proof",
@@ -2464,10 +2464,9 @@ func checkActualRegeneration(t *testing.T, p *writerProbe, cli, root, appAddress
 	if state, waitErr := old.Process.Wait(); waitErr != nil || !state.Exited() {
 		t.Logf("regeneration: wait old app: state=%v err=%v", state, waitErr)
 	}
-	newAddress := freeLoopbackAddress(t)
 	newApp := exec.Command(appBinary, "-serve")
 	newApp.Env = append(os.Environ(),
-		"TEI_TARGET_ADDR="+newAddress,
+		"TEI_TARGET_ADDR="+appAddress,
 		"TEI_TARGET_PG_DSN=dbname="+selectedName,
 		"TEI_TARGET_HOST_URL=http://"+hostAddress,
 	)
@@ -2476,8 +2475,7 @@ func checkActualRegeneration(t *testing.T, p *writerProbe, cli, root, appAddress
 		t.Fatalf("start the regenerated application: %v", err)
 	}
 	*app = newApp
-	normalStartWaitHTTP(t, "http://"+newAddress+"/healthz", 20*time.Second)
-	p.appURL = "http://" + newAddress
+	normalStartWaitHTTP(t, "http://"+appAddress+"/healthz", 20*time.Second)
 	t.Logf("regeneration: a real tei target generated the changed Workspace; sha256=%x now serves the same %s", sha256.Sum256(generated), p.appURL)
 	for i := 0; i < 3; i++ {
 		page, err := http.NewRequest(http.MethodGet, p.appURL+"/?order_id=1001&selected=%7B%22sales.order_line.order_line_id%22%3A%223%22%7D", nil)
