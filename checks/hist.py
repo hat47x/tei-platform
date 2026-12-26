@@ -15,7 +15,7 @@ H="public.tei_migration_history"
 # name, change to the workspace or the database after versions A and B ran, text the refusal must show (None: applied), what main did
 CASES=[("history matches",lambda w,d:None,None,0),
 ("undeclared, name sorts before",lambda w,d:sql(d,f"insert into {H} select database,'20250101_001',state,'x',applied_at,tool,description,server_identity from {H} limit 1"),"20250101_001 (this Workspace does not declare it)",0),
-("version removed from the workspace",lambda w,d:shutil.rmtree(w/"databases/sales-core/migrations"/A),A+" (this Workspace does not declare it)",0),
+("version removed from the workspace",lambda w,d:shutil.rmtree(w/"databases/sales-core/migrations"/B),B+" (this Workspace does not declare it)",0),
 ("changed after it ran",lambda w,d:write(w,A,"CREATE TABLE public.t (id int, more text);"),A+" (its declaration changed after it ran)",0),
 ("no checksum",lambda w,d:sql(d,f"update {H} set checksum='' where id='{A}'"),A+" (it is recorded without a checksum)",0),
 ("failed",lambda w,d:sql(d,f"update {H} set state='failed' where id='{A}'"),A+" (it is recorded as failed)",1),

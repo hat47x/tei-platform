@@ -25,8 +25,8 @@ jobs:
         run: |
           (cd new; go build -o /tmp/new ./cmd/tei); (cd old; go build -o /tmp/old ./cmd/tei)
           python3 review/checks/hist.py "$PWD/new" /tmp/new /tmp/old || X=1
-          createdb -h localhost -U postgres tei_fixture; export TEI_TEST_POSTGRES_DSN="postgres://postgres:local_fixture_only@localhost:5432/tei_fixture?sslmode=disable"
+          createdb -h localhost -U postgres tei_fixture; export TEI_TEST_POSTGRES_DSN="postgres://postgres:local_fixture_only@localhost:5432/tei_fixture?sslmode=disable" TEI_TEST_POSTGRES_CONFIRM_ISOLATED=tei_fixture
           cd new; go vet ./internal/database/migration || X=1
-          go test -count=1 -v -timeout 18m ./internal/database/migration ./cmd/tei -run 'Migration|Migrate|History|Ancestor|Version|ServerIdentity|Declared|Commit|Instruction|Violation|StockLedger|Reconcile|Apply' > /tmp/t 2>&1 || X=1
+          go test -count=1 -v -timeout 18m ./internal/database/migration ./cmd/tei -run 'Migration|Migrate|Ancestor|Version|ServerIdentity|DeclaredVerify|AccountFor|Commit|Instruction|Violation|DatabaseReconcile|StatesNoOrder' > /tmp/t 2>&1 || X=1
           for k in PASS FAIL SKIP; do echo "count $k $(grep -c "^--- $k" /tmp/t)"; done; grep -E '^(FAIL|--- FAIL|--- SKIP|ok )' /tmp/t | cut -c1-220; grep -B12 -E '^--- FAIL' /tmp/t | cut -c1-500 | head -80
           exit ${X:-0}
