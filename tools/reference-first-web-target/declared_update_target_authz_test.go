@@ -1231,6 +1231,7 @@ func TestAnAttemptKeepsThePermissionCheckInsideTheSave(t *testing.T) {
 				}
 			}
 			confirm, asked = c.confirm, 0
+			resumable := false
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				r.Header.Set("X-Tei-Writer", writer)
 				r.Header.Set("X-Tei-Attempt", fmt.Sprintf("%032x", i+1))
@@ -1238,6 +1239,9 @@ func TestAnAttemptKeepsThePermissionCheckInsideTheSave(t *testing.T) {
 					r.Header.Set("X-Tei-Lookup", "1")
 					wiring.resultHandler.ServeHTTP(w, r)
 					return
+				}
+				if resumable {
+					r.Header.Set("X-Tei-Resume-Required", "1")
 				}
 				wiring.Handler.ServeHTTP(w, r)
 			}))
@@ -1263,6 +1267,22 @@ func TestAnAttemptKeepsThePermissionCheckInsideTheSave(t *testing.T) {
 			log.SetOutput(os.Stderr)
 			if got.status != http.StatusServiceUnavailable || got.answer.Code != "LOOKUP_UNAVAILABLE" || !strings.Contains(logged.String(), "SQLSTATE 42P01") {
 				t.Errorf("lookup without its journal: status=%d body=%s log=%q", got.status, got.raw, logged.String())
+			}
+			resumable = true
+			for _, f := range []struct {
+				route, code, reason string
+				body                map[string]any
+			}{
+				{update.Route + "/result", "LOOKUP_UNAVAILABLE", "SAVE_PG_READ_FAILED: SQLSTATE 42P01", map[string]any{"resume": true, "workspaceRevision": sourceindex.ModelRevision(index)}},
+				{update.Route, "RECEIPT_UNAVAILABLE", "SAVE_RECEIPT_UNAVAILABLE", body},
+			} {
+				logged.Reset()
+				log.SetOutput(&logged)
+				got = shelfPost(t, server.URL+f.route, sessionKey, csrfIssuer, "editor", f.body)
+				log.SetOutput(os.Stderr)
+				if got.status != http.StatusServiceUnavailable || got.answer.Code != f.code || !strings.Contains(logged.String(), f.reason) {
+					t.Errorf("resumption without its journal: status=%d body=%s log=%q", got.status, got.raw, logged.String())
+				}
 			}
 		})
 	}

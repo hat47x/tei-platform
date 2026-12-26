@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 
 	"tei/internal/command"
@@ -100,6 +101,7 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 			}
 			executor.Store, err = journal.ForResumableAttempt(r.Context(), id, owner, 1, kept)
 			if err != nil {
+				log.Printf("declared update could not keep its request for resumption: %q", webcomposition.LogReason(err))
 				refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "RECEIPT_UNAVAILABLE", "this journal does not support resumption")
 				return stop, false
 			}
@@ -116,6 +118,7 @@ func bindDeclaredAttempt(w http.ResponseWriter, r *http.Request, lookup bool, co
 	w.Header().Set("Content-Type", "application/json")
 	receipt, found, err := journal.LookupReceipt(r.Context(), id)
 	if err != nil {
+		log.Printf("declared update lookup could not read its receipt: %q", webcomposition.LogReason(err))
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "unknown", Code: "LOOKUP_UNAVAILABLE"})
 		return stop, false
@@ -238,6 +241,7 @@ func restoreDeclaredAttempt(w http.ResponseWriter, r *http.Request, config decla
 	owner, kept, err := journal.ResumeRequest(r.Context(), id, 1<<16)
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
+		log.Printf("declared update lookup could not read its request: %q", webcomposition.LogReason(err))
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(webcomposition.DeclaredUpdateAnswer{Status: "unknown", Code: "LOOKUP_UNAVAILABLE"})
 		return nil, false

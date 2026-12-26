@@ -218,7 +218,7 @@ func (r *ReceiptableStore) ForResumableAttempt(ctx context.Context, operationID,
 		AND attname='resume_request' AND NOT attisdropped AND atttypid='pg_catalog.bytea'::regtype
 	)`, r.table).Scan(&enabled)
 	if err != nil || !enabled || len(request) == 0 {
-		return nil, &SaveError{Code: "SAVE_RECEIPT_UNAVAILABLE", Message: "a resumable receipt requires a request and a configured journal"}
+		return nil, &SaveError{Code: "SAVE_RECEIPT_UNAVAILABLE", Message: "a resumable receipt requires a request and a configured journal", Cause: err}
 	}
 	store.attempt.resume = append([]byte(nil), request...)
 	return store, nil
@@ -236,7 +236,7 @@ func (r *ReceiptableStore) ResumeRequest(ctx context.Context, operationID string
 		return "", nil, nil
 	}
 	if err != nil {
-		return "", nil, &SaveError{Code: "SAVE_PG_READ_FAILED", Message: "the receipt request could not be read"}
+		return "", nil, &SaveError{Code: "SAVE_PG_READ_FAILED", Message: "the receipt request could not be read", Cause: err}
 	}
 	return owner, request, nil
 }
