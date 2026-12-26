@@ -14,7 +14,7 @@ jobs:
     env: {PGPASSWORD: local_fixture_only}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "01a719c2a2ca7318443419a819e2a0835eb48fc8", path: new}
+        with: {ref: "b9c5c317503ebb684eda5701a31a0fc23da6994a", path: new}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {ref: "6d8a3e9a57008d5d3e3208570856bde9f6393325", path: old}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
