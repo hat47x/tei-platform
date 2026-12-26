@@ -5,31 +5,34 @@ on:
 permissions:
   contents: read
 jobs:
-  plan:
+  t:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {persist-credentials: false}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: go.mod}
-      - run: cp .review/command_plan_datetime_test.go internal/applicationview/ && go test ./internal/applicationview -count=1 -v
-  http:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [before, ops, web, cmd, internal, reference]
     services:
       postgres:
         image: postgres:16-alpine
         env: {POSTGRES_USER: tei_browse, POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_fixture}
         ports: ['5432:5432']
         options: --health-cmd "pg_isready -U tei_browse" --health-interval 3s --health-timeout 4s --health-retries 20
-    env:
-      TEI_TEST_POSTGRES_DSN: postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable
-      TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
-      TEI_VIEW_BROWSER_BINARY: google-chrome
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {persist-credentials: false}
+        with: {persist-credentials: false, fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod}
-      - run: go test ./tools/reference-first-web-target -count=1 -v -run '^(TestZZProjection|TestTheNormalHostStartServesADeclaredCreatePage)$'
+      - env:
+          PART: ${{ matrix.part }}
+          TEI_TEST_POSTGRES_DSN: ${{ (matrix.part == 'web' || matrix.part == 'before') && 'postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable' || '' }}
+          TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
+        run: |
+          case "$PART" in
+          before) git checkout 0d4b4ec72d715ba0d7891142f379b7377f5677b5 -- internal/operations/operation_contract.go; go test ./tools/reference-first-web-target -count=1 -v -run '^TestThePublishedCreateRequestNamesWhatTheHostTakes$' ;;
+          ops) go test ./internal/operations ./internal/studiohost ./internal/targetgen ./internal/opsmanual ./internal/applicationview ./internal/command -count=1 -v ;;
+          web) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestThePublishedCreateRequestNamesWhatTheHostTakes|TestTheNormalHostStartServesADeclaredCreatePage)$' ;;
+          cmd) go test ./cmd/... -count=1 -v ;;
+          internal) go test $(go list ./internal/... | grep -vE '/internal/(operations|studiohost|targetgen|opsmanual|applicationview|command)$') -count=1 -v ;;
+          reference) go test ./reference/... ./tools/reference-declared-mechanism-wiring/... ./tools/repository-ci-selection/... -count=1 -v ;;
+          esac

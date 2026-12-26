@@ -225,7 +225,7 @@ func TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues(t *testing.T) {
 
 	// The truth the caller read decides whether the update applies.
 	change := typedValueRequest(update, "1", "false", "2026-12-24", "2027-01-31", "12.50", "0", "x")
-	truth := "false"
+	truth, old := "false", "ABCD"
 	change.ExpectedState = map[string]*string{"active": &truth}
 	var conflict *saveunit.ExpectedStateConflict
 	if _, err := invoker.Invoke(ctx, change); !errors.As(err, &conflict) {
@@ -235,6 +235,16 @@ func TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues(t *testing.T) {
 	truth = "true"
 	invoke(change)
 	stored(strings.Replace(created, "1|t|", "1|f|", 1))
+	// A value longer than its declared length is refused when changed and kept when it was already there.
+	change.Inputs["memo"], truth = "ABCD", "false"
+	refuseInput(t, invoker, change, "memo")
+	if _, err := db.ExecContext(ctx, `update public.pg_typed_contacts set memo = 'ABCD' where contact_id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	change.ExpectedState["memo"] = &old
+	invoke(change)
+	stored(strings.Replace(strings.Replace(created, "1|t|", "1|f|", 1), "[x]", "[ABCD]", 1))
+	delete(change.ExpectedState, "memo")
 	// A choice left empty is one an update may send back.
 	change.Inputs["memo"], truth = "", "false"
 	invoke(change)
