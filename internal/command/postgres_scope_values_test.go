@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 
@@ -87,16 +88,19 @@ func TestScopeValuesAreBoundOnlyToADeclaredRelationStorageColumn(t *testing.T) {
 		}
 	})
 
+	// A Saver of its own compares no scope and never asks ConfirmInTransaction.
 	t.Run("separately configured Saver", func(t *testing.T) {
-		executor := PostgresDataExecutor{
-			World: world, Store: &saveunit.PostgresStore{},
-			Saver: saveunit.NewSaver(), ScopeValues: scope,
-		}
-		_, err := executor.Execute(context.Background(), Request{
-			Application: lineUpdateApplication, Pattern: lineUpdatePattern, Capability: lineUpdateCapability,
-		})
-		if err == nil || !strings.Contains(err.Error(), "separately configured saveunit.Saver") {
-			t.Fatalf("err=%v, want a custom Saver refused", err)
+		for name, executor := range map[string]PostgresDataExecutor{
+			"scope":            {ScopeValues: scope},
+			"permission check": {ConfirmInTransaction: func(context.Context, *sql.Tx, Request) error { return nil }},
+		} {
+			executor.World, executor.Store, executor.Saver = world, &saveunit.PostgresStore{}, saveunit.NewSaver()
+			_, err := executor.Execute(context.Background(), Request{
+				Application: lineUpdateApplication, Pattern: lineUpdatePattern, Capability: lineUpdateCapability,
+			})
+			if err == nil || !strings.Contains(err.Error(), "separately configured saveunit.Saver") {
+				t.Errorf("%s: err=%v, want a custom Saver refused", name, err)
+			}
 		}
 	})
 }
