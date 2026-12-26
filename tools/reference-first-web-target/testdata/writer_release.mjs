@@ -92,17 +92,16 @@ try {
       }
       assert.deepEqual(posts, [input.route, input.route + "/result"]);
       await step(c.name + " looked");
-      // Stand in for a regenerated screen: the kept attempt names an earlier
-      // source revision. This page can only say so; a new tab can go on.
-      await page.evaluate(() => {
-        const key = Object.keys(sessionStorage).find(k => k.includes("tei.pending.v1"));
-        const kept = JSON.parse(sessionStorage.getItem(key));
-        kept.source = "0".repeat(64);
-        const hint = "tei.resume.v1." + kept.attempt;
-        localStorage.setItem(hint, JSON.stringify({ ...JSON.parse(localStorage.getItem(hint)), source: kept.source }));
-        sessionStorage.setItem(key, JSON.stringify(kept));
-      });
+      // The application at this address has been generated again from changed
+      // sources. The page still open can ask, and gives nothing up on the answer.
+      assert.equal((await (await click(lookup, input.route + "/result")).json()).code, "LOOKUP_NOT_RECORDED");
+      await form.locator("button.operation-lookup:enabled").waitFor();
+      assert.equal(await release.count(), 0);
+      assert.equal(await save.isDisabled(), true);
+      const source = await form.getAttribute("data-recovery");
+      // Read again, it can only say so; a new tab can go on.
       await page.reload();
+      assert.notEqual(await form.getAttribute("data-recovery"), source);
       await form.locator('.operation-answer[data-source-changed="true"]').waitFor();
       assert.match(await next.textContent(), /新しいタブ/);
       assert.equal(await lookup.count() + await release.count(), 0);
@@ -112,10 +111,19 @@ try {
       await tab.goto(url.href);
       const fresh = tab.locator("form.operation");
       assert.equal(await fresh.locator('input[name="unit_price"]').inputValue(), c.from);
+      const panel = tab.locator("[data-recovery-list]");
+      const [listed] = await Promise.all([
+        tab.waitForResponse(r => r.url() === url.origin + input.route + "/result"),
+        panel.locator("button.operation-discover").click(),
+      ]);
+      assert.deepEqual((await listed.json()).attempts, []);
+      await panel.locator("button.operation-discover:enabled").waitFor();
+      assert.equal(await panel.locator("button.operation-lookup").count(), 0);
+      assert.match(await panel.locator(".discovery-status").textContent(), /保存が行われなかったことを示すものではありません/);
       await fresh.locator('input[name="unit_price"]').fill(c.next);
       await fresh.locator('button[type="submit"]').click();
       await fresh.locator('.operation-answer[data-category="confirmed"][data-reread-applied="true"][data-acknowledged="true"]').waitFor();
-      assert.deepEqual(posts, [input.route, input.route + "/result"]);
+      assert.deepEqual(posts, [input.route, input.route + "/result", input.route + "/result"]);
       await step(c.name + " new tab saved");
       continue;
     }
