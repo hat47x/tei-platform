@@ -35,7 +35,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"slices"
 	"strings"
 	"time"
@@ -165,15 +166,43 @@ func OpenPostgres(ctx context.Context, dsn string) (*sql.DB, error) {
 	if dsn == "" {
 		return nil, errors.New("opening the write database requires a DSN")
 	}
-	pool, err := sql.Open("pgx", dsn)
+	config, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open the write database: %w", err)
 	}
+	pool := stdlib.OpenDB(*config, stdlib.OptionAfterConnect(requireReadCommittedDefault))
 	if err := pool.PingContext(ctx); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("connect to the write database: %w", err)
 	}
 	return pool, nil
+}
+
+// requireReadCommittedDefault refuses a connection whose default isolation level
+// is raised. The saves state READ COMMITTED themselves, so they would silently
+// stay out of the serialization checks other writers may depend on. It runs for
+// every connection the pool opens, so a default raised later is found as well.
+func requireReadCommittedDefault(ctx context.Context, conn *pgx.Conn) error {
+	var level string
+	if err := conn.QueryRow(ctx, "SHOW default_transaction_isolation").Scan(&level); err != nil {
+		return err
+	}
+	if level != "read committed" {
+		return fmt.Errorf("ENVIRONMENT_PREREQUISITE_MISMATCH: default_transaction_isolation is %q, but a save needs \"read committed\"; set it for this application's role explicitly", level)
+	}
+	return nil
+}
+
+// saveTxOptions states READ COMMITTED where the dialect takes row locks. A
+// level inherited from the database's default would answer a concurrent change
+// with a serialization failure instead of a conflict, and a detail set read
+// after the parent lock would still be the one from before it (#9423). SQLite
+// takes no row lock and offers no such level.
+func saveTxOptions(dialect Dialect) *sql.TxOptions {
+	if _, locks := dialect.(rowLockingDialect); locks {
+		return &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	}
+	return nil
 }
 
 // PostgresDialect is the dialect a PostgreSQL-backed Host uses. It is a
@@ -713,7 +742,7 @@ func expectedAdapterValue(column persistence.ColumnMapping, value any) (any, err
 // changed. The transaction is per call: the adapter does not hold a connection
 // across calls and does not touch a second Data.
 func (a *Adapter) exec(ctx context.Context, statement sqlgen.SQL) (int64, error) {
-	tx, err := a.Writer.BeginTx(ctx, nil)
+	tx, err := a.Writer.BeginTx(ctx, saveTxOptions(a.Dialect))
 	if err != nil {
 		return 0, fmt.Errorf("begin write transaction: %w", err)
 	}

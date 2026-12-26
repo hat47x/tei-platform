@@ -1,15 +1,15 @@
 name: Stored moments outside the writable years (test only)
 on:
   push:
-    branches: ['review/01-isolation-prototype2-20261226']
+    branches: ['review/01-adapter-isolation-20261226']
 permissions:
   contents: read
 concurrency:
-  group: evidence-01-isolation-prototype2
+  group: evidence-01-adapter-isolation
   cancel-in-progress: true
 jobs:
   moment:
-    strategy: {fail-fast: false, matrix: {code: [guard]}}
+    strategy: {fail-fast: false, matrix: {code: [changed, before]}}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -39,14 +39,9 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with: {go-version-file: go.mod}
       - run: createdb -h localhost -U tei tei_saveunit_e2e && createdb -h localhost -U tei tei_command_pg_e2e && createdb -h localhost -U tei tei_adapter_e2e && createdb -h localhost -U tei tei_concurrent_e2e && createdb -h localhost -U tei tei_create_e2e
-      - name: Every save states its level and refuses a raised default
+      - name: The adapter's writes under a raised default
         run: |
-          R=0
-          case '${{ matrix.code }}' in
-            probe) cp zz_iso.txt tools/reference-first-web-target/review01_iso_test.go
-              go test ./tools/reference-first-web-target -run 'TestReview01(Line|Default)' -count=1 -v > /tmp/a.log 2>&1 || R=1;;
-            guard) go test ./tools/reference-first-web-target ./reference/web-composition/... -count=1 -v > /tmp/a.log 2>&1 || R=1;;
-            store) go test ./internal/saveunit/... ./internal/command/... ./internal/standardadapter/... ./cmd/tei -p 1 -count=1 -v > /tmp/a.log 2>&1 || R=1;;
-          esac
-          grep -E 'RESULT|^ *--- FAIL|^ok|^FAIL|^# |panic:' /tmp/a.log | cut -c1-600; echo "SKIPS"; grep -E '^ *--- SKIP' /tmp/a.log | cut -c1-140 | head -60
-          grep -B12 -E '^ *--- FAIL' /tmp/a.log | cut -c1-400 | head -120; exit $R
+          if [ '${{ matrix.code }}' = before ]; then cp zz_adapter.txt internal/standardadapter/adapter.go; cp zz_collection.txt internal/standardadapter/collection.go; fi
+          P='./internal/standardadapter'; [ '${{ matrix.code }}' = before ] || P="$P ./internal/writeentry ./internal/saveunit"
+          go test $P -p 1 -count=1 -v > /tmp/a.log 2>&1 && R=0 || R=1
+          grep -E 'RESULT|^ *--- (FAIL|SKIP)|_pg_test.go:|^ok|^FAIL|^# |panic:' /tmp/a.log | cut -c1-500; exit $R
