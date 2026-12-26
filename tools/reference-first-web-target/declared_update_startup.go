@@ -511,6 +511,7 @@ func buildDeclaredUpdateWiring(
 					rule, err = legacyauthorization.LoadFixtureRule(authorizationPath)
 				}
 				if err != nil {
+					log.Printf("declared update rules could not be read: %q", webcomposition.LogReason(err))
 					refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE",
 						"the target permission could not be determined")
 					return
@@ -596,6 +597,7 @@ func buildDeclaredUpdateWiring(
 					err = hostEffect(r.Context(), subjectID, resource)
 				}
 				if err != nil {
+					log.Printf("declared update refused by the Host effect check: %q", hostEffectLogReason(err))
 					if errors.Is(err, errHostEffectDenied) {
 						refuseDeclaredUpdate(w, http.StatusForbidden, "TARGET_PERMISSION_DENIED",
 							"the subject is not authorized for this target")
