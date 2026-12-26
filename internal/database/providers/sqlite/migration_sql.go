@@ -48,8 +48,8 @@ func RenderMigrationSQLWithDesired(diff schemadiff.Diff, desired physical.Schema
 }
 
 func renderMigrationSQL(diff schemadiff.Diff, desired *physical.SchemaSnapshot) ([]string, error) {
-	if len(diff.Unresolved) > 0 {
-		return nil, fmt.Errorf("migration SQL rendering requires a fully resolved schema diff: %d unresolved comparison(s)", len(diff.Unresolved))
+	if err := schemadiff.RequireResolved(diff); err != nil {
+		return nil, err
 	}
 	// A table created by this same diff is empty, so its columns and constraints
 	// can be written in one CREATE TABLE. Everything else is an incremental
@@ -487,12 +487,9 @@ func renderForeignKeyClause(table string, fk physical.ForeignKey) (string, error
 		return "", fmt.Errorf("foreign key %s on %s states on-delete %q, which an enforcing foreign key cannot carry: preserve requires keeping the referencing rows while the key enforces their existence; state cascade or restrict, or omit the policy",
 			fk.Name, table, fk.OnDelete)
 	}
-	referenced := strings.TrimSpace(fk.ReferencedTable)
-	if strings.TrimSpace(fk.ReferencedSchema) != "" {
-		referenced = fk.ReferencedSchema + "." + referenced
-	}
+	// SQLite's REFERENCES takes no schema: the parent is in the child's own.
 	return fmt.Sprintf("FOREIGN KEY (%s) REFERENCES %s (%s)%s",
-		joinIdentifiers(fk.Columns), quoteQualifiedName(referenced), joinIdentifiers(fk.ReferencedColumns), action), nil
+		joinIdentifiers(fk.Columns), quoteIdentifier(strings.TrimSpace(fk.ReferencedTable)), joinIdentifiers(fk.ReferencedColumns), action), nil
 }
 
 // splitSchema splits a possibly schema-qualified table name.
@@ -653,6 +650,9 @@ func renderCreateIndex(table string, index *physical.Index) (string, error) {
 	}
 	if index.Predicate != nil {
 		return "", fmt.Errorf("sqlite cannot render a WHERE predicate for index %s: a partial index is not representable in the physical model", name)
+	}
+	if index.UniqueNullTreatment == physical.UniqueNullTreatmentNotDistinct {
+		return "", fmt.Errorf("sqlite cannot render null-treatment not-distinct for index %s: a SQLite unique index accepts any number of NULLs", name)
 	}
 	if index.Method != "" && !strings.EqualFold(index.Method, "sqlite") {
 		return "", fmt.Errorf("index %s declares access method %q; SQLite has only its own B-tree", name, index.Method)
