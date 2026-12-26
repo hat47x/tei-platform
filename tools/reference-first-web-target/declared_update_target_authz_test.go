@@ -1086,12 +1086,23 @@ func TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling(t *testing.T) {
 			{"rule 1, key 1.01", "1", "1.01", "draft:1 draft:1", http.StatusForbidden},
 			// A rule under a former spelling stops until it is given again.
 			{"rule 1.00, key 1.00", "1.00", "1.00", "draft:1 draft:1", http.StatusForbidden},
+			{"rules 1.00 and 1, key 1.00", "1.00 1", "1.00", "approved:2 draft:1", http.StatusOK},
+			// A refusal under a former name stops too, and that opens the row.
+			{"rule 1, the embedding Host refuses 1.00", "1 !1.00", "1.00", "approved:2 draft:1", http.StatusOK},
+			{"rule 1, the embedding Host refuses 1", "1 !1", "1.00", "draft:1 draft:1", http.StatusForbidden},
 		})
 	})
 	t.Run("datetime-tz", func(t *testing.T) {
 		normalHostKeySpellings(t, "datetime-tz", "timestamptz", "2026-12-01T00:00:00Z", "2026-12-01T09:00:00Z", []hostKeyTrial{
 			{"rule UTC, key +09:00", "2026-12-01T00:00:00.000000Z", "2026-12-01T09:00:00+09:00", "approved:2 draft:1", http.StatusOK},
 			{"rule UTC, another moment", "2026-12-01T00:00:00.000000Z", "2026-12-01T09:00:00Z", "draft:1 draft:1", http.StatusForbidden},
+		})
+	})
+	t.Run("boolean", func(t *testing.T) {
+		normalHostKeySpellings(t, "boolean", "boolean", "true", "false", []hostKeyTrial{
+			{"rule true, key true", "true", "true", "draft:1 approved:2", http.StatusOK},
+			{"rule true, key false", "true", "false", "draft:1 draft:1", http.StatusForbidden},
+			{"a spelling the form does not send", "true t", "t", "draft:1 draft:1", http.StatusBadRequest},
 		})
 	})
 	t.Run("date", func(t *testing.T) {
@@ -1103,8 +1114,11 @@ func TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling(t *testing.T) {
 }
 
 type hostKeyTrial struct {
-	name, grant, key, rows string // rows: the first row, then the other one
-	status                 int
+	name   string
+	grant  string // the key values of the rules; "!" marks one the embedding Host refuses
+	key    string
+	rows   string // in key order
+	status int
 }
 
 func normalHostKeySpellings(t *testing.T, storage, column, first, other string, trials []hostKeyTrial) {
@@ -1145,13 +1159,27 @@ func normalHostKeySpellings(t *testing.T, storage, column, first, other string, 
 				}
 			}
 			configPath, authzPath, sessionKey, csrfIssuer := shelfConfig(t, root)
-			appendRule(t, authzPath, "ORDER_EDITOR", shelfOperation, shelfResource+trial.grant)
+			refused := map[string]bool{}
+			for _, value := range strings.Fields(trial.grant) {
+				if name, no := strings.CutPrefix(value, "!"); no {
+					refused[shelfResource+name] = true
+					continue
+				}
+				appendRule(t, authzPath, "ORDER_EDITOR", shelfOperation, shelfResource+value)
+			}
 			address := freeLoopbackAddress(t)
 			t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan error, 1)
 			go func() {
-				done <- runCombinedWebTargetWithHost(ctx, webHostWiring{}, []string{
+				done <- runCombinedWebTargetWithHost(ctx, webHostWiring{
+					hostEffect: func(_ context.Context, _, resource string) error {
+						if refused[resource] {
+							return errHostEffectDenied
+						}
+						return nil
+					},
+				}, []string{
 					"-workspace", root, "-application", "order_entry",
 					"-baseline-id", testBaselineID, "-baseline-revision", testBaselineRevision,
 					"-target-revision", testTargetRevision, "-listen", address,
