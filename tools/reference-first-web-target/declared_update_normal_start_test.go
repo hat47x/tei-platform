@@ -1267,13 +1267,33 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		if err := os.WriteFile(appPath, bytes.Replace(app, []byte("    time-zone Asia/Tokyo\n"), nil, 1), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		notePath := filepath.Join(root, "semantic", "sales", "shelf-note.tei")
+		note, err := os.ReadFile(notePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := strings.NewReplacer(
+			"type SeenAt from", "type Mark from std.text values { \"red\" \"blue\" }\ntype SeenAt from",
+			"memo type std.text max-length 20", "memo type sales.mark",
+			"noteCode type sales.note_code required", "noteCode type sales.note_code required immutable",
+		).Replace(string(note))
+		if err := os.WriteFile(notePath, []byte(changed), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		configPath, authzPath, sessionKey, csrfIssuer := normalStartCommandConfig(t, root)
 		rewriteDeclaredOperation(t, configPath, noteOperation, normalStartHostAction)
 		setShelfScope(t, configPath, "")
 		appendRule(t, authzPath, "ORDER_EDITOR", noteOperation, "sales.shelf_note")
 		route := "http://" + start(root, authzPath, configPath) + noteRoute
-		if raw := string(page(t, route, normalStartToken(t, sessionKey, "editor"))); !strings.Contains(raw, `name="sales.shelf_note.seen" type="text"`) {
+		raw := string(page(t, route, normalStartToken(t, sessionKey, "editor")))
+		if !strings.Contains(raw, `name="sales.shelf_note.seen" type="text"`) {
 			t.Fatalf("the page offers a date-time without an offset: %s", raw)
+		}
+		if !strings.Contains(raw, `name="sales.shelf_note.memo"><option value=""></option><option value="red">`) {
+			t.Fatalf("a choice nobody made has a value: %s", raw)
+		}
+		if !strings.Contains(raw, `name="sales.shelf_note.note_code" type="text" required>`) {
+			t.Fatalf("an item that may not change later cannot be entered: %s", raw)
 		}
 		send := func(seen string) shelfAnswer {
 			return shelfPost(t, route, sessionKey, csrfIssuer, "editor", map[string]any{"note_code": "Z-1", "urgent": "false", "due": "", "weight": "", "memo": "", "seen": seen})
@@ -1527,6 +1547,70 @@ func theNormalGeneratedPageCanChangeADate(t *testing.T) {
 				t.Fatalf("POST %s: status=%d want=%s, row=%q want=%q, body=%s", scene.entered, answered.StatusCode, scene.wantStatus, after, scene.wantRow, answer)
 			}
 			t.Logf("stored=%s entered=%s: %d, row %s, answer=%s", scene.stored, scene.entered, answered.StatusCode, after, answer)
+		})
+	}
+}
+
+// The published request of a create names exactly the items its Host takes: the
+// attributes the record pattern binds, whatever the inputs are called.
+func TestThePublishedCreateRequestNamesWhatTheHostTakes(t *testing.T) {
+	const record, route, note = "shelf-note-record.tei", "add-shelf-note.tei", "shelf-note.tei"
+	const memo, taken = "            input memo sales.shelf_note.memo\n", "due memo note_code seen urgent weight"
+	bindings := ""
+	for _, name := range []string{"note_code", "urgent", "due", "weight", "memo", "seen"} {
+		bindings += "            input " + name + " sales.shelf_note." + name + "\n"
+	}
+	renamed := strings.Replace(memo, "input memo", "input remark", 1)
+	for _, c := range []struct {
+		name  string
+		edits [][3]string
+		want  string
+	}{
+		{"as declared", nil, taken},
+		{"an input named unlike its attribute", [][3]string{
+			{note, "    input memo std.text\n", "    input remark std.text\n"}, {record, memo, renamed}, {route, memo, renamed},
+		}, taken},
+		{"the route binds more than the Host takes", [][3]string{
+			{route, memo, memo + "            input written_by sales.shelf_note.written_by\n"},
+		}, taken},
+		{"no pattern binds an input", [][3]string{{record, bindings, ""}, {route, bindings, ""}}, taken + " written_by"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := shelfNoteWorkspace(t, "")
+			for _, edit := range c.edits {
+				path := filepath.Join(root, "applications", "order-entry", "patterns", edit[0])
+				if edit[0] == note {
+					path = filepath.Join(root, "semantic", "sales", note)
+				}
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Count(string(raw), edit[1]) != 1 {
+					t.Fatalf("%s does not hold %q once", edit[0], edit[1])
+				}
+				if err := os.WriteFile(path, []byte(strings.Replace(string(raw), edit[1], edit[2], 1)), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			api, err := operations.OperationAPIWorkspace(root, "order_entry", noteOperation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(api.Components.Schemas[noteOperation+"Input"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var schema struct {
+				Properties map[string]any `json:"properties"`
+				Required   []string       `json:"required"`
+			}
+			if err := json.Unmarshal(raw, &schema); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(schema.Required, " "); got != c.want || len(schema.Properties) != len(schema.Required) {
+				t.Fatalf("required %q with %d properties, want %q", got, len(schema.Properties), c.want)
+			}
 		})
 	}
 }

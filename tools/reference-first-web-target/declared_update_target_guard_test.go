@@ -487,8 +487,8 @@ func TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget(t *testing.T) {
 	answered = guardedShelfSend(func() shelfAnswer { return send("editor", "SL-2", "1") })
 	query := strings.ToLower(f.waiting(t, answered))
 	_, where, _ := strings.Cut(query, " where ")
-	if !strings.HasPrefix(query, "update") {
-		t.Fatalf("the Host waits on %q, want its update", query)
+	if !strings.HasPrefix(query, "update") && !strings.HasSuffix(query, "for no key update") {
+		t.Fatalf("the Host waits on %q, want its update or the row lock before it", query)
 	}
 	// The driver writes the values into the statement text, so compare them too.
 	compact := strings.Join(strings.Fields(where), " ")

@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [http, docs]
+        part: [http, ops, internal, docs]
     services:
       postgres:
         image: postgres:16-alpine
@@ -28,10 +28,10 @@ jobs:
           TEI_TEST_POSTGRES_DSN: ${{ matrix.part == 'http' && 'postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable' || '' }}
           TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
         run: |
-          git checkout -q 0892792bbc86c9a01630c652183f0d5023497827
+          git checkout -q 52cb4335479097a1ea717acbed438fe159cba867
           case "$PART" in
+          http) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestThePublishedCreateRequestNamesWhatTheHostTakes|TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp|TestTheNormalHostStartServesADeclaredCreatePage|TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart|TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget)$' ;;
+          ops) go test ./internal/operations ./internal/studiohost ./internal/applicationview ./cmd/tei ./reference/... -count=1 -v ;;
+          internal) go test $(go list ./internal/... | grep -vE '/internal/(applicationview|operations|studiohost)$') -count=1 -v ;;
           docs) go test ./tools/repository-plan-check -count=1 -v ;;
-          http) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp|TestTheNormalHostStartServesADeclaredCreatePage|TestTheDeclaredDetailGuardComparesDaysAndMoments)$' ;;
-          studio) go test ./internal/studiohost ./internal/standardadapter ./internal/operations ./internal/applicationview ./internal/command ./cmd/tei -count=1 -v ;;
-          internal) go test $(go list ./internal/... | grep -vE '/internal/(applicationview|command|operations|studiohost|standardadapter)$') -count=1 -v ;;
           esac
