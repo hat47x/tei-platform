@@ -890,7 +890,7 @@ func primitiveSchema(primitive core.CanonicalID) map[string]any {
 	case "std.boolean":
 		return map[string]any{"type": "boolean"}
 	case "std.integer":
-		return map[string]any{"type": "integer"}
+		return map[string]any{"type": "string", "pattern": "^[+-]?[0-9]+$"}
 	case "std.decimal", "std.money":
 		return map[string]any{
 			"type":    "string",
