@@ -27,6 +27,7 @@ on:
       - 'internal/database/sqlgen/**'
       - 'internal/command/lifecyclepg/**'
       - 'internal/command/**'
+      - 'internal/security/effectcommit/commandadapter/**'
       - 'internal/threeelementpersist/**'
       - 'internal/threeelementpg/**'
       - 'internal/driver/**'
@@ -297,6 +298,7 @@ on:
       - 'reference/standard-crud/**'
       - 'internal/command/lifecyclepg/**'
       - 'internal/command/**'
+      - 'internal/security/effectcommit/commandadapter/**'
       - 'internal/threeelementpersist/**'
       - 'internal/threeelementpg/**'
       - 'internal/driver/**'
@@ -849,10 +851,16 @@ jobs:
           # real database through the generic save mechanism, and the CLI entry
           # that selects this store (-postgres-store). The database name is
           # confirmed before any DDL.
-          # BEGIN generated: ci-selection run "^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$"
-          go test -count=1 -v -timeout 10m -run '^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$' \
+          # BEGIN generated: ci-selection run "^TestAKnownEffectIsNeitherUnknownNorRejected$|^TestAnUnknownEffectIsNeverProvenUnwritten$|^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve$|^TestLifecycleInvokerMarksAFailureItCannotProveUnknown$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestReferenceRefusalsAreBusinessRejections$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$"
+          go test -count=1 -v -timeout 10m -run '^TestAKnownEffectIsNeitherUnknownNorRejected$|^TestAnUnknownEffectIsNeverProvenUnwritten$|^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve$|^TestLifecycleInvokerMarksAFailureItCannotProveUnknown$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestReferenceRefusalsAreBusinessRejections$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$' \
             ./internal/command | tee -a "$log"
-          # END generated: ci-selection run "^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$"
+          # END generated: ci-selection run "^TestAKnownEffectIsNeitherUnknownNorRejected$|^TestAnUnknownEffectIsNeverProvenUnwritten$|^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve$|^TestLifecycleInvokerMarksAFailureItCannotProveUnknown$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestReferenceRefusalsAreBusinessRejections$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$"
+          # Only a component that proves it left nothing written may answer a
+          # refusal, and only one that finds the earlier receipt may repeat.
+          # BEGIN generated: ci-selection run "^TestARefusedTakeoverStaysUnknown$|^TestOnlyTheAdapterItselfProvesARefusal$"
+          go test -count=1 -v -timeout 10m -run '^TestARefusedTakeoverStaysUnknown$|^TestOnlyTheAdapterItselfProvesARefusal$' \
+            ./internal/security/effectcommit/commandadapter | tee -a "$log"
+          # END generated: ci-selection run "^TestARefusedTakeoverStaysUnknown$|^TestOnlyTheAdapterItselfProvesARefusal$"
           # The foreign key's delete and update actions must be read back from the
           # catalog, compared with the declaration, and a delete-action change
           # must be planned and applied. The update-time action has no
@@ -1245,6 +1253,7 @@ jobs:
             'TestADuplicateRelationStorageDeclarationIsRefusedBeforeTheCoverage'
             'TestADuplicateSQLRealizationIsRefusedAtLoad'
             'TestAGuardRefusalNeverOpensTheTransaction'
+            'TestAKnownEffectIsNeitherUnknownNorRejected'
             'TestALimitThatKeepsBothRowsStillReadsPartly'
             'TestALimitedQueryIsPartialAndKeepsFewerRows'
             'TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring'
@@ -1279,6 +1288,7 @@ jobs:
             'TestAQueryThatComparesTooManyColumnsIsAPartialRead'
             'TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown'
             'TestAReferenceCalendarDayColumnDecidesRealPostgresRows'
+            'TestARefusedTakeoverStaysUnknown'
             'TestARequiredIfRuleIsDecidedFromRealPostgresRows'
             'TestARequiredIfRuleIsDecidedFromRealPostgresRows/a_discount_and_a_reason'
             'TestARequiredIfRuleIsDecidedFromRealPostgresRows/a_discount_and_no_reason'
@@ -1357,6 +1367,7 @@ jobs:
             'TestAnOpenEndedPeriodRuleIsDecidedFromRealPostgresRows/an_open_period_starts_after_a_closed_one'
             'TestAnOpenEndedPeriodRuleIsDecidedFromRealPostgresRows/two_open_periods_overlap'
             'TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows'
+            'TestAnUnknownEffectIsNeverProvenUnwritten'
             'TestAnyExistentialDualsDecidePartialReadsFromPostgres'
             'TestAnyExistentialDualsDecidePartialReadsFromPostgres/order_1080'
             'TestAnyExistentialDualsDecidePartialReadsFromPostgres/order_1081'
@@ -1467,7 +1478,9 @@ jobs:
             'TestHostWiredPostgresBrowseDrivesTheRunningWebSubmit'
             'TestIdentityLinkDeploymentServesProvisionAndResolveOverRealPostgres'
             'TestIndependentWarehouseDataFormThroughProductView'
+            'TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve'
             'TestLegacySchemaAdoptionPlanReportsEveryCoverageState'
+            'TestLifecycleInvokerMarksAFailureItCannotProveUnknown'
             'TestMayReplayRefusesDispatchedAndUnreadableAttempts'
             'TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres'
             'TestMigrationApplyRefusesAStalePlanAgainstRealPostgres'
@@ -1490,6 +1503,7 @@ jobs:
             'TestOnDeletePolicyIsEnforcedByRealPostgres'
             'TestOnDeletePolicyRoundTripsThroughIntrospectionOnRealPostgres'
             'TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute'
+            'TestOnlyTheAdapterItselfProvesARefusal'
             'TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute'
             'TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL'
             'TestOrderSubmitSchemaReadinessAgainstRealPostgres'
@@ -1578,6 +1592,7 @@ jobs:
             'TestRealPostgresReferenceSalesCoreConverges'
             'TestRealPostgresStaleConstraintRenamePlanIsRefused'
             'TestRealPostgresUniqueAndForeignKeyConverge'
+            'TestReferenceRefusalsAreBusinessRejections'
             'TestReferenceRuntimePreservesShippedOn'
             'TestRelationOwnedParentKeyGetsCompleteCoverage'
             'TestRepeatableReadReaderSeesTheSnapshotConsistentPast'
