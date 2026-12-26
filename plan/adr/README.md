@@ -83,6 +83,7 @@ git grep -n "ADR-0035" -- . ':!plan/adr/0035-autonomy-levels-and-verification-pa
 - [ADR-0049: DBの移行をSourceの版と生成したmigrateに一本化し、deployment-*の状態機械を外す](0049-native-versioned-migration-and-deployment-scope.md)（採用。ADR-0003の一部を置き換え、#7154の判断3と判断の更新1-5を記録し、更新3-5の一部を改める）
 - [ADR-0050: プラグインと生成器のロックを共有し、発行時に照合した入力を記録する](0050-shared-plugin-lock-and-generation-record.md)（採用。#7155・#5774）
 - [ADR-0051: 属性操作契約のfacet状態を「宣言の有無」に揃え、操作種別は閉集合で扱う](0051-attribute-contract-state-normalization-and-operation-kind-allowlist.md)（採用。オーナー承認・2026-12-12改訂。#8132・#8165のB1/B2/Q1、実装は#8534）
+- [ADR-0052: 意味バインディングによって知識・機能を規模と配置に依存せず合成する](0052-semantic-binding-and-composable-domain-assets.md)（提案中。#2619）
 
 ## 判断履歴
 
