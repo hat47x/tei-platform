@@ -231,14 +231,14 @@ func TestCLIAppliesADeclaredEffectToRealPostgres(t *testing.T) {
 	})
 
 	t.Run("an update that does not state what it read changes nothing", func(t *testing.T) {
-		for _, stated := range [][]string{nil, {"-input", "expected_null:status="}} {
+		for _, stated := range [][]string{nil, {"-input", "expected:status=open"}, {"-input", "expected_null:status=", "-input", "expected:order_date=2026-12-07"}} {
 			args := []string{"view", "-workspace", workspace,
 				"-application", "order_entry", "-pattern", "order_entry.order_update",
 				"-command", "sales.update_order_status",
 				"-input", "order_id=9001", "-input", "status=cancelled", "-input", "order_date=2026-12-07",
 				"-period-state", periodState, "-execute", "-postgres-store", "-format", "json"}
 			code, out := run(t, append(args, stated...)...)
-			if code == 0 || stated == nil && !strings.Contains(out, "does not state the value read for sales.order.status") {
+			if code == 0 || len(stated) < 4 && !strings.Contains(out, "does not state the value read for sales.order.order_date") {
 				t.Errorf("stated=%v: code=%d out=%s", stated, code, out)
 			}
 			var status string
@@ -256,6 +256,7 @@ func TestCLIAppliesADeclaredEffectToRealPostgres(t *testing.T) {
 			"-input", "status=cancelled",
 			"-input", "expected:status=open",
 			"-input", "order_date=2026-12-07",
+			"-input", "expected:order_date=2026-12-07",
 			"-period-state", periodState,
 			"-execute", "-postgres-store", "-format", "json")
 		if code != 0 {
@@ -268,7 +269,7 @@ func TestCLIAppliesADeclaredEffectToRealPostgres(t *testing.T) {
 		if status != "cancelled" {
 			t.Fatalf("status=%q", status)
 		}
-		// The order_date was not named by the update, so it must keep its value.
+		// The update restates order_date, so it must keep its value.
 		if orderDate != "2026-12-07" {
 			t.Fatalf("order_date=%q, an unnamed column was lost", orderDate)
 		}
