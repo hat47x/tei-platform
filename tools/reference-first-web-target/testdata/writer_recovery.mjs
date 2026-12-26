@@ -17,6 +17,13 @@ const { chromium } = await import(pathToFileURL(entry).href);
 const launch = () => chromium.launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 let browser = await launch(), device;
 const sessions = new Set();
+// Closing and opening a browser context has no timeout of its own.
+const within = (step, work) => {
+  let timer;
+  return Promise.race([work, new Promise((_, reject) => {
+    timer = setTimeout(() => { console.error("browser step did not finish: " + step); reject(Error(step + " did not finish")); }, 20000);
+  })]).finally(() => clearTimeout(timer));
+};
 const navigate = async (page, destination, user) => {
   if (input.oidc) assert.equal((await page.context().cookies()).length, 0);
   await page.goto(destination.href);
@@ -171,12 +178,12 @@ try {
   context = null;
   const fresh = async credentials => {
     if (context) {
-      await page.evaluate(() => { sessionStorage.clear(); localStorage.clear(); });
-      await context.clearCookies();
-      await context.close();
+      await within("clear storage", page.evaluate(() => { sessionStorage.clear(); localStorage.clear(); }));
+      await within("clear cookies", context.clearCookies());
+      await within("close context", context.close());
     }
-    context = await login(credentials);
-    page = await context.newPage();
+    context = await within("open context", login(credentials));
+    page = await within("open page", context.newPage());
     await navigate(page, differentOrder, credentials);
     assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
     assert.equal(await page.locator("form.operation, button.operation-lookup").count(), 0);
@@ -269,6 +276,6 @@ try {
   console.error("writer recovery browser failure", error);
   throw error;
 } finally {
-  if (device) await device.close();
+  if (device) await within("close device", device.close());
   else await browser.close();
 }
