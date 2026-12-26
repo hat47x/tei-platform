@@ -459,3 +459,86 @@ func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
 		})
 	}
 }
+
+// TestAnUpdateWithoutTheReadValueNeverReachesTheWriter fixes N-1127-03 at the
+// Studio entrance: the refusal says that nothing was written, which an error
+// from the writer could not.
+func TestAnUpdateWithoutTheReadValueNeverReachesTheWriter(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		read map[string]any
+		ran  bool
+	}{
+		{"nothing stated", nil, false},
+		{"another attribute stated", map[string]any{"expected:sales.order.order_id": "1"}, false},
+		{"the read value stated", map[string]any{"expected:sales.order.status": "open"}, true},
+		{"no value was read", map[string]any{"expected:sales.order.status": nil}, true},
+	} {
+		service := &recordingExecution{result: capabilityinvoke.BusinessResult{
+			Capability: "sales.order.cancel", Mode: capabilityinvoke.ResultOutcome, Outcome: "cancelled",
+		}}
+		inputs := map[string]any{"sales.order.order_id": "1", "sales.order.status": "cancelled"}
+		for name, value := range c.read {
+			inputs[name] = value
+		}
+		r := hostWithExecution(t, service).ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order", inputs)
+		if service.ran != c.ran || r.OK != c.ran {
+			t.Errorf("%s: writer ran=%v ok=%v failure=%+v, want ran=%v", c.name, service.ran, r.OK, r.Failure, c.ran)
+			continue
+		}
+		if !c.ran && (r.Failure.Code != "PRECONDITION_REQUIRED" || r.Failure.Kind != "business_rejection" || r.Failure.EffectUnknown ||
+			!strings.Contains(r.Failure.Message, "sales.order.status")) {
+			t.Errorf("%s: failure=%+v", c.name, r.Failure)
+		}
+	}
+}
+
+// An update must not empty an item a create would refuse to leave empty.
+func TestAnUpdateCannotEmptyARequiredItem(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		required    bool
+		value, read any
+		ran         bool
+	}{
+		{"emptied", true, "", "open", false},
+		{"cleared", true, nil, "open", false},
+		{"text over no value", true, "", nil, false},
+		{"stored empty and sent back", true, "", "", true},
+		{"changed", true, "cancelled", "open", true},
+		{"not required", false, "", "open", true},
+	} {
+		service := &recordingExecution{result: capabilityinvoke.BusinessResult{
+			Capability: "sales.order.cancel", Mode: capabilityinvoke.ResultOutcome, Outcome: "cancelled",
+		}}
+		root := standardCRDWorkspace(t)
+		if c.required {
+			path := filepath.Join(root, "semantic", "sales", "order.tei")
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const status = "attribute status type std.code"
+			if strings.Count(string(raw), status) != 1 {
+				t.Fatalf("expected one %q", status)
+			}
+			if err := os.WriteFile(path, []byte(strings.Replace(string(raw), status, status+" required", 1)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		host, err := NewReadOnly([]string{root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		host.Execution = service
+		r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order", map[string]any{
+			"sales.order.order_id": "1", "sales.order.status": c.value, "expected:sales.order.status": c.read})
+		if service.ran != c.ran || r.OK != c.ran {
+			t.Errorf("%s: writer ran=%v ok=%v failure=%+v, want ran=%v", c.name, service.ran, r.OK, r.Failure, c.ran)
+			continue
+		}
+		if !c.ran && (r.Failure.Code != "INVALID_COMMAND_INPUT" || r.Failure.EffectUnknown || !strings.Contains(r.Failure.Message, "sales.order.status")) {
+			t.Errorf("%s: failure=%+v", c.name, r.Failure)
+		}
+	}
+}

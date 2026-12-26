@@ -1,9 +1,11 @@
 package operations
 
 import (
+	"slices"
 	"sort"
 
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/ir"
 )
 
@@ -93,4 +95,25 @@ func operationVersionAttribute(world ir.World, target core.CanonicalID) core.Can
 		}
 	}
 	return ""
+}
+
+// UnstatedReads lists, sorted, the written attributes of one update whose
+// read-time value the caller did not state. Writing any of them could overwrite
+// another writer's change unnoticed, so an entrance refuses the update. The
+// caller passes the attributes the update writes, without the key.
+//
+// It is empty for a mapping that declares a version: the version covers the
+// whole row, and the writer already requires it.
+func UnstatedReads(mapping persistence.Mapping, written []core.CanonicalID, stated func(core.CanonicalID) bool) []core.CanonicalID {
+	if mapping.VersionAttribute != "" {
+		return nil
+	}
+	var missing []core.CanonicalID
+	for _, attribute := range written {
+		if !stated(attribute) {
+			missing = append(missing, attribute)
+		}
+	}
+	slices.Sort(missing)
+	return missing
 }

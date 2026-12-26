@@ -487,7 +487,8 @@ func postgresEntityChange(world ir.World, effect *semantic.DataEffect, values ma
 // where the pattern contract needs absence. Both sources are merged rather
 // than one silently winning. An expectation on a create is refused, as is an
 // undeclared attribute. An update or a delete of a Data whose mapping declares a
-// version column must state the version it read.
+// version column must state the version it read; an update of any other Data must
+// state the value it read for each attribute it writes.
 //
 // The mapping's declared version attribute is split out of expected state: its
 // value becomes ExpectedVersion and is advanced by the Store in the same UPDATE,
@@ -585,6 +586,19 @@ func applyPostgresExpectations(world ir.World, effect *semantic.DataEffect, chan
 		}
 	} else if request.ExpectedVersion != nil {
 		return invalidExpectedInput("%s declares no version column, so the expected version cannot be compared", effect.Data)
+	}
+	if change.Kind == saveunit.ChangeKindUpdate {
+		written := make([]core.CanonicalID, 0, len(change.Fields))
+		for attribute := range change.Fields {
+			written = append(written, core.CanonicalID(attribute))
+		}
+		missing := operations.UnstatedReads(mapping, written, func(attribute core.CanonicalID) bool {
+			_, stated := expected[attribute]
+			return stated || expectedNull[attribute]
+		})
+		if len(missing) > 0 {
+			return invalidExpectedInput("the update of %s does not state the value read for %s; name it as %s%s, or as %s%s if there was none", effect.Data, missing[0], ExpectedStateInputPrefix, missing[0], ExpectedNullInputPrefix, missing[0])
+		}
 	}
 	if len(expected) > 0 {
 		change.ExpectedState = expected
