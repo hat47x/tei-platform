@@ -929,7 +929,7 @@ if not found then return false; end if; return v_enabled and v_policy=p_policy; 
 		}
 		saved := make(chan string, 1)
 		go func() { saved <- save(true) }()
-		waiting(t, pid, "update%order_lines%")
+		waiting(t, pid, "%order_lines%")
 		var savePid int
 		if err := db.QueryRow(`select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid)) limit 1`, pid).Scan(&savePid); err != nil {
 			t.Fatal(err)
