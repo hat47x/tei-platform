@@ -581,6 +581,65 @@ class EffectiveAllowanceTests(unittest.TestCase):
                 "tei/internal/workspace is in both KNOWN_INTRUSION and TYPE_ONLY_LINKAGE",
             ])
 
+    def test_a_pure_relocation_is_a_move_not_widening(self):
+        """#8955: moving one package to another directory permits nothing new.
+
+        The capability set is identical; only the directory changed. The check
+        went red for #8915 and for every PR carrying the same move because the
+        old path was read as narrowing and the new path as widening."""
+        before = {"json-api": {"tei/internal/messageresolve": ["code", "type-descriptor"]},
+                  "frozen-world": {"tei/internal/messageresolve": ["code", "type-descriptor"]}}
+        after = {"json-api": {"tei/tools/reference-first-web-target/messageresolve":
+                              ["code", "type-descriptor"]},
+                 "frozen-world": {"tei/tools/reference-first-web-target/messageresolve":
+                                  ["code", "type-descriptor"]}}
+        diff = module.compare_allowance(before, after)
+        self.assertEqual(diff["widened"], [], "a pure relocation was reported as widening")
+        self.assertEqual(diff["narrowed"], [], "a pure relocation was reported as narrowing")
+        self.assertEqual(diff["moved"], [
+            "frozen-world tei/internal/messageresolve -> "
+            "tei/tools/reference-first-web-target/messageresolve code",
+            "frozen-world tei/internal/messageresolve -> "
+            "tei/tools/reference-first-web-target/messageresolve type-descriptor",
+            "json-api tei/internal/messageresolve -> "
+            "tei/tools/reference-first-web-target/messageresolve code",
+            "json-api tei/internal/messageresolve -> "
+            "tei/tools/reference-first-web-target/messageresolve type-descriptor",
+        ])
+
+    def test_a_relocation_that_adds_a_kind_widens_only_the_new_kind(self):
+        """A move must not absorb a real widening carried in the same change."""
+        before = {"json-api": {"tei/internal/messageresolve": ["code", "type-descriptor"]}}
+        after = {"json-api": {"tei/tools/reference-first-web-target/messageresolve":
+                              ["code", "type-descriptor", "field"]}}
+        diff = module.compare_allowance(before, after)
+        self.assertEqual(diff["widened"],
+                         ["json-api tei/tools/reference-first-web-target/messageresolve field"],
+                         "the capability added at the destination was absorbed by the move")
+        self.assertEqual(diff["narrowed"], [])
+        self.assertIn("json-api tei/internal/messageresolve -> "
+                      "tei/tools/reference-first-web-target/messageresolve code", diff["moved"])
+
+    def test_two_packages_sharing_a_leaf_name_are_not_conflated_by_the_move_rule(self):
+        """Distinct packages that happen to share a leaf name must not be paired:
+        pairing them would hide an addition behind a relocation."""
+        before = {"json-api": {"tei/internal/messageresolve": ["code"]}}
+        after = {"json-api": {"tei/internal/messageresolve": ["code"],
+                              "tei/other/messageresolve": ["code"]}}
+        diff = module.compare_allowance(before, after)
+        self.assertEqual(diff["widened"], ["json-api tei/other/messageresolve code"],
+                         "a second package with the same leaf name was treated as the moved one")
+
+    def test_the_move_rule_does_not_absorb_an_unrecognised_addition(self):
+        """When both sides carry several packages the pairing does not apply and
+        every addition is still refused rather than reported as a move."""
+        before = {"json-api": {"tei/internal/messageresolve": ["code"]}}
+        after = {"json-api": {"tei/a/messageresolve": ["code"],
+                              "tei/b/messageresolve": ["code"]}}
+        diff = module.compare_allowance(before, after)
+        self.assertEqual(len(diff["widened"]), 2)
+        self.assertEqual(diff["moved"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
