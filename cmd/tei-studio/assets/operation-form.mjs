@@ -555,6 +555,7 @@ export function planOperationForm(form) {
       // 初期値 column says.
       initialValueDisplay: initialValueDisplayFor(kind, facet),
       maxLength: facet ? facet.selectionRange.maxLength : null,
+      typing: valueOf(raw.typing),
       checkIds: facet ? facet.checks.rules.map((rule) => rule.id) : [],
       editableReasons: facet ? facet.editable.reasons : [],
       editableReasonCodes: facet ? facet.editable.reasonCodes : [],
@@ -754,6 +755,7 @@ export function planDerivedRun(response) {
         kind: valueOf(failure.kind),
         retryable: valueOf(failure.retryable),
         effectUnknown: failure.effectUnknown === true,
+        input: valueOf(failure.input),
       },
     };
   }
