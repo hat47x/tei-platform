@@ -93,15 +93,40 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | ①打つ時 | `FormField.typing` を使う | 止めない（別の変更。[設計](https://github.com/hat47x/tei-platform/pull/9399#issuecomment-8081522124)） | 止めない。保存済みの古い値が、今の宣言に収まらないことがある |
 | ②保存の前 | `CheckInputValue`。数の前後の空白と `TRUE` などは、この入口で読み替えてから渡す | [#9399](https://github.com/hat47x/tei-platform/pull/9399) は自前の検査を持つ。#9442 の後に `CheckInputValue` へ置き換える | 宣言した更新は、置き換えの後、**送られた項目だけ**を検査し、読んだ時と同じ値なら長さと桁を見ない（型は見る）。Studioの更新は③だけ |
-| ③書く直前 | [#9425](https://github.com/hat47x/tei-platform/pull/9425) | `saveunit` が型だけを確かめる（長さと桁は見ない） | #9425。比べる値（`expected:`）は、保存済みの範囲外の日時とも比べられる |
+| ③書く直前 | [#9425](https://github.com/hat47x/tei-platform/pull/9425) | `saveunit` が型だけを確かめる（長さと桁は見ない） | #9425。比べる値（`expected:`）は、この節の最後の表 |
 
 `TypingPattern` は②が受ける値をすべて通すので、`typing` がある欄では、画面だけで断られる値はない。打つ途中では決められないもの（実在する日か、UTCで何年か）は②で断る。
 
 - **値の集合**は `CheckInputValue` の外で検査する。Studioは入口（`validateDerivedCreateInputs`）、宣言した作成は `checkValueDomains`。任意の文字の項目の空は、この節の「空」の行に従う。宣言した作成は今、それも集合の外として断るので、そろえる。
 - **残る重複**：対話の `dialoguePrimitiveRefusal` は、数と真偽を自分で読む。Studioの作成はこの節の検査も通すので、広く受けることはない。ただし、値が必須の文字の項目に空白だけを入れると、`CheckInputValue` は受けるが、対話の検査が断る（宣言した作成は受ける）。対話だけの入口では、桁・日付・日時を見ない。
-- **API文書（`operation-api`）の投影は別の契約**：整数と真偽をJSONの数・真偽として書き、小数の形も `.5`・`5.`・`+1` を含まない。Studioの入口は、今は文字列でない値を断る。投影と実行の照合はこれからである（#1127）。
+- **API文書（`operation-api`）の投影は別の契約**：整数と真偽をJSONの数・真偽として書き、小数の形も `.5`・`5.`・`+1` を含まない。Studioの入口は、今は文字列でない値を断る。宣言した作成では、項目・必須・型が入口と違い、文書どおりの要求が断られる場合がある（[差の表](https://github.com/hat47x/tei-platform/issues/1127#issuecomment-8087079059)）。
 - **対象外**：`json` の列（画面は従来どおり `maxlength` で止めるので、絵文字などを短く数える）、文字の列に置いた数や時刻の長さ（DBが断る）、PostgreSQL以外のDB、明細の集合。
 - **試験**：`TestTheSharedValueCheck`（値ごとの期待。①が②より狭くないことも見る）、`TestAnInputIsHeldToTheDeclaredLengthOfItsAttribute`（2つの長さ）。
+
+上の表は、**書く値**の規則である。同じ項目でも、次の3つは問いが違うので、規則を分ける。
+
+| 値の役割 | 答える問い | 読めない・範囲の外の時 | 正本 |
+| --- | --- | --- | --- |
+| 書く値 | 保存してよい値か | 断る。0行 | 上の表 |
+| 比べる値（`expected:`） | 画面を開いた後に、行が変わったか | 保存済みの値なら、書く範囲の外でも受けて比べる。読み方が一つに決まらない値だけを断る | 下の表 |
+| 表示する値 | 保存済みの値を、人にどう見せるか | 範囲の外でも見せる。変えずに戻せて、直せる形で出す | 暦日は[規則の正規形 §7](RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md) |
+| 変えられない項目（`immutable`） | 変えてよい項目か | 「同じ値」は、上の表の「保存する値」が同じこと。違う値と、値を空にすることを断る | [#8363](https://github.com/hat47x/tei-platform/issues/8363)（直しと一緒に §3.3 とする） |
+
+1つの更新では、対象の範囲（`updateScope`）→ `immutable` → 書く値の正準化、の順に調べる。順を変えると、変えられない項目への書込みが、書き方の誤りとして返る。
+
+**日付・日時の比べる値**
+
+| ID | 保存済みの値 | 比べる値として | まだできていない所 |
+| --- | --- | --- | --- |
+| D1 | 0001〜9999年の日付 | `YYYY-MM-DD`。作成済みのアプリが送る `YYYY-MM-DDT00:00:00Z` も受ける | Studioと明細の集合は、文字では `YYYY-MM-DD` だけを受ける |
+| D2 | 範囲の外の日付（紀元前を含む）、`infinity` | 受ける。正しい日付へ直せるようにするため | 生成アプリは紀元前の書き方（`… BC`）を断る。Studioは文字では断る。明細の集合は `infinity` を断る |
+| D3 | `05/11/2026` のような書き方 | 断る。DBの設定で別の日になる | なし |
+| M1 | UTCで0001〜9999年の日時 | 同じ瞬間なら、時差の書き方が違っても一致する | 現地の年が10000になる書き方（`10000-01-01T08:59:59+09:00`）を断る |
+| M2 | UTCで範囲の外の日時、`infinity` | 受ける | 文字で送る入口はすべて断る（Studioは型つきの値だけ比べられる）。明細の集合は、10000年以降を含むと保存できない |
+
+- D1・D2 は [#9425](https://github.com/hat47x/tei-platform/pull/9425) が入った時点の姿である。画面が暦日を `YYYY-MM-DD` で出すのは [#9466](https://github.com/hat47x/tei-platform/pull/9466)。
+- M1・M2 の残りは、文字の日時を比べる所（`postgresExpectedValue`）と、画面の出し方の2か所で直す。画面は、現地の年が0001〜9999を外れる時だけUTCで出す（仮決め、未実装）。
+- 根拠：[仕様の案と実測](https://github.com/hat47x/tei-platform/pull/9425#issuecomment-8086446939)、[反証](https://github.com/hat47x/tei-platform/pull/9425#issuecomment-8086520861)、[訂正](https://github.com/hat47x/tei-platform/pull/9425#issuecomment-8086664626)。
 
 ## 4. 消費者の適用
 
