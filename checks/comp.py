@@ -152,6 +152,12 @@ for prov,ty in (("sqlite","INTEGER"),("postgres","bigint")):
     for label,line in (("moved","unique-index u on s.p.alt"),("not unique","index u on s.p.code")): g=P(line); ck(prov+": "+label+", refused by name",g[0]==2 and "index u on" in g[2],g)
 g=plan2("postgres",cws("",False)[0],dsn(pg(PU%(("bigint",)*5))),b=FKB); rec("postgres: the foreign key goes too",g); ck("postgres: the index may go with the key",g[0]==0 and "DROP CONSTRAINT" in " ".join(g[1]) and "DROP INDEX" in " ".join(g[1]),g)
 g=plan2("postgres",cws("")[0],dsn(pg(PU%(("bigint",)*5))),b=M); rec("postgres, main",g)
+print("## a kept foreign key to a column the mapping does not name")
+for prov,ty in (("sqlite","INTEGER"),("postgres","bigint")):
+    q="CREATE TABLE p(id %s NOT NULL, code %s, alt %s, legacy %s, PRIMARY KEY(id)); CREATE UNIQUE INDEX u ON p(code,legacy); INSERT INTO p VALUES(5,5,5,5); CREATE TABLE o(id %s NOT NULL, pid %s NOT NULL, note TEXT, PRIMARY KEY(id), FOREIGN KEY(pid,id) REFERENCES p(code,legacy)); INSERT INTO o VALUES(5,5,NULL);"%((ty,)*6)
+    for who,x in (("main",M),("fix",FKB)):
+        g=plan2(prov,cws("unique-index u on s.p.code",False)[0],db2(q) if prov=="sqlite" else dsn(pg(q)),b=x); rec(f"{prov} narrowed, {who}",g)
+        if who=="fix": ck(prov+": narrowed, refused by name",g[0]==2 and "index u on" in g[2],g)
 print("## #9453 composed: a key without its columns plans like one that names them")
 def pair(label,make,w,want):
     r=[]
