@@ -1,6 +1,7 @@
 package studiohost
 
 import (
+	"slices"
 	"strings"
 
 	"tei/internal/core"
@@ -133,6 +134,11 @@ func validateDerivedCreateInputs(world ir.World, applicationID, operationID core
 		out[key] = *stored
 		if text == "" {
 			continue
+		}
+		// The dialogue check below reads blanks as no answer and lets them pass.
+		if len(field.Values) > 0 && !slices.Contains(field.Values, text) {
+			return out, inputRejection(key,
+				"input "+key+" is not a valid value: the declared values are "+strings.Join(field.Values, ", "))
 		}
 		if channelErr != nil {
 			continue
