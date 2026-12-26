@@ -25,7 +25,8 @@ func TestClassificationPolicyFromContractCarriesMachineReadableAuthorityLimits(t
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(policy["TableKey"].Classifications, []string{"unresolved"}) ||
-		policy["TableKey"].Extension != "" || len(policy["TableKey"].AuthorityLimits) != 0 {
+		policy["TableKey"].Extension != "reference.xead.relational-semantics" ||
+		!reflect.DeepEqual(policy["TableKey"].AuthorityLimits, []string{"synthetic-example-only"}) {
 		t.Fatalf("synthetic contract overstates TableKey semantics: %#v", policy["TableKey"])
 	}
 }
@@ -61,7 +62,8 @@ func TestInspectWithContractBindsExactContractAndNormalizedPolicy(t *testing.T) 
 		t.Fatal("TableKey candidate is missing")
 	}
 	if !reflect.DeepEqual(keyCandidate.Classifications, []string{"unresolved"}) ||
-		keyCandidate.Extension != "" || len(keyCandidate.AuthorityLimits) != 0 {
+		keyCandidate.Extension != "reference.xead.relational-semantics" ||
+		!reflect.DeepEqual(keyCandidate.AuthorityLimits, []string{"synthetic-example-only"}) {
 		t.Fatalf("synthetic contract overstated TableKey semantics: %#v", keyCandidate)
 	}
 }
