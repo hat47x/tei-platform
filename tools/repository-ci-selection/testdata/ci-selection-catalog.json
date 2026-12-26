@@ -1384,8 +1384,9 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$|^TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues$",
+      "pattern": "^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$|^TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues$|^TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres$",
       "tests": [
+        "TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres",
         "TestThePostgresExecutorRefusesADuplicateCandidateKey",
         "TestThePostgresExecutorRefusesAnImmutableChange",
         "TestThePostgresExecutorRefusesAnOutOfDomainValue",
