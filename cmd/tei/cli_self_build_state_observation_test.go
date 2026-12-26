@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"tei/internal/buildintent"
 )
@@ -313,6 +314,53 @@ func TestSelfBuildRecordsTheProcessImageBesideTheNamedFile(t *testing.T) {
 	}
 	if !viaScript.OK {
 		t.Fatalf("the image is recorded, not enforced; the attempt should still succeed: %+v", viaScript.Error)
+	}
+}
+
+// Right after a start, /proc can still show the parent's image (#9417). It must be
+// read again, and never be recorded as a mismatch.
+func TestProcessImageIsNotTheParentsOwnImage(t *testing.T) {
+	const own, child, shell = "/bin/entry", "/bin/child", "/bin/sh"
+	cases := []struct {
+		name, executable string
+		images           []string // one per reading; the last one repeats, "" is an error
+		want             selfBuildProcessImage
+		notObserved      string
+	}{
+		{name: "child at once", executable: child, images: []string{child},
+			want: selfBuildProcessImage{Path: child, MatchesExecutable: true}},
+		{name: "parent, then child", executable: child, images: []string{own, own, child},
+			want: selfBuildProcessImage{Path: child, MatchesExecutable: true}},
+		{name: "parent, then the script's interpreter", executable: child, images: []string{own, shell},
+			want: selfBuildProcessImage{Path: shell}},
+		{name: "parent, then gone", executable: child, images: []string{own, ""},
+			notObserved: "could not be read"},
+		{name: "parent throughout", executable: child, images: []string{own},
+			notObserved: "still showed this entry's own image"},
+		{name: "this entry started itself", executable: own, images: []string{own},
+			want: selfBuildProcessImage{Path: own, MatchesExecutable: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := 0
+			read := func() (string, error) {
+				image := tc.images[min(reads, len(tc.images)-1)]
+				reads++
+				if image == "" {
+					return "", os.ErrNotExist
+				}
+				return filepath.FromSlash(image), nil
+			}
+			got := *processImageOf(read, filepath.FromSlash(own), filepath.FromSlash(tc.executable), 50*time.Millisecond)
+			if !strings.Contains(got.NotObserved, tc.notObserved) || (got.NotObserved == "") != (tc.notObserved == "") {
+				t.Fatalf("notObserved = %q, want it to say %q", got.NotObserved, tc.notObserved)
+			}
+			got.NotObserved = ""
+			tc.want.Path = filepath.FromSlash(tc.want.Path)
+			if got != tc.want {
+				t.Fatalf("image = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 

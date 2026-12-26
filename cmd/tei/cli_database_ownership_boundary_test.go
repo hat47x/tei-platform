@@ -225,24 +225,31 @@ func TestManagedHereVersionKeepsUnmappedColumns(t *testing.T) {
 	}
 }
 
-// ADR-0027: seeing a table nobody mapped is not permission to drop it. The CLI
-// has no partition observation, so it plans nothing at all.
-func TestManagedHereExtraTableWritesNoPlan(t *testing.T) {
+// ADR-0027: seeing a table nobody mapped is not permission to drop it. It is kept
+// and named like an unmapped column, and the mapped table's change is planned.
+func TestManagedHereExtraTableIsKeptAndNamed(t *testing.T) {
 	root := ownershipWorkspace(t, "managed-here")
 	actual := ownershipSnapshot(t, ownershipCatalogOrders, ownershipCatalogExtraTable)
-	before := ownershipFiles(t, root)
 	planPath := filepath.Join(t.TempDir(), "plan.json")
-	for _, output := range [][]string{{"-plan-out", planPath}, {"-write-version"}} {
-		code, out, errOut := ownershipCLI(t, ownershipPlanArgs(root, actual, output...)...)
-		if code == 0 || out != "" || !strings.Contains(errOut, "drop-table") {
-			t.Fatalf("plan-migration %s: code=%d out=%q err=%q", output[0], code, out, errOut)
+	for output, written := range map[string]string{
+		"-plan-out":      planPath,
+		"-write-version": filepath.Join(root, "databases/sales-core/migrations/1/migration.tei"),
+	} {
+		args := []string{output}
+		if output == "-plan-out" {
+			args = append(args, planPath)
 		}
-	}
-	if _, err := os.Stat(planPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("a refused plan left a plan file (stat err=%v)", err)
-	}
-	if after := ownershipFiles(t, root); !reflect.DeepEqual(before, after) {
-		t.Fatalf("a refused plan changed the Workspace: %v", after)
+		code, out, errOut := ownershipCLI(t, ownershipPlanArgs(root, actual, args...)...)
+		if code != 0 || !strings.Contains(errOut, "kept public.legacy_audit:") {
+			t.Fatalf("plan-migration %s: code=%d out=%q err=%q", output, code, out, errOut)
+		}
+		plan, err := os.ReadFile(written)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(plan), "legacy_audit") || !strings.Contains(string(plan), "ALTER COLUMN") {
+			t.Fatalf("plan-migration %s must change only the mapped table: %s", output, plan)
+		}
 	}
 }
 
