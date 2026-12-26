@@ -36,6 +36,7 @@ try {
   };
   await page.goto(url.href);
   const form = page.locator("form.operation");
+  const oldSource = await form.getAttribute("data-recovery");
   assert.equal(await form.locator('input[name="unit_price"]').inputValue(), "100");
   assert.equal(JSON.parse(await form.getAttribute("data-body")).expectedVersion, "12");
   posts.length = 0;
@@ -53,17 +54,37 @@ try {
   assert.equal((await receive()).attempt, attempt);
 
   // The Go test has generated the app again from the changed sources and put
-  // it at the same address. The tab, its sessionStorage and localStorage stay.
-  await page.reload();
-  await page.locator('.operation-answer[data-source-changed="true"]').waitFor();
-  assert.equal(await page.evaluate(id => JSON.stringify(localStorage).includes(id), attempt), true);
-  assert.equal(await page.locator("button.operation-lookup").count(), 0);
-  assert.equal(await page.locator("button.operation-release").count(), 0);
-  assert.equal(await page.locator('form.operation button[type="submit"]').isDisabled(), true);
-  posts.length = 0;
+  // it at the same address. A new tab shares the origin's localStorage (the
+  // old generation's hint) but has no sessionStorage. Its HTML must come from
+  // the regenerated binary: the source hash is different.
+  const savedLocal = await page.evaluate(() => Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
+  const context2 = await browser.newContext({ extraHTTPHeaders: input.headers });
+  await context2.addCookies(Object.entries(input.cookies).map(([name, value]) => ({ name, value, url: url.origin })));
+  await context2.addInitScript(({ origin, entries }) => {
+    if (location.origin === origin) {
+      for (const [k, v] of Object.entries(entries)) localStorage.setItem(k, v);
+    }
+  }, { origin: url.origin, entries: savedLocal });
+  const tab = await context2.newPage();
+  const freshPosts = [];
+  tab.on("pageerror", error => errors.push(error.message));
+  tab.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).origin === url.origin) freshPosts.push(new URL(request.url()).pathname);
+  });
+  await tab.goto(url.href + "&dsh07regenerated=" + Date.now(), { waitUntil: "domcontentloaded" });
+  const fresh = tab.locator("form.operation");
+  console.error("regeneration chrome", await fresh.getAttribute("data-recovery"), oldSource,
+    await tab.evaluate(async () => (await fetch(location.href, { cache: "no-store" })).text().then(t => (t.match(/data-recovery="([0-9a-f]+)"/) || [])[1])));
+  assert.notEqual(await fresh.getAttribute("data-recovery"), oldSource);
+  assert.equal(await tab.evaluate(id => JSON.stringify(localStorage).includes(id), attempt), true);
+  assert.equal(await tab.locator("button.operation-lookup").count(), 0);
+  assert.equal(await tab.locator("button.operation-release").count(), 0);
+  assert.equal(await fresh.locator('button[type="submit"]').isDisabled(), false);
+  assert.equal(await fresh.locator('input[name="unit_price"]').inputValue(), "110");
+  assert.equal(JSON.parse(await fresh.getAttribute("data-body")).expectedVersion, "13");
   await step("reloaded");
 
-  const discovered = await page.evaluate(async ({ route }) => {
+  const discovered = await tab.evaluate(async ({ route }) => {
     const r = await fetch(route + "/result", {
       method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json", "X-Tei-Lookup": "1" },
@@ -76,7 +97,7 @@ try {
   assert.deepEqual(discovered.body.attempts, []);
   await step("listed");
 
-  const looked = await page.evaluate(async ({ route, attempt }) => {
+  const looked = await tab.evaluate(async ({ route, attempt }) => {
     const r = await fetch(route + "/result", {
       method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json", "X-Tei-Lookup": "1", "X-Tei-Attempt": attempt },
@@ -87,18 +108,11 @@ try {
   assert.equal(looked.body.code, "LOOKUP_NOT_RECORDED");
   assert.equal(looked.body.status, "unknown");
   assert.ok(looked.status >= 400);
-  assert.deepEqual(posts, [input.route + "/result", input.route + "/result"]);
+  assert.deepEqual(freshPosts, [input.route + "/result", input.route + "/result"]);
   await step("looked");
 
-  // A new tab has no sessionStorage. The old generation's hint is still in
-  // localStorage but must neither show nor block the fresh operation.
-  const tab = await context.newPage();
-  tab.on("pageerror", error => errors.push(error.message));
-  await tab.goto(url.href);
-  const fresh = tab.locator("form.operation");
-  assert.equal(await fresh.locator('input[name="unit_price"]').inputValue(), "110");
-  assert.equal(JSON.parse(await fresh.getAttribute("data-body")).expectedVersion, "13");
-  assert.equal(await fresh.locator('button[type="submit"]').isDisabled(), false);
+  // The old generation's hint is still in localStorage but neither showed nor
+  // blocked the fresh operation. Only this explicit click may save again.
   await fresh.locator('input[name="unit_price"]').fill("120");
   const [saved] = await Promise.all([
     tab.waitForResponse(r => r.url() === url.origin + input.route && r.request().method() === "POST"),

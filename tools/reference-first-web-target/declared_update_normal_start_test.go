@@ -1344,6 +1344,9 @@ func TestGeneratedWriterPair(t *testing.T) {
 	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
 	build := func(pkg string) string {
 		binary := filepath.Join(t.TempDir(), "binary")
+		if runtime.GOOS == "windows" {
+			binary += ".exe"
+		}
 		cmd := exec.Command("go", "build", "-o", binary, pkg)
 		cmd.Dir = repo
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -2455,8 +2458,12 @@ func checkActualRegeneration(t *testing.T, p *writerProbe, cli, root, appAddress
 		t.Fatal(err)
 	}
 	old := *app
-	_ = old.Process.Kill()
-	_, _ = old.Process.Wait()
+	if killErr := old.Process.Kill(); killErr != nil {
+		t.Logf("regeneration: kill old app: %v", killErr)
+	}
+	if state, waitErr := old.Process.Wait(); waitErr != nil || !state.Exited() {
+		t.Logf("regeneration: wait old app: state=%v err=%v", state, waitErr)
+	}
 	newApp := exec.Command(appBinary, "-serve")
 	newApp.Env = append(os.Environ(),
 		"TEI_TARGET_ADDR="+appAddress,
@@ -2470,6 +2477,25 @@ func checkActualRegeneration(t *testing.T, p *writerProbe, cli, root, appAddress
 	*app = newApp
 	normalStartWaitHTTP(t, "http://"+appAddress+"/healthz", 20*time.Second)
 	t.Logf("regeneration: a real tei target generated the changed Workspace; sha256=%x now serves the same %s", sha256.Sum256(generated), p.appURL)
+	for i := 0; i < 3; i++ {
+		page, err := http.NewRequest(http.MethodGet, p.appURL+"/?order_id=1001&selected=%7B%22sales.order_line.order_line_id%22%3A%223%22%7D", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page.Header = p.headers.Clone()
+		response, err := (&http.Client{Timeout: 15 * time.Second}).Do(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(response.Body)
+		response.Body.Close()
+		text := string(body)
+		i := strings.Index(text, `data-recovery="`)
+		if i < 0 {
+			t.Fatalf("the regenerated page has no recovery source: %d", response.StatusCode)
+		}
+		t.Logf("regeneration: GET %d regenerated app's page recovery source starts %q", i, text[i:i+min(80, len(text)-i)])
+	}
 
 	next("reloaded")
 	if got := row(); got != "110/13/12" {
