@@ -30,7 +30,7 @@
 
 - 親エンティティが子エンティティより先に処理される
 - 循環依存（Cycle）は `PlanResult.Cycles` で検出され、保存は拒否される
-- 行の識別キーは `EncodeKey` が属性と値の組から作る `EntityChange.Key` で表し、親子の紐付けに使う。値に `/` や `=` が含まれても組は崩れない。表示には `KeyText` を使う。どの属性がキーかは `operations.RecordKey` が決める
+- 行の識別キーは `EncodeKey` が属性と値の組から作る `EntityChange.Key` で表し、親子の紐付けに使う。値に `/` や `=` が含まれても組は崩れない。値は文字列のまま比べるので、呼ぶ側が書き方をそろえて渡す（`1` と `01` は別のキーになる。規則は[属性操作契約 §3.5](../../plan/design/ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)）。表示には `KeyText` を使う。どの属性がキーかは `operations.RecordKey` が決める
 
 ## 部分更新のセマンティクス
 
