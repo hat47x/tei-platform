@@ -1385,11 +1385,42 @@ func validateDetailRows(detail persistence.Mapping, detailFK core.CanonicalID, p
 				}
 				continue
 			}
+			if widthErr := checkDecimalWidth(column, value); widthErr != nil {
+				return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE",
+					Message: fmt.Sprintf("detail row %d attribute %s: %v", i+1, column.Attribute, widthErr)}
+			}
 			if _, valueErr := detaildigest.CanonicalValue(digestColumnOf(column), value); valueErr != nil {
 				return &CollectionInputError{Code: "COLLECTION_INPUT_VALUE_TYPE",
 					Message: fmt.Sprintf("detail row %d attribute %s: %v", i+1, column.Attribute, valueErr)}
 			}
 		}
+	}
+	return nil
+}
+
+// checkDecimalWidth refuses a decimal text whose value cannot be stored in the
+// declared decimal(precision,scale) without a change: no digit at all, more
+// integer digits than precision-scale, or a fraction (trailing zeros aside)
+// longer than scale. It runs on the caller's text, before the canonical form
+// drops information; the digest stays scale-independent (#8363, #8359).
+func checkDecimalWidth(column persistence.ColumnMapping, raw any) error {
+	text, ok := raw.(string)
+	if column.Storage != persistence.StorageDecimal || !ok {
+		return nil // a non-string decimal is refused by CanonicalValue
+	}
+	body := strings.TrimLeft(strings.TrimSpace(text), "+-")
+	integer, fraction, _ := strings.Cut(body, ".")
+	if integer+fraction == "" {
+		return fmt.Errorf("a decimal column received %q, which has no digit", text)
+	}
+	precision, scale, declared := column.DecimalWidth()
+	if !declared {
+		return nil
+	}
+	integer = strings.TrimLeft(integer, "0")
+	fraction = strings.TrimRight(fraction, "0")
+	if len(fraction) > scale || len(integer) > precision-scale {
+		return fmt.Errorf("%q does not fit the declared decimal(%d,%d) without a change", text, precision, scale)
 	}
 	return nil
 }
