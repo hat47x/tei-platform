@@ -1,0 +1,44 @@
+name: Stored moments outside the writable years (test only)
+on:
+  push:
+    branches: ['review/01-9487-counter-20261226']
+permissions:
+  contents: read
+concurrency:
+  group: evidence-01-adapter-isolation
+  cancel-in-progress: true
+jobs:
+  moment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: tei_integration_only
+      TEI_SAVEUNIT_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_saveunit_e2e?sslmode=disable
+      TEI_SAVEUNIT_PG_CONFIRM_ISOLATED: tei_saveunit_e2e
+      TEI_COMMAND_STORE_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_command_pg_e2e?sslmode=disable
+      TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED: tei_command_pg_e2e
+      TEI_ADAPTER_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_adapter_e2e?sslmode=disable
+      TEI_ADAPTER_PG_CONFIRM_ISOLATED: tei_adapter_e2e
+      TEI_CONCURRENT_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_concurrent_e2e?sslmode=disable
+      TEI_CONCURRENT_PG_CONFIRM_ISOLATED: tei_concurrent_e2e
+      TEI_CREATE_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_create_e2e?sslmode=disable
+      TEI_CREATE_PG_CONFIRM_ISOLATED: tei_create_e2e
+      TEI_TEST_POSTGRES_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable
+      TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with: {go-version-file: go.mod}
+      - run: createdb -h localhost -U tei tei_saveunit_e2e && createdb -h localhost -U tei tei_command_pg_e2e && createdb -h localhost -U tei tei_adapter_e2e && createdb -h localhost -U tei tei_concurrent_e2e && createdb -h localhost -U tei tei_create_e2e
+      - name: Counterexamples for the header lock
+        run: |
+          go test ./internal/saveunit ./internal/standardadapter -p 1 -count=1 -run 'TestReview' -v > /tmp/a.log 2>&1 && R=0 || R=1
+          grep -E 'RESULT|^ *--- |_pg_test.go:|^ok|^FAIL|^# |panic:' /tmp/a.log | cut -c1-600; exit $R
