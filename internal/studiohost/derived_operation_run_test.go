@@ -3,7 +3,9 @@ package studiohost
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"tei/internal/core"
@@ -22,14 +24,27 @@ import (
 //	realize sales.order.register with custom go
 //	realize sales.order.cancel   with custom go
 //
-// and the derivation names those capabilities as the bindings of
+// and after selecting the single-writer fixture the derivation names those capabilities as the bindings of
 // ledger.create.sales.order and ledger.update.sales.order.
 
 // standardCRDWorkspace locates the bound fixture.
 func standardCRDWorkspace(t *testing.T) string {
 	t.Helper()
-	root, err := filepath.Abs(filepath.Join("..", "..", "reference", "standard-crud", "workspace"))
+	root := t.TempDir()
+	if err := os.CopyFS(root, os.DirFS("../../reference/standard-crud/workspace")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "applications", "ledger", "application.tei")
+	raw, err := os.ReadFile(path)
 	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	const archive = "    database archive {\n        target sales_archive\n        access write\n    }\n"
+	if strings.Count(text, archive) != 1 {
+		t.Fatal("expected one archive requirement")
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(text, archive, "", 1)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	return root
@@ -372,6 +387,74 @@ func TestTheEntranceRunsOnlyOperationsTheSurfaceDerived(t *testing.T) {
 			}
 			if failure.Kind != "business_rejection" || failure.Retryable != "not_retryable" {
 				t.Fatalf("classification kind=%q retryable=%q", failure.Kind, failure.Retryable)
+			}
+		})
+	}
+}
+
+// A version nobody could have read is refused before the service runs, so the
+// answer may say nothing was written. The same service failing by itself proves
+// nothing about the row and stays unknown.
+func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
+	versioned := filepath.Join(t.TempDir(), "workspace")
+	if err := os.CopyFS(versioned, os.DirFS(standardCRDWorkspace(t))); err != nil {
+		t.Fatal(err)
+	}
+	for file, edit := range map[string][2]string{
+		"semantic/sales/order.tei": {"attribute status type std.code", "attribute status type std.code\n    attribute revision type std.integer"},
+		"databases/sales-core/persistence/order.tei": {"primary-key sales.order.order_id",
+			"column sales.order.revision -> revision storage int64 required\n    version sales.order.revision\n    primary-key sales.order.order_id"},
+	} {
+		path := filepath.Join(versioned, filepath.FromSlash(file))
+		source, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := strings.Replace(string(source), edit[0], edit[1], 1)
+		if changed == string(source) {
+			t.Fatalf("%s no longer has the shape this test edits", file)
+		}
+		if err := os.WriteFile(path, []byte(changed), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const update, create = "ledger.update.sales.order", "ledger.create.sales.order"
+	for _, c := range []struct {
+		name, root, operation string
+		version               any
+		refused               bool
+	}{
+		{"not a number", versioned, update, "abc", true},
+		{"empty", versioned, update, "", true},
+		{"a fraction", versioned, update, "3.0", true},
+		{"beyond int64", versioned, update, "9223372036854775808", true},
+		{"an integer", versioned, update, "3", false},
+		{"an integer with spaces", versioned, update, " 3 ", false},
+		{"not stated", versioned, update, nil, false},
+		{"a create has no version to compare", versioned, create, "abc", false},
+		{"no declared version", standardCRDWorkspace(t), update, "abc", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			host, err := NewReadOnly([]string{c.root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			service := &recordingExecution{err: errors.New("an integer column received text")}
+			host.Execution = service
+			inputs := map[string]any{"sales.order.order_id": "1"}
+			if c.version != nil {
+				inputs["expectedVersion"] = c.version
+			}
+			r := host.ExecuteDerivedOperation("workspace-1", "ledger", c.operation, inputs)
+			if r.Failure == nil || service.ran == c.refused {
+				t.Fatalf("service ran=%v, answer %+v", service.ran, r)
+			}
+			want := Failure{Code: "DERIVED_OPERATION_EXECUTION_FAILED", Kind: "technical_failure", Retryable: "lookup_first", EffectUnknown: true}
+			if c.refused {
+				want = Failure{Code: "INVALID_ARGUMENT", Kind: "business_rejection", Retryable: "not_retryable"}
+			}
+			if f := r.Failure; f.Code != want.Code || f.Kind != want.Kind || f.Retryable != want.Retryable || f.EffectUnknown != want.EffectUnknown {
+				t.Fatalf("failure=%+v, want %+v", *f, want)
 			}
 		})
 	}

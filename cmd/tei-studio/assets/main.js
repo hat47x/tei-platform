@@ -427,6 +427,20 @@ function renderExecutionControls(output, plan) {
     form.appendChild(label);
     inputs.push(input);
   }
+  // An update of a versioned row must state the version the caller read; without
+  // it the save cannot tell a stale caller from a current one and refuses.
+  if (plan.versionInput) {
+    const label = document.createElement("label");
+    text(label, "span", "読んだときの版");
+    const input = document.createElement("input");
+    input.type = "text";
+    input.name = plan.versionInput;
+    input.setAttribute("data-attribute", plan.versionInput);
+    input.required = true;
+    label.appendChild(input);
+    form.appendChild(label);
+    inputs.push(input);
+  }
   // A save_collection carries two more inputs the contract derives, and the
   // run control cannot work without either: the digest the caller states for
   // the detail set it read (the guard compares it), and the replacement detail
