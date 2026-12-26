@@ -132,7 +132,18 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Frame-Options", "DENY")
-		reject := func(status int) { http.Error(w, http.StatusText(status), status) }
+		// reject answers only what never reached the generated application. A
+		// screen reads a plain answer to its save as an unknown outcome, and the
+		// row then waits for a receipt that cannot exist. Say that it was refused.
+		reject := func(status int) {
+			if r.Method != http.MethodPost {
+				http.Error(w, http.StatusText(status), status)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, `{"status":"rejected","code":"HOST_REFUSED"}`)
+		}
 		if r.Host != public.Host || r.URL.RawPath != "" || (r.Method != http.MethodPost && (r.Method != http.MethodGet || (r.URL.Path != "/" && r.URL.Path != "/callback"))) {
 			reject(403)
 			return
@@ -244,7 +255,8 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 		upstream.Header.Set(config.Session.HeaderName, session.token)
 		resp, e := client.Do(upstream)
 		if e != nil {
-			reject(502)
+			// The save may have been applied. The screen must keep it unknown.
+			http.Error(w, http.StatusText(502), 502)
 			return
 		}
 		defer resp.Body.Close()
