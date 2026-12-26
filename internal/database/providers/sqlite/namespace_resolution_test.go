@@ -185,6 +185,14 @@ func TestSQLiteForeignKeyLandsInTheResolvedNamespace(t *testing.T) {
 	if !found {
 		t.Fatalf("order_lines was not realized: %#v", desired.Tables)
 	}
+
+	// The realized schema can be created, and reads back as the same schema.
+	db := onDeleteDB(t)
+	applyOnDelete(t, db, desired)
+	diff, err := schemadiff.Compare(desired, introspectOnDelete(t, db))
+	if err != nil || len(diff.Changes)+len(diff.Unresolved) > 0 {
+		t.Fatalf("the applied schema differs from the desired schema: %#v err=%v", diff, err)
+	}
 }
 
 // TestSQLiteReferenceWorkspaceRendersAndConverges is the end-to-end proof on
