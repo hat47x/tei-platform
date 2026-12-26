@@ -79,6 +79,11 @@ func TestAVersionIsNotAddedToAHistoryTheWorkspaceCannotAccountFor(t *testing.T) 
 				if tc.names == "" && err != nil || tc.names != "" && (!errors.Is(err, ErrDeclarationRefused) || !strings.Contains(err.Error(), tc.names)) {
 					t.Fatalf("unexpected decision: %v", err)
 				}
+				// Another Workspace does not help with a record that is itself unusable.
+				byRecord := strings.Contains(tc.names, "is recorded")
+				if err != nil && (strings.Contains(err.Error(), "Use a Workspace") == byRecord || strings.Contains(err.Error(), "Reconcile the history") != byRecord) {
+					t.Fatalf("the advice does not fit the reason: %v", err)
+				}
 			})
 		}
 	}

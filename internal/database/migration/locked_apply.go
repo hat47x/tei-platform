@@ -206,6 +206,7 @@ func refuseUnreconciledHistory(def Definition, declarations []Definition, histor
 		return err
 	}
 	var found []string
+	declare, reconcile := "", ""
 	for _, entry := range comparison.Entries {
 		reason := ""
 		switch {
@@ -220,13 +221,18 @@ func refuseUnreconciledHistory(def Definition, declarations []Definition, histor
 		default:
 			continue
 		}
+		if entry.State == RepoOrphanApplied || entry.State == RepoDiverged {
+			declare = ". Use a Workspace that declares the undeclared or changed versions as they ran, or apply to another database"
+		} else {
+			reconcile = ". Reconcile the history of the failed or unverifiable versions before proceeding"
+		}
 		found = append(found, fmt.Sprintf("%s (%s)", entry.ID, reason))
 	}
 	if len(found) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w: the migration history of %s does not match this Workspace, so version %s was not applied: %s. Use a Workspace that declares these versions as they ran, or apply to another database",
-		ErrDeclarationRefused, def.Database, def.ID, strings.Join(found, ", "))
+	return fmt.Errorf("%w: the migration history of %s does not match this Workspace, so version %s was not applied: %s%s%s",
+		ErrDeclarationRefused, def.Database, def.ID, strings.Join(found, ", "), declare, reconcile)
 }
 
 // checkAppliedParents follows only explicit dependencies. A parent's successful
