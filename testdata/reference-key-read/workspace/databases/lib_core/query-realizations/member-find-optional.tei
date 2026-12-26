@@ -1,0 +1,14 @@
+contract-query-sql-realization {
+    database lib_core
+    contract lib_core.member
+    query find_optional
+    sql postgres file "member-find-optional.sql"
+    input member_id -> member_id
+    result {
+        column member_id -> lib.member.member_id
+        column card_code -> lib.member.card_code
+        column phone_code -> lib.member.phone_code
+        column display_name -> lib.member.display_name
+        column memo -> lib.member.memo
+    }
+}

@@ -1,0 +1,13 @@
+persist crm_store.purchase {
+    database crm_store
+    semantic fulfil.purchase
+    table app.purchases
+
+    column fulfil.purchase.recipient_place -> rcpt_place storage varchar optional
+    column fulfil.purchase.recipient_tel -> rcpt_tel storage varchar optional
+    column fulfil.purchase.recipient_zip -> rcpt_zip storage varchar optional
+    column fulfil.purchase.buyer -> buyer storage varchar required
+    column fulfil.purchase.purchase_no -> pno storage varchar required
+
+    primary-key fulfil.purchase.purchase_no
+}
