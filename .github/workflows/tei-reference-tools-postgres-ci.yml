@@ -20,7 +20,7 @@ on:
       - 'go.mod'
       - 'go.sum'
   push:
-    branches: [main]
+    branches: [claude06/ci-join50-20261226]
     paths: *reference-tools-paths
   schedule:
     # 毎日 03:44 UTC。pathsに入れていない internal/ や reference/ の変更による失敗を、翌日までに見つける。
