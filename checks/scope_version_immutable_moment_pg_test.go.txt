@@ -1,0 +1,93 @@
+package standardadapter_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"tei/internal/application"
+	"tei/internal/core"
+	"tei/internal/database/persistence"
+	"tei/internal/semantic"
+	"tei/internal/standardadapter"
+)
+
+// One update meets the capability-input scope, the declared version, immutable
+// and the written-value check. A refusal changes nothing, the version included.
+func TestReview09ScopeVersionImmutableAndMomentTogether(t *testing.T) {
+	const id, name, score, code, seen, rev, save = "school.student.student_id", "school.student.full_name", "school.student.score", "school.student.code", "school.student.seen", "school.student.revision", "school.student.save"
+	year0 := time.Date(0, 6, 1, 0, 0, 0, 0, time.UTC)
+	type in = map[string]any
+	for _, c := range []struct {
+		name     string
+		inputs   []string // what the Capability names
+		patterns int
+		send     in
+		seed     string
+		want     string // outcome, or "" for a refusal before it runs
+	}{
+		{"named field", []string{"score", "code", "seen"}, 1, in{score: int64(70), "expectedVersion": int64(3)}, "", "updated"},
+		{"stale version", []string{"score", "code", "seen"}, 1, in{score: int64(70), "expectedVersion": int64(2)}, "", "conflict"},
+		{"no version stated", []string{"score", "code", "seen"}, 1, in{score: int64(70)}, "", ""},
+		{"permitted by the contract, not by the capability", []string{"score", "code", "seen"}, 1, in{name: "Bob", "expectedVersion": int64(3)}, "", ""},
+		{"same beside a named field", []string{"score", "code", "seen"}, 1, in{score: int64(70), name: "Bob", "expectedVersion": int64(3)}, "", ""},
+		{"immutable", []string{"score", "code", "seen"}, 1, in{code: "F1", "expectedVersion": int64(3)}, "", ""},
+		{"immutable before a bad moment", []string{"score", "code", "seen"}, 1, in{code: "F1", seen: "10000-01-01T00:00:00Z", "expectedVersion": int64(3)}, "", ""},
+		{"immutable outside the scope", []string{"score"}, 1, in{code: "F1", "expectedVersion": int64(3)}, "", ""},
+		{"version as a value", []string{"score", "revision"}, 1, in{score: int64(70), rev: int64(9), "expectedVersion": int64(3)}, "", ""},
+		{"year 0 written", []string{"score", "seen"}, 1, in{seen: year0, "expectedVersion": int64(3)}, "", ""},
+		{"year 0 compared", []string{"score", "seen"}, 1, in{score: int64(70), "expected:" + seen: year0, "expectedVersion": int64(3)}, "0001-06-01 00:00:00+00 BC", "updated"},
+		{"year 0 compared, moved", []string{"score", "seen"}, 1, in{score: int64(70), "expected:" + seen: year0, "expectedVersion": int64(3)}, "", "conflict"},
+		{"capability names no field, version only", []string{"student_id"}, 1, in{"expectedVersion": int64(3)}, "", ""},
+		{"capability names no field", []string{"student_id"}, 1, in{score: int64(70), "expectedVersion": int64(3)}, "", ""},
+		{"two record patterns", []string{"score", "code", "seen"}, 2, in{score: int64(70), "expectedVersion": int64(3)}, "", ""},
+		{"no pattern keeps the contract scope", []string{"score"}, 0, in{name: "Bob", "expectedVersion": int64(3)}, "", "updated"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			seed := c.seed
+			if seed == "" {
+				seed = "2026-12-01T00:00:00Z"
+			}
+			db, read := openDeclaredVersionDatabase(t,
+				`CREATE TABLE public.ver_students (student_id bigint PRIMARY KEY, full_name text NOT NULL, score bigint, revision bigint NOT NULL, code text, seen timestamptz)`,
+				`INSERT INTO public.ver_students VALUES (1, 'Ada', 50, 3, 'F1', '`+seed+`')`)
+			w := pgTestWorld()
+			w.Persistence[0].Table = "public.ver_students"
+			declareRevision(&w, 0, studentRevision, true)
+			declareImmutableCode(&w, 0, code)
+			w.Semantics[0].Data[0].Attributes = append(w.Semantics[0].Data[0].Attributes, semantic.Attribute{ID: seen, TypeRef: "std.datetime"})
+			w.Persistence[0].Columns = append(w.Persistence[0].Columns, persistence.ColumnMapping{Attribute: seen, Column: "seen", Storage: persistence.StorageDateTimeTZ, Nullability: persistence.Optional})
+			w.Databases[0].Contracts[0].Writes = []core.CanonicalID{name, score, code, seen, rev}
+			var binds []application.CommandInputBinding
+			for _, n := range c.inputs {
+				w.Semantics[0].Capabilities[1].Inputs = append(w.Semantics[0].Capabilities[1].Inputs, semantic.Parameter{Name: core.LocalName(n), Type: "std.text"})
+				binds = append(binds, application.CommandInputBinding{Name: n, Attribute: core.CanonicalID("school.student." + n)})
+			}
+			for i := 0; i < c.patterns; i++ {
+				w.Applications[0].Patterns = append(w.Applications[0].Patterns, application.Pattern{
+					ID: core.CanonicalID("school.edit" + string(rune('a'+i))), Kind: application.PatternRecord, Data: "school.student",
+					Interaction: &application.Interaction{Commands: []application.InteractionCommand{{Capability: save, Inputs: binds}}}})
+			}
+			adapter, err := standardadapter.New(w, db, standardadapter.PostgresDialect(), "school_core")
+			if err != nil {
+				t.Fatal(err)
+			}
+			const row = `SELECT concat_ws('|', full_name, score, code, seen AT TIME ZONE 'UTC') || '/' || revision FROM public.ver_students`
+			before := read(row) + read(`SELECT xmin::text FROM public.ver_students`)
+			c.send[id] = int64(1)
+			result, err := adapter.Invoke(context.Background(), save, c.send)
+			got := string(result.Outcome)
+			after := read(row)
+			t.Logf("RESULT %-48s %-9q %s | %v", c.name, got, after, err)
+			if got != c.want || (err != nil) != (c.want == "") {
+				t.Errorf("outcome=%q err=%v, want %q", got, err, c.want)
+			}
+			if kept := after+read(`SELECT xmin::text FROM public.ver_students`) == before; kept == (c.want == "updated") {
+				t.Errorf("row kept=%v after %q", kept, got)
+			}
+			if c.want == "updated" && read(`SELECT revision::text FROM public.ver_students`) != "4" {
+				t.Errorf("version did not advance once")
+			}
+		})
+	}
+}

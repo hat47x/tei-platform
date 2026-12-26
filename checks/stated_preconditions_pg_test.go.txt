@@ -1,0 +1,96 @@
+package command_test
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"strings"
+	"testing"
+
+	"tei/internal/command"
+	"tei/internal/saveunit"
+)
+
+// How a precondition is stated must not let a changed, stale or unknown one through.
+func TestReview09StatedPreconditions(t *testing.T) {
+	dsn := os.Getenv("TEI_COMMAND_STORE_PG_DSN")
+	if dsn == "" || os.Getenv("TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED") != "tei_command_pg_e2e" {
+		t.Skip("no disposable database")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p := func(s string) *string { return &s }
+	type kv = map[string]string
+	type tv = map[string]*string
+	const A, D = "1.2345", "2026-12-01"
+	for _, c := range []struct {
+		name, fixed string
+		send, res   kv
+		typed       tv
+		ver         string
+	}{
+		{"01 typed full", "", kv{"amount": A}, nil, tv{"r.row.amount": p(A)}, "3"},
+		{"02 typed NULL, reserved value", "", kv{"amount": A}, kv{"r.row.amount": A}, tv{"r.row.amount": nil}, "3"},
+		{"03 typed NULL full, reserved local", "", kv{"amount": A}, kv{"amount": A}, tv{"r.row.amount": nil}, "3"},
+		{"04 typed NULL local, reserved full", "", kv{"amount": A}, kv{"r.row.amount": A}, tv{"amount": nil}, "3"},
+		{"05 typed full and local differ", "", kv{"amount": A}, nil, tv{"r.row.amount": p(A), "amount": p("1.5")}, "3"},
+		{"06 typed local true, full false", "", kv{"amount": A}, nil, tv{"r.row.amount": p("1.5"), "amount": p(A)}, "3"},
+		{"07 same number, other spelling", "", kv{"amount": "1.23450"}, nil, tv{"r.row.amount": p(A)}, "3"},
+		{"08 unknown attribute", "", kv{"amount": A}, nil, tv{"r.row.amount": p(A), "r.row.nosuch": p("x")}, "3"},
+		{"09 other data, same local name", "", kv{"amount": A}, nil, tv{"x.other.amount": p(A)}, "3"},
+		{"10 false read value equal to sent", "", kv{"amount": "9.87654"}, nil, tv{"r.row.amount": p("9.87654")}, "3"},
+		{"11 stale version", "", kv{"amount": A}, nil, tv{"r.row.amount": p(A)}, "2"},
+		{"12 one kept wide, one changed wide", "", kv{"amount": A, "note": "HIJKLMN"}, nil, tv{"r.row.amount": p(A), "r.row.note": p("ABCDEFG")}, "3"},
+		{"13 one kept wide, one changed fits", "", kv{"amount": A, "note": "HI"}, nil, tv{"r.row.amount": p(A), "note": p("ABCDEFG")}, "3"},
+		{"14 not a number, stated as read", "", kv{"amount": "abc"}, nil, tv{"r.row.amount": p("abc")}, "3"},
+		{"15 imm date same", "due", kv{"due": D, "note": "HI"}, nil, tv{"r.row.due": p(D)}, "3"},
+		{"16 imm date other", "due", kv{"due": "2026-12-02", "note": "HI"}, nil, tv{"r.row.due": p(D)}, "3"},
+		{"17 imm date other, false read value", "due", kv{"due": "2026-12-02", "note": "HI"}, nil, tv{"r.row.due": p("2026-12-02")}, "3"},
+	} {
+		for _, q := range []string{`drop table if exists r09_row`, `create table r09_row(id bigint primary key, ver bigint not null, amount numeric, note text, due date, seen timestamptz)`,
+			`insert into r09_row values (1,3,1.2345,'ABCDEFG','2026-12-01','2026-12-01T00:00:00Z')`} {
+			if _, err := db.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		read := func() (s, x string) {
+			if err := db.QueryRow(`select concat_ws('|','v'||ver,amount,note,due), xmin::text from r09_row`).Scan(&s, &x); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		_, before := read()
+		var names []string
+		inputs := kv{"id": "1"}
+		for k, v := range c.send {
+			names = append(names, k)
+			inputs[k] = v
+		}
+		for k, v := range c.res {
+			inputs["expected:"+k] = v
+		}
+		world := r09World(names, c.fixed)
+		mappings, err := command.PostgresMappingsFromWorld(world)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := saveunit.NewPostgresStore(db, immutableWorldSemantics{world: world}, mappings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = command.Invoker{World: world, Authorizer: command.ReferenceAuthorizer{}, Executor: command.PostgresDataExecutor{World: world, Store: store}}.Invoke(context.Background(),
+			command.Request{Application: "r", Pattern: "r.change", Capability: "r.row.change", Inputs: inputs, ExpectedState: c.typed, ExpectedVersion: &c.ver})
+		row, after := read()
+		state, verdict := "KEPT", "saved"
+		if after != before {
+			state = row
+		}
+		if err != nil {
+			verdict = "REFUSED " + strings.ReplaceAll(err.Error(), "\n", " ")
+		}
+		t.Logf("RESULT %-38s %s | %s", c.name, state, verdict)
+	}
+}
