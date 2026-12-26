@@ -20,6 +20,7 @@ import (
 // typedValueWorld is one Data with a truth and omittable date, time, number and
 // text values, and the create and the update a page sends for it.
 func typedValueWorld() ir.World {
+	markLength := 3
 	attributes := []semantic.Attribute{
 		{ID: "crm.contact.contact_id", Symbol: "contact_id", TypeRef: "std.integer", Required: true},
 		{ID: "crm.contact.active", Symbol: "active", TypeRef: "std.boolean", Required: true},
@@ -27,7 +28,7 @@ func typedValueWorld() ir.World {
 		{ID: "crm.contact.due", Symbol: "due", TypeRef: "std.date"},
 		{ID: "crm.contact.credit", Symbol: "credit", TypeRef: "std.decimal"},
 		{ID: "crm.contact.visits", Symbol: "visits", TypeRef: "std.integer"},
-		{ID: "crm.contact.memo", Symbol: "memo", TypeRef: "std.text"},
+		{ID: "crm.contact.memo", Symbol: "memo", TypeRef: "crm.mark", MaxLength: &markLength},
 		{ID: "crm.contact.seen", Symbol: "seen", TypeRef: "std.datetime"},
 		{ID: "crm.contact.call_at", Symbol: "call_at", TypeRef: "std.time"},
 	}
@@ -55,8 +56,11 @@ func typedValueWorld() ir.World {
 	}
 	world := ir.World{
 		Applications: []application.Application{{ID: "crm_app", SemanticUses: []core.CanonicalID{"crm"}}},
-		Semantics:    []semantic.Namespace{{ID: "crm", Data: []semantic.Data{{ID: "crm.contact", Attributes: attributes}}}},
-		Persistence:  []persistence.Mapping{mapping},
+		Semantics: []semantic.Namespace{{
+			ID: "crm", Data: []semantic.Data{{ID: "crm.contact", Attributes: attributes}},
+			Types: []semantic.Type{{ID: "crm.mark", Symbol: "mark", Kind: semantic.TypeAlias, Underlying: "std.text", Values: []string{"x", "ABCD"}}},
+		}},
+		Persistence: []persistence.Mapping{mapping},
 	}
 	for _, kind := range []semantic.DataEffectKind{semantic.DataEffectCreate, semantic.DataEffectUpdate} {
 		id := core.CanonicalID("crm.contact." + string(kind))
@@ -161,8 +165,7 @@ func TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues(t *testing.T) {
 		t.Fatalf("create table: %v", err)
 	}
 
-	world, longest := typedValueWorld(), 3
-	world.Semantics[0].Data[0].Attributes[6].MaxLength = &longest // memo, which text storage does not hold to it
+	world := typedValueWorld()
 	mappings, err := command.PostgresMappingsFromWorld(world)
 	if err != nil {
 		t.Fatalf("derive the store mappings: %v", err)
@@ -206,16 +209,18 @@ func TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues(t *testing.T) {
 	refuseInput(t, invoker, typedValueRequest(create, "3", "", "2026-12-24", "", "", "", ""), "active")
 	refuseInput(t, invoker, typedValueRequest(create, "3", "true", "2026-12-24", "2026-02-30", "", "", ""), "due")
 	refuseInput(t, invoker, typedValueRequest(create, "3", "true", "2026-12-24", " ", "", "", ""), "due")
+	// The column is text, so only the attribute's max-length holds this one.
+	refuseInput(t, invoker, typedValueRequest(create, "3", "true", "2026-12-24", "", "", "", "ABCD"), "memo")
+	for _, outside := range []string{"y", " "} {
+		if _, err := invoker.Invoke(ctx, typedValueRequest(create, "3", "true", "2026-12-24", "", "", "", outside)); err == nil {
+			t.Fatalf("memo %q is outside its declared values and was stored", outside)
+		}
+	}
 	missing := typedValueRequest(create, "3", "true", "2026-12-24", "", "", "", "")
 	delete(missing.Inputs, "due")
 	refuseInput(t, invoker, missing, "due")
 	// Emptying a stored value by an update is not what a create leaves out.
 	refuseInput(t, invoker, typedValueRequest(update, "1", "true", "2026-12-24", "", "12.50", "0", "x"), "due")
-	stored(created)
-
-	// A text column stores any length, so the declared one is held here.
-	refuseInput(t, invoker, typedValueRequest(create, "3", "true", "2026-12-24", "", "", "", "ABCD"), "memo")
-	refuseInput(t, invoker, typedValueRequest(update, "1", "true", "2026-12-24", "2027-01-31", "12.50", "0", "ABCD"), "memo")
 	stored(created)
 
 	// The truth the caller read decides whether the update applies.
@@ -230,16 +235,10 @@ func TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues(t *testing.T) {
 	truth = "true"
 	invoke(change)
 	stored(strings.Replace(created, "1|t|", "1|f|", 1))
-
-	// A longer value from before the declaration does not stop another change.
-	if _, err := db.ExecContext(ctx, `update public.pg_typed_contacts set memo = 'ABCD' where contact_id = 1`); err != nil {
-		t.Fatal(err)
-	}
-	old := "ABCD"
-	keep := typedValueRequest(update, "1", "true", "2026-12-24", "2027-01-31", "12.50", "0", old)
-	keep.ExpectedState = map[string]*string{"memo": &old}
-	invoke(keep)
-	stored(strings.Replace(created, "[x]", "[ABCD]", 1))
+	// A choice left empty is one an update may send back.
+	change.Inputs["memo"], truth = "", "false"
+	invoke(change)
+	stored(strings.Replace(strings.Replace(created, "1|t|", "1|f|", 1), "[x]", "[]", 1))
 }
 
 // A caller may state what it read in the typed field, under a reserved input

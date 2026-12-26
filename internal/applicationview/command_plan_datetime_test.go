@@ -60,7 +60,7 @@ func checkDeclared(typeRef core.CanonicalID, value string, types map[core.Canoni
 // An update stores what the caller sent, and asks the column only about a value
 // that differs from the one the row was read with.
 func TestAnUpdateChecksOnlyAChangedValueAgainstItsColumn(t *testing.T) {
-	width, precision, scale := 5, 12, 3
+	width, precision, scale, declared := 5, 12, 3, 3
 	column := func(name string, storage persistence.StorageType) persistence.ColumnMapping {
 		return persistence.ColumnMapping{Attribute: core.CanonicalID("s.d." + name), Column: name, Storage: storage, Nullability: persistence.Optional}
 	}
@@ -69,10 +69,9 @@ func TestAnUpdateChecksOnlyAChangedValueAgainstItsColumn(t *testing.T) {
 	world := ir.World{Persistence: []persistence.Mapping{{SemanticData: "s.d", Columns: []persistence.ColumnMapping{
 		code, amount, column("clock", persistence.StorageVarchar), column("day", persistence.StorageDate),
 		column("note", persistence.StorageText), column("owner", persistence.StorageInt64),
-	}}}}
-	// Only the attribute states how long a note may be; the column cannot.
-	longest := 3
-	world.Semantics = []semantic.Namespace{{Data: []semantic.Data{{ID: "s.d", Attributes: []semantic.Attribute{{ID: "s.d.note", MaxLength: &longest}}}}}}
+	}}}, Semantics: []semantic.Namespace{{ID: "s", Data: []semantic.Data{{ID: "s.d", Attributes: []semantic.Attribute{
+		{ID: "s.d.note", Symbol: "note", TypeRef: "std.text", MaxLength: &declared},
+	}}}}}}
 	for _, c := range []struct {
 		kind             semantic.DataEffectKind
 		name, typ        string
@@ -89,11 +88,12 @@ func TestAnUpdateChecksOnlyAChangedValueAgainstItsColumn(t *testing.T) {
 		{"update", "code", "std.text", "ABCDEFG", "ABCDEFG", "ABCDEFG", "", false},
 		{"update", "code", "std.text", "ABCDE", "ABCDEF", "ABCDEF", "ABCDEFは5文字を超えています", false},
 		{"update", "day", "std.date", "2026-12-26", "", "", "値が空です", false},
-		{"update", "note", "std.text", "ABC", "ABCD", "ABCD", "ABCDは3文字を超えています", false},
+		// The text column has no width; the attribute declares three characters.
 		{"update", "note", "std.text", "ABCD", "ABCD", "ABCD", "", false},
-		{"update", "owner", "std.identifier", "x1", "x1", "x1", "x1は整数ではありません", false},
-		{"update", "owner", "std.identifier", "7", "7", "7", "", false},
+		{"update", "note", "std.text", "ABC", "ABCD", "ABCD", "ABCDは3文字を超えています", false},
 		{"create", "note", "std.text", "", "ABCD", "ABCD", "ABCDは3文字を超えています", false},
+		// An identifier kept as a number is still asked for a number.
+		{"update", "owner", "std.identifier", "X-1", "X-1", "X-1", "X-1は整数ではありません", false},
 		{"create", "clock", "std.time", "9:05", "9:05", "09:05", "", false},
 		{"create", "amount", "std.decimal", "1.2345", "1.2345", "1.2345", "1.2345は全体12桁・小数3桁に収まりません", false},
 		{"create", "day", "std.date", "", "", "", "", true},

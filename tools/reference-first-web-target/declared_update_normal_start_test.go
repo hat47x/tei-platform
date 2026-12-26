@@ -906,7 +906,7 @@ data ShelfNote {
     attribute urgent type std.boolean required
     attribute due type std.date
     attribute weight type std.decimal
-    attribute memo type std.text
+    attribute memo type std.text max-length 12
     attribute seen type sales.seen_at
     attribute writtenBy type std.text
 }
@@ -1171,6 +1171,7 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		{"an optional item is missing", "due", omitted, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
 		{"null", "due", nil, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
 		{"a JSON boolean", "urgent", false, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
+		{"longer than the declared length", "memo", "1234567890123", http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
 		{"an item the create does not take", "written_by", "x", http.StatusUnprocessableEntity, "INVALID_REQUEST"},
 		{"another spelling of yes", "urgent", "t", http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
 		{"no such day", "due", "2026-02-30", http.StatusBadRequest, "INVALID_COMMAND_INPUT"},
