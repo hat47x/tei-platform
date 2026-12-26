@@ -1899,6 +1899,7 @@ func TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone(t *testing.T) {
 		t.Fatal("the README gives no clearing SQL")
 	}
 	clearing = "UPDATE public.tei_update_receipts SET resume_request" + clearing
+	currentRevision, otherRevision := revision, strings.Repeat("0", len(revision))
 	const replace = `delete from public.tei_update_receipts; insert into public.tei_update_receipts select * from jsonb_populate_record(null::public.tei_update_receipts, '`
 	for _, c := range []struct {
 		name, change                       string
@@ -1915,6 +1916,17 @@ func TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone(t *testing.T) {
 		if _, err := db.Exec(replace + unconfirmed + `'::jsonb); ` + c.change); err != nil {
 			t.Fatal(err)
 		}
+		// A screen of another version is told nothing, whatever the row holds.
+		revision, request["workspaceRevision"] = otherRevision, otherRevision
+		for _, envelope := range []string{"pending", "resume", "acknowledge"} {
+			if got, _ := result("editor", envelope); got.status != http.StatusBadRequest || got.answer.Code != "INVALID_ATTEMPT" {
+				t.Errorf("%s: %s from another version: status=%d body=%s", c.name, envelope, got.status, got.raw)
+			}
+		}
+		if got := shelfPost(t, server.URL+update.Route+"/result", sessionKey, csrfIssuer, "editor", request); got.status != http.StatusConflict || got.answer.Code != "STALE_WORKSPACE_REVISION" {
+			t.Errorf("%s: the original request from another version: status=%d body=%s", c.name, got.status, got.raw)
+		}
+		revision, request["workspaceRevision"] = currentRevision, currentRevision
 		listed, _ := result("editor", "pending")
 		resumed, _ := result("editor", "resume")
 		original := shelfPost(t, server.URL+update.Route+"/result", sessionKey, csrfIssuer, "editor", request)
