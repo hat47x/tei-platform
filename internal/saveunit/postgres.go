@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -657,7 +658,7 @@ func (r storedRow) Scan(dest ...any) error {
 		return err
 	}
 	for i := range dest {
-		if text, ok := dest[i].(*sql.NullString); ok && padded[i] && text.Valid {
+		if text, ok := dest[i].(*snapshotText); ok && padded[i] && text.Valid {
 			text.String = blankpadded.Text(text.String)
 		}
 	}
@@ -704,7 +705,7 @@ func (s *PostgresStore) CheckImmutableChange(change EntityChange) error {
 	}
 	for attribute := range immutable {
 		patch, named := change.Fields[string(attribute)]
-		if !named || patch.Unchanged || patch.Delete || patch.SetNull || patch.Value == nil {
+		if !named || patch.Unchanged || patch.Delete || patch.Value == nil && !patch.SetNull {
 			continue
 		}
 		// The snapshot is keyed by attribute, not by column: the store projects
@@ -713,18 +714,44 @@ func (s *PostgresStore) CheckImmutableChange(change EntityChange) error {
 		if !held || old == nil {
 			continue
 		}
-		value := *patch.Value
+		same := false
 		for i, column := range entry.Mapping.Columns {
-			if column.Attribute == attribute && padded[i] {
+			if column.Attribute != attribute || patch.SetNull {
+				continue
+			}
+			value := *patch.Value
+			if padded[i] {
 				// The blanks the caller sends are no change to a char(n) column.
 				value = blankpadded.Text(value)
 			}
+			same = sameStoredValue(column, *old, value)
 		}
-		if *old != value {
+		if !same {
 			return &UnchangedField{Data: change.Data, Field: attribute, Key: KeyText(change.Key)}
 		}
 	}
 	return nil
+}
+
+// sameStoredValue reports whether sent is the value a column holds. One day,
+// moment or number has several spellings, and database/sql hands a day or a
+// moment over as RFC3339 text in the Host's zone.
+func sameStoredValue(column persistence.ColumnMapping, stored, sent string) bool {
+	if stored == sent {
+		return true
+	}
+	var held any = stored
+	if column.Storage == persistence.StorageDate || column.Storage == persistence.StorageDateTimeTZ {
+		at, err := time.Parse(time.RFC3339Nano, stored)
+		if err != nil {
+			return false
+		}
+		held = at
+	}
+	form := detaildigest.Column{Attribute: string(column.Attribute), Storage: column.Storage}
+	old, oldErr := detaildigest.CanonicalValue(form, held)
+	now, nowErr := detaildigest.CanonicalValue(form, sent)
+	return oldErr == nil && nowErr == nil && old != nil && now != nil && *old == *now
 }
 
 // immutableAttributes collects the attributes of one Data that the meaning
@@ -946,7 +973,7 @@ func (s *PostgresStore) readSnapshot(keys []EntityKey, row func(string, []any) r
 			return nil, err
 		}
 		query := "select " + strings.Join(projected, ", ") + " from " + table + " where " + condition
-		targets := make([]sql.NullString, len(entry.Mapping.Columns))
+		targets := make([]snapshotText, len(entry.Mapping.Columns))
 		destinations := make([]any, len(entry.Mapping.Columns))
 		for i := range targets {
 			destinations[i] = &targets[i]
@@ -969,6 +996,22 @@ func (s *PostgresStore) readSnapshot(keys []EntityKey, row func(string, []any) r
 		out[key] = valuesByAttribute
 	}
 	return out, nil
+}
+
+// snapshotText is one stored value as text. database/sql would write a moment as
+// RFC3339 in the Host's zone, which loses the instant where that zone's year has
+// five digits (the end of 9999 UTC, read in Japan) or its offset has seconds
+// (local mean time, before 1888 in Japan). Those moments are written in UTC.
+type snapshotText struct{ sql.NullString }
+
+func (s *snapshotText) Scan(raw any) error {
+	if at, ok := raw.(time.Time); ok {
+		if _, offset := at.Zone(); offset%60 != 0 || at.Year() < 1 || at.Year() > 9999 {
+			at = at.UTC()
+		}
+		raw = at.Format(time.RFC3339Nano)
+	}
+	return s.NullString.Scan(raw)
 }
 
 // keyCondition builds "col = $1 and col = $2 ..." for the declared key parts.
