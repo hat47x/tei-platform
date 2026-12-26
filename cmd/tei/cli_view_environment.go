@@ -24,6 +24,7 @@ import (
 	"tei/internal/realization"
 	"tei/internal/semantic"
 	"tei/internal/semantic/validationeval"
+	"tei/internal/validation"
 	"tei/internal/workspace"
 )
 
@@ -235,6 +236,28 @@ func destinationDecision(d validationeval.Decision) (answer, reason string) {
 	return string(d.Result), ""
 }
 
+// The same Query can have several execution forms and providers. Inspect
+// only the native SQL realization this binding selects. A warning about
+// an unstored attribute does not contradict an existing column mapping.
+func checkViewResultColumns(world ir.World, target realization.ContractQueryTarget, provider environment.DatabaseProvider) error {
+	var selected []realization.ContractQuerySQLRealization
+	for _, r := range world.ContractQuerySQLRealizations {
+		if r.Target == target && r.Provider == provider {
+			selected = append(selected, r)
+		}
+	}
+	if len(selected) != 1 {
+		return nil // The executor owns missing and ambiguous realizations.
+	}
+	world.ContractQuerySQLRealizations = selected
+	for _, d := range validation.ValidateContractQuerySQLRealizations(world) {
+		if d.Severity == validation.Error && d.Code == "CONTRACT_QUERY_SQL_RESULT_COLUMN_NOT_PERSISTED" {
+			return fmt.Errorf("%s: %s maps a result attribute to a different column than its persistence mapping; run tei validate to locate the declaration", d.Code, selected[0].Identity())
+		}
+	}
+	return nil
+}
+
 // readEnvironmentRows reads the detail rows of one header-detail Pattern
 // from the PostgreSQL instance the Environment binds, and answers every rule
 // the Application uses. It reuses the Workspace's Pattern, Environment,
@@ -377,6 +400,20 @@ func readEnvironmentRowsWithDeciderAndTables(
 	if err := verifyViewRuleInputOwners(rules, operators.Declared, prepared.Relation.Target, prepared.Relation.Relation, "header-detail"); err != nil {
 		return destinationRead{}, err
 	}
+	// The view can run without static validation. A Query that gives the
+	// quantity column to the unit price can still return every row, so
+	// coverage cannot catch this mistake. Check it before external I/O.
+	var bindings []realization.ContractQueryExecutorBinding
+	for _, binding := range world.ContractQueryExecutorBindings {
+		if binding.Environment == envID && binding.Instance == instance.ID && binding.Target == prepared.Binding.Target {
+			bindings = append(bindings, binding)
+		}
+	}
+	if len(bindings) == 1 && bindings[0].EffectiveForm() == realization.DBExecutionFormNativeSQL {
+		if err := checkViewResultColumns(world, prepared.Binding.Target, instance.Provider); err != nil {
+			return destinationRead{}, err
+		}
+	}
 	dsn := os.Getenv("TEI_VIEW_PG_DSN")
 	if dsn == "" {
 		return destinationRead{}, fmt.Errorf("TEI_VIEW_PG_DSN must be set outside the Workspace")
@@ -406,10 +443,7 @@ func readEnvironmentRowsWithDeciderAndTables(
 	// happens to exist, so a callable form never silently runs as native SQL
 	// and a form this read path cannot compose stops the read.
 	registry := driver.ContractQueryExecutorMap{}
-	for _, binding := range world.ContractQueryExecutorBindings {
-		if binding.Environment != envID || binding.Instance != instance.ID || binding.Target != prepared.Binding.Target {
-			continue
-		}
+	for _, binding := range bindings {
 		executor, err := composeContractQueryExecutor(world, binding, instance.Provider, postgresquery.Runner{DB: tx})
 		if err != nil {
 			return destinationRead{}, err
