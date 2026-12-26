@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   moment:
-    strategy: {fail-fast: false, matrix: {code: [main, pr]}}
+    strategy: {fail-fast: false, matrix: {code: [main, pr, fix]}}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -41,7 +41,20 @@ jobs:
       - run: createdb -h localhost -U tei tei_saveunit_e2e && createdb -h localhost -U tei tei_command_pg_e2e && createdb -h localhost -U tei tei_adapter_e2e && createdb -h localhost -U tei tei_concurrent_e2e && createdb -h localhost -U tei tei_create_e2e
       - name: Change a date shown by the generated page
         run: |
-          [ '${{ matrix.code }}' = pr ] || { cp zz_main_saveunit.txt internal/saveunit/postgres.go; rm internal/saveunit/postgres_field_date_test.go; }
+          case '${{ matrix.code }}' in
+            main) cp zz_main_saveunit.txt internal/saveunit/postgres.go; rm internal/saveunit/postgres_field_date_test.go ;;
+            fix) cp zz_fix.txt internal/saveunit/postgres.go ;;
+          esac
           cp zz_t.txt tools/reference-first-web-target/review01_mutable_date_test.go
-          go test ./tools/reference-first-web-target -run TestReview01MutableDateFromThePage -count=1 -v > /tmp/a.log 2>&1 && R=0 || R=1
-          grep -E 'RESULT|^ *--- |^ok|^FAIL|[.]go:' /tmp/a.log | cut -c1-900; exit $R
+          R=0
+          for style in ISO%2CMDY SQL%2CDMY; do
+            echo "== DateStyle $style"
+            TEI_TEST_POSTGRES_DSN="$TEI_TEST_POSTGRES_DSN&datestyle=$style" go test ./tools/reference-first-web-target -run TestReview01MutableDateFromThePage -count=1 -v > /tmp/a.log 2>&1 || R=1
+            grep -E 'RESULT|^ *--- |^ok|^FAIL|[.]go:' /tmp/a.log | cut -c1-420
+          done
+          exit $R
+      - name: Existing suites
+        if: matrix.code == 'fix'
+        run: |
+          go test ./internal/saveunit ./internal/standardadapter ./internal/command ./internal/targetgen -count=1 -p 2 2>&1 | grep -E '^ok|^FAIL|--- FAIL|_test.go' | head -30
+          go test ./tools/reference-first-web-target -run 'TestTheNormalReferenceHost|TestTheDeclaredDetailGuard' -count=1 2>&1 | tail -5

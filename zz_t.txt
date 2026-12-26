@@ -105,7 +105,8 @@ func TestReview01MutableDateFromThePage(t *testing.T) {
 
 	formTag := regexp.MustCompile(`<form class="operation"[^>]*data-operation-id="` + regexp.QuoteMeta(normalStartOperationID) + `"[^>]*>`)
 	formBody := regexp.MustCompile(`data-body="([^"]*)"`)
-	for _, stored := range []string{"2026-11-05", "10000-01-02", "infinity"} {
+	for _, scene := range [][2]string{{"2026-11-05", "2026-11-06"}, {"10000-01-02", "2026-11-06"}, {"infinity", "2026-11-06"}, {"2026-11-05", "as shown"}, {"2026-11-05", "05/11/2026"}, {"2026-11-05", "changed after shown"}} {
+		stored, entered := scene[0], scene[1]
 		if _, err := db.Exec(`update public.order_lines set shipped_on = $1::text::date, row_version = 1 where order_line_id = 3`, stored); err != nil {
 			t.Fatal(err)
 		}
@@ -127,7 +128,16 @@ func TestReview01MutableDateFromThePage(t *testing.T) {
 			t.Fatal(err)
 		}
 		shown, _ := json.Marshal(body["expected"])
-		body["shipped_on"] = "2026-11-06"
+		switch entered {
+		case "as shown":
+		case "changed after shown":
+			body["shipped_on"] = "2026-11-06"
+			if _, err := db.Exec(`update public.order_lines set shipped_on = '2026-11-07' where order_line_id = 3`); err != nil {
+				t.Fatal(err)
+			}
+		default:
+			body["shipped_on"] = entered
+		}
 		raw, _ := json.Marshal(body)
 		request, _ := http.NewRequest(http.MethodPost, "http://"+appAddress+update.Route, bytes.NewReader(raw))
 		request.Header.Set("Content-Type", "application/json")
@@ -148,6 +158,6 @@ func TestReview01MutableDateFromThePage(t *testing.T) {
 		if err := db.QueryRow(`select shipped_on::text || ' v' || row_version from public.order_lines where order_line_id = 3`).Scan(&after); err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("RESULT stored=%s | page expected=%s | %d | row now %s | %s", stored, shown, answered.StatusCode, after, answer)
+		t.Logf("RESULT stored=%s entered=%s | page expected=%s | %d | row now %s | %s", stored, entered, shown, answered.StatusCode, after, answer)
 	}
 }
