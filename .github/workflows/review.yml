@@ -2,7 +2,7 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  a:
+  unresolved:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
@@ -14,69 +14,15 @@ jobs:
     env: {PGPASSWORD: local_fixture_only}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "b87964b81b2d276669362b7b9f0f9dcfcda9e531", fetch-depth: 0}
+        with: {ref: "d781cf186656e8d22e17aa3a9d26b717b08895eb", fetch-depth: 0}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          set -e; D=internal/database/migration; Q=internal/database/providers/sqlite; X=0
-          git checkout -q a736b29c8d6b576532981a0fd499242f65a04f25; go build -o /tmp/tei-main ./cmd/tei; git checkout -q b87964b81b2d276669362b7b9f0f9dcfcda9e531; go build -o /tmp/tei ./cmd/tei
-          go vet ./$D; go test -count=1 ./$D || X=1
-          python3 review/checks/coll.py "$PWD" pr=/tmp/tei main=/tmp/tei-main || X=1
-          for m in 's/added\[collatedKey(change)\] = true/added[uniqueKey(change.Table, uniqueColumns(change))] = true/' 's/ \&\& !added\[collatedKey(change)\]//' 's/ \&\& !added\[referenced\]//' 's/if change.Index != nil \&\& change.Index.Keys/if change.Index.Keys/'; do
-            git checkout -q -- $D/plan.go; sed -i "$m" $D/plan.go; if git diff --quiet -- $D/plan.go; then echo "NG no mutation: $m"; X=1; fi
-            if go test -count=1 -run KeepUnmapped ./$D >/dev/null 2>&1; then echo "NG survives: $m"; X=1; else echo "ok detects: $m"; fi
-          done
-          exit $X
-  b:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:16
-        env: {POSTGRES_PASSWORD: local_fixture_only}
-        ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
-    env: {PGPASSWORD: local_fixture_only}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "c3c97995f698c8cecea866a45a54ab825146b57e", fetch-depth: 0}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {path: review}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
-      - shell: bash
-        run: |
-          set -e; D=internal/database/migration; Q=internal/database/providers/sqlite; X=0
-          git checkout -q a736b29c8d6b576532981a0fd499242f65a04f25; go build -o /tmp/tei-main ./cmd/tei; git checkout -q c3c97995f698c8cecea866a45a54ab825146b57e; go build -o /tmp/tei ./cmd/tei
-          go vet ./$Q; go test -count=1 ./$Q ./$D || X=1
-          python3 review/checks/obs.py "$PWD" pr=/tmp/tei main=/tmp/tei-main || X=1
-          sed -i "s/if index.Unique {/if false {/" $Q/provider.go; if go test -count=1 ./$Q >/dev/null 2>&1; then echo "NG survives"; X=1; else echo "ok detects the removal"; fi
-          exit $X
-  both:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:16
-        env: {POSTGRES_PASSWORD: local_fixture_only}
-        ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
-    env: {PGPASSWORD: local_fixture_only}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "b87964b81b2d276669362b7b9f0f9dcfcda9e531", fetch-depth: 0}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {path: review}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
-      - shell: bash
-        run: |
-          set -e; D=internal/database/migration; Q=internal/database/providers/sqlite; X=0
-          git checkout -q a736b29c8d6b576532981a0fd499242f65a04f25; go build -o /tmp/tei-main ./cmd/tei; git checkout -q b87964b81b2d276669362b7b9f0f9dcfcda9e531; git checkout -q c3c97995f698c8cecea866a45a54ab825146b57e -- $Q/provider.go $Q/provider_test.go; go build -o /tmp/tei ./cmd/tei
-          go test -count=1 ./$Q ./$D || X=1
-          python3 review/checks/obs.py "$PWD" pr=/tmp/tei main=/tmp/tei-main || X=1
-          rm -f /tmp/u*.db; python3 review/checks/coll.py "$PWD" pr=/tmp/tei main=/tmp/tei-main > /tmp/c.log || true; echo "## A+B collation"; cut -c1-260 /tmp/c.log; git checkout -q -f b87964b81b2d276669362b7b9f0f9dcfcda9e531
+          set -e; X=0; git checkout -q 8c37d7dc8a7fb00096cb88c2ab523853efe7f1c7; go build -o /tmp/tei-main ./cmd/tei; git checkout -q d781cf186656e8d22e17aa3a9d26b717b08895eb; go build -o /tmp/tei ./cmd/tei; gofmt -l internal/database
+          P="./internal/database/... ./cmd/tei"; go vet ./internal/database/...
+          python3 review/checks/unres.py "$PWD" pr=/tmp/tei main=/tmp/tei-main || X=1
+          go test -count=1 ./internal/database/... | grep -v 'no test files' ; [ ${PIPESTATUS[0]} = 0 ] || X=1
           exit $X
