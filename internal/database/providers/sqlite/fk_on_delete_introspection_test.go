@@ -232,6 +232,49 @@ func TestSQLiteOnDeletePolicyDifferenceSurfacesAsRebuild(t *testing.T) {
 	}
 }
 
+// A mapping cannot state an update action, so one in the database is reported
+// and is not a difference. REFERENCES keeps the spelling it was written with,
+// and the observation gives the table's own.
+func TestSQLiteUpdateActionIsReportedAndTheReferencedTableIsSpelledAsItIs(t *testing.T) {
+	for clause, want := range map[string]string{"": "", " ON UPDATE NO ACTION": "", " ON UPDATE CASCADE": physical.OnDeleteCascade, " ON UPDATE SET NULL": physical.OnDeleteSetNull} {
+		db := onDeleteDB(t)
+		if _, err := db.Exec(`CREATE TABLE customers (customer_id INTEGER NOT NULL, customer_name TEXT NOT NULL, PRIMARY KEY (customer_id));
+			CREATE TABLE orders (order_id INTEGER NOT NULL, customer_id INTEGER, PRIMARY KEY (order_id), FOREIGN KEY (customer_id) REFERENCES CUSTOMERS (customer_id)` + clause + `)`); err != nil {
+			t.Fatal(err)
+		}
+		actual := introspectOnDelete(t, db)
+		orders, _ := actual.Table("main.orders")
+		if len(orders.ForeignKeys) != 1 || orders.ForeignKeys[0].ReferencedTable != "customers" {
+			t.Fatalf("%q: foreign keys=%#v", clause, orders.ForeignKeys)
+		}
+		diff, err := schemadiff.Compare(onDeleteSnapshot("d", onDeleteCustomers(), onDeleteTable("")), actual)
+		if err != nil || len(diff.Changes)+len(diff.Unresolved) > 0 {
+			t.Fatalf("%q: diff=%#v err=%v", clause, diff, err)
+		}
+		if got := len(diff.Undeclared); (got == 1) != (want != "") || got == 1 && diff.Undeclared[0].ActualValue != want {
+			t.Fatalf("%q: undeclared=%#v want %q", clause, diff.Undeclared, want)
+		}
+	}
+}
+
+// SQLite folds the case of ASCII letters only. Taking one of these tables for the
+// other would turn a broken reference into one that looks sound.
+func TestSQLiteReferencedTableKeepsNonASCIICase(t *testing.T) {
+	for name, ddl := range map[string]string{
+		"both exist":    `CREATE TABLE "Ä" (id INTEGER PRIMARY KEY); CREATE TABLE "ä" (id INTEGER PRIMARY KEY);`,
+		"only one does": `CREATE TABLE "Ä" (id INTEGER PRIMARY KEY);`,
+	} {
+		db := onDeleteDB(t)
+		if _, err := db.Exec(ddl + `CREATE TABLE c (pid INTEGER REFERENCES "ä" (id))`); err != nil {
+			t.Fatal(err)
+		}
+		c, _ := introspectOnDelete(t, db).Table("main.c")
+		if len(c.ForeignKeys) != 1 || c.ForeignKeys[0].ReferencedTable != "ä" {
+			t.Fatalf("%s: foreign keys=%#v", name, c.ForeignKeys)
+		}
+	}
+}
+
 // TestSQLiteRebuildKeepsTheDeclaredOnDeleteClause fixes the rebuild side of the
 // policy: a declared cascade reaches the DDL, and a later rebuild (SQLite's
 // only form for a declared-type change) recreates the foreign keys from the
