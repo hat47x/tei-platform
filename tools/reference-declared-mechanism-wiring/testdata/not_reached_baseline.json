@@ -105,7 +105,7 @@
   "internal/numberingcommand": 3,
   "internal/numberingpostgres": 4,
   "internal/numberingsqlite": 4,
-  "internal/operations": 41,
+  "internal/operations": 40,
   "internal/opsmanual": 1,
   "internal/opstimeline": 4,
   "internal/periodstate": 2,
