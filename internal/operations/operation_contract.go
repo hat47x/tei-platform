@@ -3,6 +3,7 @@ package operations
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -304,6 +305,16 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	}
 
 	versionAttribute := operationVersionAttribute(world, core.CanonicalID(operation.Target))
+	// A create offers what its bound Capability takes, as an update does; the
+	// database fills the other columns.
+	var offered *UpdateScope
+	if operation.Kind == "create" {
+		offered = &UpdateScope{Derived: true}
+		for _, attributeID := range operation.Inputs {
+			offered.Attributes = append(offered.Attributes, core.CanonicalID(attributeID))
+		}
+		offered = updateScopeForCapabilityInputs(world, applicationID, operation, operation.Binding, offered, "")
+	}
 	for _, attributeID := range operation.Inputs {
 		if operation.Kind == "create" && core.CanonicalID(attributeID) == versionAttribute {
 			// The first business version is owned by the store (it starts at 1).
@@ -322,6 +333,9 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 				Required:  true,
 				Role:      "detail-set",
 			})
+			continue
+		}
+		if offered != nil && !slices.Contains(offered.Attributes, core.CanonicalID(attributeID)) {
 			continue
 		}
 		field, err := fieldFromMapping(data, mapping, core.CanonicalID(attributeID), true, true)

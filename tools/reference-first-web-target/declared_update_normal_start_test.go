@@ -1465,3 +1465,26 @@ func theNormalGeneratedPageCanChangeADate(t *testing.T) {
 		})
 	}
 }
+
+// The published request of a create names exactly the items its Host takes.
+func TestThePublishedCreateRequestNamesWhatTheHostTakes(t *testing.T) {
+	api, err := operations.OperationAPIWorkspace(shelfNoteWorkspace(t, ""), "order_entry", noteOperation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(api.Components.Schemas[noteOperation+"Input"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Properties map[string]any `json:"properties"`
+		Required   []string       `json:"required"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	const want = "due memo note_code seen urgent weight"
+	if got := strings.Join(schema.Required, " "); got != want || len(schema.Properties) != 6 {
+		t.Fatalf("required %q with %d properties, want %q", got, len(schema.Properties), want)
+	}
+}
