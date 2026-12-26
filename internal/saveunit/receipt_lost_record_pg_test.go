@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"strings"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -141,6 +142,87 @@ func TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown(t *testi
 	}
 	if found {
 		t.Fatal("the record was removed but the lookup still found it")
+	}
+	lateCopies(t, db, world)
+}
+
+// lateCopies sends one save twice under one attempt, with the row put back to
+// the value it was decided on in between. The record refuses the second copy.
+// Without the record only a row version can: values alone match again (#9415).
+func lateCopies(t *testing.T, db *sql.DB, world lostReceiptWorld) {
+	ctx := context.Background()
+	const table = saveunit.ReceiptTable("public.sl_lost_receipts")
+	for _, c := range []struct {
+		name            string
+		version, remove bool
+		code, want      string
+	}{
+		{"record kept, no version", false, false, "SAVE_RECEIPT_WRITE_FAILED", "100/3"},
+		{"record kept, version", true, false, "changed since it was read", "100/3"},
+		{"record removed, version", true, true, "changed since it was read", "100/3"},
+		{"record removed, no version", false, true, "", "110/3"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			exec := func(query string) {
+				t.Helper()
+				if _, err := db.ExecContext(ctx, query); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exec(`DROP TABLE IF EXISTS public.sl_lost_orders`)
+			exec(`CREATE TABLE public.sl_lost_orders (order_id bigint PRIMARY KEY, status text NOT NULL, row_version bigint NOT NULL)`)
+			exec(`INSERT INTO public.sl_lost_orders VALUES (1, '100', 1)`)
+			mapping := persistence.Mapping{
+				ID: "lost.order", SemanticData: "lost.order", Table: "public.sl_lost_orders",
+				Columns: []persistence.ColumnMapping{
+					{Attribute: "lost.order.order_id", Column: "order_id", Storage: persistence.StorageInt64, Nullability: persistence.Required},
+					{Attribute: "lost.order.status", Column: "status", Storage: persistence.StorageVarchar, Nullability: persistence.Required},
+				},
+				PrimaryKey: []core.CanonicalID{"lost.order.order_id"},
+			}
+			change := saveunit.EntityChange{Data: "lost.order", Kind: saveunit.ChangeKindUpdate, Key: lostKey("1"),
+				Fields:        saveunit.PatchSet{"lost.order.status": {Value: statusPointer("110")}},
+				ExpectedState: map[core.CanonicalID]string{"lost.order.status": "100"}}
+			if c.version {
+				mapping.Columns = append(mapping.Columns, persistence.ColumnMapping{Attribute: "lost.order.row_version", Column: "row_version", Storage: persistence.StorageInt64, Nullability: persistence.Required})
+				mapping.VersionAttribute = "lost.order.row_version"
+				change.ExpectedVersion = statusPointer("1")
+			}
+			store, err := saveunit.NewPostgresStore(db, world, []saveunit.PostgresStoreMapping{{Mapping: mapping,
+				Key: []saveunit.KeyPart{{Label: "order_id", Attribute: "lost.order.order_id"}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			receipts, err := store.WithReceipts(table)
+			if err != nil {
+				t.Fatal(err)
+			}
+			attempt := "late-" + c.name
+			send := func() error {
+				bound, err := receipts.ForAttempt(attempt, "owner", 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = saveunit.NewSaver(saveunit.WithStore(bound), saveunit.WithUnitOfWork(bound.UnitOfWork())).Save(ctx,
+					&saveunit.SaveUnit{Application: "lost_app", Pattern: "lost_app.record_order", World: world, Changes: []saveunit.EntityChange{change}})
+				return err
+			}
+			if err := send(); err != nil {
+				t.Fatal("the first copy was refused:", err)
+			}
+			exec(`UPDATE public.sl_lost_orders SET status = '100', row_version = 3`)
+			if c.remove {
+				exec(`DELETE FROM public.sl_lost_receipts`)
+			}
+			err = send()
+			var got string
+			if scan := db.QueryRowContext(ctx, `SELECT status || '/' || row_version FROM public.sl_lost_orders`).Scan(&got); scan != nil {
+				t.Fatal(scan)
+			}
+			if got != c.want || (err == nil) != (c.code == "") || (err != nil && !strings.Contains(err.Error(), c.code)) {
+				t.Fatalf("the late copy: row=%s err=%v, want %s and %q", got, err, c.want, c.code)
+			}
+		})
 	}
 }
 
