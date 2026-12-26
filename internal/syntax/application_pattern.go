@@ -687,11 +687,6 @@ func (p *Parser) parsePatternInteraction() (*application.Interaction, error) {
 					return nil, p.errAt(targetTok, err.Error())
 				}
 				item.Lookup = &application.InteractionLookup{Pattern: pattern, TargetAttribute: target}
-				if nt, _ := p.peek(); nt.Kind == TokenLBrace {
-					if item.Lookup.Outputs, err = p.parseLookupOutputs(); err != nil {
-						return nil, err
-					}
-				}
 			}
 			out.Items = append(out.Items, item)
 		case "navigate":
@@ -866,43 +861,4 @@ func (p *Parser) parsePatternInteraction() (*application.Interaction, error) {
 		return nil, fmt.Errorf("interaction requires at least one item, navigation, command, or hook")
 	}
 	return out, nil
-}
-
-// parseLookupOutputs reads `{ output <referenced attribute> -> <item> ... }`.
-func (p *Parser) parseLookupOutputs() ([]application.InteractionLookupOutput, error) {
-	if _, err := p.expect(TokenLBrace); err != nil {
-		return nil, err
-	}
-	var out []application.InteractionLookupOutput
-	for {
-		if next, err := p.peek(); err != nil {
-			return nil, err
-		} else if next.Kind == TokenRBrace && len(out) > 0 {
-			_, _ = p.next()
-			return out, nil
-		}
-		if _, err := p.expectText("output"); err != nil {
-			return nil, err
-		}
-		sourceTok, err := p.expect(TokenIdent)
-		if err != nil {
-			return nil, err
-		}
-		source, err := core.ParseCanonicalID(sourceTok.Text)
-		if err != nil {
-			return nil, p.errAt(sourceTok, err.Error())
-		}
-		if _, err := p.expect(TokenArrow); err != nil {
-			return nil, err
-		}
-		itemTok, err := p.expect(TokenIdent)
-		if err != nil {
-			return nil, err
-		}
-		item, err := core.ParseCanonicalID(itemTok.Text)
-		if err != nil {
-			return nil, p.errAt(itemTok, err.Error())
-		}
-		out = append(out, application.InteractionLookupOutput{SourceAttribute: source, Item: item})
-	}
 }

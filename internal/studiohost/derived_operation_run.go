@@ -140,27 +140,6 @@ func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operation
 	if failure := refuseMalformedVersion(loaded.World, named, inputs); failure != nil {
 		return DerivedOperationRunResponse{Failure: failure}
 	}
-	// A create whose operation form cannot be derived cannot be checked against
-	// the declaration. Do not invoke a write with inputs nobody could check:
-	// refuse it before the service sees it.
-	if named.Kind == "create" {
-		if _, formErr := operations.BuildOperationForm(loaded.World, core.CanonicalID(trimmedApplication), core.CanonicalID(named.ID)); formErr != nil {
-			return DerivedOperationRunResponse{Failure: businessRejection(
-				"OPERATION_NOT_DERIVED",
-				"the create operation form cannot be derived, so its inputs cannot be checked: "+formErr.Error(),
-			)}
-		}
-	}
-	// A create request is checked against the operation's own form before the
-	// execution service runs, so a missing input, an empty required value or a
-	// value of the wrong declared type is a business input refusal with no
-	// write attempted instead of a database constraint failure after the DML
-	// started.
-	checked, failure := validateDerivedCreateInputs(loaded.World, core.CanonicalID(trimmedApplication), core.CanonicalID(named.ID), inputs)
-	if failure != nil {
-		return DerivedOperationRunResponse{Failure: failure}
-	}
-	inputs = checked
 
 	result, err := service.Invoke(
 		context.Background(),

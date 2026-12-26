@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"tei/internal/application"
@@ -147,31 +146,4 @@ func TestTheDeclaredUpdateInputValidationKeepsTheExistingResponseCodes(t *testin
 	reject("overflowing version", versioned,
 		`{"order_id":"1001","note":"changed","expected":{"note":"old"},"expectedVersion":"9223372036854775808","workspaceRevision":"rev"}`,
 		http.StatusBadRequest, "INVALID_COMMAND_INPUT", "")
-}
-
-// TestADerivedScopeDoesNotAcceptAnUnrequestedWriteScopeAttribute: a derived
-// update whose write scope was narrowed to status keeps memo in the Database
-// Contract but not in its request. The shared declared-update request check
-// refuses an explicit memo field before invoking the Command, instead of
-// silently dropping it.
-func TestADerivedScopeDoesNotAcceptAnUnrequestedWriteScopeAttribute(t *testing.T) {
-	update := operations.DeclaredUpdate{
-		Application: "order_entry", Pattern: "order_entry.order_actions",
-		Capability: "sales.order.approve", Operation: "order_entry.update.sales.order",
-		Key:     []string{"order_id"},
-		Mutable: map[string]string{"status": "sales.order.status"},
-	}
-	var body map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(`{"order_id":"1001","status":"T","expected":{"status":"F"},"workspaceRevision":"rev","memo":"x"}`), &body); err != nil {
-		t.Fatal(err)
-	}
-	_, status, answer := ValidateDeclaredUpdateRequest(update, "rev", body)
-	if status != http.StatusBadRequest || answer == nil || answer.Code != "INVALID_REQUEST" ||
-		!strings.Contains(answer.Message, "field memo is not part of this operation") {
-		t.Fatalf("explicit unrequested memo field: status=%d answer=%+v, want 400 INVALID_REQUEST naming memo", status, answer)
-	}
-	delete(body, "memo")
-	if _, status, answer := ValidateDeclaredUpdateRequest(update, "rev", body); status != 0 || answer != nil {
-		t.Fatalf("the request without memo: status=%d answer=%+v, want accepted", status, answer)
-	}
 }

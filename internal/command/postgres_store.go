@@ -2,7 +2,6 @@ package command
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"sort"
@@ -45,18 +44,6 @@ type PostgresDataExecutor struct {
 	// inputs and are compared in the same UPDATE as the row key, source state
 	// and business version. A caller cannot state them.
 	ScopeValues map[core.CanonicalID]string
-	// ConfirmInTransaction runs first in the transaction that applies the save.
-	// The server uses it to confirm that the granted permission is still current;
-	// an error refuses the save with nothing written. Return an ExecutionError
-	// with code COMMAND_UNAUTHORIZED only when the permission is not current; any
-	// other error is reported as COMMAND_TRANSACTION_BEGIN_FAILED, a technical
-	// failure that wrote nothing.
-	// The transaction is READ COMMITTED when the save compares the shown detail
-	// rows, and otherwise keeps the database's default isolation. So the check
-	// must lock the permission rows it reads (FOR UPDATE) and must not commit. An
-	// Executor that wraps this one may have written first, so the Invoker reports
-	// either answer as a failed execution.
-	ConfirmInTransaction func(context.Context, *sql.Tx, Request) error
 }
 
 // Execute は要求された宣言効果を一つの保存単位として実DBへ適用する。
@@ -84,7 +71,7 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	case !guarded && request.DetailDigest != "":
 		return Result{}, invalidExpectedInput("capability %s declares no detailGuard, so the stated detail-set digest would not be compared", request.Capability)
 	}
-	if (len(e.ScopeValues) != 0 || e.ConfirmInTransaction != nil) && e.Saver != nil {
+	if len(e.ScopeValues) != 0 && e.Saver != nil {
 		// Scope values are enforced by the executor's own PostgreSQL save path.
 		// An explicitly configured Saver can hold another Store whose updates
 		// do not compare ExpectedState, so accepting this wiring could silently
@@ -118,11 +105,6 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	change, err := postgresEntityChange(e.World, capability.Effect, values)
 	if err != nil {
 		return Result{}, err
-	}
-	for _, input := range plan.Inputs {
-		if input.Null {
-			change.Fields[string(input.Attribute)] = saveunit.FieldChange{SetNull: true}
-		}
 	}
 	if err := applyPostgresExpectations(e.World, capability.Effect, change, request, nil); err != nil {
 		return Result{}, err
@@ -174,7 +156,7 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 		}
 	}
 
-	begin := e.Store.UnitOfWork
+	unitOfWork := e.Store.UnitOfWork()
 	if guarded {
 		relation, err := guardedDetailRelation(e.World, capability.Effect.Data)
 		if err != nil {
@@ -184,15 +166,11 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 			Relation: relation.ID, Target: relation.Target, Kind: saveunit.ChangeKindUpdate,
 			ExpectedDetailDigest: request.DetailDigest,
 		})
-		begin = e.Store.ReadCommittedUnitOfWork
+		unitOfWork = e.Store.ReadCommittedUnitOfWork()
 	}
 
 	saver := e.Saver
 	if saver == nil {
-		unitOfWork := begin()
-		if e.ConfirmInTransaction != nil {
-			unitOfWork = begin(markRefusal(e.ConfirmInTransaction, request))
-		}
 		saver = saveunit.NewSaver(
 			saveunit.WithStore(e.Store),
 			saveunit.WithUnitOfWork(unitOfWork),
@@ -369,7 +347,7 @@ func postgresAttributeValues(world ir.World, plan applicationview.CommandPlan, d
 	attributes := dataAttributes(world, data)
 	out := map[core.CanonicalID]string{}
 	for _, input := range plan.Inputs {
-		if !input.Provided || input.Null {
+		if !input.Provided {
 			continue
 		}
 		attribute, ok := bindings[input.Name]
@@ -1009,25 +987,4 @@ func headerDetailChildData(world ir.World, applicationID, patternID, parentData 
 		}
 	}
 	return "", false
-}
-
-// confirmRefusal marks what ConfirmInTransaction answered, which is before the
-// save wrote anything: a denial, or that it could not tell.
-type confirmRefusal struct{ answer *ExecutionError }
-
-func (r confirmRefusal) Error() string { return r.answer.Error() }
-func (r confirmRefusal) Unwrap() error { return r.answer }
-
-func markRefusal(confirm func(context.Context, *sql.Tx, Request) error, request Request) func(context.Context, *sql.Tx) error {
-	return func(ctx context.Context, tx *sql.Tx) error {
-		err := confirm(ctx, tx, request)
-		if err == nil {
-			return nil
-		}
-		var denied *ExecutionError
-		if errors.As(err, &denied) && denied.Code == "COMMAND_UNAUTHORIZED" {
-			return confirmRefusal{denied}
-		}
-		return confirmRefusal{&ExecutionError{Code: "COMMAND_TRANSACTION_BEGIN_FAILED", Message: err.Error(), Cause: err}}
-	}
 }

@@ -90,8 +90,6 @@ func TestApplicationScreenHTMLDeclaredChoices(t *testing.T) {
 		{Name: "locked", Kind: "text", Values: []string{"open"}, ReadOnly: true},
 		{Name: "flag", Kind: "checkbox", ReadOnly: true},
 		{Name: "editable_flag", Kind: "checkbox"},
-		{Name: "required_flag", Kind: "checkbox", Required: true}, // unchecked is the value false
-		{Name: "required_text", Kind: "text", Required: true},
 		{Name: "rows", Kind: "detail-set", ReadOnly: true, Values: []string{"not-scalar"}},
 		{Name: "plain", Kind: "text"},
 		{Name: "locked_text", Kind: "text", ReadOnly: true},
@@ -108,8 +106,6 @@ func TestApplicationScreenHTMLDeclaredChoices(t *testing.T) {
 		`<select name="locked" disabled>`,
 		`<input name="flag" type="checkbox" disabled>`,
 		`<input name="editable_flag" type="checkbox">`,
-		`<input name="required_flag" type="checkbox">`,
-		`<input name="required_text" type="text" required>`,
 		`<textarea name="rows" rows="4" readonly>`,
 		`<input name="plain" type="text">`,
 		`<input name="locked_text" type="text" readonly>`,

@@ -118,38 +118,20 @@ func (r Resolver) ExecuteReferenceContractQuery(
 	}, nil
 }
 
-// ContractQueryCardinalityErrorは、正常に返った行数がQueryのresult cardinalityに反することを表す。
-// 先頭行の採用や別属性での代用はせず、契約違反としてそのまま呼び出し元へ返す。
-type ContractQueryCardinalityError struct {
-	Query       string
-	Cardinality database.QueryResultCardinality
-	Rows        int
-}
-
-func (e ContractQueryCardinalityError) Error() string {
-	switch e.Cardinality {
-	case database.QueryResultOne:
-		return fmt.Sprintf("Query %sはoneを要求しますが、正常結果は%d件です", e.Query, e.Rows)
-	case database.QueryResultZeroOrOne:
-		return fmt.Sprintf("Query %sはzero-or-oneを要求しますが、正常結果は%d件です", e.Query, e.Rows)
-	}
-	return fmt.Sprintf("Query %sのresult cardinality %qは実行できません", e.Query, e.Cardinality)
-}
-
 func validateContractQueryResultCardinality(query database.QueryContract, rows int) error {
 	switch query.ResultCardinality {
 	case database.QueryResultOne:
 		if rows != 1 {
-			return ContractQueryCardinalityError{Query: query.Name, Cardinality: query.ResultCardinality, Rows: rows}
+			return fmt.Errorf("Query %sはoneを要求しますが、正常結果は%d件です", query.Name, rows)
 		}
 	case database.QueryResultZeroOrOne:
 		if rows > 1 {
-			return ContractQueryCardinalityError{Query: query.Name, Cardinality: query.ResultCardinality, Rows: rows}
+			return fmt.Errorf("Query %sはzero-or-oneを要求しますが、正常結果は%d件です", query.Name, rows)
 		}
 	case database.QueryResultMany:
 		return nil
 	default:
-		return ContractQueryCardinalityError{Query: query.Name, Cardinality: query.ResultCardinality, Rows: rows}
+		return fmt.Errorf("Query %sのresult cardinality %qは実行できません", query.Name, query.ResultCardinality)
 	}
 	return nil
 }

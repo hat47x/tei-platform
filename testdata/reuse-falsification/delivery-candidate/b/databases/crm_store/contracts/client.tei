@@ -1,7 +1,0 @@
-contract crm_store.client v1.0 {
-    read crm.client
-    query resolve_client {
-        input client_ref type crm.client_ref
-        result crm.client one
-    }
-}

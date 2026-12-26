@@ -75,10 +75,6 @@
       "Relationship": {
         "classification": [
           "unresolved"
-        ],
-        "extension": "reference.xead.relational-semantics",
-        "authorityLimits": [
-          "synthetic-example-only"
         ]
       },
       "FunctionType": {

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"tei/internal/application"
-	"tei/internal/core"
 	"tei/internal/driver"
 	"tei/internal/driver/queryresult"
 	"tei/internal/ir"
@@ -315,47 +314,6 @@ func TestBrowseQueryBindsAnIntegerAsInt64(t *testing.T) {
 		)
 		if err == nil || !strings.Contains(err.Error(), "(int64)") || calls != 0 {
 			t.Fatalf("%#v: err=%v calls=%d", refused, err, calls)
-		}
-	}
-}
-
-func TestBrowseQueryPreservesTheSpellingOfADeclaredCode(t *testing.T) {
-	for _, typ := range []core.CanonicalID{"std.code", "std.text"} {
-		t.Run(string(typ), func(t *testing.T) { checkDeclaredTextIsPreserved(t, typ) })
-	}
-}
-
-func checkDeclaredTextIsPreserved(t *testing.T, typ core.CanonicalID) {
-	w := referenceWorld(t)
-	declared := false
-	for i := range w.Queries {
-		if w.Queries[i].ID == "order_entry.recent_orders" {
-			w.Queries[i].Inputs = []query.Input{{Name: "from", Type: typ}}
-			declared = true
-			break
-		}
-	}
-	if !declared {
-		t.Fatal("test fixture Query not found")
-	}
-	for _, value := range []any{"0012345", "12345", "X-12", int64(12345)} {
-		var calls int
-		executor := browseQueryExecutorFunc(func(_ context.Context, _ query.EmbeddedSQL, _ application.DatabaseRequirement, values map[string]any) (driver.BrowseQueryResult, error) {
-			calls++
-			if got := values["from"]; got != value {
-				t.Fatalf("original code %q reached the executor as %#v", value, got)
-			}
-			return driver.BrowseQueryResult{Raw: queryresult.RawResult{
-				Columns: []string{"order_id", "customer_id", "ordered_at", "status", "total_amount"},
-			}}, nil
-		})
-		_, err := driver.NewResolver(w).ExecuteBrowseQuery(context.Background(), "order_entry", "order_entry.recent_orders", executor, map[string]any{"from": value})
-		if _, code := value.(string); code {
-			if err != nil || calls != 1 {
-				t.Fatalf("text %q: err=%v calls=%d; want one call", value, err, calls)
-			}
-		} else if err == nil || calls != 0 {
-			t.Fatalf("integer input: err=%v calls=%d; want refusal before execution", err, calls)
 		}
 	}
 }

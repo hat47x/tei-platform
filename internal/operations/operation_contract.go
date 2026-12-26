@@ -54,10 +54,6 @@ type OperationContract struct {
 	// field would read like "everything may change"). A transition's fixed
 	// state remains in this scope because the operation writes it, and is also
 	// named in FixedInputs so the caller's request does not offer it.
-	// For an operation whose command Pattern declares input bindings, the
-	// scope also keeps only attributes the bound Capability can supply (plus
-	// the server-fixed transition target). A Database Contract write that this
-	// Capability cannot name is not this operation's request field.
 	UpdateScope *UpdateScope `json:"updateScope,omitempty"`
 	// FixedInputs are the inputs bound by the server rather than supplied by
 	// the caller. They remain inside UpdateScope because the operation really
@@ -373,15 +369,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		}
 	}
 	if operation.Kind == "update" {
-		if err := refuseAmbiguousUpdate(world, applicationID, operation); err != nil {
-			return OperationContract{}, err
-		}
 		out.UpdateScope = updateScopeFor(world, route.alias, data, mapping)
-		fixedTransition := core.CanonicalID("")
-		if operation.Transition != nil {
-			fixedTransition = operation.Transition.Attribute
-		}
-		out.UpdateScope = updateScopeForCapabilityInputs(world, applicationID, operation, out.Binding, out.UpdateScope, fixedTransition)
 	}
 	if operation.Kind == "update" {
 		if capability, ok := capabilityFor(world, core.CanonicalID(operation.Binding)); ok && capability.DetailGuard == semantic.DetailGuardDigest {
@@ -460,7 +448,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	// The attribute facets are derived last: editability reads the update scope,
 	// which is already stated above, so the facet and the scope cannot disagree.
 	out.AttributeContract = attributeContractFor(world, out, data)
-	out.Execution = operationExecutionFor(world, applicationID, operation)
+	out.Execution = operationExecutionFor(world, operation)
 	return out, nil
 }
 

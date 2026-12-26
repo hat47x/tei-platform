@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-
-	"tei/tools/internal/rmtevidence"
 )
 
 const reviewSchema = "tei.reference.approval-review/v0"
@@ -424,15 +422,6 @@ func describeReviewEvidence(e Evidence) string {
 			}
 			if rmt.Extension != "" {
 				parts = append(parts, "extension="+rmt.Extension)
-			}
-			var limits []string
-			for _, limit := range rmt.AuthorityLimits {
-				if !containsString(rmtevidence.RequiredAuthorityLimits, limit) {
-					limits = append(limits, limit)
-				}
-			}
-			if len(limits) > 0 {
-				parts = append(parts, "authorityLimits="+strings.Join(limits, ","))
 			}
 		}
 	}

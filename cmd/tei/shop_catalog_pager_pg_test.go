@@ -175,14 +175,4 @@ func TestShopCatalogPagesThroughTheListedProducts(t *testing.T) {
 			t.Fatalf("the unfiltered catalog lists %d products, the Seed has 5 listed", len(codes))
 		}
 	})
-	t.Run("a page resumes after a code written with a leading zero", func(t *testing.T) {
-		if _, err := db.Exec("INSERT INTO public.products (product_id, code, name, price, stock, category, listed) VALUES (107, '0012345', 'A', 10, 1, 'DRINK', true), (108, '12345', 'B', 10, 1, 'DRINK', true)"); err != nil {
-			t.Fatal(err)
-		}
-		first := read(t, "page_size=1")
-		second := read(t, "after=0012345", "page_size=1")
-		if len(first) != 1 || first[0] != "0012345" || len(second) != 1 || second[0] != "12345" {
-			t.Fatalf("first=%v, second=%v; want [0012345] then [12345] in code order", first, second)
-		}
-	})
 }

@@ -2,13 +2,10 @@ package main
 
 import (
 	"fmt"
-	"strings"
 
 	"tei/internal/sourceindex"
 	"tei/tools/internal/rmtevidence"
 )
-
-const legacyConditionLimit = "conditional-prose-is-not-executable-constraint"
 
 func sourceNodeToken(artifactSHA256 string, ordinal int) string {
 	return digestString(fmt.Sprintf("%s|node-ordinal:%d", artifactSHA256, ordinal))
@@ -62,9 +59,6 @@ func BuildTranscriptionCandidateEvidence(
 		value.Classification = append([]string(nil), mapping.Classification...)
 		value.Extension = mapping.Extension
 		value.AuthorityLimits = append(value.AuthorityLimits, mapping.AuthorityLimits...)
-		if hasLegacyCondition(node) {
-			value.AuthorityLimits = append(value.AuthorityLimits, legacyConditionLimit)
-		}
 	} else {
 		value.AuthorityLimits = append(value.AuthorityLimits,
 			"unmapped-source-construct-is-not-semantic-authority",
@@ -73,13 +67,6 @@ func BuildTranscriptionCandidateEvidence(
 	}
 
 	return rmtevidence.Prepare(value)
-}
-
-// hasLegacyCondition reports whether a Relationship states a condition. An
-// empty attribute states none. The text of the condition stays in the Source.
-func hasLegacyCondition(node ObservedNode) bool {
-	return node.Kind == "Relationship" &&
-		strings.TrimSpace(node.Attributes["ExistWhen1"]+node.Attributes["ExistWhen2"]) != ""
 }
 
 func VerifyTranscriptionCandidateEvidence(

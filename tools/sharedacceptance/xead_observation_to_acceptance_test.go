@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"tei/internal/semantic"
 	"tei/internal/workspace"
 	"tei/tools/internal/rmtevidence"
 )
@@ -78,69 +77,6 @@ func TestXeadTableKeyReachesAnAcceptedCandidateKey(t *testing.T) {
 	}, evidence)
 	if got, want := orderLineCandidateKeys(t, root), map[string][]string{"sales.order_line.business_line": attributes}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("candidate keys read again = %v, want %v", got, want)
-	}
-}
-
-// The same path for a relation between two tables (#950). The evidence says only
-// that a Relationship was observed. A person chooses the target and the
-// cardinality. The text of a condition is not in the evidence, so a person must
-// read it in the design Source.
-func TestXeadRelationshipReachesAnAcceptedRelation(t *testing.T) {
-	observe := xeadNodeObserver(t, `<System FormatVersion="1.2"><Table ID="T1" Name="Order"/><Table ID="T2" Name="OrderLine"/><Relationship ID="RELATION-SENTINEL" Type="REFFER" Table1ID="T1" TableKey1ID="K1" Table2ID="T2" TableKey2ID="K2" ExistWhen1="CONDITION-SENTINEL"/></System>`)
-	// Nodes in document order: 1 System, 2-3 Table, 4 Relationship.
-	evidence, reason, err := observe("4")
-	if err != nil {
-		t.Fatalf("observe: %v stderr=%s", err, reason)
-	}
-	observed, err := rmtevidence.Decode(evidence)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if observed.SourceConstruct != "Relationship" || !reflect.DeepEqual(observed.Classification, []string{"unresolved"}) {
-		t.Fatalf("the evidence claims more than an observed Relationship: %+v", observed)
-	}
-	if bytes.Contains(evidence, []byte("SENTINEL")) {
-		t.Fatalf("the evidence holds a Source value: %s", evidence)
-	}
-
-	root := scratchWorkspace(t)
-	if relations := orderLineRelations(t, root); len(relations) != 0 {
-		t.Fatalf("the Workspace already has relations: %v", relations)
-	}
-	acceptWithXeadEvidence(t, root, addRelationCandidate(revisionOfDir(t, root)), evidence)
-	want := []semantic.Relation{{ID: "sales.order_line.order", Symbol: "order", Target: "sales.order", Cardinality: "one"}}
-	if got := orderLineRelations(t, root); !reflect.DeepEqual(got, want) {
-		t.Fatalf("relations read again = %+v, want %+v", got, want)
-	}
-}
-
-// The review a person reads before accepting says that the observed relationship
-// states a condition (#9461), and does not repeat the text of the condition.
-func TestReviewShowsThatAnObservedXeadRelationshipIsConditional(t *testing.T) {
-	const limits = " authorityLimits="
-	for attributes, want := range map[string]string{
-		`ExistWhen1="" ExistWhen2=""`:                   limits + "synthetic-example-only",
-		`ExistWhen1="" ExistWhen2="CONDITION-SENTINEL"`: limits + "conditional-prose-is-not-executable-constraint,synthetic-example-only",
-	} {
-		observe := xeadNodeObserver(t, `<System FormatVersion="1.2"><Relationship ID="R" `+attributes+`/></System>`)
-		evidence, reason, err := observe("2")
-		if err != nil {
-			t.Fatalf("observe: %v stderr=%s", err, reason)
-		}
-		root := scratchWorkspace(t)
-		grounded, err := attachRMTTranscriptionEvidence(mustJSON(t, addRelationCandidate(revisionOfDir(t, root))), evidence)
-		if err != nil {
-			t.Fatal(err)
-		}
-		candidatePath := filepath.Join(t.TempDir(), "candidate.json")
-		writeFile(t, candidatePath, string(mustJSON(t, grounded)))
-		code, review, stderr := cliRun(t, "review", "-workspace", root, "-candidate", candidatePath)
-		if code != 0 {
-			t.Fatalf("review: code=%d stderr=%s", code, stderr)
-		}
-		if !strings.Contains(review, want+"\n") || strings.Contains(review, "SENTINEL") {
-			t.Fatalf("%s: the review must show %q and no Source value:\n%s", attributes, want, review)
-		}
 	}
 }
 
@@ -233,21 +169,4 @@ func orderLineCandidateKeys(t *testing.T, root string) map[string][]string {
 		}
 	}
 	return keys
-}
-
-func orderLineRelations(t *testing.T, root string) []semantic.Relation {
-	t.Helper()
-	loaded, err := workspace.Load(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, namespace := range loaded.World.Semantics {
-		for _, data := range namespace.Data {
-			if data.ID == "sales.order_line" {
-				return data.Relations
-			}
-		}
-	}
-	t.Fatal("sales.order_line is not in the Workspace")
-	return nil
 }
