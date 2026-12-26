@@ -248,6 +248,42 @@ try {
     }
     if (!ids?.length) assert.equal(await page.locator("button.operation-lookup").count(), 0);
   };
+  let revokedPosts = 0;
+  if (input.oidc) {
+    for (const action of ["logout", "disable"]) {
+      assert.equal(await receive(), action + "-ready");
+      const active = [];
+      // Make each operation the first request on a different live session.
+      for (const body of [{pending:true}, {resume:true}, {acknowledge:true}]) {
+        await fresh(input.relogin);
+        await discover([attempt]);
+        revokedPosts++;
+        active.push({context, page, body});
+        context = null;
+      }
+      checkpoint(action + "-ready");
+      const rejectAll = async phase => {
+        assert.equal(await receive(), phase);
+        for (const session of active) {
+          const result = await session.page.evaluate(async ({ endpoint, attempt, body }) => {
+            const headers = { "Content-Type": "application/json", "X-Tei-Lookup": "1" };
+            if (!body.pending) headers["X-Tei-Attempt"] = attempt;
+            const response = await fetch(endpoint, {
+              method: "POST", credentials: "same-origin", redirect: "error",
+              headers, body: JSON.stringify(body),
+            });
+            return {status: response.status, answer: await response.json()};
+          }, {endpoint, attempt, body: session.body});
+          assert.deepEqual(result, {status: 401, answer: {status: "rejected", code: "HOST_REFUSED"}});
+          revokedPosts++;
+        }
+        checkpoint(phase);
+      };
+      await rejectAll(action);
+      if (action === "disable") await rejectAll("enable");
+      for (const session of active) await session.context.close();
+    }
+  }
   const refused = ["peer", "wrong", "copied", ...(input.rebound ? ["moved"] : []), "denied"];
   for (const phase of refused) {
     assert.equal(await receive(), phase);
@@ -267,7 +303,7 @@ try {
     }
     checkpoint(phase);
   }
-  const negativeCount = lookups + 3 * refused.length;
+  const negativeCount = lookups + revokedPosts + 3 * refused.length;
   assertPosts(negativeCount);
   assert.equal(await receive(), "discover");
   await fresh(input.relogin);

@@ -56,9 +56,9 @@ type browserLogin struct {
 	state, verifier, nonce, destination string
 }
 type browserSession struct {
-	expires   time.Time
-	token     string
-	principal webcomposition.Principal
+	expires       time.Time
+	token, access string
+	principal     webcomposition.Principal
 }
 
 func browserRandom() string {
@@ -87,9 +87,10 @@ func exchangeLogin(ctx context.Context, client *http.Client, cfg oidclogin.Confi
 	}
 	defer resp.Body.Close()
 	var tokens struct {
-		ID string `json:"id_token"`
+		ID     string `json:"id_token"`
+		Access string `json:"access_token"`
 	}
-	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tokens) != nil {
+	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tokens) != nil || tokens.Access == "" {
 		return empty, invalid
 	}
 	now := time.Now()
@@ -102,7 +103,44 @@ func exchangeLogin(ctx context.Context, client *http.Client, cfg oidclogin.Confi
 	if err != nil || json.Unmarshal(raw, &claims) != nil || claims.Nonce != tx.nonce || claims.Azp != cfg.ClientID || !verified.ExpiresAt.After(now) {
 		return empty, invalid
 	}
-	return browserSession{expires: verified.ExpiresAt, token: tokens.ID, principal: webcomposition.Principal{ProviderID: cfg.ProviderID, Issuer: cfg.ExpectedIssuer, Subject: verified.Identity.Subject}}, nil
+	return browserSession{expires: verified.ExpiresAt, token: tokens.ID, access: tokens.Access, principal: webcomposition.Principal{ProviderID: cfg.ProviderID, Issuer: cfg.ExpectedIssuer, Subject: verified.Identity.Subject}}, nil
+}
+
+// Check the access token from the same code exchange against the configured
+// Keycloak realm. No positive cache: even an acknowledgement after a successful
+// lookup must pass its own check. Never send this token to the app or browser.
+func (s browserSession) checkIdentity(ctx context.Context, client *http.Client) int {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.principal.Issuer+"/protocol/openid-connect/userinfo", nil)
+	if err != nil {
+		return http.StatusServiceUnavailable
+	}
+	req.Header.Set("Authorization", "Bearer "+s.access)
+	req.Header.Set("Cache-Control", "no-store, no-cache")
+	resp, err := client.Do(req)
+	if err != nil {
+		return http.StatusServiceUnavailable
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+		return http.StatusUnauthorized
+	}
+	if resp.StatusCode != 200 {
+		return http.StatusServiceUnavailable
+	}
+	const max = 64 << 10
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
+	var info struct {
+		Subject string `json:"sub"`
+	}
+	if err != nil || len(raw) > max || json.Unmarshal(raw, &info) != nil || info.Subject == "" {
+		return http.StatusServiceUnavailable
+	}
+	if info.Subject != s.principal.Subject {
+		return http.StatusUnauthorized
+	}
+	return http.StatusOK
 }
 
 func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (http.Handler, error) {
@@ -173,7 +211,8 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 				delete(sessions, k)
 			}
 		}
-		session, ok := sessions[cookie("tei_session")]
+		sid := cookie("tei_session")
+		session, ok := sessions[sid]
 		if r.Method == "GET" && r.URL.Path == "/callback" {
 			id := cookie("tei_login")
 			tx, found := logins[id]
@@ -204,6 +243,22 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 			set("tei_session", sid, value.expires)
 			http.Redirect(w, r, tx.destination, http.StatusSeeOther)
 			return
+		}
+		if ok {
+			mu.Unlock()
+			status := session.checkIdentity(r.Context(), client)
+			mu.Lock()
+			// Another request can retire this session while UserInfo runs.
+			_, ok = sessions[sid]
+			if status == http.StatusServiceUnavailable {
+				mu.Unlock()
+				reject(status)
+				return
+			}
+			if status != http.StatusOK || !session.expires.After(time.Now()) {
+				delete(sessions, sid)
+				ok = false
+			}
 		}
 		if !ok {
 			if r.Method != "GET" {

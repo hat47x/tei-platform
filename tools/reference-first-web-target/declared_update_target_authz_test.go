@@ -2184,7 +2184,29 @@ func TestOIDCBrowserNonceAndForwarding(t *testing.T) {
 	cfg.CSRFKey = browserRandom()
 	type transaction struct{ nonce, challenge string }
 	auth := make(chan transaction, 1)
+	answers := make(chan string, 1)
 	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/protocol/openid-connect/userinfo" {
+			if r.Header.Get("Authorization") != "Bearer live" || r.Method != "GET" {
+				t.Error("wrong UserInfo credentials")
+			}
+			select {
+			case answer := <-answers:
+				if answer == "offline" {
+					w.WriteHeader(503)
+					return
+				}
+				if answer == "redirect" {
+					http.Redirect(w, r, "/other", 302)
+					return
+				}
+				_, _ = w.Write([]byte(answer))
+			default:
+				t.Error("unexpected UserInfo request")
+				w.WriteHeader(500)
+			}
+			return
+		}
 		tx := <-auth
 		sum := sha256.Sum256([]byte(r.PostFormValue("code_verifier")))
 		if r.Method != "POST" || r.URL.Path != "/protocol/openid-connect/token" || r.PostFormValue("redirect_uri") != origin+"/callback" || encode(sum[:]) != tx.challenge {
@@ -2195,12 +2217,12 @@ func TestOIDCBrowserNonceAndForwarding(t *testing.T) {
 		now := time.Now()
 		payload, _ := json.Marshal(map[string]any{"iss": "http://" + r.Host, "sub": "owner", "azp": "browser", "aud": "browser", "iat": now.Unix(), "exp": now.Add(time.Minute).Unix(), "nonce": tx.nonce})
 		data := encode([]byte(`{"alg":"EdDSA","kid":"fixture","typ":"JWT"}`)) + "." + encode(payload)
-		_ = json.NewEncoder(w).Encode(map[string]string{"id_token": data + "." + encode(ed25519.Sign(priv, []byte(data)))})
+		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "live", "id_token": data + "." + encode(ed25519.Sign(priv, []byte(data)))})
 	}))
 	defer issuer.Close()
 	cfg.Session.Issuer = issuer.URL
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Count(r.Header.Get("X-Session"), ".") != 2 || r.Header.Get("X-Tei-Writer") != "" || r.Header.Get("X-Tei-Lookup") != "1" || strings.Contains(r.Header.Get("Cookie"), "tei_session") || r.Header.Get("X-CSRF-Token") == "" {
+		if r.Header.Get("Authorization") != "" || strings.Count(r.Header.Get("X-Session"), ".") != 2 || r.Header.Get("X-Tei-Writer") != "" || r.Header.Get("X-Tei-Lookup") != "1" || strings.Contains(r.Header.Get("Cookie"), "tei_session") || r.Header.Get("X-CSRF-Token") == "" {
 			t.Error("invalid edge forwarding")
 		}
 		w.WriteHeader(204)
@@ -2247,18 +2269,40 @@ func TestOIDCBrowserNonceAndForwarding(t *testing.T) {
 		post.Header.Set("X-Session", "spoof")
 		post.Header.Set("X-Tei-Writer", "spoof")
 		post.Header.Set("X-Tei-Lookup", "1")
-		result := httptest.NewRecorder()
-		h.ServeHTTP(result, post)
-		if result.Code != 204 {
-			t.Fatal("forwarded status", result.Code)
+		ask := func(answer string) *httptest.ResponseRecorder {
+			t.Helper()
+			if answer != "" {
+				answers <- answer
+			}
+			post.Body = http.NoBody
+			result := httptest.NewRecorder()
+			h.ServeHTTP(result, post)
+			if len(answers) != 0 {
+				t.Fatalf("UserInfo was not asked for %q", answer)
+			}
+			return result
+		}
+		const refused = `{"status":"rejected","code":"HOST_REFUSED"}`
+		for _, answer := range []string{`{"sub":"owner"}`, "offline", "redirect", "{}", `{"sub":"owner"} trailing`, `{"sub":"owner"}`} {
+			want, body := 503, refused
+			if answer == `{"sub":"owner"}` {
+				want, body = 204, ""
+			}
+			if result := ask(answer); result.Code != want || result.Body.String() != body {
+				t.Fatalf("UserInfo %q: got %d %s, want %d %s", answer, result.Code, result.Body, want, body)
+			}
 		}
 		// Once a request is sent on, a lost answer never becomes a refusal.
 		app.Close()
-		post.Body = http.NoBody
-		result = httptest.NewRecorder()
-		h.ServeHTTP(result, post)
+		result := ask(`{"sub":"owner"}`)
 		if result.Code != 502 || json.Valid(result.Body.Bytes()) {
 			t.Fatal("a lost answer was reported as", result.Code, result.Body)
+		}
+		// Another person ends the session, and the next request finds none.
+		for _, answer := range []string{`{"sub":"peer"}`, ""} {
+			if result := ask(answer); result.Code != 401 || result.Body.String() != refused {
+				t.Fatalf("UserInfo %q: got %d %s", answer, result.Code, result.Body)
+			}
 		}
 	}
 }

@@ -1314,7 +1314,8 @@ func TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart(t *testing.T) {
 // two normal Host processes. The independent SQL connections never use the
 // application's writer selection or read route.
 type writerProbe struct {
-	oidc map[string]string
+	oidc          map[string]string
+	changeAccount func(*testing.T, string)
 	// refuseAt names the Host that answers a save whose first copy is held.
 	refuseAt                                atomic.Value
 	held                                    chan *http.Request
@@ -1343,6 +1344,10 @@ func TestGeneratedWriterPair(t *testing.T) {
 	if os.Getenv("TEI_TEST_POSTGRES_CONFIRM_ISOLATED") != "tei_fixture" || os.Getenv("PGHOST") != "127.0.0.1" || os.Getenv("PGPASSWORD") == "" {
 		t.Fatal("requires disposable pair")
 	}
+	// Only the test coordinator may administer the disposable realm.
+	secret := os.Getenv("TEI_OIDC_FIXTURE_SECRET")
+	t.Setenv("TEI_OIDC_FIXTURE_SECRET", "")
+	changeAccount := func(t *testing.T, action string) { t.Helper(); changeKeycloakAccount(t, action, secret) }
 	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
 	build := func(pkg string) string {
 		binary := filepath.Join(t.TempDir(), "binary")
@@ -1355,7 +1360,7 @@ func TestGeneratedWriterPair(t *testing.T) {
 	}
 	hostBinary, cli := build("./tools/reference-first-web-target"), build("./cmd/tei")
 	for _, scenario := range []string{"forward", "reverse", "legacy"} {
-		t.Run(scenario, func(t *testing.T) { runWriterPair(t, scenario, hostBinary, cli) })
+		t.Run(scenario, func(t *testing.T) { runWriterPair(t, scenario, hostBinary, cli, changeAccount) })
 	}
 }
 func dualWriterWorkspace(t *testing.T, legacy bool) string {
@@ -1531,7 +1536,7 @@ func openWriterDB(t *testing.T, name string, legacy bool) *sql.DB {
 	return db
 }
 
-func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
+func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount func(*testing.T, string)) {
 	legacy := scenario == "legacy"
 	selectedName, otherName := "tei_fixture_"+scenario+"_a", "tei_fixture_"+scenario+"_b"
 	selectedWriter, otherWriter := "development/sales/sales_core.order_line", "development/other/other_core.order_line"
@@ -1542,7 +1547,7 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		reader = "other_core/other_core.order_line/find_by_order/sql/postgres"
 	}
 	selectedDB, otherDB := openWriterDB(t, selectedName, legacy), openWriterDB(t, otherName, false)
-	p := &writerProbe{selectedDB: selectedDB, otherDB: otherDB, selectedWriter: selectedWriter, otherWriter: otherWriter, lookupResults: make(chan string, 8), held: make(chan *http.Request, 1), legacy: legacy}
+	p := &writerProbe{changeAccount: changeAccount, selectedDB: selectedDB, otherDB: otherDB, selectedWriter: selectedWriter, otherWriter: otherWriter, lookupResults: make(chan string, 8), held: make(chan *http.Request, 1), legacy: legacy}
 	p.refuseAt.Store("")
 	base := []string{
 		"1|1001|1|A-100|2.00|100.00||v1", "2|1001|2|B-200|0.00|250.00||v1", "3|1001|2|C-300|5.00|0.00||v1",
@@ -2790,6 +2795,30 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		expect(p.otherDB, copied)
 		t.Logf("browser: %s, no IDs disclosed (%s), known ID lookup and acknowledgement refused (%s), receipts unchanged", phase, list, known)
 	}
+	if p.oidc != nil {
+		p.target.Store(p.selectedHost)
+		for _, action := range []string{"logout", "disable", "enable"} {
+			if action != "enable" {
+				phase := action + "-ready"
+				send(phase)
+				read(phase)
+				for i := 0; i < 3; i++ {
+					checkHost(phase, "200 pending")
+				}
+				expect(p.selectedDB, true)
+				expect(p.otherDB, false)
+			}
+			p.changeAccount(t, action)
+			send(action)
+			read(action)
+			if len(p.lookupResults) != 0 {
+				t.Fatal("revoked request reached Host")
+			}
+			expect(p.selectedDB, true)
+			expect(p.otherDB, false)
+			t.Logf("Keycloak %s: pending, resume and acknowledge each returned 401 on existing cookies; no Host lookup, both DBs unchanged", action)
+		}
+	}
 	refuse("peer", p.selectedHost, "200 pending", "409 LOOKUP_NOT_RECORDED", false)
 	refuse("wrong", p.otherHost, "409 WRITER_MISMATCH", "409 WRITER_MISMATCH", false)
 	insert(p.otherDB)
@@ -2900,4 +2929,117 @@ func (p *writerProbe) startOIDC(t *testing.T, configPath string) []byte {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+// changeKeycloakAccount changes only the editor of the disposable writer
+// realm. Keep the management token here, out of the browser and its logs.
+func changeKeycloakAccount(t *testing.T, action, secret string) {
+	t.Helper()
+	issuer, err := url.Parse(os.Getenv("TEI_OIDC_ISSUER"))
+
+	if err != nil || issuer.Scheme != "http" || issuer.Hostname() != "127.0.0.1" ||
+		issuer.Port() == "" || issuer.User != nil || issuer.Path != "/realms/writer" ||
+		issuer.RawQuery != "" || issuer.Fragment != "" || secret == "" ||
+		os.Getenv("TEI_OIDC_EDITOR_SUB") != "00000000-0000-4000-8000-000000000101" {
+		t.Fatal("requires the disposable writer realm on loopback")
+	}
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	var grant struct {
+		Token string `json:"access_token"`
+	}
+	call := func(method, path, body string, status int, result any) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, "http://"+issuer.Host+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal("invalid fixture request")
+		}
+		if grant.Token == "" {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		} else {
+			req.Header.Set("Authorization", "Bearer "+grant.Token)
+			if body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("Keycloak %s %s failed", method, path)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != status {
+			t.Fatalf("Keycloak %s %s: HTTP %d, want %d", method, path, resp.StatusCode, status)
+		}
+		if result != nil && json.NewDecoder(resp.Body).Decode(result) != nil {
+			t.Fatalf("invalid Keycloak response to %s %s", method, path)
+		}
+	}
+	form := url.Values{
+		"grant_type":    {"client_credentials"},
+		"client_id":     {"writer-fixture"},
+		"client_secret": {secret},
+	}
+	call(http.MethodPost, "/realms/writer/protocol/openid-connect/token", form.Encode(), http.StatusOK, &grant)
+	if grant.Token == "" {
+		t.Fatal("Keycloak did not return a fixture grant")
+	}
+	const editor = "/admin/realms/writer/users/00000000-0000-4000-8000-000000000101"
+	var user struct {
+		ID            string `json:"id"`
+		Username      string `json:"username"`
+		FirstName     string `json:"firstName"`
+		LastName      string `json:"lastName"`
+		Email         string `json:"email"`
+		EmailVerified bool   `json:"emailVerified"`
+		Enabled       *bool  `json:"enabled"`
+	}
+	observe := func() (bool, int) {
+		t.Helper()
+		user.Enabled = nil
+		call(http.MethodGet, editor, "", http.StatusOK, &user)
+		if user.ID != "00000000-0000-4000-8000-000000000101" || user.Username != "editor" || user.Enabled == nil {
+			t.Fatal("unexpected editor representation")
+		}
+		var sessions []json.RawMessage
+		call(http.MethodGet, editor+"/sessions", "", http.StatusOK, &sessions)
+		if sessions == nil {
+			t.Fatal("missing Keycloak session list")
+		}
+		return *user.Enabled, len(sessions)
+	}
+	enabled, count := observe()
+	switch action {
+	case "logout":
+		if count == 0 {
+			t.Fatal("no live editor session to log out")
+		}
+		call(http.MethodPost, editor+"/logout", "", http.StatusNoContent, nil)
+	case "disable", "enable":
+		if enabled == (action == "enable") {
+			t.Fatalf("editor already in requested state for %s", action)
+		}
+		// Include the existing profile in PUT so that changes to required
+		// fields cannot force an unrelated profile update at the next login.
+		*user.Enabled = action == "enable"
+		body, err := json.Marshal(user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call(http.MethodPut, editor, string(body), http.StatusNoContent, nil)
+	default:
+		t.Fatalf("unknown editor action %q", action)
+	}
+	after, remaining := observe()
+	t.Logf("Keycloak editor %s: enabled %t -> %t, sessions %d -> %d", action, enabled, after, count, remaining)
+	if action == "logout" {
+		if after != enabled || remaining != 0 {
+			t.Fatal("logout did not clear editor sessions while preserving account state")
+		}
+	} else if after == enabled || remaining > count {
+		t.Fatalf("%s did not change account state or added a session", action)
+	}
 }
