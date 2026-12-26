@@ -54,6 +54,39 @@ foreign-key order_line_product_fk {
 }
 ```
 
+### 一つの項目が、行によって別の表を指す場合
+
+データベースは、宣言したすべての外部キーを、すべての行で確かめます。「種別が社員ならこの表、取引先ならあの表」という場合に、同じ項目へ外部キーを二つ書くと、値のある行には両方の表に同じ値が要ります。正しい行も登録できません。項目を任意にしても変わりません。`tei validate`は、この組み合わせに警告を出しません。
+
+外部キーで確かめるには、参照先ごとに任意の項目を分け、外部キーを一つずつ書きます。
+
+```tei
+column desk.memo.staff_id -> staff_id storage int64 optional
+column desk.memo.vendor_id -> vendor_id storage int64 optional
+
+foreign-key memos_staff_fk {
+    source desk.memo.staff_id
+    references core.staff
+    target desk.staff.staff_id
+}
+foreign-key memos_vendor_fk {
+    source desk.memo.vendor_id
+    references core.vendor
+    target desk.vendor.vendor_id
+}
+```
+
+次は、生成したDDLをSQLiteとPostgreSQL 17.4で実行し、行を登録した結果です。
+
+| 登録する行 | 外部キーなし | 同じ項目に二つ | 項目を分ける |
+| --- | --- | --- | --- |
+| 実在する社員、または実在する取引先を指す | 入る | **拒否** | 入る |
+| 実在しない社員を指す | **入る** | 拒否 | 拒否 |
+| 社員の記録なのに、参照が空 | **入る** | **入る**（項目が任意のとき） | **入る** |
+| 社員の記録なのに、取引先も指す | 書けない | 書けない | **入る** |
+
+下の二行は、外部キーでは防げません。
+
 構文解析では、少なくとも次の不正な指定を拒否します。
 
 - 参照元の指定が0件

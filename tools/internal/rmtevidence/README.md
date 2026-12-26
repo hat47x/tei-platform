@@ -50,4 +50,6 @@ Source Adapter、`xead-source-transcription-contract.synthetic.json`、typed Evi
 
 schema v0では、これらを長さ上限のあるASCII tokenに限定します。空白を含む文章、Unicode本文、過度に長い値は拒否します。current transcription contractで使うExtensionとauthority limitも同じ条件を満たすことをReference testで確認します。
 
+`authorityLimits`は、Evidenceを作った側の申告です。Shared Acceptanceは添付のときに、Evidenceの形とfingerprintを検査しますが、元のsourceとは照合しません。そのため、tokenを足したり消したりしてfingerprintを作り直したEvidenceも添付できます。見つけるには、同じsourceとmapping contractを使い、Source Adapterの[`-verify-candidate-evidence`](../../reference-xead-source-adapter/README.md)で照合します。
+
 この制約は、悪意あるproducerがtokenへ情報を符号化することまで防ぐ仕組みではありません。また、tokenが構文上妥当でも、そのExtensionが実際にqualified Providerへ結び付くことは証明しません。Provider Conformanceとobserver authorityは#951側の別境界です。
