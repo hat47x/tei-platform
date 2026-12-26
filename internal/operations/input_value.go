@@ -153,9 +153,8 @@ func TypingPattern(primitive core.CanonicalID, column *persistence.ColumnMapping
 }
 
 // InputColumn finds the persisted column the contract named for this
-// attribute. Matching columns that disagree name none. The answer is held to the
-// attribute's max-length as well, for the database gets its width from there
-// when the mapping states none, and a text column carries none at all.
+// attribute, held to the declared length. Matching columns that disagree name
+// none.
 func InputColumn(world ir.World, attribute core.CanonicalID, storage, column string) *persistence.ColumnMapping {
 	var found *persistence.ColumnMapping
 	for i := range world.Persistence {
@@ -170,14 +169,22 @@ func InputColumn(world ir.World, attribute core.CanonicalID, storage, column str
 			found = candidate
 		}
 	}
-	if found == nil || found.Storage != persistence.StorageVarchar && found.Storage != persistence.StorageText {
-		return found
+	return HoldToDeclaredLength(world, found)
+}
+
+// HoldToDeclaredLength is the column with the shorter of its own width and its
+// attribute's max-length, for an entrance that has already chosen the column.
+// The database gets its width from the attribute when the mapping states none,
+// and a text column carries none at all.
+func HoldToDeclaredLength(world ir.World, column *persistence.ColumnMapping) *persistence.ColumnMapping {
+	if column == nil || column.Storage != persistence.StorageVarchar && column.Storage != persistence.StorageText {
+		return column
 	}
-	declared := semanticAttributeIndex(world)[attribute].MaxLength
-	if declared == nil || found.MaxLength != nil && *found.MaxLength <= *declared {
-		return found
+	declared := semanticAttributeIndex(world)[column.Attribute].MaxLength
+	if declared == nil || column.MaxLength != nil && *column.MaxLength <= *declared {
+		return column
 	}
-	held := *found
+	held := *column
 	held.MaxLength = declared
 	return &held
 }
