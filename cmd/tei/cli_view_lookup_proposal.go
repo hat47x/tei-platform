@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,30 +74,51 @@ func lookupOutputs(world ir.World, appID, patternID core.CanonicalID) (order []c
 	return order, outputs
 }
 
-// readLookupProposal reads the one row the given key selects, with the existing
-// reference read, and answers only the declared outputs of that lookup.
-func readLookupProposal(world ir.World, appID, patternID, envID core.CanonicalID, inputs map[string]string) (lookupProposal, error) {
+// readLookupProposal reads the one row each given key selects, with the existing
+// reference read, and answers only the declared outputs of those lookups. Only a
+// page holds several selections; validation keeps two lookups off one item.
+func readLookupProposal(world ir.World, appID, patternID, envID core.CanonicalID, inputs map[string]string, page bool) (lookupProposal, error) {
 	order, outputs := lookupOutputs(world, appID, patternID)
-	lookup, err := selectedLookup(world, appID, order, inputs)
+	selected, err := selectedLookups(world, appID, order, inputs, page)
 	if err != nil {
 		return lookupProposal{}, err
 	}
-	read, err := readReferenceRows(world, appID, lookup, envID, inputs)
-	if err != nil {
-		return lookupProposal{}, err
+	var all lookupProposal
+	for i, selection := range selected {
+		read, err := readReferenceRows(world, appID, selection.lookup, envID, selection.key)
+		if err != nil {
+			return lookupProposal{}, err
+		}
+		proposal, err := proposeLookupOutputs(read, patternID, outputs[selection.lookup])
+		if err != nil {
+			return lookupProposal{}, err
+		}
+		if i == 0 {
+			all = proposal
+			continue
+		}
+		all.Items = append(all.Items, proposal.Items...)
+		all.RowCount = min(all.RowCount, proposal.RowCount)
 	}
-	return proposeLookupOutputs(read, patternID, outputs[lookup])
+	return all, nil
 }
 
-// selectedLookup picks the lookup whose complete key is exactly what the inputs
-// name, so a key contained in another one stays selectable. One lookup needs no
-// choice; its own read then reports a missing or unknown key.
-func selectedLookup(world ir.World, appID core.CanonicalID, order []core.CanonicalID, inputs map[string]string) (core.CanonicalID, error) {
+// lookupSelection is one lookup and the inputs that are its complete key.
+type lookupSelection struct {
+	lookup core.CanonicalID
+	key    map[string]string
+}
+
+// selectedLookups picks the lookups whose complete key the inputs name. Of a key
+// contained in another one only the larger is picked, and every input must belong
+// to a picked key. One lookup needs no choice; its own read then reports a missing
+// or unknown key.
+func selectedLookups(world ir.World, appID core.CanonicalID, order []core.CanonicalID, inputs map[string]string, page bool) ([]lookupSelection, error) {
 	if len(order) == 1 {
-		return order[0], nil
+		return []lookupSelection{{order[0], inputs}}, nil
 	}
 	keys := relationSourceKeys(world)
-	var named []core.CanonicalID
+	var named []lookupSelection
 	var declared []string
 	for _, app := range world.Applications {
 		if app.ID != appID {
@@ -106,17 +128,36 @@ func selectedLookup(world ir.World, appID core.CanonicalID, order []core.Canonic
 			if !slices.Contains(order, pattern.ID) {
 				continue
 			}
-			key := keys[pattern.Relation]
-			declared = append(declared, fmt.Sprintf("%s (%s)", pattern.ID, strings.Join(key, ", ")))
-			if len(key) == len(inputs) && !slices.ContainsFunc(key, func(k string) bool { _, given := inputs[k]; return !given }) {
-				named = append(named, pattern.ID)
+			names := keys[pattern.Relation]
+			declared = append(declared, fmt.Sprintf("%s (%s)", pattern.ID, strings.Join(names, ", ")))
+			key := map[string]string{}
+			for _, name := range names {
+				if value, given := inputs[name]; given {
+					key[name] = value
+				}
+			}
+			if len(key) > 0 && len(key) == len(names) {
+				named = append(named, lookupSelection{pattern.ID, key})
 			}
 		}
 	}
-	if len(named) != 1 {
-		return "", fmt.Errorf("%w: -input must give exactly the complete key of one lookup that declares outputs; the lookups and their keys are %s; %d match", errViewEnvironmentInput, strings.Join(declared, ", "), len(named))
+	var selected []lookupSelection
+	used := map[string]string{}
+	for _, one := range named {
+		if slices.ContainsFunc(named, func(other lookupSelection) bool {
+			joined := maps.Clone(other.key)
+			maps.Copy(joined, one.key)
+			return len(other.key) > len(one.key) && len(joined) == len(other.key)
+		}) {
+			continue
+		}
+		selected = append(selected, one)
+		maps.Copy(used, one.key)
 	}
-	return named[0], nil
+	if len(selected) == 0 || len(used) != len(inputs) || len(selected) > 1 && !page {
+		return nil, fmt.Errorf("%w: -input must give exactly the complete key of one lookup that declares outputs, or of several with -format html; the lookups and their keys are %s; %d match", errViewEnvironmentInput, strings.Join(declared, ", "), len(selected))
+	}
+	return selected, nil
 }
 
 // relationSourceKeys gives, per Relation, the attributes that hold its key on the page's side.
@@ -291,6 +332,9 @@ func writeLookupProposalHTML(out io.Writer, world ir.World, proposal lookupPropo
 	note := "新規入力の画面です。入っている値は提案で、直せます。まだ保存されていません。"
 	if proposal.RowCount == 0 {
 		note = "選んだキーの行がないため、提案はありません。まだ保存されていません。"
+		if len(proposal.Items) > 0 {
+			note = "選んだキーの行がない参照があります。その参照の提案はありません。まだ保存されていません。"
+		}
 	}
 	page, err := applicationview.RenderEntryHTML(view, note, fills)
 	if err != nil {
