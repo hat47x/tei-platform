@@ -80,11 +80,11 @@ func TestReview03WResumableReceipt(t *testing.T) {
 	}
 	sort.Strings(fields)
 	t.Logf("RESULT kept with the header: fields %v, %d bytes", fields, len(kept()))
-	if strings.Join(fields, ",") != "inputs,key" {
+	if strings.Join(fields, ",") != "key,requestDigest" {
 		t.Errorf("kept something else: %v", fields)
 	}
 	key, _ := document["key"].(map[string]any)
-	digest, _ := document["inputs"].(string)
+	digest, _ := document["requestDigest"].(string)
 	t.Logf("RESULT the kept document: %s", kept())
 	if len(key) != 1 || key["order_line_id"] != "3" || len(digest) != 64 {
 		t.Error("not the key and a digest")
@@ -155,7 +155,7 @@ func TestReview03WResumableReceipt(t *testing.T) {
 	unknown("lookup with the original key and another value", "editor", id, other)
 	unknown("lookup with another precondition", "editor", id, map[string]any{"order_line_id": "3", "unit_price": "7351.25", "expected": map[string]string{"unit_price": "4826.51"}, "expectedVersion": "1"})
 	for _, change := range []struct{ name, sql string }{
-		{"another digest", `update ` + table + ` set resume_request=convert_to(jsonb_set(convert_from(resume_request,'UTF8')::jsonb,'{inputs}',to_jsonb(repeat('0',64)))::text,'UTF8')`},
+		{"another digest", `update ` + table + ` set resume_request=convert_to(jsonb_set(convert_from(resume_request,'UTF8')::jsonb,'{requestDigest}',to_jsonb(repeat('0',64)))::text,'UTF8')`},
 		{"another row", `update ` + table + ` set resume_request=convert_to(replace(convert_from(resume_request,'UTF8'),'"order_line_id":"3"','"order_line_id":"4"'),'UTF8')`},
 		{"another row, in the list of changes too", `update ` + table + ` set applied=replace(applied::text,'3','4')::jsonb, resume_request=convert_to(replace(convert_from(resume_request,'UTF8'),'"order_line_id":"3"','"order_line_id":"4"'),'UTF8')`},
 		{"no key", `update ` + table + ` set resume_request=convert_to((convert_from(resume_request,'UTF8')::jsonb-'key')::text,'UTF8')`},
@@ -175,7 +175,13 @@ func TestReview03WResumableReceipt(t *testing.T) {
 	copied := review03hAttempt(3000)
 	h.exec(t, `insert into `+table+` (operation_id, owner, generation, application, pattern, applied, resume_request) select '`+copied+`', owner, generation, application, pattern, applied, resume_request from `+table)
 	unknown("resume of a record copied to another attempt", "editor", copied, resume)
-	h.exec(t, `update `+table+` set resume_request=null where operation_id='`+id+`'`)
+	// The clearing statement of the README, word for word.
+	expire := `UPDATE public.tei_update_receipts SET resume_request = NULL
+WHERE resume_request IS NOT NULL AND recorded_at < now() - interval '30 days'`
+	h.exec(t, expire)
+	review03hWant(t, "resume after the README's statement, 0 days old", h.post(t, "editor", id, true, resume), 200, "applied", "LOOKUP_CONFIRMED")
+	h.exec(t, `update `+table+` set recorded_at=now()-interval '31 days'`, expire)
+	t.Logf("RESULT receipts and kept requests after it, 31 days old: %s", h.one(t, `select count(*)||' '||count(resume_request) from `+table))
 	unknown("resume after only the kept request was removed", "editor", id, resume)
 	review03hWant(t, "lookup with the original request after that", h.post(t, "editor", id, true, b), 200, "applied", "LOOKUP_CONFIRMED")
 	h.exec(t, `delete from `+table)

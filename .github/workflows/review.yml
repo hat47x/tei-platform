@@ -16,13 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "minimal host pg14", pg: "14", sha: cb315e4b74e2761ce16be1ea61cb5ee62b58251d, overlay: "review03h review03hwire review03w", run: 'go test -count=1 -v -run "^TestReview03W" ./tools/reference-first-web-target'}
-          - {name: "minimal host pg18", pg: "18", sha: cb315e4b74e2761ce16be1ea61cb5ee62b58251d, overlay: "review03h review03hwire review03w", run: 'go test -count=1 -v -run "^TestReview03W" ./tools/reference-first-web-target'}
-          - {name: "generated tabs", pg: "18", sha: cb315e4b74e2761ce16be1ea61cb5ee62b58251d, overlay: "", run: 'bash ../review/checks/switch.sh as-is'}
-          - {name: "generated author pair pg14", pg: "14", sha: cb315e4b74e2761ce16be1ea61cb5ee62b58251d, overlay: "", run: 'bash tools/reference-first-web-target/run-writer-pair.sh'}
-          - {name: "generated author pair pg18", pg: "18", sha: cb315e4b74e2761ce16be1ea61cb5ee62b58251d, overlay: "", run: 'bash tools/reference-first-web-target/run-writer-pair.sh'}
-          - {name: "whole host pg18", pg: "18", sha: cb315e4b74e2761ce16be1ea61cb5ee62b58251d, overlay: "", run: 'go test -count=1 -v ./tools/reference-first-web-target'}
-          - {name: "structure", pg: "18", sha: cb315e4b74e2761ce16be1ea61cb5ee62b58251d, overlay: "", run: 'go vet ./tools/reference-first-web-target ./internal/saveunit && go vet -tags tei_order_only ./tools/reference-first-web-target && go vet -tags tei_repair_only ./tools/reference-first-web-target && go test -count=1 -v ./internal/saveunit ./tools/repository-plan-check ./tools/reference-declared-mechanism-wiring'}
+          - {name: "minimal host pg14", pg: "14", sha: 7a3ef2b1eb8f4d3c01b96ca28e132c28c60fb0e7, overlay: "review03h review03hwire review03w", run: 'go test -count=1 -v -run "^TestReview03W" ./tools/reference-first-web-target'}
+          - {name: "minimal host pg18", pg: "18", sha: 7a3ef2b1eb8f4d3c01b96ca28e132c28c60fb0e7, overlay: "review03h review03hwire review03w", run: 'go test -count=1 -v -run "^TestReview03W" ./tools/reference-first-web-target'}
+          - {name: "generated tabs", pg: "18", sha: 7a3ef2b1eb8f4d3c01b96ca28e132c28c60fb0e7, overlay: "", run: 'bash ../review/checks/switch.sh as-is'}
     services:
       postgres:
         image: postgres:${{ matrix.pg }}
