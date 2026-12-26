@@ -904,8 +904,10 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 					inCheck = "deadline"
 					restore = `select 1`
 				case "permission":
-					exec(`alter table public.effect_permission rename column enabled to driver_text`)
-					restore = `alter table public.effect_permission rename column driver_text to enabled`
+					// PostgreSQL repeats the stored value it could not convert.
+					exec(`alter table public.effect_permission rename to effect_permission_kept;
+						create view public.effect_permission as select subject, resource, ('driver text ' || subject)::integer = 1 as enabled from public.effect_permission_kept`)
+					restore = `drop view public.effect_permission; alter table public.effect_permission_kept rename to effect_permission`
 				case "scope":
 					exec(`alter table public.order_lines rename column order_id to driver_text`)
 					restore = `alter table public.order_lines rename column driver_text to order_id`
@@ -939,6 +941,9 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				}
 				if state := regexp.MustCompile(`errcode = '(\w+)'`).FindStringSubmatch(fault.body); state != nil && !strings.Contains(logged.String(), "SQLSTATE "+strings.Replace(state[1], "ACME1", "not listed", 1)) {
 					t.Errorf("the Host's log does not name SQLSTATE %s: %q", state[1], logged.String())
+				}
+				if fault.where == "permission" && !strings.Contains(logged.String(), "SQLSTATE 22P02") {
+					t.Errorf("the Host's log does not name the failed conversion: %q", logged.String())
 				}
 				if fault.where == "reference" && (!strings.Contains(logged.String(), "SQLSTATE 23") || strings.Contains(logged.String(), "driver_")) {
 					t.Errorf("the Host's log holds more or less than the SQLSTATE: %q", logged.String())
