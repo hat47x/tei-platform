@@ -125,7 +125,7 @@ type Store interface {
 
 ### 明細の集合の照合（`detailGuard digest`）
 
-画面に表示した明細が、保存するまでの間に変わっていたら断る守り。明細を書かず見出しだけを変える保存（承認など）でも使える。
+画面に表示した時と、保存の取引の中で照合する時とで、対応付けた明細の内容が違えば断る守り。照合した後の変更は対象に入らない。明細を書かず見出しだけを変える保存（承認など）でも使える。
 
 1. 画面は、明細と要約値を同じ読取り（同じスナップショット）で受け取る。後から要約値だけを読み直すと、画面に無い変更を見逃す。
 2. 保存は、読取り確定（READ COMMITTED）の取引で、見出しの行を `FOR UPDATE` でロックする。
@@ -139,7 +139,7 @@ type Store interface {
 | 明細の追加・変更・削除・付け替えが、照合の前に確定した | 競合 | `TestHeaderOnlyUpdateComparesTheLinesThatWereShown` |
 | 明細の書き手も、先に見出しをロックした | 書き手を待ち、確定した変更を見て競合にする | [`internal/standardadapter`](../standardadapter/collection_digest_lock_pg_test.go) の `TestConcurrentDigestSavesSerializeOnTheParentRow` |
 | 書き手が見出しをロックせず、照合の時点で確定していない | **待たずに保存が確定する** | `TestShownLinesAndAWriterThatLeavesTheHeaderAlone` |
-| 同じ場面で、明細に見出しへの外部キーがあり、明細をこの見出しへ付けた | 書き手を待つ。外部キーがあっても、明細の値の変更・削除・この見出しから外す変更は待たない | `TestShownLinesAndAnAttachUnderAForeignKey` |
+| 同じ場面で、明細に見出しへの外部キーがあり、明細をこの見出しへ付けた | 書き手を待つ。ただし、外部キーの検査を確定まで遅らせる書き手（`DEFERRABLE` の制約）は、待たずに保存が確定する。外部キーがあっても、明細の値の変更・削除・この見出しから外す変更は待たない | `TestShownLinesAndAnAttachUnderAForeignKey` |
 | 明細が変わって元の値に戻った、対応付けていない列だけが変わった | 見つけない | [設計 §11](../../plan/design/MULTI_LEVEL_SAVE_INPUT_DESIGN_2026-12.md#11-ダイジェストの限界とどの守りが必要かの判断材料) |
 | `ExpectedDetailDigest` が空 | 照合しない。宣言があるのに要約値が無い要求は、`saveunit` を呼ぶ前に断る | `TestShownDigestLeftOutIsNotRefusedByTheSaveUnit` |
 
