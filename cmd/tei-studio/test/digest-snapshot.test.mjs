@@ -365,3 +365,42 @@ test("an update without a version sends the value read for each edited field", a
   h.form().emit("submit", {preventDefault() {}});
   assert.equal(JSON.stringify(h.calls[1].args[3]), JSON.stringify({...typed, "expected:school.student.note": null}));
 });
+
+test("a read value left blank is not sent as an empty text", async () => {
+  const raw = {
+    effect: "read-only",
+    operation: "roster.update.school.student",
+    title: "student",
+    kind: "update",
+    fields: [
+      {name: "student_id", attribute: "school.student.student_id", control: "text", required: true, readOnly: true, key: true},
+      {name: "status", attribute: "school.student.status", control: "text"},
+      {name: "score", attribute: "school.student.score", control: "number"},
+    ],
+    updateScope: {derived: true, attributes: ["school.student.status", "school.student.score"]},
+    readPreconditions: [{name: "expected", role: "read-state", required: true, fields: ["score", "status"]}],
+    businessKey: ["student_id"],
+    binding: "school.student.save",
+    authorityLimits: ["form-is-not-execution-authority"],
+  };
+  const status = "expected:school.student.status";
+  for (const [checks, sent] of [[[], undefined], [["empty"], ""], [["null"], null], [["empty", "null"], null], [["null", "empty"], ""]]) {
+    const h = await boot();
+    const shown = h.element("view-operation-form").emit("click")[0];
+    h.calls[0].resolve(success(raw));
+    await shown;
+    // Only a text can have been read as an empty text.
+    assert.deepEqual(h.form().querySelectorAll("input[data-read-empty]").map((box) => box.getAttribute("data-read-empty")), [status]);
+    for (const kind of checks) {
+      const box = h.form().querySelector("input[data-read-" + kind + '="' + status + '"]');
+      box.checked = true;
+      box.emit("change");
+    }
+    h.form().emit("submit", {preventDefault() {}});
+    const inputs = h.calls[1].args[3];
+    assert.equal(inputs["school.student.status"], "");
+    assert.equal(Object.hasOwn(inputs, status), sent !== undefined, checks.join());
+    assert.equal(inputs[status], sent, checks.join());
+    assert.equal(Object.hasOwn(inputs, "expected:school.student.score"), false);
+  }
+});

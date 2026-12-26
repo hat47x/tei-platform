@@ -6,7 +6,9 @@ import (
 
 	"tei/internal/application"
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/ir"
+	"tei/internal/semantic"
 )
 
 func TestAnEntryThatBindsNoDeclaredTransitionCannotWrite(t *testing.T) {
@@ -34,6 +36,53 @@ func TestAnEntryThatBindsNoDeclaredTransitionCannotWrite(t *testing.T) {
 		err := refuseUnboundTransition(world, Request{Application: tc.app, Capability: tc.capability, ExpectedState: tc.expected}, tc.fixed)
 		var input *expectedInputError
 		if (err != nil) != tc.refused || err != nil && !errors.As(err, &input) {
+			t.Errorf("%s: err=%v refused=%v", name, err, tc.refused)
+		}
+	}
+}
+
+// The binding above already needs the source state, and that source is the value
+// read for the attribute the transition fixes. So a Data without a version needs
+// nothing more for it, while another attribute written with it still does.
+func TestATransitionStatesTheReadValueOfWhatItFixes(t *testing.T) {
+	const (
+		data  = core.CanonicalID("d")
+		id    = core.CanonicalID("d.id")
+		state = core.CanonicalID("d.state")
+		memo  = core.CanonicalID("d.memo")
+	)
+	world := ir.World{
+		Semantics: []semantic.Namespace{{Data: []semantic.Data{{ID: data, Attributes: []semantic.Attribute{{ID: id}, {ID: state}, {ID: memo}}}}}},
+		Persistence: []persistence.Mapping{{SemanticData: data, PrimaryKey: []core.CanonicalID{id},
+			Columns: []persistence.ColumnMapping{{Attribute: id}, {Attribute: state}, {Attribute: memo}}}},
+		Applications: []application.Application{{ID: "app", Patterns: []application.Pattern{
+			{ID: "app.approve", Capability: "cap.approve", Transition: &application.Transition{Attribute: state, From: "draft", To: "approved"}},
+		}}},
+	}
+	effect := &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: data}
+	fixed := map[core.CanonicalID]string{state: "approved"}
+	draft, old := "draft", "old"
+	for name, tc := range map[string]struct {
+		values   map[core.CanonicalID]string
+		expected map[string]*string
+		refused  bool
+	}{
+		"the transition alone":          {map[core.CanonicalID]string{id: "1"}, map[string]*string{"d.state": &draft}, false},
+		"a memo with its read value":    {map[core.CanonicalID]string{id: "1", memo: "new"}, map[string]*string{"d.state": &draft, "d.memo": &old}, false},
+		"a memo without its read value": {map[core.CanonicalID]string{id: "1", memo: "new"}, map[string]*string{"d.state": &draft}, true},
+	} {
+		request := Request{Application: "app", Capability: "cap.approve", ExpectedState: tc.expected}
+		if err := refuseUnboundTransition(world, request, fixed); err != nil {
+			t.Fatalf("%s: the declared transition is bound: %v", name, err)
+		}
+		if err := mergeFixedValues(world, effect, tc.values, fixed); err != nil {
+			t.Fatal(err)
+		}
+		change, err := postgresEntityChange(world, effect, tc.values)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := applyPostgresExpectations(world, effect, change, request, nil); (err != nil) != tc.refused {
 			t.Errorf("%s: err=%v refused=%v", name, err, tc.refused)
 		}
 	}
