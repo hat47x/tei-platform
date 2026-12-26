@@ -117,7 +117,7 @@ for label,sql,line,want in (("database only",TN,U,one%("none",'"NOCASE"')),("map
     m=lite2(sql,line,M); ck("main names nothing: "+label,m[0]==2 and m[2].endswith("comparison(s)"),m)
     g=lite2(sql,line,B); ck("fix: "+label,g[0]==2 and g[1]=="" and g[2].endswith(W+want),g)
 g=lite2(TN,ux("u","note",NC),B); ck("following the message: the plan goes through and is empty",g[0]==0 and g[1]==[],g)
-g=lite2(T.replace("pid INTEGER, ",""),U,B); ck("control: another change is planned as before",g==lite2(T.replace("pid INTEGER, ",""),U,M) and g[0]==0 and len(g[1])==1,g)
+NP=T.replace("pid INTEGER, ","").replace("VALUES(7,1,","VALUES(7,"); g=lite2(NP,U,B); ck("control: another change is planned as before",g==lite2(NP,U,M) and g[0]==0 and len(g[1])==1,g)
 db=pg('CREATE TABLE o(id bigint NOT NULL, pid bigint, note TEXT, PRIMARY KEY(id)); CREATE UNIQUE INDEX u ON o(note COLLATE "C");')
 for who,x in (("main",M),("fix",B)):
     g=plan2("postgres",iws(U)[0],dsn(db),b=x); print("rec postgres",who,g)
