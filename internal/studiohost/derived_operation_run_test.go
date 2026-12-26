@@ -398,10 +398,7 @@ func TestTheEntranceRunsOnlyOperationsTheSurfaceDerived(t *testing.T) {
 // answer may say nothing was written. The same service failing by itself proves
 // nothing about the row and stays unknown.
 func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
-	versioned := filepath.Join(t.TempDir(), "workspace")
-	if err := os.CopyFS(versioned, os.DirFS(standardCRDWorkspace(t))); err != nil {
-		t.Fatal(err)
-	}
+	versioned := validationWorkspace(t)
 	for file, edit := range map[string][2]string{
 		"semantic/sales/order.tei": {"attribute status type std.code", "attribute status type std.code\n    attribute revision type std.integer"},
 		"databases/sales-core/persistence/order.tei": {"primary-key sales.order.order_id",
