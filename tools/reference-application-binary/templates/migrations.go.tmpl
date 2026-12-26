@@ -6,6 +6,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -36,6 +38,9 @@ type generatedMigration struct {
 	// states rather than only that a table exists.
 	TableColumns  []generatedTableColumns
 	MixedDialects bool
+	// Destructive describes the statements that remove or overwrite data, or that
+	// could not be classified. It is empty when the version has none.
+	Destructive string
 }
 
 // generatedTableColumns is one table's declared columns.
@@ -67,6 +72,7 @@ var generatedMigrations = []generatedMigration{
 			{{- end }}
 		},
 		MixedDialects: {{.MixedDialects}},
+		Destructive:   {{printf "%q" .Destructive}},
 	},
 	{{- end }}
 }
@@ -88,11 +94,15 @@ func ensureMigrationHistory(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// appliedMigrations reads what this database has applied.
+// appliedMigrations reads what this database has applied. A database without the
+// history table has applied nothing.
 func appliedMigrations(ctx context.Context, db *sql.DB) (map[string]string, error) {
 	applied := map[string]string{}
 	rows, err := db.QueryContext(ctx, `SELECT version, checksum FROM `+migrationHistoryTable)
 	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return applied, nil
+		}
 		return nil, fmt.Errorf("read migration history: %w", err)
 	}
 	defer rows.Close()
@@ -115,13 +125,7 @@ func appliedMigrations(ctx context.Context, db *sql.DB) (map[string]string, erro
 func unappliedMigrations(ctx context.Context, db *sql.DB) ([]string, error) {
 	applied, err := appliedMigrations(ctx, db)
 	if err != nil {
-		// A database without the history table has applied nothing; that is a
-		// state a caller reports, not a read failure to abort on.
-		if strings.Contains(err.Error(), "no such table") {
-			applied = map[string]string{}
-		} else {
-			return nil, err
-		}
+		return nil, err
 	}
 	var pending []string
 	for _, m := range generatedMigrations {
@@ -135,11 +139,9 @@ func unappliedMigrations(ctx context.Context, db *sql.DB) ([]string, error) {
 
 // applyMigrations applies the versions this database has not applied, and only
 // those. It records each one before moving on; a step that fails leaves no
-// history row for it.
-func applyMigrations(ctx context.Context, db *sql.DB) ([]string, error) {
-	if err := ensureMigrationHistory(ctx, db); err != nil {
-		return nil, err
-	}
+// history row for it. allowed names the versions that may remove or overwrite
+// data in this run.
+func applyMigrations(ctx context.Context, db *sql.DB, allowed map[string]bool) ([]string, error) {
 	applied, err := appliedMigrations(ctx, db)
 	if err != nil {
 		return nil, err
@@ -147,10 +149,19 @@ func applyMigrations(ctx context.Context, db *sql.DB) ([]string, error) {
 
 	// Refuse a definition this binary cannot apply before running any step,
 	// so a mixed or foreign-dialect migration leaves the database untouched.
+	unknown := map[string]bool{}
+	for version := range applied {
+		unknown[version] = true
+	}
+	var pending []generatedMigration
 	for _, m := range generatedMigrations {
+		delete(unknown, m.ID)
 		if _, ok := applied[m.ID]; ok {
 			if recorded := recordedChecksum(applied, m.ID); recorded != m.Checksum {
 				return nil, fmt.Errorf("migration %s was applied from a different definition (%s, the binary carries %s); reconcile the difference instead of re-applying", m.ID, recorded, m.Checksum)
+			}
+			if len(pending) != 0 {
+				return nil, fmt.Errorf("migration %s is not applied, but %s, which comes after it, is; applying it now could undo what %s did. If no database has applied %s, give it a name that comes after the applied ones", pending[0].ID, m.ID, m.ID, pending[0].ID)
 			}
 			continue
 		}
@@ -160,19 +171,59 @@ func applyMigrations(ctx context.Context, db *sql.DB) ([]string, error) {
 		if m.Dialect != targetDialect {
 			return nil, fmt.Errorf("migration %s is declared for %q; this binary's migrate applies %q only", m.ID, m.Dialect, targetDialect)
 		}
+		pending = append(pending, m)
+	}
+	if len(unknown) != 0 {
+		return nil, fmt.Errorf("the database has applied migration(s) this binary does not carry: %s; use a binary built from the Source that has them", strings.Join(slices.Sorted(maps.Keys(unknown)), ", "))
+	}
+	if len(pending) == 0 {
+		return nil, nil
+	}
+	if len(applied) == 0 {
+		// A database that starts empty holds nothing a version could destroy but
+		// what this run made, so no version has to be named.
+		if err := refuseObjectsWithoutHistory(ctx, db); err != nil {
+			return nil, err
+		}
+	} else {
+		var unnamed []string
+		for _, m := range pending {
+			if m.Destructive != "" && !allowed[m.ID] {
+				unnamed = append(unnamed, "-allow-destructive "+m.ID+"\n"+m.Destructive)
+			}
+		}
+		if len(unnamed) != 0 {
+			return nil, fmt.Errorf("nothing was applied: a version removes or overwrites what the database holds, or cannot be classified. To run it, name it:\n%s", strings.Join(unnamed, "\n"))
+		}
+	}
+	if err := ensureMigrationHistory(ctx, db); err != nil {
+		return nil, err
 	}
 
 	var newlyApplied []string
-	for _, m := range generatedMigrations {
-		if _, ok := applied[m.ID]; ok {
-			continue
-		}
+	for _, m := range pending {
 		if err := applyOneMigration(ctx, db, m); err != nil {
 			return newlyApplied, err
 		}
 		newlyApplied = append(newlyApplied, m.ID)
 	}
 	return newlyApplied, nil
+}
+
+// refuseObjectsWithoutHistory refuses a database that holds tables or other
+// objects while its history is empty: nothing shows that the versions were
+// written for them.
+func refuseObjectsWithoutHistory(ctx context.Context, db *sql.DB) error {
+	var name string
+	err := db.QueryRowContext(ctx, `SELECT name FROM sqlite_master
+		WHERE name <> ? COLLATE NOCASE AND name NOT LIKE 'sqlite\_%' ESCAPE '\' LIMIT 1`, migrationHistoryTable).Scan(&name)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read whether the database is empty: %w", err)
+	}
+	return fmt.Errorf("the database holds %q but no migration history, so nothing shows that the versions were written for it; nothing was applied. This migrate starts from an empty database only", name)
 }
 
 // applyOneMigration runs one version's steps and records it. The history row

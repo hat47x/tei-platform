@@ -33,11 +33,10 @@ SQLite の `ALTER TABLE` は以下の変更に制限される:
 - `RENAME COLUMN` (3.25.0+)
 - `ADD CONSTRAINT` / `DROP CONSTRAINT` / `ALTER COLUMN TYPE` は不可
 
-**TEIの扱い**: `plan-migration -provider sqlite` は、`ALTER TABLE` と索引の文でできる変更だけをSQLにし、
-残りは対象の名前を出して断る。変更ごとの可否は[方言の制限](SQL_DIALECT_LIMITATIONS_2026-11.md)の§4c、
-外部キーと一意制約は下の§4.3にある。表を作り直すSQLの部品はあるが、`plan-migration` は使わない。
-写像に無い列を残す規則（[往復の設計](DATA_MODEL_PHYSICAL_DB_ROUNDTRIP_2026-12.md)の§5.2）と両立しないためである。
-書かれた版をどの入口で適用できるかは、同じ文書の§5.3にある。
+**safe default**: TEI の `schemadiff` / `plan-migration` は、
+PostgreSQL の完全な DDL を前提に設計されている。SQLite に対しては、
+変更検出結果を「破壊的変更」として報告し、実際の migration は手動または
+専用の SQLite 移行ツール（例: `golang-migrate` の SQLite 方言）へ委譲する。
 
 ## 4. 外部キーと一意制約
 

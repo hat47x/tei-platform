@@ -267,6 +267,7 @@ func TestL5GenerationRefusesWhatMigrateCannotCarryOut(t *testing.T) {
 		{"a second data step of another dialect", "sales_core", data + step("data", "postgres"), "at most one"},
 		{"parent", "sales_core", "    parent " + l5MigrationID + "\n" + data, "parent"},
 		{"based-on", "sales_core", "    based-on \"sha256:0\"\n" + data, "based-on"},
+		{"a step that ends the transaction", "sales_core", "    data sql sqlite {\n        DELETE FROM orders; COMMIT;\n    }\n", "COMMIT"},
 		{"the other database of the application", "master_data", data, "one database"},
 		{"PostgreSQL", "master_data", "    parent " + l5MigrationID + "\n" + step("data", "postgres") + step("data", "postgres"), ""},
 	} {
@@ -523,5 +524,97 @@ func l5WriteViolationMigration(t *testing.T, migrationsDir, dataSQL string) {
 		"    verify sql sqlite violations {\n        SELECT id FROM orders WHERE note IS NULL;\n    }\n}\n"
 	if err := os.WriteFile(filepath.Join(migrationsDir, l5MigrationID, "migration.tei"), []byte(body), 0o644); err != nil {
 		t.Fatalf("write violation migration: %v", err)
+	}
+}
+
+// migrate stops before it runs any statement when it cannot show that the
+// versions fit the database (ADR-0049, decisions 1 to 3).
+func TestL5MigrateStopsBeforeItRunsAnything(t *testing.T) {
+	if os.Getenv("GOOS") != "" || os.Getenv("GOARCH") != "" {
+		t.Skip("requires native generated-binary execution")
+	}
+	const first, drop = l5MigrationID, "20261211_002"
+	ws := l5SQLiteWorkspace(t)
+	l5WriteMigration(t, filepath.Join(ws, "databases", "sales-core", "migrations"), drop, `DROP TABLE orders;`)
+	binary := l5Build(t, ws)
+	// database makes a database by running migrate on an empty one, unless
+	// migrated is false, and then the given statements.
+	database := func(t *testing.T, migrated bool, statements ...string) string {
+		t.Helper()
+		dsn := filepath.Join(t.TempDir(), "guard.db")
+		if migrated {
+			// A database that starts empty needs no version named.
+			if out, err := l5Run(t, binary, dsn, "migrate"); err != nil {
+				t.Fatalf("migrate an empty database: %v, %s", err, out)
+			}
+		}
+		db, err := sql.Open("sqlite", dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		for _, statement := range statements {
+			if _, err := db.Exec(statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
+		}
+		return dsn
+	}
+	// contents is every object with its definition, and the history.
+	contents := func(t *testing.T, dsn string) string {
+		t.Helper()
+		db, err := sql.Open("sqlite", dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var all string
+		if err := db.QueryRow(`SELECT group_concat(name || ':' || coalesce(sql, ''), char(10)) FROM (SELECT * FROM sqlite_master ORDER BY name)`).Scan(&all); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(all, "tei_migration_history") {
+			var versions string
+			if err := db.QueryRow(`SELECT coalesce(group_concat(version), '') FROM (SELECT version FROM tei_migration_history ORDER BY version)`).Scan(&versions); err != nil {
+				t.Fatal(err)
+			}
+			all += "\n" + versions
+		}
+		return all
+	}
+	// The second version is pending on a database that holds a row.
+	beforeDrop := []string{`DELETE FROM tei_migration_history WHERE version = '` + drop + `'`, `CREATE TABLE orders (id TEXT PRIMARY KEY)`, `INSERT INTO orders VALUES ('o1')`}
+
+	for _, tc := range []struct {
+		name, dsn string
+		args      []string
+		want      string
+	}{
+		{"tables without history", database(t, false, `CREATE TABLE legacy (id TEXT)`), nil, "legacy"},
+		{"a view without history", database(t, false, `CREATE VIEW v AS SELECT 1 AS one`), nil, "no migration history"},
+		{"tables without history, even when named", database(t, false, `CREATE TABLE legacy (id TEXT)`), []string{"-allow-destructive", drop}, "legacy"},
+		{"destructive and not named", database(t, true, beforeDrop...), nil, "-allow-destructive " + drop},
+		{"another version named", database(t, true, beforeDrop...), []string{"-allow-destructive", first}, "-allow-destructive " + drop},
+		{"a later version is applied", database(t, true, `DELETE FROM tei_migration_history WHERE version = '`+first+`'`), nil, first + " is not applied"},
+		{"history of an unknown version", database(t, true, `INSERT INTO tei_migration_history VALUES ('20991231_001', 'sha256:0', '', 'native')`), nil, "20991231_001"},
+		{"an argument migrate does not take", database(t, true, beforeDrop...), []string{drop}, "does not take"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := contents(t, tc.dsn)
+			out, err := l5Run(t, binary, tc.dsn, append([]string{"migrate"}, tc.args...)...)
+			if err == nil || !strings.Contains(out, tc.want) {
+				t.Fatalf("err = %v, want a refusal that says %q:\n%s", err, tc.want, out)
+			}
+			if after := contents(t, tc.dsn); after != before {
+				t.Fatalf("the refused run changed the database:\n%s\nwas:\n%s", after, before)
+			}
+		})
+	}
+
+	named := database(t, true, beforeDrop...)
+	if out, err := l5Run(t, binary, named, "migrate", "-allow-destructive", drop); err != nil || !strings.Contains(out, "applied "+drop) {
+		t.Fatalf("the named version did not run: %v, %s", err, out)
+	}
+	if strings.Contains(contents(t, named), "orders:") {
+		t.Fatal("the named version did not remove its table")
 	}
 }
