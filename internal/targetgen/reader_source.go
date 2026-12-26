@@ -384,6 +384,9 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 				continue
 			}
 			text := formatCell(cell, columnTypes[position[column.Column]].DatabaseTypeName())
+			if columnTypes[position[column.Column]].DatabaseTypeName() == "BPCHAR" {
+				text = strings.TrimRight(text, " ")
+			}
 			row[column.Attribute] = &text
 		}
 		if len(readerKeyAttributes) != 0 {
@@ -490,11 +493,6 @@ func readerPhysicalReadQualifies(ctx context.Context, tx *sql.Tx) (bool, string)
 // or reinterpret it. The driver hands a day over as a moment, so the column's
 // type says which of the two the database holds.
 func formatCell(cell any, databaseType string) string {
-	// The driver pads a char(n) value with blanks the database does not compare
-	// or measure. varchar and text keep theirs: they are data.
-	if databaseType == "BPCHAR" {
-		return strings.TrimRight(formatCell(cell, ""), " ")
-	}
 	switch value := cell.(type) {
 	case []byte:
 		return string(value)
