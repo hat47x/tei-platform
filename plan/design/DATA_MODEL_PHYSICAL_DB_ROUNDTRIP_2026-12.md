@@ -143,7 +143,9 @@ ALTER TABLE public.tei_migration_history ADD COLUMN server_identity text NOT NUL
 
 **履歴は生成物自身が持つ。** バイナリは `tei_migration_history`（version・checksum・applied_at・tool）を持ち、checksum は宣言の steps（dialect と各SQL、`expect`の件数）を正規化したハッシュである。同じ版IDでも steps が変われば別の定義として扱う。
 
-**適用の規則。** 未適用の版だけを宣言順に適用する。1版を1トランザクションで実行し、schema step・data step・verify step（`expect <count>` を測って照合）の後、宣言した表と宣言した列が実スキーマにあることを同じトランザクションで確かめてから履歴行を書く。失敗した版は履歴行を残さない。適用済みの版の checksum が違えば再適用せず拒否し、step 間で dialect が混在する版・この binary が適用できない dialect の版は**何も実行する前に**拒否する。
+**適用の規則。** 未適用の版だけをフォルダー名の順に適用する。1版を1トランザクションで実行し、schema step・data step・verify step（`expect <count>` を測って照合）の後、宣言した表と宣言した列が実スキーマにあることを同じトランザクションで確かめてから履歴行を書く。失敗した版は履歴行を残さない。適用済みの版の checksum が違えば再適用せず拒否し、step 間で dialect が混在する版・この binary が適用できない dialect の版は**何も実行する前に**拒否する。
+
+**適用できないと分かる版やDBは、実行する前に断る。** 宣言どおりに扱えない版は、生成の時点で断る。DBの状態が版と合わないときは、`migrate` が1つも実行せずに止まる。どちらも、条件の一覧は[生成器のREADME](../../tools/reference-application-binary/README.md)が正本である。破壊的な文かどうかはTEIが生成の時点で分類し、生成アプリは結果だけを持つ。生成アプリにSQLを読む部品を増やさず、`tei migration-apply` と同じ関数（`migration.DestructiveStatements`）で決めるためである。
 
 **未適用がある DB への通常操作。** `query` と `command` は「未適用の版がある。`<app> migrate` を先に実行せよ」と返して止まる。ただし案内はこの binary が適用できる dialect の版に限る: 参照Workspaceの移行は PostgreSQL 宣言なので、SQLite の生成バイナリでは案内せず、`migrate` 自体が dialect 不一致で拒否する（案内と実行が食い違わない）。
 
@@ -152,6 +154,38 @@ ALTER TABLE public.tei_migration_history ADD COLUMN server_identity text NOT NUL
 **生成アプリは instruction を実行しない。** 散文は呼び出し側の仕事であり、生成バイナリは `migrate` で schema・data・verify だけを扱う。宣言に `instruction` ブロックがあっても生成はそれを読み飛ばし、生成コードへ持ち込まない（生成物に散文が混ざらないことは試験で固定する）。
 
 **生成物は TEI を import しない。** 履歴と判定はテンプレートに埋め込まれたコードで閉じる。L5 の検収（生成バイナリが独立に適用すること）と verify の検収は別々に記録する。
+
+### 5.2. 版を適用する入口ごとの検査
+
+[ADR-0049](../adr/0049-native-versioned-migration-and-deployment-scope.md)は適用の本体を一つにすると決めたが、2026-12-26の時点では入口が二つあり、確かめることが違う。「なし」は、その入口では検査せずに進むことを表す。
+
+| 確かめること | `tei migration-apply -version`（PostgreSQL） | 生成アプリの `migrate`（SQLite） |
+| --- | --- | --- |
+| 同じ版を、違う内容で適用していないか | 断る | 断る |
+| `parent` がすべて適用済みか | 断る | `parent` のある版は生成時に断る |
+| `based-on` と今のDBが一致するか | 断る | `based-on` のある版は生成時に断る |
+| `based-on` の無い版で、表があるのに履歴が無い | 断る（[#9396](https://github.com/hat47x/tei-platform/pull/9396)） | 断る（[#9469](https://github.com/hat47x/tei-platform/pull/9469)）。ビューなど、表以外のものも数える |
+| `parent` も `based-on` も無い版が、版名の順に反する | 前の版が未適用か、後の版が適用済みなら断る（[#9404](https://github.com/hat47x/tei-platform/pull/9404)） | 後の版が適用済みなら断る（[#9469](https://github.com/hat47x/tei-platform/pull/9469)）。前の版が未適用なら、先に適用する |
+| 破壊的な文か、分類できない文を含む版を、名指ししたか | 断る。履歴も表も無いDBに適用する最初の版では求めない | 同じ（[#9469](https://github.com/hat47x/tei-platform/pull/9469)） |
+| 版の中で、トランザクションを区切っていないか | 断る | 生成時に断る（[#9469](https://github.com/hat47x/tei-platform/pull/9469)） |
+| 履歴にあってSourceに無い版 | なし。上の順序の検査に当たるときだけ断る | 断る（[#9469](https://github.com/hat47x/tei-platform/pull/9469)） |
+| 接続先のサーバーが履歴と同じか | 断る。§5の限界がある | 対象外 |
+| `verify` の宣言と測定値 | 断る | 断る |
+| 適用した後のDBの形 | なし | 版に書いた表と列があるかだけ |
+
+どちらの入口も、一つの版を一つのトランザクションで実行し、失敗した版の履歴を残さない。`tei migration-apply` には、計画のJSONを入力にする `-plan` の経路も残っている。
+
+**名指しの確認が保証しないこと。** 確認は、版に書かれた文だけを見る。
+
+- 追加と分かる文だけを、名指しなしで通す。`CREATE` で通すのは、表・索引・ビューなど、作るだけでは行が消えないものに限る。トリガーや関数を作る文は、本体を読まずに名指しを求める。
+- 既存のDBで、`INSERT` や `SELECT` が動かすトリガー・関数・`ON CONFLICT` の働きは検査しない。名指しなしで通った版でも、行が消えることはある。
+- `migrate` が版の間に確かめるのは、履歴の件数だけである。その間にほかのプログラムが行を書き込んでも止まらず、名指しした版はその行も消す。
+
+ADR-0049が求めていて、まだ実装していないものは次の三つである。進め方は[#7154](https://github.com/hat47x/tei-platform/issues/7154)で扱う。
+
+- 履歴にあってSourceに無い版を、`tei migration-apply` でも断る（決定2）。
+- すべての版を適用した後に観測し直し、モデルと比べる（決定2）。どちらの入口にも無い。生成アプリの `migrate` が見るのは、版に書いた表と列の有無だけである。
+- 専有を宣言して、空のDBから始めた実行の全版で名指しを省く（決定3）。それまでは、開発やCIの専用のDBでも、2つ目からの破壊的な版に名指しが要る。
 
 ## 6. 逆解析：候補モデルと、引き継げなかったものの報告
 

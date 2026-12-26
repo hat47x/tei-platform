@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"tei/internal/database/providers/postgres"
+	"tei/internal/database/providers/sqlite"
 	"tei/internal/environment"
 )
 
@@ -41,6 +42,19 @@ func DestructiveStatements(provider environment.DatabaseProvider, version string
 	case environment.ProviderPostgres:
 		for _, block := range blocks {
 			statements, err := postgres.MigrationStatements(block)
+			if err != nil {
+				return nil, fmt.Errorf("migration %s: %w", version, err)
+			}
+			for _, one := range statements {
+				if one.Reason != "" {
+					out = append(out, DestructiveStatement{Version: version, Verb: one.Verb, Reason: one.Reason, SQL: one.SQL})
+				}
+			}
+		}
+		return out, nil
+	case environment.ProviderSQLite:
+		for _, block := range blocks {
+			statements, err := sqlite.MigrationStatements(block)
 			if err != nil {
 				return nil, fmt.Errorf("migration %s: %w", version, err)
 			}

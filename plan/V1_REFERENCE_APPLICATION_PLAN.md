@@ -63,7 +63,7 @@
 
 参照アプリケーションは`sales_core`（更新を伴う業務DB）と`master_data`（外部の読取対象）を宣言しますが、生成単一バイナリが両者の実Instance・Provider・管理責任を正しく選べることは、現時点では受入済みではありません。
 
-現行mainの`tools/reference-application-binary/templates/main.go.tmpl`は、通常の`query`／`command`／`validate`から`applyMigrations`を無条件に呼び出していました。`migrations.go.tmpl`は全WorkspaceのSchema SQLのみを逐次実行し、参照定義のPostgreSQL SQLをSQLite固定接続へ渡す不一致もあります。こうした動作を第1版の正式なDB移行方式には採用しません。
+現行mainの`tools/reference-application-binary/templates/main.go.tmpl`は、通常の`query`／`command`／`validate`から`applyMigrations`を無条件に呼び出していました。`migrations.go.tmpl`は全WorkspaceのSchema SQLのみを逐次実行し、参照定義のPostgreSQL SQLをSQLite固定接続へ渡す不一致もあります。こうした動作を第1版の正式なDB移行方式には採用しません。2026-12-26の時点では、通常の操作は移行を実行せず、`migrate` だけが版を適用します。今の動作は[データモデルと物理DBの往復](design/DATA_MODEL_PHYSICAL_DB_ROUNDTRIP_2026-12.md)の§5.1、確かめることは同じ文書の§5.2にあります。
 
 [Issue #4657](https://github.com/hat47x/tei-platform/issues/4657) の最初の修正では、**通常業務操作の暗黙DDL／DB作成を止める**ことに範囲を限定します。生成後のバイナリをGitなし・別Processで実行し、未存在SQLiteファイルの不作成、既存DBでのQuery／Command、DB非依存Validation、Schema不変、Provider不一致の移行SQLが実行されないことを確認します。安全な接続を検証できても、DB Release全体の互換性・History完全性・現在Grantは証明されません。
 

@@ -65,12 +65,12 @@ func TestModelRevisionFollowsTheContent(t *testing.T) {
 	if migrated == first {
 		t.Fatal("the revision did not change with the SQL of a migration")
 	}
-	db := filepath.Join(ws, "databases", "sales-core", "database.tei")
+	db := filepath.Join(ws, "databases", "master-data", "database.tei")
 	source, err := os.ReadFile(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed := strings.Replace(string(source), "ownership managed-here", "ownership external", 1)
+	changed := strings.Replace(string(source), "ownership external-observed", "ownership managed-here", 1)
 	if changed == string(source) {
 		t.Fatal("the fixture no longer declares the ownership this test changes")
 	}
