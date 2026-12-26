@@ -1516,17 +1516,18 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		expect(p.selectedDB, original)
 		expect(p.otherDB, other)
 	}
-	// Replay neither the update nor its current version. Each negative probe
-	// asks the real generated endpoint for a differently bound attempt.
-	for _, change := range []struct{ field, value string }{
-		{"unit_price", "36"}, {"expectedVersion", "3"}, {"expected", "26"},
-	} {
-		body := map[string]any{"order_line_id": "3", "unit_price": "35", "expectedVersion": "2", "expected": map[string]string{"unit_price": "25"}}
-		if change.field == "expected" {
-			body["expected"] = map[string]string{"unit_price": change.value}
-		} else {
-			body[change.field] = change.value
-		}
+	// The receipt names the row, which its applied change already does, and
+	// stands a digest in for the price, the price read and the version.
+	var kept string
+	if err := p.selectedDB.QueryRow("select convert_from(resume_request,'UTF8') from public.tei_update_receipts where operation_id=$1", attempt).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`^\{"key":\{"order_line_id":"3"\},"requestDigest":"[0-9a-f]{64}"\}$`).MatchString(kept) {
+		t.Fatalf("the receipt keeps more than the key and a digest: %s", kept)
+	}
+	// ask sends a lookup without the browser. The generated endpoint answers it.
+	ask := func(body map[string]any, wantStatus int, want string) {
+		t.Helper()
 		raw, err := json.Marshal(body)
 		if err != nil {
 			t.Fatal(err)
@@ -1545,14 +1546,26 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		response.Body.Close()
 		select {
 		case status := <-p.lookupResults:
-			if response.StatusCode != 502 || status != "409 LOOKUP_NOT_RECORDED" {
-				t.Fatalf("altered %s confirmed or wrong refusal: %s / %s", change.field, response.Status, status)
+			if response.StatusCode != wantStatus || strings.TrimSpace(status) != want {
+				t.Fatalf("lookup %v: %s / %s, want %d / %s", body, response.Status, status, wantStatus, want)
 			}
 		default:
-			t.Fatal("altered input did not reach Host")
+			t.Fatal("the lookup did not reach Host")
 		}
 		p.assertDB(2)
-		t.Logf("changed %s with same attempt refused", change.field)
+	}
+	stated := func() map[string]any {
+		return map[string]any{"order_line_id": "3", "unit_price": "35", "expectedVersion": "2", "expected": map[string]string{"unit_price": "25"}}
+	}
+	// Replay neither the update nor its current version. Each negative probe
+	// asks the real generated endpoint for a differently bound attempt.
+	for field, value := range map[string]any{
+		"unit_price": "36", "expectedVersion": "3", "expected": map[string]string{"unit_price": "26"},
+	} {
+		body := stated()
+		body[field] = value
+		ask(body, http.StatusBadGateway, "409 LOOKUP_NOT_RECORDED")
+		t.Logf("changed %s with same attempt refused", field)
 	}
 	p.target.Store(p.otherHost)
 	lookup("same-tab", "409 WRITER_MISMATCH", true, false)
@@ -1574,23 +1587,44 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	lookup("missing", "409 LOOKUP_NOT_RECORDED", false, true)
 	insert(p.selectedDB)
 	remove(p.otherDB)
-	// Preserve the stored identity, owner and result. Only the request used
-	// to recover the original input is changed to another valid unit price.
-	const alterPrice = `update public.tei_update_receipts r
-		set resume_request=convert_to(jsonb_set(convert_from(resume_request,'UTF8')::jsonb,
-			'{unit_price}', '"36"'::jsonb, false)::text,'UTF8')
-		where operation_id=$1 and convert_from(resume_request,'UTF8')::jsonb->>'unit_price'='35'
-		returning to_jsonb(r)::text`
-	if err := p.selectedDB.QueryRow(alterPrice, attempt).Scan(&expectedReceipt); err != nil || expectedReceipt == saved {
-		t.Fatalf("could not change the stored unit price: %v", err)
+	// Preserve the stored identity, owner and result. Only what a resumed
+	// lookup reads is changed, to another line of the same order.
+	alter := func(path, value string) {
+		t.Helper()
+		if err := p.selectedDB.QueryRow(`update public.tei_update_receipts r
+			set resume_request=convert_to(jsonb_set(convert_from(resume_request,'UTF8')::jsonb,
+				$2::text[], to_jsonb($3::text), false)::text,'UTF8')
+			where operation_id=$1 returning to_jsonb(r)::text`, attempt, path, value).Scan(&expectedReceipt); err != nil || expectedReceipt == saved {
+			t.Fatalf("could not change the stored %s: %v", path, err)
+		}
 	}
+	restore := func() {
+		t.Helper()
+		if _, err := p.selectedDB.Exec(`update public.tei_update_receipts
+			set resume_request=(jsonb_populate_record(null::public.tei_update_receipts,$2::jsonb)).resume_request
+			where operation_id=$1`, attempt, saved); err != nil {
+			t.Fatal(err)
+		}
+		expectedReceipt = saved
+	}
+	alter("{key,order_line_id}", "4")
 	lookup("altered", "409 LOOKUP_NOT_RECORDED", true, false)
-	if _, err := p.selectedDB.Exec(`update public.tei_update_receipts
-		set resume_request=(jsonb_populate_record(null::public.tei_update_receipts,$2::jsonb)).resume_request
-		where operation_id=$1`, attempt, saved); err != nil {
+	restore()
+	resume := map[string]any{"resume": true}
+	alter("{requestDigest}", strings.Repeat("0", 64))
+	ask(resume, http.StatusBadGateway, "409 LOOKUP_NOT_RECORDED")
+	restore()
+	// Clearing the column after a retention period ends the lookup from another
+	// tab. It never says that the save did not happen, and the original request
+	// still confirms it from the rest of the receipt.
+	if _, err := p.selectedDB.Exec("update public.tei_update_receipts set resume_request=null where operation_id=$1", attempt); err != nil {
 		t.Fatal(err)
 	}
-	expectedReceipt = saved
+	ask(resume, http.StatusBadGateway, "409 LOOKUP_NOT_RECORDED")
+	ask(stated(), http.StatusOK, "200 LOOKUP_CONFIRMED")
+	restore()
+	ask(resume, http.StatusOK, "200 LOOKUP_CONFIRMED")
+	t.Log("cleared resume_request: another tab gets no result, the original request still confirms")
 	lookup("signed-out", "401", true, false)
 	p.target.Store(p.deniedHost)
 	lookup("revoked", "403", true, false)
