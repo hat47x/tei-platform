@@ -11,22 +11,40 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 
 
+# The reference workspace can write sales.order through two databases, so no
+# write operation is derived for it (#9412).
 EXPECTED_OPERATIONS = (
     "ledger.list.sales.note",
     "ledger.list.sales.order",
     "ledger.read.sales.order",
-    "ledger.create.sales.order",
-    "ledger.update.sales.order",
 )
 EXPECTED_GAPS = (
     "sales.note/create/missing-semantics",
     "sales.note/read/missing-semantics",
+    "sales.order/create/conflict",
     "sales.order/list/conflict",
+    "sales.order/update/conflict",
+)
+# The same workspace without the archive requirement has one writer.
+ARCHIVE_REQUIREMENT = (
+    "    database archive {\n"
+    "        target sales_archive\n"
+    "        access write\n"
+    "    }\n"
+)
+SINGLE_WRITER_OPERATIONS = EXPECTED_OPERATIONS + (
+    "ledger.create.sales.order",
+    "ledger.update.sales.order",
+)
+SINGLE_WRITER_GAPS = (
+    "sales.note/create/missing-semantics",
+    "sales.note/read/missing-semantics",
     "sales.order/retire/missing-input",
 )
 
@@ -51,6 +69,16 @@ def invoke(binary: Path, *args: str) -> subprocess.CompletedProcess[str]:
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise AssertionError(message)
+
+
+def require_derivation(surface: dict, operations: tuple, gaps: tuple) -> None:
+    got = tuple(item["id"] for item in surface["operations"])
+    require(got == operations, f"operation expectation mismatch: {list(got)}")
+    got_gaps = tuple(
+        "/".join((item["target"], item["kind"], item["reason"]))
+        for item in surface["gaps"]
+    )
+    require(got_gaps == gaps, f"gap expectation mismatch: {got_gaps}")
 
 
 def main() -> None:
@@ -93,20 +121,14 @@ def main() -> None:
     rule = surface.get("rule", {})
     require(rule.get("id") == "tei.operation-surface/standard-crud",
             "wrong derivation rule")
-    require(rule.get("version") == "v5" and bool(rule.get("fingerprint")),
+    require(rule.get("version") == "v7" and bool(rule.get("fingerprint")),
             "rule version/fingerprint missing")
     require(bool(surface.get("authorityLimits")),
             "surface must explicitly deny being runtime authority")
 
     operations = surface["operations"]
     gaps = surface["gaps"]
-    require(tuple(item["id"] for item in operations) == EXPECTED_OPERATIONS,
-            f"operation expectation mismatch: {[item['id'] for item in operations]}")
-    got_gaps = tuple(
-        "/".join((item["target"], item["kind"], item["reason"]))
-        for item in gaps
-    )
-    require(got_gaps == EXPECTED_GAPS, f"gap expectation mismatch: {got_gaps}")
+    require_derivation(surface, EXPECTED_OPERATIONS, EXPECTED_GAPS)
     require(all(item.get("detail") for item in gaps), "gap explanation missing")
     require(surface["summary"]["operations"] == len(operations),
             "summary operation count mismatch")
@@ -118,6 +140,18 @@ def main() -> None:
         operation = by_id[key]
         require(operation["autonomy"] == "unattended" and not operation.get("effects"),
                 f"read derivation changed: {key}")
+
+    with tempfile.TemporaryDirectory(prefix="tei-action-surface-one-writer-") as directory:
+        copied = Path(directory) / "workspace"
+        shutil.copytree(workspace, copied)
+        application = copied / "applications" / "ledger" / "application.tei"
+        text = application.read_text(encoding="utf-8")
+        require(text.count(ARCHIVE_REQUIREMENT) == 1, "expected one archive requirement")
+        application.write_text(text.replace(ARCHIVE_REQUIREMENT, ""), encoding="utf-8")
+        single = json.loads(invoke(
+            binary, "operations", "-workspace", str(copied), "-application", "ledger").stdout)
+    require_derivation(single, SINGLE_WRITER_OPERATIONS, SINGLE_WRITER_GAPS)
+    by_id = {item["id"]: item for item in single["operations"]}
     for kind, binding in (("create", "sales.order.register"),
                           ("update", "sales.order.cancel")):
         op = by_id[f"ledger.{kind}.sales.order"]

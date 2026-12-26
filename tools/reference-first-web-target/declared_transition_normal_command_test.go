@@ -10,6 +10,7 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -25,6 +26,7 @@ import (
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 	webcomposition "tei/reference/web-composition/go-host"
+	"tei/tools/internal/postgresdb"
 	operationresultdisplay "tei/tools/reference-operation-result-display"
 )
 
@@ -346,13 +348,18 @@ func buildDetailGuardBinaries(t *testing.T) detailGuardBuild {
 // generated application.
 func (b detailGuardBuild) generate(t *testing.T, root string) string {
 	t.Helper()
+	return b.generateOperation(t, root, detailGuardOperation)
+}
+
+func (b detailGuardBuild) generateOperation(t *testing.T, root, operation string) string {
+	t.Helper()
 	dest := filepath.Join(t.TempDir(), "app")
 	out, err := exec.Command(b.cli, "target",
 		"-workspace", root, "-out", dest, "-module", "example.com/detail-guard-proof",
 		"-reader", "sales_core/sales_core.order/find_by_id/sql/postgres",
 		"-detail-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
 		"-detail-input", "order_id=sales.order.order_id",
-		"-operation", detailGuardOperation, "-build", "-no-checkout",
+		"-operation", operation, "-build", "-no-checkout",
 	).CombinedOutput()
 	if err != nil {
 		t.Fatalf("tei target: %v\n%s", err, out)
@@ -995,6 +1002,101 @@ func TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown(
 	})
 }
 
+const dayFormOperation = "order_entry.update.sales.order"
+
+// dayFormWorkspace turns the reference approval into an ordinary update of the
+// order's day, offered on the list row or, with guard, from the detail header.
+func dayFormWorkspace(t *testing.T, guard bool) string {
+	t.Helper()
+	root := detailGuardWorkspace(t, guard, false)
+	status, day := "            input status sales.order.status\n", "            input ordered_on sales.order.ordered_on\n"
+	for path, edits := range map[string][]string{
+		"semantic/sales/order-approval-actions.tei": {
+			"    input status sales.order_status\n    outcome approved sales.order\n", "    input ordered_on std.date\n    output sales.order\n"},
+		"applications/order-entry/patterns/order-transition-record.tei": {status, day},
+		"applications/order-entry/patterns/approve-order-reference.tei": {status, day, "    transition sales.order.status from draft -> approved\n", ""},
+		"databases/sales-core/contracts/order.tei":                      {"write sales.order.status", "write sales.order.ordered_on"},
+		"databases/sales-core/query-realizations/order-find-by-id.sql":  {"    status,\n", "    status,\n    ordered_on,\n"},
+		"databases/sales-core/query-realizations/order-find-by-id.tei": {
+			"        column status -> sales.order.status\n", "        column status -> sales.order.status\n        column ordered_on -> sales.order.ordered_on\n"},
+	} {
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		for i := 0; i < len(edits); i += 2 {
+			if strings.Count(text, edits[i]) != 1 {
+				t.Fatalf("%s does not hold %q exactly once", path, edits[i])
+			}
+			text = strings.Replace(text, edits[i], edits[i+1], 1)
+		}
+		if err := os.WriteFile(full, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// A person who changes nothing about a day saves the day the page shows, so the
+// page must show it in the form the operation reads.
+func theGeneratedPageShowsADayTheOperationAccepts(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	build := buildDetailGuardBinaries(t)
+	for name, guard := range map[string]bool{"list row": false, "guarded header": true} {
+		t.Run(name, func(t *testing.T) {
+			root := dayFormWorkspace(t, guard)
+			host := buildGuardWiring(t, root, dayFormOperation, normalStartTransitionAction, db, nil)
+			server := httptest.NewServer(host.wiring.Handler)
+			t.Cleanup(server.Close)
+			chain := startDetailGuardApp(t, build.generateOperation(t, root, dayFormOperation),
+				detailGuardHost{address: strings.TrimPrefix(server.URL, "http://")})
+			for _, scene := range []struct{ stored, entered, compared, saved string }{
+				{"2026-11-05", "", "", "2026-11-05"},
+				{"2026-11-05", "2026-11-06", "", "2026-11-06"},
+				// An application generated before this form keeps stating the moment.
+				{"2026-11-05", "2026-11-06", "2026-11-05T00:00:00Z", "2026-11-06"},
+				{"10000-01-02", "2026-11-06", "", "2026-11-06"},
+				{"infinity", "2026-11-06", "", "2026-11-06"},
+			} {
+				detailGuardExec(t, db, `update public.orders set row_version = 1, ordered_on = '`+scene.stored+`' where order_id = 1001`)
+				page := chain.listPage
+				if guard {
+					page = chain.detailPage
+				}
+				form := detailGuardFormBody.FindStringSubmatch(page(t))
+				if form == nil {
+					t.Fatalf("stored %s: the page offers no form", scene.stored)
+				}
+				var body map[string]any
+				if err := json.Unmarshal([]byte(html.UnescapeString(form[1])), &body); err != nil {
+					t.Fatal(err)
+				}
+				expected, _ := body["expected"].(map[string]any)
+				if body["ordered_on"] != scene.stored || expected["ordered_on"] != scene.stored {
+					t.Fatalf("stored %s: the page states %v", scene.stored, body)
+				}
+				if scene.entered != "" {
+					body["ordered_on"] = scene.entered
+				}
+				if scene.compared != "" {
+					expected["ordered_on"] = scene.compared
+				}
+				code, answer := host.send(t, chain.appURL, body)
+				var saved string
+				if err := db.QueryRow(`select to_char(ordered_on, 'YYYY-MM-DD') || ' v' || row_version from public.orders where order_id = 1001`).Scan(&saved); err != nil {
+					t.Fatal(err)
+				}
+				if code != http.StatusOK || saved != scene.saved+" v2" {
+					t.Fatalf("stored %s, entered %q: %d %+v, the row holds %s", scene.stored, scene.entered, code, answer, saved)
+				}
+			}
+		})
+	}
+}
+
 // PostgreSQL pads a char(n) value; the padding is not part of what was shown.
 func TestTheDeclaredDetailGuardComparesFixedLengthText(t *testing.T) {
 	db := normalStartDB(t)
@@ -1007,6 +1109,9 @@ func TestTheDeclaredDetailGuardComparesFixedLengthText(t *testing.T) {
 	t.Run("unchanged applies", func(t *testing.T) {
 		detailGuardReset(t, db)
 		body := chain.guardedBody(t)
+		if shown, _ := body["expected"].(map[string]any); shown["status"] != "draft" {
+			t.Fatalf("the header states %q, want draft without its padding", shown["status"])
+		}
 		before := guardRows(t, independent)
 		code, answer := chain.submit(t, chain.appURL, body)
 		detailGuardApplied(t, independent, before, code, answer)
@@ -1023,8 +1128,11 @@ func TestTheDeclaredDetailGuardComparesFixedLengthText(t *testing.T) {
 }
 
 // Lines holding a day and a moment are guarded too (#9009). The application's
-// session runs in another time zone than the Host's.
+// session runs in another time zone than the Host's, and the database is set to a
+// DateStyle other than ISO for both.
 func TestTheDeclaredDetailGuardComparesDaysAndMoments(t *testing.T) {
+	t.Run("the generated page shows a day the operation accepts", theGeneratedPageShowsADayTheOperationAccepts)
+
 	db := normalStartDB(t)
 	normalStartLineTables(t, db)
 	detailGuardExec(t, db, `alter table public.order_lines add column received_at timestamptz`)
@@ -1051,14 +1159,26 @@ func TestTheDeclaredDetailGuardComparesDaysAndMoments(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	host := build.hostCommand(t, root, os.Getenv("TEI_TEST_POSTGRES_DSN"))
-	startDetailGuardProcess(t, host.cmd, host.address, host.stderr)
 	parsed, err := url.Parse(os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	if err != nil {
 		t.Fatal("TEI_TEST_POSTGRES_DSN is not a URL")
 	}
 	query := parsed.Query()
+	query.Set("datestyle", "SQL, DMY")
 	query.Set("timezone", "Asia/Tokyo")
+	parsed.RawQuery = query.Encode()
+	hostDB, err := postgresdb.OpenSQL(parsed.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hostDB.Close()
+	var dateStyle string
+	if err := hostDB.QueryRow("show datestyle").Scan(&dateStyle); err != nil || dateStyle != "ISO, DMY" {
+		t.Errorf("the Host's DateStyle is %q (%v), want ISO output with the configured field order", dateStyle, err)
+	}
+	host := build.hostCommand(t, root, parsed.String())
+	startDetailGuardProcess(t, host.cmd, host.address, host.stderr)
+	query.Set("timezone", "America/New_York")
 	parsed.RawQuery = query.Encode()
 	address := freeLoopbackAddress(t)
 	cmd := exec.Command(build.generate(t, root), "-serve")
@@ -1077,10 +1197,17 @@ func TestTheDeclaredDetailGuardComparesDaysAndMoments(t *testing.T) {
 		{"day changed", `update public.order_lines set shipped_on='2026-12-02' where order_line_id=1`, true},
 		{"moment changed by one microsecond", `update public.order_lines set received_at='2026-12-01 00:00:00.123457+00' where order_line_id=1`, true},
 		{"moment cleared", `update public.order_lines set received_at=null where order_line_id=1`, true},
+		{"moment before the year 1 in UTC changed", `update public.order_lines set received_at='0001-01-01 00:00:00.000001+09' where order_line_id=2`, true},
+		{"moment at the end of 9999 changed", `update public.order_lines set received_at='9999-12-31 23:59:59.000001+00' where order_line_id=3`, true},
 	} {
 		t.Run(scene.name, func(t *testing.T) {
 			detailGuardReset(t, db)
-			detailGuardExec(t, db, `update public.order_lines set shipped_on='2026-12-01', received_at='2026-12-01 00:00:00.123456+00' where order_line_id=1`)
+			// Line 2 holds a moment a caller could not write (year 0 in UTC); the set
+			// is still compared, so it stops neither the page nor a save. Line 3 holds
+			// the last second of 9999 in UTC, the year 10000 in the Host's zone.
+			detailGuardExec(t, db, `update public.order_lines set shipped_on='2026-12-01', received_at='2026-12-01 00:00:00.123456+00' where order_line_id=1`,
+				`update public.order_lines set received_at='0001-01-01 00:00:00+09' where order_line_id=2`,
+				`update public.order_lines set received_at='9999-12-31 23:59:59+00' where order_line_id=3`)
 			body := chain.guardedBody(t)
 			if scene.change != "" {
 				detailGuardExec(t, db, scene.change)
