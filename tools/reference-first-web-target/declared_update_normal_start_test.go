@@ -2957,6 +2957,15 @@ func changeKeycloakAccount(t *testing.T, action, secret string) {
 		os.Getenv("TEI_OIDC_EDITOR_SUB") != "00000000-0000-4000-8000-000000000101" {
 		t.Fatal("requires the disposable writer realm on loopback")
 	}
+	// In the cluster lane use A for login, grants, UserInfo and observations.
+	// Only administrative changes go to B. Both serve the same public issuer.
+	adminPort := os.Getenv("TEI_OIDC_ADMIN_PORT")
+	if adminPort != "" {
+		n, err := strconv.Atoi(adminPort)
+		if err != nil || n < 1024 || n > 65535 || strconv.Itoa(n) != adminPort || adminPort == issuer.Port() {
+			t.Fatal("expected a distinct disposable Keycloak node on loopback")
+		}
+	}
 	client := &http.Client{
 		Timeout: 10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -2979,6 +2988,11 @@ func changeKeycloakAccount(t *testing.T, action, secret string) {
 			if body != "" {
 				req.Header.Set("Content-Type", "application/json")
 			}
+		}
+		if adminPort != "" && grant.Token != "" && method != http.MethodGet {
+			req.Host = issuer.Host
+			req.URL.Host = net.JoinHostPort("127.0.0.1", adminPort)
+			t.Logf("Keycloak %s through admin-node, session observations through browser-node", action)
 		}
 		resp, err := client.Do(req)
 		if err != nil {
