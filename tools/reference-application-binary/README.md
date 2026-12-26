@@ -35,7 +35,7 @@ go run ./tools/reference-application-binary/cmd/tei-application-binary \
 | テンプレート | なし | `templateSha256` |
 | バイナリ | `artifactDigest` | `binarySha256`。`manifestSha256` と対になる |
 
-- `sourceRevision` は、管理対象のSource（`.tei` と、そこから参照する `.sql` など）のパスとバイトから作ります。コメントや改行だけの変更でも変わります。`.tei` にコメント行を足しただけなら、`modelRevision` と `modelDigest` は変わりません。`tei.workspace.yaml` は含みません。
+- `sourceRevision` は、管理対象のSource（`.tei` と、そこから参照する `.sql` など）のパスとバイトから作ります。コメントや改行だけの変更でも変わります。`semantic`・`applications`・`databases` の `.tei` に `//` のコメント行を足しただけなら、`modelRevision` と `modelDigest` は変わりません。旧モードは、一番上の `queries/` では `//` の行もQueryの一部として読むので、`modelRevision` が変わります。SQLの中のコメントで変わることもあります。`tei.workspace.yaml` は含みません。
 - `sourceRevision` の作り方はモードごとに違い、同じSourceでも値は一致しません。比べるのは、同じモードの値どうしだけにしてください。
 - Sourceと読み取った内容の値は、生成器・テンプレート・Goの版を含みません。値が同じでも、再生成を省いてよいことや、配備してよいことにはなりません。
 - 旧モードのバイナリが `provenance` で示す `buildArtifactDigest` は、いつも `sha256:PLACEHOLDER` です。バイナリの照合には、結果のJSONの `artifactDigest` を使います。
@@ -47,7 +47,7 @@ go run ./tools/reference-application-binary/cmd/tei-application-binary \
 
 このモードは `tei.workspace.yaml` の `sources` を見ず、一番上の `semantic`・`applications`・`queries`・`databases` を固定で読みます。その中に `sources` に含まれないファイルがあると、生成物が変わっても `sourceRevision` に出ないので、生成前にファイル名を示して止まります。フォルダー名を、大文字小文字もエラーに出たとおりに `sources` へ足すか、ファイルをこの4つのフォルダーの外へ移してください。生成器が読まないファイル（メモなど）では止まりません。
 
-`-out` には、空のフォルダーを絶対パスで指定します。終了コード0で結果のJSONが出たときだけ、その出力先を使えます。どの段階で失敗しても終了コードは2で、結果のJSONは出ません。
+`-out` には、空のフォルダーを絶対パスで指定してください。生成器は、空かどうかも絶対パスかどうかも確かめません。使えるのは、空のフォルダーに生成し、終了コード0で結果のJSONが出た出力先だけです。どの段階で失敗しても終了コードは2で、結果のJSONは出ません。
 
 | 順 | 処理 | 失敗したときの、前回の生成物 |
 | --- | --- | --- |
@@ -56,7 +56,7 @@ go run ./tools/reference-application-binary/cmd/tei-application-binary \
 | 3 | Migrationの版を扱えるかを確かめる（下の一覧） | 変わらない |
 | 4 | 全部のテンプレートを処理する | 変わらない |
 | 5 | Goのファイルを書き、最後に `manifest.json` を書く | 新旧が混ざり、途中で切れたファイルが残ることもある |
-| 6 | `go.mod` を書き、ビルドする | Goのファイルは新しくなり、バイナリは前回のまま残る |
+| 6 | `go.mod` を書き、ビルドする | Goのファイルは新しくなり、バイナリはふつう前回のまま残る |
 
 - 前回のバイナリは、6で失敗した後も起動でき、前回の版を示します。起動できることは、今回の生成が成功した証拠になりません。
 - 前回の出力先を使い回すと、残っていたほかの `.go` ファイルも、エラーなしでバイナリに入ります。結果のJSONにも `manifest.json` にも出ません。
