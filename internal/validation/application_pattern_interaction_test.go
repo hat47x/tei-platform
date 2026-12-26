@@ -221,3 +221,66 @@ func TestValidateApplicationPatternsReportsLookupSemanticNotUsed(t *testing.T) {
 		t.Fatalf("diagnostics=%#v", ds)
 	}
 }
+
+// lookupKeyWorldは、Relationがkey対応を明示し、同型の別属性が両側にある世界を返す。
+// customer_codeは同型だがRelationが参照していない（代替キーとして宣言するかは各試験が決める）。
+func lookupKeyWorld() ir.World {
+	w := applicationPatternInteractionWorld()
+	w.Semantics[0].Data[0].Attributes = append(w.Semantics[0].Data[0].Attributes,
+		semantic.Attribute{ID: "sales.order.customer_code", TypeRef: "customer.customer_id"})
+	w.Semantics[1].Data[0].Attributes = append(w.Semantics[1].Data[0].Attributes,
+		semantic.Attribute{ID: "customer.customer.customer_code", TypeRef: "customer.customer_id"})
+	w.Semantics[0].Data[0].Relations[0].Keys = []semantic.RelationKey{
+		{SourceAttribute: "sales.order.customer_id", TargetAttribute: "customer.customer.customer_id"},
+	}
+	return w
+}
+
+const lookupNotKey = "APPLICATION_PATTERN_INTERACTION_LOOKUP_NOT_RELATION_KEY"
+
+func TestLookupAcceptsDeclaredRelationKey(t *testing.T) {
+	if ds := validateApplicationPatterns(lookupKeyWorld()); diagnosticByCode(ds, lookupNotKey) != nil {
+		t.Fatalf("declared key pair rejected: %#v", ds)
+	}
+}
+
+func TestLookupRejectsSameTypedAttributeTheRelationDoesNotReference(t *testing.T) {
+	w := lookupKeyWorld()
+	interactionItem(t, &w, "sales.order.customer_id").Lookup.TargetAttribute = "customer.customer.customer_code"
+	if ds := validateApplicationPatterns(w); diagnosticByCode(ds, lookupNotKey) == nil {
+		t.Fatalf("a same-typed target outside the relation keys was accepted: %#v", ds)
+	}
+}
+
+func TestLookupRejectsSameTypedItemOutsideTheKeyPair(t *testing.T) {
+	w := lookupKeyWorld()
+	item := interactionItem(t, &w, "sales.order.customer_id")
+	item.Attribute = "sales.order.customer_code"
+	if ds := validateApplicationPatterns(w); diagnosticByCode(ds, lookupNotKey) == nil {
+		t.Fatalf("a same-typed item outside the key pair was accepted: %#v", ds)
+	}
+}
+
+// 代替キー: Relationが別のkey対応も宣言していれば、その対応を選ぶlookupは通る。
+// 主キーだけには制限しない。
+func TestLookupKeepsAnAlternateKeyTheRelationDeclares(t *testing.T) {
+	w := lookupKeyWorld()
+	w.Semantics[0].Data[0].Relations[0].Keys = append(w.Semantics[0].Data[0].Relations[0].Keys,
+		semantic.RelationKey{SourceAttribute: "sales.order.customer_code", TargetAttribute: "customer.customer.customer_code"})
+	item := interactionItem(t, &w, "sales.order.customer_id")
+	item.Attribute = "sales.order.customer_code"
+	item.Lookup.TargetAttribute = "customer.customer.customer_code"
+	if ds := validateApplicationPatterns(w); diagnosticByCode(ds, lookupNotKey) != nil {
+		t.Fatalf("a declared alternate key was rejected: %#v", ds)
+	}
+}
+
+// keylessなRelationはkey対応を宣言していない。根拠がないので制限しない（決める点は未決）。
+func TestLookupThroughAKeylessRelationIsNotRestricted(t *testing.T) {
+	w := lookupKeyWorld()
+	w.Semantics[0].Data[0].Relations[0].Keys = nil
+	interactionItem(t, &w, "sales.order.customer_id").Lookup.TargetAttribute = "customer.customer.customer_code"
+	if ds := validateApplicationPatterns(w); diagnosticByCode(ds, lookupNotKey) != nil {
+		t.Fatalf("a keyless relation was restricted without a contract basis: %#v", ds)
+	}
+}

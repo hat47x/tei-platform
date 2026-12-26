@@ -113,17 +113,86 @@ def negatives():
     rc, out = tei("validate", "-workspace", d)
     say("DECLARE", rc != 0 and code(out) == ["REFERENCE_CONTRACT_QUERY_BINDING_TARGET_NOT_RELATION_KEY", "REFERENCE_CONTRACT_QUERY_INPUT_TYPE_MISMATCH", "REFERENCE_CONTRACT_QUERY_RELATION_KEY_NOT_BOUND"],
         "負例 名称属性を読取り入力へ束縛すると拒否 (…TARGET_NOT_RELATION_KEY。他2件が併発)")
-    # 守りたい意味: 選択はrelationの鍵でしか決まらない。同型の表示用コードを選択対象にした宣言を現行は通す。
-    d = variant("a", {
-        "semantic/sale/customer.tei": [("attribute name type std.text", "attribute name type std.text\n    attribute customerCode type sale.customer_id")],
-        "applications/sale_entry/patterns/order-record.tei": [("sale.customer.customer_id\n", "sale.customer.customer_code\n")],
-        "databases/sale_core/persistence/customer.tei": [("    primary-key", "    column sale.customer.customer_code -> customer_code storage varchar optional\n\n    primary-key")],
-    })
-    rc, out = tei("validate", "-workspace", d)
-    if rc == 0:
-        gap("lookup の対象が relation の対象キーでなくても validate=ok（同型の表示コード customer_code を選択対象に宣言できた）")
-    if rc != 0:
-        say("DECLARE", True, "穴が塞がれた: lookup 対象が relation 対象キーでないと拒否される（上のGAPは解消）")
+    lookup_key_cases()
+
+
+# 守りたい意味: 選択はRelationが宣言した key 対応でしか決まらない。同型の別属性は選択キーではない。
+# 代替キーは、Relation が key 対応として宣言していれば通す（主キーだけに制限しない）。
+# 以下はすべて宣言（validate）の段。SQL・実行・生成物は見ていない。
+NOT_KEY = "APPLICATION_PATTERN_INTERACTION_LOOKUP_NOT_RELATION_KEY"
+
+# A/B の同じ意味を別名で書く。attr_*: 同型の別属性を足す編集。alt: key 対応そのものを別属性へ替える編集。
+CASES = {
+    "a": {
+        "record": "applications/sale_entry/patterns/order-record.tei",
+        "add_target": {
+            "semantic/sale/customer.tei": [("attribute name type std.text", "attribute name type std.text\n    attribute customerCode type sale.customer_id")],
+            "databases/sale_core/persistence/customer.tei": [("    primary-key", "    column sale.customer.customer_code -> customer_code storage varchar optional\n\n    primary-key")],
+        },
+        "add_item": {
+            "semantic/sale/order.tei": [("attribute shipPostal type std.code", "attribute shipPostal type std.code\n    attribute customerCode type sale.customer_id")],
+            "databases/sale_core/persistence/order.tei": [("    primary-key", "    column sale.order.customer_code -> customer_code storage varchar optional\n\n    primary-key")],
+        },
+        "lookup": ("item sale.order.customer_id lookup sale_entry.customer_reference sale.customer.customer_id",
+                   "item sale.order.{item} lookup sale_entry.customer_reference sale.customer.{target}"),
+        "item_alt": "customer_code", "target_alt": "customer_code",
+        "alt": {
+            "semantic/sale/order.tei": [("key sale.order.customer_id -> sale.customer.customer_id", "key sale.order.customer_code -> sale.customer.customer_code")],
+            "applications/sale_entry/patterns/customer-reference.tei": [("input sale.customer.customer_id -> customer_id", "input sale.customer.customer_code -> customer_id")],
+        },
+    },
+    "b": {
+        "record": "applications/fulfil_desk/patterns/purchase-record.tei",
+        "add_target": {
+            "semantic/crm/client.tei": [("attribute label type std.text", "attribute label type std.text\n    attribute clientAlias type crm.client_ref")],
+            "databases/crm_store/persistence/client.tei": [("    primary-key", "    column crm.client.client_alias -> calias storage varchar optional\n\n    primary-key")],
+        },
+        "add_item": {
+            "semantic/fulfil/purchase.tei": [("attribute buyer type crm.client_ref", "attribute buyer type crm.client_ref\n    attribute buyerAlias type crm.client_ref")],
+            "databases/crm_store/persistence/purchase.tei": [("    primary-key", "    column fulfil.purchase.buyer_alias -> buyer_alias storage varchar optional\n\n    primary-key")],
+        },
+        "lookup": ("item fulfil.purchase.buyer lookup fulfil_desk.buyer_lookup crm.client.client_ref",
+                   "item fulfil.purchase.{item} lookup fulfil_desk.buyer_lookup crm.client.{target}"),
+        "item_alt": "buyer_alias", "target_alt": "client_alias",
+        "item_key": "buyer", "target_key": "client_ref",
+        "alt": {
+            "semantic/fulfil/purchase.tei": [("key fulfil.purchase.buyer -> crm.client.client_ref", "key fulfil.purchase.buyer_alias -> crm.client.client_alias")],
+            "applications/fulfil_desk/patterns/client-reference.tei": [("input crm.client.client_ref -> client_ref", "input crm.client.client_alias -> client_ref")],
+        },
+    },
+}
+CASES["a"].update(item_key="customer_id", target_key="customer_id")
+
+
+def merge(*parts):
+    out = {}
+    for part in parts:
+        for rel, pairs in part.items():
+            out.setdefault(rel, []).extend(pairs)
+    return out
+
+
+def lookup_key_cases():
+    code = lambda out: sorted(set(re.findall(r"\t(?:error|warning)\t([A-Z_]+)\t", out)))
+    for n, c in CASES.items():
+        old, new = c["lookup"]
+        relock = lambda item, target: {c["record"]: [(old, new.format(item=item, target=target))]}
+        # 同型だが Relation が参照していない対象属性
+        d = variant(n, merge(c["add_target"], relock(c["item_key"], c["target_alt"])))
+        rc, out = tei("validate", "-workspace", d)
+        say("DECLARE", rc != 0 and code(out) == [NOT_KEY] and os.path.basename(c["record"]) + ":" in out,
+            f"{n}: 負例 同型だが relation が参照しない対象属性への lookup を拒否し、宣言した Pattern の位置を示す ({NOT_KEY})")
+        # 同型だが Relation が参照していない選択項目
+        d = variant(n, merge(c["add_item"], relock(c["item_alt"], c["target_key"])))
+        rc, out = tei("validate", "-workspace", d)
+        say("DECLARE", rc != 0 and code(out) == [NOT_KEY],
+            f"{n}: 負例 同型だが relation が参照しない選択項目の lookup を拒否 ({NOT_KEY})")
+        # 正例: Relation が宣言した代替の key 対応を選ぶ lookup は通る（主キー限定にしない）
+        d = variant(n, merge(c["add_target"], c["add_item"], c["alt"], relock(c["item_alt"], c["target_alt"])))
+        rc, out = tei("validate", "-workspace", d)
+        say("DECLARE", rc == 0 and out.strip().endswith("ok"),
+            f"{n}: 正例 relation が key 対応として宣言した代替キーを選ぶ lookup は通る（主キー限定ではない）")
+    gap("keyless な relation（key 対応なし）の lookup は対象を制限していない。keyless で何を選択キーとするかの契約が無いため（既存 examples/xtea-lowcode が該当）。決める点は1つ: keyless relation の lookup 対象をどう縛るか")
 
 
 # ---------------------------------------------------------------- SQL-ONLY

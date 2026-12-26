@@ -28,6 +28,7 @@ type applicationPatternRelationRef struct {
 	Source      core.CanonicalID
 	Target      core.CanonicalID
 	Cardinality semantic.Cardinality
+	Keys        []semantic.RelationKey
 }
 
 type applicationPatternRef struct {
@@ -81,6 +82,7 @@ func validateApplicationPatterns(w ir.World) []Diagnostic {
 					Source:      data.ID,
 					Target:      relation.Target,
 					Cardinality: relation.Cardinality,
+					Keys:        relation.Keys,
 				}
 			}
 		}
@@ -856,6 +858,24 @@ func validateRecordPatternInteraction(
 				targetType,
 			))
 		}
+		// 型が同じだけでは選択キーにならない。Relationが明示したkey対応
+		// （source→target）があるなら、lookupはその対応の一つでなければならない。
+		// 対応は主キーに限らず、Relationが宣言した別のキー（代替キー）も通す。
+		// keylessなRelationはkey対応を宣言していないので、ここでは制限しない
+		// （既存のkeyless lookupを壊さず、何を選択キーとするかは未決のまま残す）。
+		if len(relation.Keys) > 0 && !relationDeclaresKeyPair(relation.Keys, item.Attribute, item.Lookup.TargetAttribute) {
+			out = append(out, errFor(
+				patternSubject,
+				"APPLICATION_PATTERN_INTERACTION_LOOKUP_NOT_RELATION_KEY",
+				"record pattern %s interaction item %s looks up %s, but relation %s declares no key mapping %s to %s; a same-typed attribute is not a selection key",
+				pattern.ID,
+				item.Attribute,
+				item.Lookup.TargetAttribute,
+				ref.Pattern.Relation,
+				item.Attribute,
+				item.Lookup.TargetAttribute,
+			))
+		}
 	}
 
 	usedSemantics := map[core.CanonicalID]bool{}
@@ -1489,4 +1509,14 @@ func validateBrowseSorts(
 		seen[sort.Attribute] = true
 	}
 	return out
+}
+
+// relationDeclaresKeyPairは、Relationが明示したkey対応にsource→targetの組があるかを返す。
+func relationDeclaresKeyPair(keys []semantic.RelationKey, source, target core.CanonicalID) bool {
+	for _, key := range keys {
+		if key.SourceAttribute == source && key.TargetAttribute == target {
+			return true
+		}
+	}
+	return false
 }
