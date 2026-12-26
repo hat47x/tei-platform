@@ -312,7 +312,18 @@ type Invoker struct {
 // Invokeは、Commandを実行する。入力の不備、Executorの不在、実行の失敗、
 // 宣言されていない結末、取引の失敗は、いずれもExecutionErrorとして返す。
 func (i Invoker) Invoke(ctx context.Context, request Request) (Result, error) {
-	plan, err := applicationview.BuildCommandPlan(i.World, request.Application, request.Pattern, request.Capability, request.Inputs)
+	// The plan reads preconditions under their reserved names, so one stated
+	// only in the typed field is handed over under the same name.
+	planInputs := make(map[string]string, len(request.Inputs)+len(request.ExpectedState))
+	for attribute, value := range request.ExpectedState {
+		if value != nil {
+			planInputs[ExpectedStateInputPrefix+attribute] = *value
+		}
+	}
+	for name, value := range request.Inputs {
+		planInputs[name] = value
+	}
+	plan, err := applicationview.BuildCommandPlan(i.World, request.Application, request.Pattern, request.Capability, planInputs)
 	if err != nil {
 		return Result{}, &ExecutionError{Code: "COMMAND_NOT_DECLARED", Message: err.Error(), Cause: err}
 	}
