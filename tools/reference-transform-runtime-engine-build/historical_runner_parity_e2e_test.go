@@ -20,7 +20,7 @@ import (
 // exec.Command("go", "build", ...) implementation; #1525 extracted that
 // execution into tools/internal/gobuilder.BuildPackage. A fixed commit avoids
 // silently changing the historical comparison baseline with main.
-const preSharedGoBuildRunnerRevision = "5726a3475d8930e49f41c907ecfd352c9936192f"
+const preSharedGoBuildRunnerRevision = "69087253e13630199f071cc7c8682274afd26c69"
 
 // TestHistoricalRuntimeEngineRunnerParity builds TWO different generations of
 // the actual Engine builder CLI, then runs both against the SAME clean current
