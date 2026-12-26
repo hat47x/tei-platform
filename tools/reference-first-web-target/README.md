@@ -425,3 +425,24 @@ bash tools/reference-first-web-target/run-writer-pair.sh
 元タブでの再読込み後にタブを閉じ、新タブで別の注文を検索し、元の明細も操作フォームもない状態で再開する。別DBへの誤照会、記録の複製・退避・キーや要約値の改変、セッション失効、権限や注文範囲の変更で確定できず、元の保存先と適切な権限でだけ確定することを検査する。
 
 端末変更の対照では元の保存情報とCookieを削除してChromiumを終了する。その後に新しい署名セッションを発行し、別のChromiumプロセスの空のプロファイルから生成画面を開く。同じ行の編集権限を持つ別利用者による一覧・既知ID照会・確認通知を拒否し、本人でも一覧表示後の権限失効で照会できないことを検査する。本人が確認した後は、元の確定記録を残して一覧だけが空になる。試験用の署名セッションを使い、外部の認証画面の操作は行わない。
+
+#### 外部IdPで再ログインする経路
+
+生成アプリの手前に、Keycloakの公開クライアント用の参照入口を置く。生成アプリとHostは非公開にし、ブラウザには入口だけを公開する。例では3プロセスを同一ホストに置き、入口の前でTLSを終端し、元のHostとOriginを保持する。
+
+```sh
+go run ./tools/reference-first-web-target oidc-browser \
+  -listen 127.0.0.1:8081 -origin https://orders.example.invalid \
+  -app http://127.0.0.1:8082 -declared-update-config "$CONFIG"
+```
+
+- Keycloakに `https://orders.example.invalid/callback` を完全一致で登録し、認可コードとPKCE S256を有効にする。入口とHostで同じ設定を使う。session.issuer はrealm URL、clientId は公開クライアント、algorithm は RS256、keyId は固定した署名鍵のkid、publicKey はRSA公開鍵（2048ビット以上）のPKIX DERをパディングなしのbase64urlで表したもの。links は検証したsubと既存の業務主体との対応。利用者名をキーにしない。署名鍵の切替は両側で設定を更新する。
+- 未認証の画面要求からIdPへ遷移する。stateとブラウザCookieを一度だけ照合し、コード交換後に署名、発行者、宛先、有効期限、nonce、azpを検査する。ブラウザにはランダムなHttpOnlyセッションCookieを返す。IDトークンを入口のメモリに保持し、期限を延長しない。POSTは同一OriginのJSONだけを受け付け、入口でHost用のCSRF証明を発行する。Hostは要求ごとに署名、主体対応、権限を検査する。確認通知は照会成功後の画面から自動送信する。
+- ログイン取引は5分、取引とセッションは各4096件までの単一プロセス用。再起動や期限切れ後は再ログインが必要。未確認の記録は元のDBに残る。IdPでの強制ログアウト即時反映、鍵の自動更新、多重化は対象外。ログにCookie、認証ヘッダ、callbackのクエリを残さない。
+
+```sh
+# 上記と同じPlaywrightとChromiumの環境変数を設定する。
+bash tools/reference-first-web-target/run-oidc-writer.sh
+```
+
+Linux x86-64、ローカルDocker（isolated bridge対応）、Python 3、OpenSSLを使用。使い捨てKeycloakと合成アカウント、PostgreSQLのDB対を起動する。HTTPはテスト用ループバックに限定する。保存したChromiumを終了し、別のネットワーク・PID名前空間と一時プロファイルを持つコンテナで再ログインする。Linuxカーネルを共有し、UnixソケットでアプリとIdPの2ポートを中継する。接続元IPの認証は検査しない。空の端末での一覧要求には試行IDを渡さず、別利用者・別DB・権限失効の拒否試験では既知IDも与える。業務権限の失効は同一の認証設定で許可を外したHostへ切り替えて再現する。

@@ -15,7 +15,28 @@ if (!root || !executablePath) throw Error("Set TEI_PLAYWRIGHT_ROOT and TEI_BROWS
 const entry = path.join(root, "node_modules", "playwright-core", "index.mjs");
 const { chromium } = await import(pathToFileURL(entry).href);
 const launch = () => chromium.launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
-let browser = await launch();
+let browser = await launch(), device;
+const sessions = new Set();
+const navigate = async (page, destination, user) => {
+  if (input.oidc) assert.equal((await page.context().cookies()).length, 0);
+  await page.goto(destination.href);
+  if (!input.oidc) return;
+  // Never submit credentials to an unexpected form or origin.
+  const issuer = new URL(input.oidc.issuer);
+  const login = new URL(page.url());
+  assert.ok(login.origin === issuer.origin && login.pathname === issuer.pathname + "/protocol/openid-connect/auth");
+  const form = page.locator("#kc-form-login");
+  assert.ok(new URL(await form.getAttribute("action")).origin === issuer.origin);
+  await form.locator("#username").fill(user);
+  await form.locator("#password").fill(input.oidc[user]);
+  await form.locator("#kc-login").click();
+  await page.waitForURL(destination.href);
+  const session = (await page.context().cookies(destination.origin)).find(c => c.name === "tei_session");
+  assert.ok(session?.httpOnly && session.sameSite === "Lax" && /^[A-Za-z0-9_-]{43}$/.test(session.value));
+  assert.ok(!sessions.has(session.value));
+  sessions.add(session.value);
+  console.error("Keycloak screen login: %s, new HttpOnly session, device %s", user, device ? "B" : "A");
+};
 try {
   const url = new URL(input.url);
   url.searchParams.set("order_id", "1001");
@@ -25,11 +46,11 @@ try {
   const errors = [], posts = [];
   const login = async ({ headers, cookies }) => {
     const context = await browser.newContext({ extraHTTPHeaders: headers });
-    await context.addCookies(Object.entries(cookies).map(([name, value]) => ({ name, value, url: url.origin })));
+    if (!input.oidc) await context.addCookies(Object.entries(cookies).map(([name, value]) => ({ name, value, url: url.origin })));
     context.setDefaultTimeout(10000);
     context.on("page", tab => tab.on("pageerror", error => errors.push(error.message)));
     context.on("request", request => {
-      if (request.method() === "POST") posts.push(new URL(request.url()).pathname);
+      if (request.method() === "POST" && new URL(request.url()).origin === url.origin) posts.push(new URL(request.url()).pathname);
     });
     return context;
   };
@@ -47,7 +68,7 @@ try {
     ]);
     return response;
   };
-  await page.goto(url.href);
+  await navigate(page, url, input.initial);
   assert.equal(await price.inputValue(), "25");
   await price.fill("35");
   const lost = await click(save, input.route);
@@ -83,7 +104,7 @@ try {
   await checkDurableHint();
   assert.deepEqual(posts, [input.route]);
   checkpoint("lost");
-  const phases = ["same-tab", "same-tab-scope", "other", "copy", ...(input.rebound ? ["rebound"] : []), "missing", "altered", "signed-out", "revoked", "scope"];
+  const phases = ["same-tab", "same-tab-scope", "other", "copy", ...(input.rebound ? ["rebound"] : []), "missing", "altered", ...(input.oidc ? [] : ["signed-out"]), "revoked", "scope"];
   for (const phase of phases) {
     assert.equal(await receive(), phase);
     const resume = !phase.startsWith("same-tab");
@@ -110,7 +131,7 @@ try {
       await panel.locator('.operation-answer[data-category="outcome-unknown"]').waitFor();
       await checkDurableHint();
     }
-    await context.setExtraHTTPHeaders(phase === "signed-out" ? {} : input.initial.headers);
+    if (!input.oidc) await context.setExtraHTTPHeaders(phase === "signed-out" ? {} : input.initial.headers);
     const result = await click(panel.locator("button.operation-lookup"), input.route + "/result");
     assert.equal(result.request().headers()["x-tei-attempt"], attempt);
     if (resume) assert.equal(result.request().headers()["x-tei-lookup"], "1");
@@ -140,7 +161,13 @@ try {
   await browser.close();
   checkpoint("browser-exited");
   input.relogin = await receive();
-  browser = await launch();
+  if (input.oidc) {
+    const { launchDevice } = await import("./isolated_device.mjs");
+    device = await launchDevice({ chromium, ports: [Number(url.port), Number(new URL(input.oidc.issuer).port)] });
+    browser = device.browser;
+  } else {
+    browser = await launch();
+  }
   context = null;
   const fresh = async credentials => {
     if (context) {
@@ -150,7 +177,7 @@ try {
     }
     context = await login(credentials);
     page = await context.newPage();
-    await page.goto(differentOrder.href);
+    await navigate(page, differentOrder, credentials);
     assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
     assert.equal(await page.locator("form.operation, button.operation-lookup").count(), 0);
   };
@@ -237,8 +264,11 @@ try {
   assertPosts(negativeCount + 5);
   checkpoint("empty");
 } catch (error) {
+  // Playwright diagnostics can contain authorization URLs and form values.
+  if (input.oidc) throw Error("OIDC browser failure at " + (error.stack?.split("\n").find(line => line.includes("writer_recovery.mjs:"))?.match(/mjs:\d+/)?.[0] || "unknown step"));
   console.error("writer recovery browser failure", error);
   throw error;
 } finally {
-  await browser.close();
+  if (device) await device.close();
+  else await browser.close();
 }
