@@ -516,6 +516,18 @@ func postgresFieldValue(column persistence.ColumnMapping, value string) (any, er
 	return *canonical, nil
 }
 
+// storedDay is a day PostgreSQL reads the same way under every DateStyle.
+var storedDay = regexp.MustCompile(`^(\d{4,}-\d{2}-\d{2}(T00:00:00Z)?|-?infinity)$`)
+
+// postgresExpectedValue is the value a stored column is compared with. A stored
+// day a caller may not write is still compared, so it can be corrected.
+func postgresExpectedValue(column persistence.ColumnMapping, value string) (any, error) {
+	if column.Storage == persistence.StorageDate && storedDay.MatchString(value) {
+		return value, nil
+	}
+	return postgresFieldValue(column, value)
+}
+
 // PostgresTransaction is one database transaction of a save unit.
 type PostgresTransaction struct {
 	tx     *sql.Tx
@@ -1589,7 +1601,7 @@ func (s *PostgresStore) expectedStateCondition(change EntityChange, firstPlaceho
 			parts = append(parts, quoted+" is null")
 			continue
 		}
-		bound, err := postgresFieldValue(mapped, change.ExpectedState[attribute])
+		bound, err := postgresExpectedValue(mapped, change.ExpectedState[attribute])
 		if err != nil {
 			return "", nil, err
 		}
