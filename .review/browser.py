@@ -65,7 +65,8 @@ with sync_playwright() as p:
     rows_now = lambda c: sql(f"SELECT coalesce(string_agg('['||{c}::text||']',','),'none') FROM public.school_students")
     def fresh():
         sql("TRUNCATE public.school_students")
-        for k, v in good.items(): box(k).fill(v)
+        for k, v in good.items(): box(k).press("Backspace"); box(k).fill(v)
+        left = page.evaluate("()=>[...document.querySelectorAll('form[aria-label=\"実行入力\"] input:invalid')].map(e=>e.name)"); assert not left, left
     for col, first, more, fix, final in (
         ("class_id", "1", ".0", lambda x: (x.press("Backspace"), x.press_sequentially("10")), "10"),
         ("class_id", "1", ".0", lambda x: (x.press("Control+A"), x.press_sequentially("7")), "7"),
