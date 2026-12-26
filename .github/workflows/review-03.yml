@@ -1,0 +1,29 @@
+name: review-03-9433-joined
+on:
+  push:
+    branches: [review/03-9433-joined-20261227]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_fixture}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U tei" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      GOTOOLCHAIN: local
+      TEI_TEST_POSTGRES_DSN: postgres://tei:local_fixture_only@localhost:5432/tei_fixture?sslmode=disable
+      TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: go.mod, cache: false}
+      - run: |
+          node --check tools/reference-first-web-target/testdata/writer_recovery.mjs && echo "RESULT mjs ok"
+          go vet ./tools/reference-first-web-target && echo "RESULT vet ok"
+          go test -count=1 -v -run '^(TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone|TestTheSaveConfirmsTheAuthorityInItsOwnTransaction|TestTheDetailGuardAndThePermissionCheckShareOneSave|TestOIDCBrowser.*|TestPendingAttemptRequiresBoundSave)$' ./tools/reference-first-web-target 2>&1 | tee out.txt | grep -E '^(--- |ok|FAIL|panic)|_test.go' | sed 's/^/RESULT /'
+          ! grep -qE '^(--- (FAIL|SKIP)|FAIL)' out.txt
