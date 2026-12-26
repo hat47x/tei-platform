@@ -48,11 +48,12 @@ type Column struct {
 // index that a provider may use to implement it. Name is retained for trace and
 // future DDL, while structural comparison uses the ordered Columns.
 //
-// NameGenerated is set only on a Desired constraint whose Name was derived by
+// NameGenerated is set on a Desired constraint whose Name was derived by
 // the realization policy because the definition declared none (#1803). A
 // generated name is used when the constraint is created but is not compared
 // against the name of an observed constraint; a declared name is part of the
-// desired state. An observed constraint never sets it.
+// desired state. An observed constraint sets it only when the database reports
+// no name and the provider made one up, as SQLite's does.
 type UniqueConstraint struct {
 	Name          string   `json:"name,omitempty"`
 	NameGenerated bool     `json:"nameGenerated,omitempty"`
