@@ -20,20 +20,21 @@ PY
 )
 export TEI_OIDC_EDITOR_PASSWORD TEI_OIDC_VIEWER_PASSWORD TEI_OIDC_REDIRECT_URI
 image=$(docker build --quiet ./keycloak)
-unset TEI_OIDC_ADMIN_PORT
+unset TEI_OIDC_ADMIN_PORT TEI_WRITER_NODE
 network= db= cid= peer=
 cleanup() {
+    if [[ -n "${TEI_WRITER_NODE:-}" ]]; then docker unpause "$cid" >/dev/null 2>&1 || true; fi
     for id in "$peer" "$cid" "$db"; do
         if [[ -n "$id" ]]; then docker rm -fv "$id" >/dev/null 2>&1 || true; fi
     done
     if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null; fi
 }
 trap cleanup EXIT
-if (( $# > 1 )); then echo "usage: $0 [--two-nodes]" >&2; exit 2; fi
+if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight]" >&2; exit 2; fi
 case "${1:-}" in
     "") cid=$(docker create --rm -p 127.0.0.1::8080 "$image" \
             start-dev --cache=local --import-realm) ;;
-    --two-nodes)
+    --two-nodes|--in-flight)
         network=$(docker network create "tei-idp-$(openssl rand -hex 8)")
         # Separate from the two application databases. No published SQL port.
         POSTGRES_PASSWORD=$(openssl rand -hex 24)
@@ -45,8 +46,10 @@ case "${1:-}" in
             sleep 1
         done
         docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d identity >/dev/null
+        labels=()
+        if [[ "$1" == --in-flight ]]; then labels=(--label tei.writer-test=in-flight); fi
         create_node() {
-            KC_DB_PASSWORD="$POSTGRES_PASSWORD" docker create --rm --network "$network" \
+            KC_DB_PASSWORD="$POSTGRES_PASSWORD" docker create --rm "${labels[@]}" --network "$network" \
                 --hostname "$1" -p 127.0.0.1::8080 -e KC_DB_PASSWORD \
                 -e KC_DB=postgres -e KC_DB_USERNAME=postgres \
                 -e KC_DB_URL=jdbc:postgresql://identity-db:5432/identity \
@@ -57,7 +60,7 @@ case "${1:-}" in
         cid=$(create_node browser-node --import-realm)
         peer=$(create_node admin-node)
         unset POSTGRES_PASSWORD ;;
-    *) echo "usage: $0 [--two-nodes]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--two-nodes|--in-flight]" >&2; exit 2 ;;
 esac
 # Stream a per-run realm into the disposable container. Never write credentials
 # to the checkout or pass them on the Docker command line.
@@ -137,6 +140,7 @@ if [[ -n "$peer" ]]; then
         "http://127.0.0.1:$admin/realms/writer/.well-known/openid-configuration" |
         python3 -c 'import json,os,sys; assert json.load(sys.stdin)["issuer"] == os.environ["TEI_OIDC_ISSUER"]'
     export TEI_OIDC_ADMIN_PORT=$admin
+    if [[ "$1" == --in-flight ]]; then export TEI_WRITER_NODE=$cid; fi
     echo "Keycloak cluster verified: browser-node and admin-node joined; shared issuer"
 fi
 echo "Disposable Keycloak is ready for authorization code + PKCE (S256), RS256"

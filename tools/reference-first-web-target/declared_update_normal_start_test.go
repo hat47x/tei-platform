@@ -1313,7 +1313,16 @@ func TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart(t *testing.T) {
 // writerProbe drives an actual generated application through a relay to one of
 // two normal Host processes. The independent SQL connections never use the
 // application's writer selection or read route.
+// A barrier holds a real Host response after its transaction, before the
+// generated application can return the result to the login entry.
+type writerReplyBarrier struct {
+	match   string
+	reached chan struct{}
+	release chan struct{}
+}
 type writerProbe struct {
+	barrier atomic.Pointer[writerReplyBarrier]
+
 	oidc          map[string]string
 	changeAccount func(*testing.T, string)
 	// refuseAt names the Host that answers a save whose first copy is held.
@@ -1807,6 +1816,18 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount
 			}
 		}
 		t.Logf("normal Host reply HTTP %d status=%s", resp.StatusCode, reply.Status)
+		if barrier := p.barrier.Load(); barrier != nil && resp.StatusCode == 200 &&
+			(reply.Status == barrier.match || reply.Code == barrier.match) && p.barrier.CompareAndSwap(barrier, nil) {
+			close(barrier.reached)
+			select {
+			case <-barrier.release:
+			case <-r.Context().Done():
+				return
+			case <-time.After(15 * time.Second):
+				t.Error("response barrier timeout")
+				return
+			}
+		}
 		if save && p.drop.Load() {
 			if r.Header.Get("X-Tei-Resume-Required") != "2" {
 				t.Error("browser save must support pending discovery")
@@ -2030,7 +2051,7 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount
 	checkWriterRecovery(t, p)
 	read("35", "3")
 	p.assertDB(2)
-	if p.attempts.Load() != 6 || p.dropped.Load() != 1 {
+	if p.attempts.Load() != 6 || p.dropped.Load() != p.expectedDrops() {
 		t.Fatalf("unexpected writes=%d or lost replies=%d", p.attempts.Load(), p.dropped.Load())
 	}
 	// Giving an attempt up is checked with the signed headers of the other lane.
@@ -2414,10 +2435,40 @@ func legacyWriterSnapshot(t *testing.T, db *sql.DB) []string {
 
 // The browser stops between lookups. Change only the relay or the test data
 // across a reload and then a new tab on a different order with no form.
+func (p *writerProbe) expectedDrops() int64 {
+	if p.oidc != nil && os.Getenv("TEI_WRITER_NODE") != "" {
+		return 0
+	}
+	return 1
+}
+
 func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	t.Helper()
 	before := p.attempts.Load()
-	p.drop.Store(true)
+	inFlight := p.oidc != nil && os.Getenv("TEI_WRITER_NODE") != ""
+	// Trigger the logout from the test goroutine, never in an HTTP handler.
+	hold := func(match string) func() {
+		b := &writerReplyBarrier{match, make(chan struct{}), make(chan struct{})}
+		p.barrier.Store(b)
+		return func() {
+			t.Helper()
+			defer close(b.release)
+			select {
+			case <-b.reached:
+			case <-time.After(75 * time.Second):
+				t.Fatalf("no Host success for %s", match)
+			}
+			p.assertDB(2)
+			p.changeAccount(t, "logout")
+			t.Logf("Host %s completed; logged out before returning response", match)
+		}
+	}
+	var savedReply func()
+	if inFlight {
+		savedReply = hold("applied")
+	}
+	p.drop.Store(!inFlight)
+
 	credentials := func(h http.Header) map[string]any {
 		headers := map[string]string{}
 		for name := range h {
@@ -2470,13 +2521,16 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 			t.Fatal(err)
 		}
 	}
-	initial := map[string]any{"url": p.appURL, "route": p.route, "rebound": p.reboundHost != ""}
+	initial := map[string]any{"inFlight": inFlight, "url": p.appURL, "route": p.route, "rebound": p.reboundHost != ""}
 	if p.oidc != nil {
 		initial["oidc"], initial["initial"], initial["peer"] = p.oidc, "editor", "viewer"
 	} else {
 		initial["initial"], initial["peer"] = credentials(p.headers), credentials(p.peerHeaders)
 	}
 	send(initial)
+	if inFlight {
+		savedReply()
+	}
 	events := json.NewDecoder(output)
 	var attempt string
 	read := func(phase string) {
@@ -2491,14 +2545,14 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		if event.Attempt != attempt || !regexp.MustCompile("^[0-9a-f]{32}$").MatchString(attempt) {
 			t.Fatal("browser did not preserve its save attempt")
 		}
-		if p.attempts.Load() != before+1 || p.dropped.Load() != 1 {
+		if p.attempts.Load() != before+1 || p.dropped.Load() != p.expectedDrops() {
 			t.Fatal("missing save, retry, or response not dropped")
 		}
 		p.assertDB(2)
 	}
 	read("lost")
 	p.drop.Store(false)
-	t.Log("browser: one POST, applied reply dropped, HTTP 502 HOST_OUTCOME_UNKNOWN; reload shows 35/v3, still unknown")
+	t.Log("browser: one POST, HTTP 502 HOST_OUTCOME_UNKNOWN; reopening shows 35/v3, still unknown")
 	const record = "select to_jsonb(r)::text from public.tei_update_receipts r where operation_id=$1"
 	var saved string
 	if err := p.selectedDB.QueryRow(record, attempt).Scan(&saved); err != nil {
@@ -2797,6 +2851,33 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	}
 	if p.oidc != nil {
 		p.target.Store(p.selectedHost)
+		if inFlight {
+			lookup("before-outage", "200 pending", true, false)
+			func() {
+				resume := pauseBrowserNode(t)
+				defer resume()
+				send("outage")
+				read("outage")
+				if len(p.lookupResults) != 0 {
+					t.Fatal("unavailable IdP forwarded a lookup")
+				}
+				expect(p.selectedDB, true)
+				expect(p.otherDB, false)
+			}()
+			t.Log("browser-node paused: pending, resume and acknowledgement returned 503 before forwarding; both DBs unchanged")
+			lookup("restored", "200 pending", true, false)
+			release := hold("LOOKUP_CONFIRMED")
+			send("late-lookup")
+			release()
+			read("late-lookup")
+			checkHost("late-lookup", "200 LOOKUP_CONFIRMED")
+			if len(p.lookupResults) != 0 {
+				t.Fatal("unexpected acknowledgement after loss of identity")
+			}
+			expect(p.selectedDB, true)
+			expect(p.otherDB, false)
+			t.Log("late lookup: no confirmation disclosed and no acknowledgement")
+		}
 		rejectSessions := func(phase string) {
 			t.Helper()
 			send(phase)
@@ -2849,7 +2930,15 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	p.target.Store(p.deniedHost)
 	lookup("revoked-after-list", "403", true, false)
 	p.target.Store(p.selectedHost)
+	var ackReply func()
+	if inFlight {
+		ackReply = hold("acknowledged")
+	}
 	send("original")
+	if inFlight {
+		ackReply()
+	}
+
 	read("original")
 	checkHost("original", "200 LOOKUP_CONFIRMED")
 	checkHost("acknowledge", "200 acknowledged")
@@ -2943,6 +3032,31 @@ func (p *writerProbe) startOIDC(t *testing.T, configPath string) []byte {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+// Pause only the dedicated browser node of this run. No account operation
+// or cookie change is involved. A failed assertion must still resume the node.
+func pauseBrowserNode(t *testing.T) func() {
+	t.Helper()
+	id := os.Getenv("TEI_WRITER_NODE")
+	port, err := url.Parse(os.Getenv("TEI_OIDC_ISSUER"))
+	if err != nil || !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(id) || port.Hostname() != "127.0.0.1" || os.Getenv("TEI_OIDC_ADMIN_PORT") == "" {
+		t.Fatal("expected isolated Keycloak nodes")
+	}
+	run := func(args ...string) string {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		output, err := exec.CommandContext(ctx, "docker", args...).Output()
+		if err != nil {
+			t.Fatalf("docker %s: %v", args[0], err)
+		}
+		return strings.TrimSpace(string(output))
+	}
+	if run("inspect", "-f", `{{.Config.Hostname}}:{{index .Config.Labels "tei.writer-test"}}`, id) != "browser-node:in-flight" || run("port", id, "8080/tcp") != port.Host {
+		t.Fatal("not the isolated browser node")
+	}
+	run("pause", id)
+	return func() { run("unpause", id) }
 }
 
 // changeKeycloakAccount changes only the editor of the disposable writer

@@ -115,7 +115,11 @@ try {
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ phase, attempt }));
   };
-  await page.reload();
+  if (input.inFlight) {
+    assert.equal(lost.headers()["x-tei-attempt"], undefined);
+    await context.clearCookies();
+    await navigate(page, url, input.initial);
+  } else await page.reload();
   await unknown.waitFor();
   const current = JSON.parse(await form.getAttribute("data-body"));
   assert.equal(current.expected.unit_price, "35");
@@ -251,6 +255,38 @@ try {
     if (!ids?.length) assert.equal(await page.locator("button.operation-lookup").count(), 0);
   };
   let revokedPosts = 0;
+  if (input.inFlight) {
+    assert.equal(await receive(), "before-outage");
+    await fresh(input.relogin);
+    await discover([attempt]);
+    checkpoint("before-outage");
+    assert.equal(await receive(), "outage");
+    const blocked = await page.evaluate(async ({endpoint, attempt}) =>
+      Promise.all([{pending:true}, {resume:true}, {acknowledge:true}].map(async body => {
+        const headers = {"Content-Type":"application/json","X-Tei-Lookup":"1"};
+        if (!body.pending) headers["X-Tei-Attempt"] = attempt;
+        const response = await fetch(endpoint, {
+          method:"POST", credentials:"same-origin", redirect:"error", headers, body:JSON.stringify(body),
+        });
+        return [response.status, await response.json()];
+      })), {endpoint, attempt});
+    for (const result of blocked) assert.deepEqual(result, [503, {status:"rejected", code:"HOST_REFUSED"}]);
+    checkpoint("outage");
+    assert.equal(await receive(), "restored");
+    await discover([attempt]);
+    checkpoint("restored");
+    assert.equal(await receive(), "late-lookup");
+    const listing = page.locator("[data-recovery-list]");
+    const late = await click(listing.locator("button.operation-lookup"), endpoint);
+    assertRequest(late, {resume:true}, attempt);
+    assert.equal(late.status(), 502);
+    assert.equal(late.headers()["x-tei-attempt"], undefined);
+    assert.deepEqual(await late.json(), {status:"unknown", code:"LOOKUP_UNAVAILABLE"});
+    await listing.locator('.operation-answer[data-category="outcome-unknown"][data-lookup-failed="true"]').waitFor();
+    revokedPosts += 6;
+    assertPosts(lookups + revokedPosts);
+    checkpoint("late-lookup");
+  }
   if (input.oidc) {
     const sessionCookie = async context =>
       (await context.cookies(url.origin)).find(cookie => cookie.name === "tei_session")?.value;
@@ -313,7 +349,7 @@ try {
       }
       for (const session of [...active, ...dormant]) await session.context.close();
     }
-    assert.equal(revokedPosts, 21);
+    assert.equal(revokedPosts, input.inFlight ? 27 : 21);
   }
   const refused = ["peer", "wrong", "copied", ...(input.rebound ? ["moved"] : []), "denied"];
   for (const phase of refused) {
@@ -360,11 +396,20 @@ try {
   assert.equal(result.status(), 200);
   assert.equal((await result.json()).code, "LOOKUP_CONFIRMED");
   assertRequest(ack, { acknowledge: true }, attempt);
+  if (input.inFlight) {
+    assert.equal(ack.status(), 502);
+    assert.equal(ack.headers()["x-tei-attempt"], undefined);
+    assert.deepEqual(await ack.json(), {status:"unknown",code:"LOOKUP_UNAVAILABLE"});
+    await panel.locator('.operation-answer[data-category="confirmed"][data-acknowledged="false"]').waitFor();
+    await context.clearCookies();
+    await navigate(page, url, input.relogin);
+  } else {
   assert.equal(ack.status(), 200);
   assert.equal(ack.headers()["x-tei-attempt"], attempt);
   assert.equal((await ack.json()).status, "acknowledged");
   await panel.locator('.operation-answer[data-category="confirmed"][data-acknowledged="true"]').waitFor();
   await page.goto(url.href);
+  }
   assert.equal(await page.locator('form.operation input[name="unit_price"]').inputValue(), "35");
   assert.equal(await page.locator("button.operation-lookup").count(), 0);
   assert.equal(await page.locator('.operation-answer[data-category="outcome-unknown"]').count(), 0);

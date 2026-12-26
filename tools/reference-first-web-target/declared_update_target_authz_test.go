@@ -2195,7 +2195,7 @@ func TestOIDCBrowserNonceAndForwarding(t *testing.T) {
 	cfg.CSRFKey = browserRandom()
 	type transaction struct{ nonce, challenge string }
 	auth := make(chan transaction, 1)
-	answers := make(chan string, 1)
+	answers := make(chan string, 2)
 	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/protocol/openid-connect/userinfo" {
 			if r.Header.Get("Authorization") != "Bearer live" || r.Method != "GET" {
@@ -2236,6 +2236,7 @@ func TestOIDCBrowserNonceAndForwarding(t *testing.T) {
 		if r.Header.Get("Authorization") != "" || strings.Count(r.Header.Get("X-Session"), ".") != 2 || r.Header.Get("X-Tei-Writer") != "" || r.Header.Get("X-Tei-Lookup") != "1" || strings.Contains(r.Header.Get("Cookie"), "tei_session") || r.Header.Get("X-CSRF-Token") == "" {
 			t.Error("invalid edge forwarding")
 		}
+		w.Header().Set("X-Tei-Attempt", "sensitive")
 		w.WriteHeader(204)
 	}))
 	defer app.Close()
@@ -2280,16 +2281,18 @@ func TestOIDCBrowserNonceAndForwarding(t *testing.T) {
 		post.Header.Set("X-Session", "spoof")
 		post.Header.Set("X-Tei-Writer", "spoof")
 		post.Header.Set("X-Tei-Lookup", "1")
-		ask := func(answer string) *httptest.ResponseRecorder {
+		ask := func(replies ...string) *httptest.ResponseRecorder {
 			t.Helper()
-			if answer != "" {
-				answers <- answer
+			for _, reply := range replies {
+				if reply != "" {
+					answers <- reply
+				}
 			}
 			post.Body = http.NoBody
 			result := httptest.NewRecorder()
 			h.ServeHTTP(result, post)
 			if len(answers) != 0 {
-				t.Fatalf("UserInfo was not asked for %q", answer)
+				t.Fatalf("UserInfo was not asked for %q", replies)
 			}
 			return result
 		}
@@ -2299,9 +2302,17 @@ func TestOIDCBrowserNonceAndForwarding(t *testing.T) {
 			if answer == `{"sub":"owner"}` {
 				want, body = 204, ""
 			}
-			if result := ask(answer); result.Code != want || result.Body.String() != body {
+			replies := []string{answer}
+			if want == 204 {
+				replies = append(replies, answer)
+			}
+			if result := ask(replies...); result.Code != want || result.Body.String() != body {
 				t.Fatalf("UserInfo %q: got %d %s, want %d %s", answer, result.Code, result.Body, want, body)
 			}
+		}
+		resultAfter := ask(`{"sub":"owner"}`, "offline")
+		if resultAfter.Code != 502 || resultAfter.Body.String() != `{"status":"unknown","code":"LOOKUP_UNAVAILABLE"}` || resultAfter.Header().Get("X-Tei-Attempt") != "" {
+			t.Fatal("lost identity after forwarding", resultAfter.Code, resultAfter.Body)
 		}
 		// Once a request is sent on, a lost answer never becomes a refusal.
 		app.Close()

@@ -45,7 +45,7 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Addr: *addr, Handler: handler, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute}
+	srv := &http.Server{Addr: *addr, Handler: handler, ReadTimeout: 15 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: time.Minute}
 	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
 	defer stop()
 	return srv.ListenAndServe()
@@ -56,9 +56,9 @@ type browserLogin struct {
 	state, verifier, nonce, destination string
 }
 type browserSession struct {
-	expires       time.Time
-	token, access string
-	principal     webcomposition.Principal
+	expires, deadline time.Time
+	token, access     string
+	principal         webcomposition.Principal
 }
 
 func browserRandom() string {
@@ -103,7 +103,7 @@ func exchangeLogin(ctx context.Context, client *http.Client, cfg oidclogin.Confi
 	if err != nil || json.Unmarshal(raw, &claims) != nil || claims.Nonce != tx.nonce || claims.Azp != cfg.ClientID || !verified.ExpiresAt.After(now) {
 		return empty, invalid
 	}
-	return browserSession{expires: verified.ExpiresAt, token: tokens.ID, access: tokens.Access, principal: webcomposition.Principal{ProviderID: cfg.ProviderID, Issuer: cfg.ExpectedIssuer, Subject: verified.Identity.Subject}}, nil
+	return browserSession{expires: verified.ExpiresAt, deadline: now.Add(verified.ExpiresAt.Sub(now)), token: tokens.ID, access: tokens.Access, principal: webcomposition.Principal{ProviderID: cfg.ProviderID, Issuer: cfg.ExpectedIssuer, Subject: verified.Identity.Subject}}, nil
 }
 
 // Check the access token from the same code exchange against the configured
@@ -165,6 +165,18 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 	var mu sync.Mutex
 	logins := map[string]browserLogin{}
 	sessions := map[string]browserSession{}
+	// Never hold the session lock across the IdP round trip. Another request
+	// may have retired the same session while UserInfo was in flight.
+	check := func(ctx context.Context, sid string, session browserSession) int {
+		status := session.checkIdentity(ctx, client)
+		mu.Lock()
+		defer mu.Unlock()
+		if _, ok := sessions[sid]; !ok || !session.expires.After(time.Now()) || !session.deadline.After(time.Now()) || status == http.StatusUnauthorized {
+			delete(sessions, sid)
+			return http.StatusUnauthorized
+		}
+		return status
+	}
 	const limit = 4096
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -246,19 +258,13 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 		}
 		if ok {
 			mu.Unlock()
-			status := session.checkIdentity(r.Context(), client)
-			mu.Lock()
-			// Another request can retire this session while UserInfo runs.
-			_, ok = sessions[sid]
+			status := check(r.Context(), sid, session)
 			if status == http.StatusServiceUnavailable {
-				mu.Unlock()
 				reject(status)
 				return
 			}
-			if status != http.StatusOK || !session.expires.After(time.Now()) {
-				delete(sessions, sid)
-				ok = false
-			}
+			mu.Lock()
+			_, ok = sessions[sid]
 		}
 		if !ok {
 			if r.Method != "GET" {
@@ -315,12 +321,34 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 			return
 		}
 		defer resp.Body.Close()
+		// The application can already have committed. Buffer the bounded command
+		// response before its final identity check. Release neither headers nor
+		// receipt data on failure, and never describe this as a pre-dispatch refusal.
+		var body []byte
+		if r.Method == http.MethodPost {
+			const limit = 1 << 20
+			body, e = io.ReadAll(io.LimitReader(resp.Body, limit+1))
+			if e != nil || len(body) > limit || check(r.Context(), sid, session) != http.StatusOK {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadGateway)
+				if strings.HasSuffix(r.URL.Path, "/result") {
+					_, _ = io.WriteString(w, `{"status":"unknown","code":"LOOKUP_UNAVAILABLE"}`)
+				} else {
+					_, _ = io.WriteString(w, `{"status":"unknown","code":"HOST_OUTCOME_UNKNOWN"}`)
+				}
+				return
+			}
+		}
 		for _, name := range []string{"Content-Type", "X-Tei-Attempt", "Content-Security-Policy", "X-Content-Type-Options"} {
 			if v := resp.Header.Get(name); v != "" {
 				w.Header().Set(name, v)
 			}
 		}
 		w.WriteHeader(resp.StatusCode)
+		if r.Method == http.MethodPost {
+			_, _ = w.Write(body)
+			return
+		}
 		_, _ = io.Copy(w, resp.Body)
 	}), nil
 }
