@@ -1,8 +1,0 @@
-{
-  "schemaVersion": "tei.cli.plugin-package-verify/v0",
-  "ok": false,
-  "error": {
-    "code": "INVALID_ARGUMENT",
-    "message": "TRUST_DIRECTORY_NOT_CANONICAL: trust directory is not the canonical serialization of itself"
-  }
-}
