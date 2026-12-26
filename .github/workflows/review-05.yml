@@ -7,17 +7,33 @@ permissions:
 jobs:
   t:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {part: before, tree: 3fc21e690740e5e99a446b246893714398dc7878}
-          - {part: integer-as-string, tree: 797eb66884d196a52381ba546fdd1fa3f0f4b942}
+        part: [http, ops, internal, docs, tools, before]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: {POSTGRES_USER: tei_browse, POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_fixture}
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U tei_browse" --health-interval 3s --health-timeout 4s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false, fetch-depth: 0}
-      - run: git checkout -q ${{ matrix.tree }}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod}
-      - run: go test ./tools/reference-remote-supply ./internal/externalcall ./internal/operations -count=1 -v
+      - env:
+          PART: ${{ matrix.part }}
+          TEI_TEST_POSTGRES_DSN: ${{ matrix.part == 'http' && 'postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable' || '' }}
+          TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
+        run: |
+          git checkout -q 13da48e803204a6a5448f39f4bcbdbaf9891e899
+          case "$PART" in
+          http) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestThePublishedCreateRequestNamesWhatTheHostTakes|TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp|TestTheNormalHostStartServesADeclaredCreatePage|TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart|TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget)$' ;;
+          ops) go test ./internal/operations ./internal/studiohost ./internal/applicationview ./cmd/tei ./reference/... -count=1 -v ;;
+          internal) go test $(go list ./internal/... | grep -vE '/internal/(applicationview|operations|studiohost)$') -count=1 -v ;;
+          tools) go test ./tools/reference-remote-supply ./tools/repository-ci-selection/... -count=1 -v ;;
+          before) git checkout -q a1ff7c4d531bf15efc88d78e3db385f6f5ed1b7b; go test ./internal/operations -run 'TestTheRequestSchemaAdmits|TestACreateMayLeave' -count=1 -v ;;
+          docs) go test ./tools/repository-plan-check -count=1 -v ;;
+          esac
