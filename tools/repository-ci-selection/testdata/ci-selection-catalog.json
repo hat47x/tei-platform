@@ -570,7 +570,7 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring$|^TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput$|^TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredDetailGuardComparesDaysAndMoments$|^TestTheDeclaredDetailGuardComparesFixedLengthText$|^TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$",
+      "pattern": "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring$|^TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput$|^TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredDetailGuardComparesDaysAndMoments$|^TestTheDeclaredDetailGuardComparesFixedLengthText$|^TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheDetailGuardAndThePermissionCheckShareOneSave$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartConfirmsThePermissionInsideTheSave$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$|^TestTheSaveConfirmsTheAuthorityInItsOwnTransaction$",
       "tests": [
         "TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate",
         "TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused",
@@ -593,16 +593,19 @@
         "TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead",
         "TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG",
         "TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry",
+        "TestTheDetailGuardAndThePermissionCheckShareOneSave",
         "TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget",
         "TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling",
         "TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank",
+        "TestTheNormalHostStartConfirmsThePermissionInsideTheSave",
         "TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates",
         "TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow",
         "TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched",
         "TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp",
         "TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp",
         "TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp",
-        "TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate"
+        "TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate",
+        "TestTheSaveConfirmsTheAuthorityInItsOwnTransaction"
       ],
       "package": "tools/reference-first-web-target"
     },
@@ -2298,6 +2301,7 @@
       "TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry",
       "TestTheDetailDigestRefusesAParentThatDoesNotExist",
       "TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize",
+      "TestTheDetailGuardAndThePermissionCheckShareOneSave",
       "TestTheExactTextCastIsWhatTheCanonicalFormTakes",
       "TestTheFixedCandidateFixtureAnswersRealPostgresRows",
       "TestTheGeneratedAppFromAnOlderWorkspaceIsRefusedByTheHost",
@@ -2327,6 +2331,7 @@
       "TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget",
       "TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling",
       "TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank",
+      "TestTheNormalHostStartConfirmsThePermissionInsideTheSave",
       "TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates",
       "TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow",
       "TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched",
@@ -2348,6 +2353,7 @@
       "TestTheReferenceTruthPredicateDecidesRealPostgresRows",
       "TestTheReferenceTypedPredicatesDecideRealPostgresRows",
       "TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows",
+      "TestTheSaveConfirmsTheAuthorityInItsOwnTransaction",
       "TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase",
       "TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck",
       "TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres",
