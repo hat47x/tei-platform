@@ -128,3 +128,23 @@ func TestGenerateRefusesAnUnknownProvider(t *testing.T) {
 		t.Fatal("an unnamed provider was accepted")
 	}
 }
+
+// A provider that cannot represent text must reject it without returning SQL
+// or exposing the value in its diagnostic.
+func TestGenerateRefusesUnrepresentableText(t *testing.T) {
+	for _, tc := range []struct {
+		provider string
+		value    string
+	}{
+		{"postgres", "private-marker\x00"},
+		{"postgres", "private-marker\xff"},
+		{"sqlite", "private-marker\xff"},
+	} {
+		sheet := seedSheet()
+		sheet.Settings[0].Initial = tc.value
+		got, err := Generate(tc.provider, sheet)
+		if err == nil || got.SQL != "" || strings.Contains(err.Error(), "private-marker") {
+			t.Fatal("unrepresentable text was emitted or exposed")
+		}
+	}
+}
