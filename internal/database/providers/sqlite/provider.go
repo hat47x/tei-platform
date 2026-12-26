@@ -76,13 +76,13 @@ func (p Provider) Introspect(ctx context.Context, instance environment.DatabaseI
 	for _, meta := range uniqueConstraints {
 		if i, ok := byName[meta.Schema+"."+meta.Table]; ok {
 			t := &snapshot.Tables[i]
-			t.UniqueConstraints = append(t.UniqueConstraints, physical.UniqueConstraint{Name: meta.Name, Columns: append([]string(nil), meta.Columns...)})
+			t.UniqueConstraints = append(t.UniqueConstraints, physical.UniqueConstraint{Name: meta.Name, NameGenerated: true, Columns: append([]string(nil), meta.Columns...)})
 		}
 	}
 	for _, meta := range fks {
 		if i, ok := byName[meta.Schema+"."+meta.Table]; ok {
 			t := &snapshot.Tables[i]
-			t.ForeignKeys = append(t.ForeignKeys, physical.ForeignKey{Name: meta.Name, Columns: append([]string(nil), meta.Columns...), ReferencedSchema: meta.Schema, ReferencedTable: meta.ReferencedTable, ReferencedColumns: append([]string(nil), meta.ReferencedColumns...), OnDelete: meta.OnDelete})
+			t.ForeignKeys = append(t.ForeignKeys, physical.ForeignKey{Name: meta.Name, NameGenerated: true, Columns: append([]string(nil), meta.Columns...), ReferencedSchema: meta.Schema, ReferencedTable: meta.ReferencedTable, ReferencedColumns: append([]string(nil), meta.ReferencedColumns...), OnDelete: meta.OnDelete})
 		}
 	}
 	for _, meta := range indexes {
