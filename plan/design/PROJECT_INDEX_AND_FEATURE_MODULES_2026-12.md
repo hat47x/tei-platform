@@ -213,8 +213,14 @@ tei project-index -workspace <root> -trace <feature-id>
 - `-format json`（既定）は封筒、`-format text` は §8 の読み順を端末向けに書く。テキストも同じ Load・同じ Source Index・同じ `projectindex.Build` の投影であり、第二の計算ではない。
 - `-trace <feature-id>` は、同じ `Index` から一つの単位の経路を返す。`feature`、根からの `path`、`children`、`incoming`／`outgoing`、`readingOrder`（`startHere` での1始まり。含まれない場合はJSONで省略し `inStartHere:false`）、経路上の `findings` と索引全体のエラー を含む。未知の ID は空の木ではなく `PROJECT_INDEX_FEATURE_UNKNOWN`（終了コード1）で返す。
 - `-json` は既存の封筒コマンドと同じ綴りとして受け、`-format json` と同じ結果を返す。
-- `incoming` は宛先が選択したフィーチャIDで `kind: feature` の既存辺だけを返す。`outgoing` は選択したフィーチャを始点とする既存辺を返す。`-trace` は Source Index から `declares`（所有ファイルが宣言する意味ID）と `readers`（その意味を読む参照）も返す。**変更範囲は Source Index が観測した参照に限り、決定表の `decision of`、散文、生成物、実行時 Consumer を含まない。空は未使用ではなく未観測である。**
-- `-format markdown` は、README に差し込める独立節を `<!-- project-index:start -->` と `<!-- project-index:end -->` で囲んで返す。リンクは作業領域ルート基準。README-BDD の BDD 節とは別の見出しであり、同ファイルに併存させる。README-BDD 実装（#8817）との結合試験は未実施。
+- `incoming` は宛先が選択したフィーチャIDで `kind: feature` の既存辺だけを返す。`outgoing` は選択したフィーチャを始点とする既存辺を返す。`-trace` は Source Index から `declares`（所有ファイルが宣言する意味ID）と `readers`（その意味を読む参照）も返す。**変更範囲はこの Load が読んだ参照に限り、散文・生成物・実行時 Consumer を含まない。空は未使用ではなく未観測である。** 決定表の `decision of`・`after`・`derives ... from` は `Result.AllDecisionSubjectUsages` が返す道案内として、`.tei.md` の規則が名指す属性・名前付き入力は `Result.AllMarkdownRuleSubjectUsages`（#8902 の `MarkdownRuleSubjectUsages` を全件へ広げたもの）が返す道案内として、それぞれ合成する。これらは Markdown コメント中のトークンであり、改名・編集の対象として書き換えられるものではないため、記録された Source Index には入れない（`Result.MarkdownRuleSubjectUsages` と同じ扱い）。
+- `coverage` は所有・未所有を**索引された root の中だけ**で数える。ほかの root（plugins・applications・databases・environments など）を持つ作業領域では `ownedFiles` と `managedFiles` の差が「所有者の無いファイル」ではないため、`-format text` は索引対象の件数と対象外の件数を分けて示す。JSON の3つの値は変えない。
+- 索引の無い作業領域の `-format text` は、索引を置けるディレクトリとファイル数を候補として示す。候補は**索引が実際に読まれる root（`.tei.md` を読む authoring の root）に限る**。`reference/workspace` の `applications/order-entry/patterns` に置いた索引が読まれず `unindexed` のままだった実測に基づく。候補は助言であり、フィーチャではない（JSON の契約は変えない）。
+- 変更範囲（自身・下位とも）で外からの読取りが**5 件を超える**ときは、位置を一件ずつ並べず「N 件（M 単位・K ファイルから。位置は JSON にある）」と数え、単位ごと・ファイルごとの件数を書く。共有規則・共有データを一つのファイルが何十箇所から読む場合に、テキストが壁になるため。5 件以下は一件ずつ位置つきで示す（小さい範囲ではその方が正確に読める）。全位置は JSON に残す。
+- 子を持つ単位には**下位を含む変更範囲**を別に示す。自身のファイルはほとんど意味を宣言しないため、親の `readers` だけでは「この下位を変えても何も起きない」と読める。`subtreeDeclares` は子孫が宣言する意味の件数、`subtreeReaders` はそれを**下位の外から**読む箇所である（下位の中で閉じる読取りは外からの変更ではないので出さない）。自身の変更範囲とは別の節にし、答えを混ぜない。子を持たない単位では出さない。
+- 親の単位の `-format text` は、**下位フィーチャ**に「この単位の下に N 単位（最大深さ D）、直下 M」と各子の下位件数・最初に読む文書を出す。直下が十を超えるときは十件で切り、残りを `…他 N` と書く。四十の子を持つ根で名前だけを並べると、どの子が三単位か三十単位か分からず読み順の計画にならないため。件数は投影が返した同一の地図から数え、Workspace を二度歩かない。
+- `-format text` の変更範囲は、**この単位の外から読む箇所**を一件ずつ位置つきで示し、**同じ単位の中の参照**はファイルごとの件数へまとめる。大きな単位では属性・内部参照が数十件になり、そのまま並べると「外から読まれているか」という最初の問いが埋もれるためである。`declares` も Data・型を名前で示し属性は件数にまとめる。全ID・全位置は JSON に残す。
+- `-format markdown` は、README に差し込める独立節を `<!-- project-index:start -->` と `<!-- project-index:end -->` で囲んで返す。リンクは作業領域ルート基準。README-BDD の BDD 節とは別の見出しであり、同ファイルに併存させる。`cmd/tei/project_index_readme_test.go` の `TestEveryIndexBlockInTheExamplesIsTheCurrentProjection` が、`examples/` 配下で `tei.workspace.yaml` と隣り合う README の節を現在の投影と丸ごと比べる（#8817 の実装そのものではなく、README に載せた読み順が投影からずれないことの結合）。マーカーの無い README は対象外。
 - `-recorded <map.json>` は、`tei project-index` が書いた封筒または `result` を読み、現在の投影と比べる。`status` は `current` か `stale`、差分は `workspace-identity-moved`・`feature-*`・`entry-*`・`requires-changed`・`source-*`。`status: stale` も終了コード0で、現在性の差をプロセスの失敗と混ぜない。地図はパスを持ちバイト指紋を持たないため、同一パスの内容変更は `unchecked` に残し、バイトの現在性は `tei source-status` が担当する。
 - 封筒は `schemaVersion: tei.cli.project-index/v0`、`ok`、`result`。`-trace` の `mode` は `trace`。
 - 全体投影の `result.mode` は `indexed` または `unindexed`。一単位投影では封筒の `mode` が `trace` となり、`result.mode` は持たない。
@@ -267,10 +273,35 @@ tei project-index -workspace <root> -trace <feature-id>
 - 100フィーチャを超える作業領域のメモリ・最大深さ・I/O の限界測定。
 - Studio／Web への表示。
 
+
+### 変更範囲を足した後の規模測定（2026-12-16）
+
+241 単位・722 管理ファイル・semantic 480 ファイル（各単位が `model.tei` と、属性を2つ読む
+`rules.tei.md` を持つ）を作り、`tei` の実バイナリで測った。値は2回の中央的な実測。
+
+| コマンド | 出力 | 時間 |
+| --- | --- | --- |
+| `validate`（Load のみ） | 10 B | 1.3 s |
+| `project-index -trace mid0 -format json`（Load＋Source Index＋Build＋道案内の合成） | 26.8 KB | 1.7–2.0 s |
+| `project-index -format json`（全体の投影） | 1.22 MB | 6.5–6.6 s |
+
+**道案内の合成そのものは支配的でない。** 変更範囲を作る `-trace` は 1.7–2.0 s で、
+全体の投影 6.5 s より速い。差は主に全体の JSON（1.22 MB）の組み立てと符号化にある。
+Load が 1.3 s なので、Source Index と Build と合成を合わせた増分は 0.4–0.7 s である。
+
+以前の設計 §10 は 100 フィーチャで 405–542 ms と記録していたが、その測定は1単位1ファイルで
+規則を持たない形だった。今回の形は単位ごとに `.tei.md` の規則を持つので、同じ「100」でも
+比較できない。**規模の費用は Load と Source Index が支配し**、変更範囲はその上に小さく乗る、
+というのが今回分かったことである。より大きな構成を扱うときは、まず Load と Source Index の
+費用を見るのが順序として正しい。
+
 ## 11. 隣接テーマとの接点
 
 - **README-BDD (#8817)** — README の BDD 節を探索・検査する。`-format markdown` は `## 設計資産の読み順` という別の見出しをマーカーで囲んで返すため、同じ README に併存できる設計とする。ただし #8817 は未統合であり、生成節を BDD 節として読ませないことの結合試験はこのブランチでは行っていない。`project-index` 側は BDD ケースの生成・検査を担当しない。
 - **source-index currentness** — バイトの現在性は `tei source-status` が持つ。`project-index -recorded` はフィーチャ地図のパス・entry・requires・所有の差だけを比較し、同一パスの内容変更は `unchecked` に残す。`source-status` の `workspace-identity-moved`・`source-added`・`source-removed` の語を再利用し、feature / entry / requires の語だけを足す。
+- **`tei validate` との接続** — 索引の指摘は `WorkspaceValidation.IndexFindings` として同じ検証結果に載り、`validate -json` の `indexFindings` と text の `INDEX_*` 行になる。**error（管理対象に無いファイルを entry が名指す・所有しないファイルを entry にする等）は `ok:false`・終了コード1**、warning（重複 entry・宣言の無い requires・同名衝突）は `ok:true` のままにする。索引の無い作業領域では投影を作らず欄も出さない。投影は `ValidateWorkspace` が既に作った Source Index から組み立てるので、検証と投影が参照について食い違わない。
+- **System・Subsystem・Application・Workspace との関係** — フィーチャ索引は**新しい階層概念ではない**。所有と読み順の索引であり、置き場所は既存の `tei.workspace.yaml` の `sources` とディレクトリである。公開側の製品要求・採用済みADR・`docs/architecture.md` は、System・Subsystem を新しいコア概念として定義していない（業務上の論理サブシステムは Data と Function の責務の対応として論じられ、Application は既存の宣言要素である）。したがって `index.tei.md` の feature は Application・Workspace・Data namespace・AEL component のいずれとも同一視せず、その代替にもならない。フィーチャ ID と業務上の正本識別子が同じ綴りになり得るため、§7.1 の同名衝突の扱い（フィーチャ優先と警告）を維持する。**新しい階層概念・管理台帳・ID体系を追加しない**ことがこの節の結論である。
+- **生成成果物への追跡（未実装）** — `-trace` の変更範囲は Source の読取りまでで、**生成コード・生成アプリのファイルは含まない**。現行の生成記録（`internal/codegen/record`）は書き出したパス・digest・writer・hook と「入力記録の SHA-256」だけを持ち、どの演算子・規則からそのファイルが生じたかを記録しない。したがって「この演算子を変えるとどの生成物が変わるか」は今の記録だけでは答えられない。この投影に生成物を足すには、生成記録へ **subject ID と生成元の位置**を足す別の設計判断が要る。推測で埋めない（生成されたファイル名や digest から意味を推定しない）。
 - **AEL (#8805)** — AEL はリポジトリの構成分界・依存方向・規約・検証条件を宣言して検査する。`project-index` のフィーチャは作業領域の設計単位であり、AEL の `components`（リポジトリのパス区分）とは別の識別子体系である。v0 では相互参照を実装せず、AEL の検査が `index.tei.md` を意味の正本として読むことも、`project-index` が AEL の component ID を feature ID として解釈することもしない。将来の接点は、設計単位とリポジトリ区分の対応を明示的な別の宣言にした場合だけ検討する。
 
 ## 12. 未決事項と次の段階
@@ -286,6 +317,7 @@ tei project-index -workspace <root> -trace <feature-id>
 
 ### Trace の静的到達性検査
 
-`cmd/tei/project_index_trace.go` は `projectindex.Build` の戻り値を `index` に束縛し、`index.TraceFeature(id)` を実際に呼ぶ。既存の declared-mechanism-wiring 検査はレシーバーの型を追跡しないため、この別パッケージのメソッド呼出しを到達として数えない（run 49331678497）。その観測限界として `internal/projectindex` の基準を 1 とする。CLI の Trace 回帰試験は維持し、未使用宣言を追加で許容する判断ではない。
+`cmd/tei/project_index_trace.go` は `projectindex.Build` の戻り値を `index` に束縛し、`index.TraceFeature(id)` を実際に呼ぶ。既存の declared-mechanism-wiring 検査はレシーバーの型を追跡しないため、この別パッケージのメソッド呼出しを到達として数えない（run 49331678497）。その観測限界として `internal/projectindex` の基準を 1 とする。
+2026-12-16 の決定表道案内（#8944、run 49588834093）でも同じ限界が現れる。道案内を作る2種（決定表・`.tei.md` の規則）を消費者ごとに別々に組み立てていたため、決定表だけを合成して規則を落とす取りこぼしが起きた。そこで `Result.NavigationReferencesFor(subject)` と `Result.AllNavigationReferences()` を**唯一の定義**とし、2種の道案内を常に一緒に返すようにした（`internal/workspace/decision_usages.go`）。`cmd/tei/project_index_trace.go` は `AllNavigationReferences()` を、`internal/operations/trace.go` は `NavigationReferencesFor(subject)` を呼ぶ。これらは別パッケージの値に対するメソッド呼出しで、AST 検査は到達として数えない。製品経路に接続され、`TestDecisionSubjectUsages*`・`TestAllMarkdownRuleSubjectUsages*`・`TestProjectIndexTraceCountsADecisionTableAsAReader`・`TestProjectIndexTraceCountsARulesAttributeTokensAsReaders` が挙動を固定するため、`internal/workspace` の基準を 32 から 37 に更新する。種類ごとの4つの accessor は合成関数から呼ばれ、直接の消費者を持たない（それも同じ AST 限界で数えられる）。検査器・他 package の基準・製品処理は変更しない。CLI の Trace 回帰試験は維持し、未使用宣言を追加で許容する判断ではない。
 
 2026-12-15 の変更範囲投影（#8868、run 49442754956）では、製品 CLI が `index.TraceFeatureWithSources(id, sources)` を呼び、同メソッドが `idx.TraceFeature(id)` を呼ぶ。現行 AST 検査はこのレシーバー経由の二つの辺を解決できない。既存の `TraceFeature` と追加の `TraceFeatureWithSources` はともに製品経路に接続されているため、当該 package の基準を 1 から 2 に更新する。変更範囲の CLI 回帰試験を保持し、他の package の基準・検査器・製品処理は変更しない。型付き到達性検査の改善は #6105 の横断課題とし、新 HEAD の正規 CI による検収を要する。

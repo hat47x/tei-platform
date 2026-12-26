@@ -3,6 +3,7 @@ package workspace
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"tei/internal/core"
@@ -90,6 +91,45 @@ func (r Result) MarkdownRuleSubjectUsages(subject sourceindex.Subject) []sourcei
 				}
 			}
 		}
+	}
+	return uses
+}
+
+// AllMarkdownRuleSubjectUsages reports every authored attribute token any
+// accepted Markdown rule names, together with the position it is written at.
+//
+// A caller that projects one feature's change scope needs all of them: it asks
+// which subjects the feature declares, and those subjects are not known before
+// the projection runs. The candidates are read from the anchors, then resolved
+// by the same per-subject accessor, so the "a named value needs the operator
+// contract" rule is not restated or loosened here.
+func (r Result) AllMarkdownRuleSubjectUsages() []sourceindex.Reference {
+	if len(r.sourceAnchors) == 0 {
+		return nil
+	}
+	// A map key collision is not possible: the anchor text is the attribute
+	// identity the per-subject accessor compares against.
+	candidates := map[string]bool{}
+	for _, anchor := range r.sourceAnchors {
+		for _, attr := range anchor.ruleAttributes {
+			if attr.Text != "" {
+				candidates[attr.Text] = true
+			}
+		}
+		for _, input := range anchor.ruleInputs {
+			if input.Value != "" {
+				candidates[input.Value] = true
+			}
+		}
+	}
+	var ids []string
+	for id := range candidates {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var uses []sourceindex.Reference
+	for _, id := range ids {
+		uses = append(uses, r.MarkdownRuleSubjectUsages(sourceindex.Subject{Kind: "semantic-attribute", ID: id})...)
 	}
 	return uses
 }
