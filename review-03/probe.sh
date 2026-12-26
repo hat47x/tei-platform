@@ -26,16 +26,21 @@ case_() { name=$1; iso=$2; check=$3; revoke=$4; reset
   (printf 'begin;\n%s;\nselect pg_sleep(3);\ncommit;\n' "$revoke" | q >/dev/null) & r=$!
   sleep 1; out=$(save "$iso" "$check" 4); wait $r
   echo "RESULT $name [$iso] -> $out; item=$(q -c 'select v from item')"; }
-rc="read committed"; rr="repeatable read"
-case_ "update the row that decides" "$rc" "$one" "update allowed set enabled=false where who='u'"
-case_ "delete the row that decides" "$rc" "$one" "delete from allowed where who='u'"
-case_ "add a denied row only" "$rc" "$one" "insert into denied values('u')"
-case_ "add a denied row and touch the locked row, one query" "$rc" "$one" "insert into denied values('u'); update allowed set touched=touched+1 where who='u'"
-case_ "add a denied row and touch the locked row, lock then a second query" "$rc" "$two" "insert into denied values('u'); update allowed set touched=touched+1 where who='u'"
-case_ "update the row that decides" "$rr" "$one" "update allowed set enabled=false where who='u'"
-reset; q -c "update allowed set until = clock_timestamp() + interval '2 seconds'"
-echo "RESULT expires after the check, before COMMIT [$rc] -> $(save "$rc" "$one" 4); item=$(q -c 'select v from item'); expired at commit=$(q -c 'select until < clock_timestamp() from allowed')"
-# The save is first: the revocation must wait for it.
-reset; save "$rc" "$one" 3 > first.txt & s=$!; sleep 1; t0=$(date +%s)
-q -c "update allowed set enabled=false where who='u'"; t1=$(date +%s); wait $s
-echo "RESULT save first [$rc] -> $(cat first.txt); revocation waited $((t1-t0))s"
+rc="read committed"
+q -c "drop table if exists member"
+joined="select 1 from allowed a join member m on m.who=a.who where a.who='u' and m.active for update"
+nested="select 1 from allowed a where a.who='u' and exists (select 1 from member m where m.who=a.who and m.active) for update"
+m() { q -c "drop table if exists member; create table member(who text, active bool); insert into member values('u', true)"; }
+# The membership is revoked after the check and before the save commits: a lock makes it wait.
+for kind in joined nested; do reset; m; save "$rc" "${!kind}" 3 > s.txt & s=$!; sleep 1.5; t0=$(date +%s)
+  q -c "update member set active=false"; t1=$(date +%s); wait $s
+  echo "RESULT membership read by $kind -> $(cat s.txt); revocation waited $((t1-t0))s"; done
+# Replaced by delete and insert, and the right is kept.
+m; case_ "delete and insert again, still allowed" "$rc" "select 1 from allowed where who='u' and enabled for update" "delete from allowed where who='u'; insert into allowed values('u', true, now() + interval '1 hour')"
+# Expires while the check waits for another save that does not change the row.
+for clock in "now()" "clock_timestamp()"; do reset; q -c "update allowed set until = clock_timestamp() + interval '3 seconds'"
+  (printf "begin;\nselect 1 from allowed for update;\nselect pg_sleep(5);\ncommit;\n" | q >/dev/null) & r=$!; sleep 1
+  echo "RESULT expires while waiting, compared with $clock in the locking query -> $(save "$rc" "select 1 from allowed where who='u' and until > $clock for update" 0); item=$(q -c 'select v from item')"; wait $r; done
+reset; q -c "update allowed set until = clock_timestamp() + interval '3 seconds'"
+(printf "begin;\nselect 1 from allowed for update;\nselect pg_sleep(5);\ncommit;\n" | q >/dev/null) & r=$!; sleep 1
+echo "RESULT expires while waiting, compared in a second query -> $(save "$rc" "select 1 from allowed where who='u' for update; select 1 from allowed where who='u' and until > clock_timestamp()" 0); item=$(q -c 'select v from item')"; wait $r
