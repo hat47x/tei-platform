@@ -185,6 +185,20 @@ func TestSQLiteForeignKeyLandsInTheResolvedNamespace(t *testing.T) {
 	if !found {
 		t.Fatalf("order_lines was not realized: %#v", desired.Tables)
 	}
+
+	// The realized schema can be created, and reads back as the same schema.
+	// SQLite reports neither declared constraint name, so neither is a difference.
+	for i := range desired.Tables {
+		if desired.Tables[i].Name == "order_lines" {
+			desired.Tables[i].UniqueConstraints = []physical.UniqueConstraint{{Name: "order_lines_once", Columns: []string{"order_id"}}}
+		}
+	}
+	db := onDeleteDB(t)
+	applyOnDelete(t, db, desired)
+	diff, err := schemadiff.Compare(desired, introspectOnDelete(t, db))
+	if err != nil || len(diff.Changes)+len(diff.Unresolved) > 0 {
+		t.Fatalf("the applied schema differs from the desired schema: %#v err=%v", diff, err)
+	}
 }
 
 // TestSQLiteReferenceWorkspaceRendersAndConverges is the end-to-end proof on
