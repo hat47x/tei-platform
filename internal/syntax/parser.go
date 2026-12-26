@@ -156,6 +156,19 @@ func (p *Parser) ParseApplication() (application.Application, error) {
 				return a, err
 			}
 			a.PackageBindings = append(a.PackageBindings, application.PackageBinding{ID: packageID, Version: versionTok.Text})
+		case "time-zone":
+			_, _ = p.next()
+			if a.TimeZone != "" {
+				return a, p.errAt(t, "time-zone is declared more than once")
+			}
+			zoneTok, err := p.expect(TokenIdent)
+			if err != nil {
+				return a, err
+			}
+			if _, err := application.LoadTimeZone(zoneTok.Text); err != nil {
+				return a, p.errAt(zoneTok, err.Error())
+			}
+			a.TimeZone = zoneTok.Text
 		default:
 			// A pattern kind is the most likely reason someone writes a stray
 			// block here. Naming the placement is the difference between "this
@@ -170,7 +183,7 @@ func (p *Parser) ParseApplication() (application.Application, error) {
 			if misplaced := p.misplacedDeclaration(t, "in the application body"); misplaced != nil {
 				return a, misplaced
 			}
-			return a, p.errAt(t, "expected database, uses, or binds")
+			return a, p.errAt(t, "expected database, uses, binds, or time-zone")
 		}
 	}
 	return a, p.expectEOF()

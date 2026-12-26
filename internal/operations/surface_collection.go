@@ -7,8 +7,6 @@ import (
 
 	"tei/internal/application"
 	"tei/internal/core"
-	"tei/internal/database"
-	"tei/internal/ir"
 	"tei/internal/semantic"
 )
 
@@ -34,90 +32,102 @@ import (
 // capability that updates a plain Data with no many relation produces no
 // collection operation, and the surface keeps its per-Data create/update.
 func deriveCollectionOperations(
-	world ir.World,
+	routes []dataRoutes,
 	app application.Application,
 	index surfaceIndex,
 ) ([]Operation, []SurfaceGap) {
 	var ops []Operation
 	var gaps []SurfaceGap
 
-	aliases := append([]application.DatabaseRequirement(nil), app.Databases...)
-	sort.Slice(aliases, func(i, j int) bool { return aliases[i].Alias < aliases[j].Alias })
-
-	for _, alias := range aliases {
-		mappings := persistenceForDatabase(world.Persistence, alias.TargetDatabase)
-		for _, mapping := range mappings {
-			if alias.Access == database.AccessRead {
+	writers := make(map[core.CanonicalID][]operationRoute, len(routes))
+	for _, g := range routes {
+		writers[g.data] = g.writers
+	}
+	for _, g := range routes {
+		if len(g.writers) == 0 {
+			continue
+		}
+		header, ok := index.data[g.data]
+		if !ok {
+			continue
+		}
+		// Only a Data with a many relation is the header of a detail set.
+		details := detailRelations(header, index)
+		if len(details) == 0 {
+			continue
+		}
+		// The operation ID is app.kind.header: one save_collection per header.
+		// Two detail relations that each have a fitting capability would
+		// therefore derive two operations under one ID with different
+		// inputs and bindings, and BuildOperationContract would keep the
+		// first one. The identity of a set to replace must not be decided by
+		// ID order, so an ambiguous header is reported and derives nothing
+		// (#8095 S-8095-ID1).
+		var fitted []semantic.Relation
+		for _, detail := range details {
+			if candidates := index.collectionCapabilities(header.ID, detail.Target); len(candidates) > 0 {
+				fitted = append(fitted, detail)
+			}
+		}
+		if len(fitted) > 1 {
+			gaps = append(gaps, SurfaceGap{
+				Target: string(header.ID),
+				Kind:   "save_collection",
+				Reason: "ambiguous-detail-set",
+				Detail: fmt.Sprintf("%s declares %d many relations a capability can replace (%s); their save_collection operations would share one identity, so none is derived instead of choosing one by ID order",
+					header.ID, len(fitted), relationIDs(fitted)),
+			})
+			continue
+		}
+		if len(fitted) == 0 {
+			continue
+		}
+		if len(g.writers) > 1 {
+			gaps = append(gaps, routeGap(g.data, "save_collection", g.writers))
+			continue
+		}
+		mapping := g.writers[0].mapping
+		for _, detail := range fitted {
+			if paths := writers[detail.Target]; len(paths) > 1 {
+				gap := routeGap(g.data, "save_collection", paths)
+				gap.Detail = "detail " + string(detail.Target) + ": " + gap.Detail
+				gaps = append(gaps, gap)
 				continue
 			}
-			header, ok := index.data[mapping.SemanticData]
-			if !ok {
-				continue
-			}
-			// Only a Data with a many relation is the header of a detail set.
-			details := detailRelations(header, index)
-			if len(details) == 0 {
-				continue
-			}
-			// The operation ID is app.kind.header: one save_collection per header.
-			// Two detail relations that each have a fitting capability would
-			// therefore derive two operations under one ID with different
-			// inputs and bindings, and BuildOperationContract would keep the
-			// first one. The identity of a set to replace must not be decided by
-			// ID order, so an ambiguous header is reported and derives nothing
-			// (#8095 S-8095-ID1).
-			var fitted []semantic.Relation
-			for _, detail := range details {
-				if candidates := index.collectionCapabilities(header.ID, detail.Target); len(candidates) > 0 {
-					fitted = append(fitted, detail)
-				}
-			}
-			if len(fitted) > 1 {
+			candidates := index.collectionCapabilities(header.ID, detail.Target)
+			if len(candidates) > 1 {
 				gaps = append(gaps, SurfaceGap{
 					Target: string(header.ID),
 					Kind:   "save_collection",
-					Reason: "ambiguous-detail-set",
-					Detail: fmt.Sprintf("%s declares %d many relations a capability can replace (%s); their save_collection operations would share one identity, so none is derived instead of choosing one by ID order",
-						header.ID, len(fitted), relationIDs(fitted)),
+					Reason: "ambiguous-capability",
+					Detail: fmt.Sprintf("%d capabilities can replace %s of %s (%s); the derivation does not choose one by ID order, so no binding is named",
+						len(candidates), detail.ID, header.ID, capabilityIDs(candidates)),
 				})
 				continue
 			}
-			for _, detail := range fitted {
-				candidates := index.collectionCapabilities(header.ID, detail.Target)
-				if len(candidates) > 1 {
-					gaps = append(gaps, SurfaceGap{
-						Target: string(header.ID),
-						Kind:   "save_collection",
-						Reason: "ambiguous-capability",
-						Detail: fmt.Sprintf("%d capabilities can replace %s of %s (%s); the derivation does not choose one by ID order, so no binding is named",
-							len(candidates), detail.ID, header.ID, capabilityIDs(candidates)),
-					})
-					continue
-				}
-				capability := candidates[0]
-				key, keyGap := surfaceKey(header, mapping)
-				if len(key) == 0 {
-					gaps = append(gaps, keyGap.gap(string(header.ID), "save_collection",
-						fmt.Sprintf("capability %s can replace %s of %s, but the header has no key to save under",
-							capability, detail.ID, header.ID)))
-					continue
-				}
-				ops = append(ops, Operation{
-					ID:            operationID(app.ID, "save_collection", header.ID),
-					Kind:          "save_collection",
-					Target:        string(header.ID),
-					Origin:        "derived",
-					Inputs:        append(append([]string{}, key...), string(detail.ID)),
-					Preconditions: []string{"expected-state:" + firstKey(key)},
-					Effects:       []string{"update:" + string(header.ID), "replace:" + string(detail.ID)},
-					Concurrency:   "expected-state",
-					Binding:       string(capability),
-					Autonomy:      "attended",
-					Basis: "the declared capability " + string(capability) +
-						" updates " + string(header.ID) + " and accepts " + string(detail.ID) +
-						", and relation " + string(detail.ID) + " names its rows; the derivation states that one declared capability saves a header and its detail set, and does not derive the detail-set guard, the digest, or the receipt",
-				})
+			capability := candidates[0]
+			key, keyGap := surfaceKey(header, mapping)
+			if len(key) == 0 {
+				gaps = append(gaps, keyGap.gap(string(header.ID), "save_collection",
+					fmt.Sprintf("capability %s can replace %s of %s, but the header has no key to save under",
+						capability, detail.ID, header.ID)))
+				continue
 			}
+			ops = append(ops, Operation{
+				ID:            operationID(app.ID, "save_collection", header.ID),
+				Kind:          "save_collection",
+				Target:        string(header.ID),
+				Origin:        "derived",
+				Inputs:        append(append([]string{}, key...), string(detail.ID)),
+				Preconditions: []string{"expected-state:" + firstKey(key)},
+				Effects:       []string{"update:" + string(header.ID), "replace:" + string(detail.ID)},
+				Concurrency:   "expected-state",
+				Binding:       string(capability),
+				Autonomy:      "attended",
+				Basis: "the declared capability " + string(capability) +
+					" updates " + string(header.ID) + " and accepts " + string(detail.ID) +
+					", and relation " + string(detail.ID) + " names its rows; the derivation states that one declared capability saves a header and its detail set, and does not derive the detail-set guard, the digest, or the receipt",
+			})
 		}
 	}
 	return ops, gaps
