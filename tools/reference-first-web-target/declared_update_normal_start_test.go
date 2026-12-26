@@ -457,7 +457,7 @@ func aRequiredTextCannotBeEmptied(t *testing.T) {
 	}{
 		{"C-300", "", false, "C-300|1"},
 		{"C-300", "D-400", true, "D-400|2"},
-		{"", "", true, "|2"},
+		{"", "", true, "|1"},
 	} {
 		if _, err := db.Exec(`update public.order_lines set item_code = $1::text, row_version = 1 where order_line_id = 3`, c.stored); err != nil {
 			t.Fatal(err)
@@ -1267,13 +1267,33 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		if err := os.WriteFile(appPath, bytes.Replace(app, []byte("    time-zone Asia/Tokyo\n"), nil, 1), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		notePath := filepath.Join(root, "semantic", "sales", "shelf-note.tei")
+		note, err := os.ReadFile(notePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := strings.NewReplacer(
+			"type SeenAt from", "type Mark from std.text values { \"red\" \"blue\" }\ntype SeenAt from",
+			"memo type std.text max-length 20", "memo type sales.mark",
+			"noteCode type sales.note_code required", "noteCode type sales.note_code required immutable",
+		).Replace(string(note))
+		if err := os.WriteFile(notePath, []byte(changed), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		configPath, authzPath, sessionKey, csrfIssuer := normalStartCommandConfig(t, root)
 		rewriteDeclaredOperation(t, configPath, noteOperation, normalStartHostAction)
 		setShelfScope(t, configPath, "")
 		appendRule(t, authzPath, "ORDER_EDITOR", noteOperation, "sales.shelf_note")
 		route := "http://" + start(root, authzPath, configPath) + noteRoute
-		if raw := string(page(t, route, normalStartToken(t, sessionKey, "editor"))); !strings.Contains(raw, `name="sales.shelf_note.seen" type="text"`) {
+		raw := string(page(t, route, normalStartToken(t, sessionKey, "editor")))
+		if !strings.Contains(raw, `name="sales.shelf_note.seen" type="text"`) {
 			t.Fatalf("the page offers a date-time without an offset: %s", raw)
+		}
+		if !strings.Contains(raw, `name="sales.shelf_note.memo"><option value=""></option><option value="red">`) {
+			t.Fatalf("a choice nobody made has a value: %s", raw)
+		}
+		if !strings.Contains(raw, `name="sales.shelf_note.note_code" type="text" required>`) {
+			t.Fatalf("an item that may not change later cannot be entered: %s", raw)
 		}
 		send := func(seen string) shelfAnswer {
 			return shelfPost(t, route, sessionKey, csrfIssuer, "editor", map[string]any{"note_code": "Z-1", "urgent": "false", "due": "", "weight": "", "memo": "", "seen": seen})

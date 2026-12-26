@@ -456,8 +456,8 @@ func TestScopeRaceBetweenScopeSelectAndUpdate(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 		t.Logf("blocked pid=%d blocker pid=%d wait=%s/%s\nBLOCKED SQL: %s", pid, blockerPID, waitType, waitEvent, query)
-		if !strings.HasPrefix(strings.ToLower(query), "update ") {
-			t.Fatalf("the blocked statement is not an UPDATE: %s", query)
+		if lower := strings.ToLower(query); !strings.HasPrefix(lower, "update ") && !strings.HasSuffix(lower, "for no key update") {
+			t.Fatalf("the blocked statement is neither the UPDATE nor the row lock before it: %s", query)
 		}
 		select {
 		case early := <-done:
@@ -862,8 +862,8 @@ func TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate(t *testing.T) {
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
-		if !strings.HasPrefix(strings.ToLower(query), "update ") {
-			t.Fatalf("the blocked statement is not an UPDATE: %s", query)
+		if lower := strings.ToLower(query); !strings.HasPrefix(lower, "update ") && !strings.HasSuffix(lower, "for no key update") {
+			t.Fatalf("the blocked statement is neither the UPDATE nor the row lock before it: %s", query)
 		}
 		select {
 		case early := <-done:
