@@ -422,6 +422,8 @@ func (r SQLCatalogReader) ForeignKeys(ctx context.Context) ([]ForeignKeyMeta, er
 		toCols   []string
 		toTable  string
 		onDelete string
+		// REFERENCES parent, without columns: the parent's primary key is meant.
+		implied bool
 	}
 
 	groups := make(map[fkKey]*fkData)
@@ -437,8 +439,8 @@ func (r SQLCatalogReader) ForeignKeys(ctx context.Context) ([]ForeignKeyMeta, er
 		}
 		for rows.Next() {
 			var id, seq int
-			var fromCol, toTable, toCol string
-			var onUpdate, onDelete, match sql.NullString
+			var fromCol, toTable string
+			var toCol, onUpdate, onDelete, match sql.NullString
 			if err := rows.Scan(&id, &seq, &toTable, &fromCol, &toCol, &onUpdate, &onDelete, &match); err != nil {
 				rows.Close()
 				return nil, fmt.Errorf("sqlite foreign keys scan %s: %w", t.Name, err)
@@ -454,7 +456,8 @@ func (r SQLCatalogReader) ForeignKeys(ctx context.Context) ([]ForeignKeyMeta, er
 				data.toCols = append(data.toCols, "")
 			}
 			data.fromCols[seq] = fromCol
-			data.toCols[seq] = toCol
+			data.toCols[seq] = toCol.String
+			data.implied = !toCol.Valid
 			data.toTable = toTable
 			if seq == 0 {
 				data.onDelete = normalizeOnDelete(onDelete.String)
@@ -470,6 +473,14 @@ func (r SQLCatalogReader) ForeignKeys(ctx context.Context) ([]ForeignKeyMeta, er
 	// Build the final result
 	var out []ForeignKeyMeta
 	for key, data := range groups {
+		if data.implied {
+			if data.toCols, err = r.primaryKeyColumns(ctx, data.toTable); err != nil {
+				return nil, err
+			}
+			if len(data.toCols) != len(data.fromCols) {
+				return nil, fmt.Errorf("sqlite foreign key on %s (%s) references %s without naming columns, but the primary key of %s has %d column(s), not %d", key.table, strings.Join(data.fromCols, ", "), data.toTable, data.toTable, len(data.toCols), len(data.fromCols))
+			}
+		}
 		out = append(out, ForeignKeyMeta{
 			Schema:            key.schema,
 			Table:             key.table,
@@ -483,6 +494,25 @@ func (r SQLCatalogReader) ForeignKeys(ctx context.Context) ([]ForeignKeyMeta, er
 		})
 	}
 	return out, nil
+}
+
+// primaryKeyColumns returns the table's primary key in the key's own order, or
+// nothing when the table or its primary key does not exist.
+func (r SQLCatalogReader) primaryKeyColumns(ctx context.Context, table string) ([]string, error) {
+	rows, err := r.DB.QueryContext(ctx, `SELECT name FROM pragma_table_info(?, 'main') WHERE pk > 0 ORDER BY pk`, table)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite primary key %s: %w", table, err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("sqlite primary key scan %s: %w", table, err)
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
 }
 
 func (r SQLCatalogReader) Indexes(ctx context.Context) ([]IndexMeta, error) {
