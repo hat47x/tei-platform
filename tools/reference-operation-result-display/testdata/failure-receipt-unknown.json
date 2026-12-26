@@ -1,7 +1,0 @@
-{
-  "code": "SAVE_RECEIPT_FAILED",
-  "message": "confirmed-result record not written",
-  "kind": "technical_failure",
-  "retryable": "lookup_first",
-  "effectUnknown": true
-}
