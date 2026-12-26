@@ -1,0 +1,7 @@
+contract sale_core.customer v1.0 {
+    read sale.customer
+    query find_by_key {
+        input customer_id type sale.customer_id
+        result sale.customer one
+    }
+}
