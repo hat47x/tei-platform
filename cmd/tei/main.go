@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 
 	"tei/internal/application"
 	apprelease "tei/internal/application/release"
@@ -2018,12 +2020,13 @@ func main() {
 			fmt.Fprintf(os.Stderr, "kept %s: the database has it, no mapping names it, and TEI cannot tell who created it. To remove it, write the DROP in the version yourself\n", item)
 		}
 		for _, item := range diff.Undeclared {
-			fmt.Fprintf(os.Stderr, "not compared %s %s on %s (%s): the database has %q: %s\n", item.Kind, item.ObjectName, item.Table, strings.Join(item.Columns, ", "), item.ActualValue, item.Reason)
-		}
-		for _, change := range diff.Changes {
-			if fk := change.ForeignKey; change.Kind == schemadiff.DropForeignKey && physical.EffectiveForeignKeyAction(fk.OnUpdate) != physical.OnDeleteNoAction {
-				fmt.Fprintf(os.Stderr, "this plan drops foreign key %s on %s (%s), and its update action %q with it: a mapping cannot state one\n", fk.Name, change.Table, strings.Join(fk.Columns, ", "), fk.OnUpdate)
+			reason := item.Reason
+			if slices.ContainsFunc(diff.Changes, func(change schemadiff.Change) bool {
+				return change.Kind == schemadiff.DropForeignKey && change.Table == item.Table && change.ForeignKey.Name == item.ObjectName
+			}) {
+				reason = "this plan drops the foreign key, and that action with it. A mapping cannot state one"
 			}
+			fmt.Fprintf(os.Stderr, "not compared %s %s on %s (%s): the database has %q: %s\n", item.Kind, item.ObjectName, item.Table, strings.Join(item.Columns, ", "), item.ActualValue, reason)
 		}
 		// The version carries the observation the plan was made against, and
 		// the fingerprint comes from the one function the apply also uses: a
