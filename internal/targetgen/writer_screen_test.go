@@ -19,10 +19,14 @@ func TestAnExplicitWriterIsOfferedOnlyFromItsOwnDatabase(t *testing.T) {
 		a         = "sales_core/sales_core.order_line/find_by_order/sql/postgres"
 		aFromDay  = "sales_core/sales_core.order_line/find_by_order_from_day/sql/postgres"
 		b         = "sales_copy/sales_copy.order_line/find_by_order/sql/postgres"
+		bFromDay  = "sales_copy/sales_copy.order_line/find_by_order_from_day/sql/postgres"
 		form      = `{ID: "` + operation + `"`
 	)
 	root := screenOperationMaterialWorkspace(t)
+	// The copy keeps a from-day read without the row version the update needs. In
+	// A it reads the version, so only the database definition can withhold the form.
 	copyDatabaseDefinition(t, root)
+	readVersionFromDay(t, root)
 
 	for _, tc := range []struct {
 		name, list, detail, writer string
@@ -31,9 +35,10 @@ func TestAnExplicitWriterIsOfferedOnlyFromItsOwnDatabase(t *testing.T) {
 		refused                    string
 	}{
 		{name: "T1 same database", list: a, detail: a, writer: "sales_core", forms: 2},
-		{name: "T1b another read of the same database", list: a, detail: aFromDay, writer: "sales_core", forms: 1},
+		{name: "T1b another read of the same database", list: a, detail: aFromDay, writer: "sales_core", forms: 2},
 		{name: "T2 detail from another database", list: a, detail: b, writer: "sales_core", forms: 1},
-		{name: "T3 read-only detail", list: a, detail: b, noOperation: true},
+		{name: "T3 detail without the update's columns", list: a, detail: bFromDay, writer: "sales_core", forms: 1},
+		{name: "T3 no update at all", list: a, detail: b, noOperation: true},
 		{name: "T4 list from another database", list: b, writer: "sales_core", refused: "same database definition"},
 		{name: "T4 list and detail from another database", list: b, detail: b, writer: "sales_core", refused: "same database definition"},
 		{name: "T4 list from another database, detail from the writer's", list: b, detail: a, writer: "sales_core", refused: "same database definition"},
@@ -42,7 +47,7 @@ func TestAnExplicitWriterIsOfferedOnlyFromItsOwnDatabase(t *testing.T) {
 			options := targetgen.Options{Root: root, ReaderID: tc.list, DetailReaderID: tc.detail}
 			if tc.detail != "" {
 				options.DetailInputFromRow = map[string]string{"order_id": "sales.order_line.order_header"}
-				if tc.detail == aFromDay {
+				if tc.detail == aFromDay || tc.detail == bFromDay {
 					options.DetailInputFromRow["ordered_on"] = "sales.order_line.shipped_on"
 				}
 			}
@@ -92,6 +97,28 @@ func TestWithoutAWriterTheOperationSourceDoesNotMentionOne(t *testing.T) {
 			if file.Path == "operation.go" && strings.Contains(string(file.Content), "opWriter") != (writer != "") {
 				t.Errorf("writer %q: operation.go mentions a writer = %t", writer, writer == "")
 			}
+		}
+	}
+}
+
+// readVersionFromDay makes the from-day read of sales_core return the row version.
+func readVersionFromDay(t *testing.T, root string) {
+	t.Helper()
+	base := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order-from-day")
+	for extension, column := range map[string][2]string{
+		".sql": {"    order_line_id,\n", "    row_version,\n"},
+		".tei": {"        column order_line_id -> sales.order_line.order_line_id\n", "        column row_version -> sales.order_line.version\n"},
+	} {
+		content, err := os.ReadFile(base + extension)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(content), column[0]) != 1 {
+			t.Fatalf("%s does not read order_line_id exactly once:\n%s", extension, content)
+		}
+		changed := strings.Replace(string(content), column[0], column[0]+column[1], 1)
+		if err := os.WriteFile(base+extension, []byte(changed), 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

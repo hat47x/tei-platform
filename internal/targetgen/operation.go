@@ -52,7 +52,8 @@ type Operation struct {
 	// Revision is the Workspace revision this generation read.
 	Revision string
 	// Writer is the explicit environment/alias/mapping this update goes to, and
-	// WriterDatabase its database definition. Both are empty without a selection.
+	// WriterDatabase its database definition. deriveOperation has already refused a
+	// list reader of another definition. Both are empty without a selection.
 	Writer         string
 	WriterDatabase core.CanonicalID
 }
