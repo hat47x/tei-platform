@@ -21,9 +21,11 @@ jobs:
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          set -e; go build -o /tmp/tei-main ./cmd/tei; python3 review/checks/coll_patch.py; gofmt -l internal/database/migration; git diff; go build -o /tmp/tei ./cmd/tei; X=0
-          go test -count=1 ./internal/database/migration || X=1
+          set -e; go build -o /tmp/tei-main ./cmd/tei; X=0; D=internal/database/migration; T="go test -count=1 $D"
+          cp review/checks/coll_test.go.txt $D/zz_review_test.go; T="go test -count=1 ./$D"
+          echo "## unit: main"; $T -run TestReviewCollation | grep -E '^ +--- FAIL' || true
+          git apply review/checks/c04.diff; echo "## unit: CLAUDE-04"; $T -run TestReviewCollation | grep -E '^ +--- FAIL' || true; git checkout -q -- $D/plan.go
+          python3 review/checks/coll_patch.py; gofmt -l $D/plan.go; git diff -- $D/plan.go; go vet ./$D; go build -o /tmp/tei ./cmd/tei
+          echo "## unit: combined"; $T || X=1
           python3 review/checks/coll.py "$PWD" pr=/tmp/tei main=/tmp/tei-main || X=1
-          rm -f /tmp/u*.db; for d in $(psql -h 127.0.0.1 -U postgres -Atc "select datname from pg_database where datname ~ '^a[0-9]+$'"); do dropdb -h 127.0.0.1 -U postgres "$d"; done
-          python3 review/checks/repl.py "$PWD" pr=/tmp/tei main=/tmp/tei-main > /tmp/repl.log || true; grep -E '^(ok|NG)' /tmp/repl.log | cut -c1-160
           exit $X

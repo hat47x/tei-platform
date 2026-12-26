@@ -1,0 +1,48 @@
+package migration
+
+import (
+	"testing"
+
+	"tei/internal/database/physical"
+	"tei/internal/database/schemadiff"
+)
+
+func TestReviewCollation(t *testing.T) {
+	key := func(collation string) physical.IndexKey {
+		k := physical.ColumnIndexKey("code")
+		k.Collation = collation
+		return k
+	}
+	u := func(k physical.IndexKey) physical.Index { return physical.Index{Name: "u", Unique: true, Keys: []physical.IndexKey{k}} }
+	v := func(k physical.IndexKey) physical.Index { i := u(k); i.Name = "v"; return i }
+	moved := u(physical.ColumnIndexKey("other"))
+	audit := physical.Table{Schema: "main", Name: "audit", Columns: []physical.Column{{Name: "x", PhysicalType: "TEXT"}},
+		ForeignKeys: []physical.ForeignKey{{Name: "f", Columns: []string{"x"}, ReferencedTable: "o", ReferencedColumns: []string{"code"}}}}
+	table := func(unique []physical.UniqueConstraint, indexes ...physical.Index) physical.Table {
+		return physical.Table{Schema: "main", Name: "o", Columns: []physical.Column{{Name: "code", PhysicalType: "TEXT"}, {Name: "other", PhysicalType: "TEXT"}}, Indexes: indexes, UniqueConstraints: unique}
+	}
+	for _, test := range []struct {
+		name             string
+		mapped, observed physical.Table
+		refused          bool
+	}{
+		{"u becomes NOCASE", table(nil, u(key("NOCASE"))), table(nil, u(key(""))), true},
+		{"moved to a NOCASE v", table(nil, moved, v(key("NOCASE"))), table(nil, u(key(""))), true},
+		{"moved to a plain v", table(nil, moved, v(key(""))), table(nil, u(key(""))), false},
+		{"NOCASE moved to a NOCASE v", table(nil, moved, v(key("nocase"))), table(nil, u(key("NOCASE"))), false},
+		{"NOCASE moved to a plain v", table(nil, moved, v(key(""))), table(nil, u(key("NOCASE"))), false},
+		{"NOCASE moved to an RTRIM v", table(nil, moved, v(key("RTRIM"))), table(nil, u(key("NOCASE"))), true},
+		{"moved to a unique constraint", table([]physical.UniqueConstraint{{Name: "c", Columns: []string{"code"}}}, moved), table(nil, u(key(""))), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			observed := physical.SchemaSnapshot{Tables: []physical.Table{test.observed, audit}}
+			diff, err := schemadiff.Compare(physical.SchemaSnapshot{Tables: []physical.Table{test.mapped}}, observed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err = KeepUnmapped(diff, observed); (err != nil) != test.refused {
+				t.Fatalf("refused=%v err=%v", test.refused, err)
+			}
+		})
+	}
+}
