@@ -542,6 +542,8 @@ type writerProbe struct {
 	held                                                                chan *http.Request
 	legacy                                                              bool
 	reboundHost, deniedHost, outOfScopeHost                             string
+	// nextHost serves nextRevision, a later generation of the same sources.
+	nextHost, nextRevision string
 	appURL, route, selectedHost, otherHost, selectedWriter, otherWriter string
 	selectedDB, otherDB                                                 *sql.DB
 	target                                                              atomic.Value
@@ -1231,13 +1233,33 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 	// Giving an attempt up is checked with the signed headers of the other lane.
 	// The login entry accepts none of them.
 	if p.oidc == nil {
+		root = dualWriterWorkspace(t, legacy)
+		source := filepath.Join(root, "databases", "sales-core", "database.tei")
+		raw, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(source, append(raw, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		regenerated, err := workspace.Load(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		index, err := workspace.BuildSourceIndex(root, regenerated)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.nextRevision = sourceindex.ModelRevision(index)
+		p.nextHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1001", authzPath)
 		checkWriterRelease(t, p)
 	}
 }
 
 // A refusal may answer the second copy of a POST while the first is still on
 // its way. Giving the attempt up must not write twice, whether the first copy
-// arrives after the next save, before the release, or before the lookup.
+// arrives after the next save, before the release, or before the lookup. One
+// that arrives after the release is found again through the list.
 func checkWriterRelease(t *testing.T, p *writerProbe) {
 	t.Helper()
 	headers, cookies := map[string]string{}, map[string]string{}
@@ -1283,7 +1305,8 @@ func checkWriterRelease(t *testing.T, p *writerProbe) {
 		{"name": "before lookup", "from": "60", "version": "6", "old": "65", "lookup": "LOOKUP_CONFIRMED", "shownVersion": "7"},
 		{"name": "other writer", "from": "65", "version": "7", "old": "75", "lookup": missing, "shown": "70", "shownVersion": "8", "next": "75"},
 		{"name": "database failure", "from": "75", "version": "9", "old": "85", "lookup": missing, "shown": "75", "shownVersion": "9", "next": "80"},
-		{"name": "commit failure", "from": "80", "version": "10", "old": "90", "lookup": missing, "answer": "unknown", "next": "95"},
+		{"name": "after release", "from": "80", "version": "10", "old": "90", "lookup": missing, "shown": "80", "shownVersion": "10", "unlisted": "before release", "nextVersion": "11"},
+		{"name": "commit failure", "from": "90", "version": "11", "old": "95", "lookup": missing, "answer": "unknown", "next": "100"},
 	}})
 	events := json.NewDecoder(output)
 	// Each step names the row and the number of committed updates an
@@ -1308,9 +1331,10 @@ func checkWriterRelease(t *testing.T, p *writerProbe) {
 		}
 		t.Logf("browser: %s, row %s/v%s, %d committed updates", phase, price, version, updates)
 	}
-	deliver := func(want string) {
+	deliver := func(want string) *http.Request {
 		t.Helper()
-		response, err := (&http.Client{Timeout: 30 * time.Second}).Do(<-p.held)
+		first := <-p.held
+		response, err := (&http.Client{Timeout: 30 * time.Second}).Do(first)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1323,6 +1347,7 @@ func checkWriterRelease(t *testing.T, p *writerProbe) {
 			t.Fatalf("the held copy was answered %s %s, want %s", got, answer.Code, want)
 		}
 		t.Logf("the held first copy arrives: %d %s %s", response.StatusCode, answer.Status, answer.Code)
+		return first
 	}
 	acknowledged := 0
 	looked := func(want string) {
@@ -1417,23 +1442,66 @@ func checkWriterRelease(t *testing.T, p *writerProbe) {
 	at("database failure saved", "80", "10", 9)
 	send("database failure saved")
 
+	// Nothing is left in the browser when this copy writes. The receipt alone
+	// brings the save back, to this generation and to no other.
+	at("after release ready", "80", "10", 9)
+	p.refuseAt.Store(p.outOfScopeHost)
+	send("after release ready")
+	at("after release refused", "80", "10", 9)
+	p.refuseAt.Store("")
+	send("after release refused")
+	at("after release looked", "80", "10", 9)
+	looked(absent)
+	send("after release looked")
+	at("after release released", "80", "10", 9)
+	late := deliver("200 applied").Header.Get("X-Tei-Attempt")
+	receipt := func(change string) (row string) {
+		t.Helper()
+		if err := p.selectedDB.QueryRow("select (to_jsonb(r) || $2::jsonb)::text from public.tei_update_receipts r where operation_id=$1", late, change).Scan(&row); err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	const acknowledgedOnly = `{"pending_owner":null}`
+	kept, want := receipt("{}"), receipt(acknowledgedOnly)
+	if kept == want {
+		t.Fatal("the late save is not a candidate for the list")
+	}
+	checkNextGeneration(t, p, late)
+	if receipt("{}") != kept {
+		t.Fatal("the next generation changed the receipt")
+	}
+	send("after release released")
+	at("after release listed", "90", "11", 10)
+	looked("200 pending")
+	send("after release listed")
+	at("after release confirmed", "90", "11", 10)
+	looked(present)
+	if receipt("{}") != want {
+		t.Fatal("the acknowledgement changed more than the pending owner")
+	}
+	send("after release confirmed")
+	at("after release left the list", "90", "11", 10)
+	looked("200 pending")
+	send("after release left the list")
+
 	// The same record is refused by the COMMIT itself. The Host cannot tell
 	// whether that landed, so the attempt stays and cannot be given up.
-	at("commit failure ready", "80", "10", 9)
+	at("commit failure ready", "90", "11", 10)
 	if _, err := p.selectedDB.Exec(`create function public.refuse_commit() returns trigger language plpgsql as $$ begin raise exception 'refused at commit'; end $$;
 create constraint trigger refuse_commit after insert on public.tei_update_receipts deferrable initially deferred for each row execute function public.refuse_commit()`); err != nil {
 		t.Fatal(err)
 	}
 	send("commit failure ready")
-	at("commit failure refused", "80", "10", 9)
+	at("commit failure refused", "90", "11", 10)
 	if _, err := p.selectedDB.Exec("drop trigger refuse_commit on public.tei_update_receipts; drop function public.refuse_commit()"); err != nil {
 		t.Fatal(err)
 	}
 	send("commit failure refused")
-	at("commit failure looked", "80", "10", 9)
+	at("commit failure looked", "90", "11", 10)
 	looked(absent)
 	send("commit failure looked")
-	at("commit failure new tab saved", "95", "11", 10)
+	at("commit failure new tab saved", "100", "12", 11)
 	send("commit failure new tab saved")
 	_ = input.Close()
 	if err := cmd.Wait(); err != nil {
@@ -1445,16 +1513,60 @@ create constraint trigger refuse_commit after insert on public.tei_update_receip
 		}
 		acknowledged++
 	}
-	// Five saves and one lookup were confirmed. A refusal, a failure or giving
+	// Five saves and two lookups were confirmed. A refusal, a failure or giving
 	// an attempt up is no confirmation and must not clear the pending list.
-	if len(p.held) != 0 || acknowledged != 6 {
-		t.Fatalf("extra save, or %d acknowledgements instead of 6", acknowledged)
+	if len(p.held) != 0 || acknowledged != 7 {
+		t.Fatalf("extra save, or %d acknowledgements instead of 7", acknowledged)
 	}
 	var others int
 	if err := p.otherDB.QueryRow("select count(*) from public.writer_audit").Scan(&others); err != nil || others != 0 {
 		t.Fatalf("the other database was updated %d times: %v", others, err)
 	}
 }
+
+// checkNextGeneration asks the Host of a regenerated screen about a save that an
+// earlier one confirmed. The receipt is bound to the revision that made it, so
+// the save is neither listed nor confirmed. That is no proof that it failed.
+func checkNextGeneration(t *testing.T, p *writerProbe, attempt string) {
+	t.Helper()
+	ask := func(id string, body map[string]any, want string) {
+		t.Helper()
+		body[operations.DeclaredUpdateWorkspaceRevisionField] = p.nextRevision
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, p.nextHost+p.route+"/result", bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header = p.headers.Clone()
+		request.Header.Set("X-Tei-Writer", p.selectedWriter)
+		request.Header.Set("X-Tei-Lookup", "1")
+		if id != "" {
+			request.Header.Set("X-Tei-Attempt", id)
+		}
+		response, err := (&http.Client{Timeout: 30 * time.Second}).Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		answer, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("%d %s", response.StatusCode, strings.TrimSpace(string(answer))); got != want {
+			t.Fatalf("the next generation answered %s, want %s", got, want)
+		}
+		t.Logf("next generation: %s", want)
+	}
+	const absent = `409 {"status":"unknown","code":"LOOKUP_NOT_RECORDED"}`
+	ask("", map[string]any{"pending": true}, `200 {"status":"pending","attempts":[]}`)
+	ask(attempt, map[string]any{"resume": true}, absent)
+	ask(attempt, map[string]any{"acknowledge": true}, absent)
+	ask(attempt, map[string]any{"order_line_id": "3", "unit_price": "90", "expectedVersion": "10", "expected": map[string]string{"unit_price": "80"}}, absent)
+}
+
 func legacyWriterSnapshot(t *testing.T, db *sql.DB) []string {
 	t.Helper()
 	var out []string
