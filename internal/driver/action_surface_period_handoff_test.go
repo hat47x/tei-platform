@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"tei/internal/operations"
@@ -18,12 +17,7 @@ import (
 // deliberately test-only: this is NOT a new TEI DSL or accepted business Rule.
 // It distinguishes old offer-time evidence from the current dispatch decision.
 func TestActionSurfacePeriodStateChangesAtDispatch(t *testing.T) {
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot determine fixture location")
-	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(filename), "..", ".."))
-	loaded, err := workspace.Load(filepath.Join(root, "reference", "standard-crud", "workspace"))
+	loaded, err := workspace.Load(singleWriterWorkspace(t))
 	if err != nil {
 		t.Fatalf("load public fixture: %v", err)
 	}

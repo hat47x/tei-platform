@@ -84,8 +84,8 @@ func isSQLiteHistory(table physical.Table) bool {
 // a mapped column's default. A unique constraint or index a kept foreign key
 // references is kept too: without it SQLite refuses every later write to that
 // key's table. A mapping that replaces such a constraint or index under its own
-// name, without another unique key on the same columns, is refused. It returns
-// what it kept.
+// name, without another unique key on the same columns and collation, is refused.
+// It returns what it kept.
 //
 // Do not render the result with RenderWithDesired: a SQLite table rebuild takes
 // only what the mapping declares, so whatever is kept here would be lost.
@@ -136,10 +136,22 @@ func KeepUnmapped(diff schemadiff.Diff, actual physical.SchemaSnapshot) (schemad
 			}
 		}
 	}
+	// SQLite accepts only a key with its column's own collation. That collation is
+	// not observed, so a replacement states none, which inherits it, or the same
+	// one as the key it replaces.
+	collatedKey := func(change schemadiff.Change) string {
+		columns := slices.Clone(uniqueColumns(change))
+		for i := range columns {
+			if change.Index != nil && change.Index.Keys[i].Collation != "" {
+				columns[i] += "\x1e" + change.Index.Keys[i].Collation
+			}
+		}
+		return uniqueKey(change.Table, columns)
+	}
 	added := map[string]bool{}
 	for _, change := range diff.Changes {
 		if change.Kind == schemadiff.AddUniqueConstraint || change.Kind == schemadiff.AddIndex {
-			added[uniqueKey(change.Table, uniqueColumns(change))] = true
+			added[collatedKey(change)] = true
 		}
 	}
 	var changes []schemadiff.Change
@@ -175,7 +187,7 @@ func KeepUnmapped(diff schemadiff.Diff, actual physical.SchemaSnapshot) (schemad
 				kept = append(kept, item)
 				continue
 			}
-			if referenced := uniqueKey(change.Table, uniqueColumns(change)); referencedByKept[referenced] && !added[referenced] {
+			if referenced := uniqueKey(change.Table, uniqueColumns(change)); referencedByKept[referenced] && !added[referenced] && !added[collatedKey(change)] {
 				return schemadiff.Diff{}, nil, fmt.Errorf("%s %s on %s: the mapping replaces it, but a foreign key that is kept references it. Give the mapped index or constraint another name", kind, name, change.Table)
 			}
 		case schemadiff.AlterColumn:
