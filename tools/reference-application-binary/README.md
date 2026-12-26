@@ -1,6 +1,6 @@
 # reference-application-binary
 
-TEIワークスペースからGoコードを生成して単一バイナリを作る参照です。二つのモードがあります。製品の受入ではなく、意味保存の検査を試す参照実装です。
+TEIワークスペースからGoコードを生成して単一バイナリを作る参照です。三つのモードがあります。製品の受入ではなく、意味保存の検査を試す参照実装です。
 
 ## `-function` モード（Source束縛のread-only Function）
 
@@ -24,17 +24,28 @@ go run ./tools/reference-application-binary/cmd/tei-application-binary \
 既知の限界:
 
 - `recent_orders` は `input from std.datetime` を宣言しています。宣言のない引数は `text-undeclared` として文字列のまま渡し、`manifest.json` の `inputDeclaration` に `undeclared` と残ります。
-- `sourceRevision` は、どのモードでも管理対象のSource（`.tei` と、そこから参照する `.sql` など）のパスとバイトから作ります。コメントや改行だけの変更でも変わります。`tei.workspace.yaml` は含みません。
-- `-function` モードの `sourceRevision` には、使ったSQLのSHA-256も別に加えています。
-- `-function` なしの旧モードの `sourceRevision` は、`tei model catalog` の `modelRevision` と同じ値です。旧モードの `modelRevision` は別の値で、この生成器が読み取った内容だけを表します。
-- 旧モードは `tei.workspace.yaml` の `sources` を見ず、一番上の `semantic`・`applications`・`queries`・`databases` を固定で読みます。その中に `sources` に含まれないファイルがあると、生成物が変わっても `sourceRevision` に出ないので、生成前にファイル名を示して止まります。フォルダー名を、大文字小文字もエラーに出たとおりに `sources` へ足すか、ファイルをこの4つのフォルダーの外へ移してください。生成器が読まないファイル（メモなど）では止まりません。
-- 外部のWorkspaceを `imports` で取り込む構成は、取り込んだ中身をSourceの版に含められないので、どのモードも生成前に `WORKSPACE_IMPORTS_NOT_BOUND` で止まります。
-- どの版の値も、生成器・テンプレート・Goの版を含みません。値が同じでも、再生成を省いてよいことや、配備してよいことにはなりません。
 - 実PostgreSQL試験は `TEI_TASK9_PG_DSN`（データベース名 `tei_task9_probe`）を指定した場合だけ動きます。Seedは `examples/data-source-workbench/recent_orders_product_seed.sql`、独立Expectedは `testdata/browse_recent_orders_expected.json` です。
+
+## 版とハッシュの値が表すもの
+
+| 表すもの | 旧モード（結果のJSON） | `-function`・`-validations`（`manifest.json`、`receipt.json`） |
+| --- | --- | --- |
+| Source | `sourceRevision`。`tei model catalog` の `modelRevision` と同じ値 | `sourceRevision`。`-function` は、使ったSQLのSHA-256も加える |
+| 生成に使うために読み取った内容 | `modelRevision`。4つのフォルダーから読み取った内容の全部 | `modelDigest`。選んだFunctionのQuery・引数・列、または規則の一覧だけ |
+| テンプレート | なし | `templateSha256` |
+| バイナリ | `artifactDigest` | `binarySha256`。`manifestSha256` と対になる |
+
+- `sourceRevision` は、管理対象のSource（`.tei` と、そこから参照する `.sql` など）のパスとバイトから作ります。コメントや改行だけの変更でも変わりますが、`modelRevision` と `modelDigest` は変わりません。`tei.workspace.yaml` は含みません。
+- `sourceRevision` の作り方はモードごとに違い、同じSourceでも値は一致しません。比べるのは、同じモードの値どうしだけにしてください。
+- Sourceと読み取った内容の値は、生成器・テンプレート・Goの版を含みません。値が同じでも、再生成を省いてよいことや、配備してよいことにはなりません。
+- 旧モードのバイナリが `provenance` で示す `buildArtifactDigest` は、いつも `sha256:PLACEHOLDER` です。バイナリの照合には、結果のJSONの `artifactDigest` を使います。
+- 外部のWorkspaceを `imports` で取り込む構成は、取り込んだ中身をSourceの版に含められないので、どのモードも生成前に `WORKSPACE_IMPORTS_NOT_BOUND` で止まります。
 
 ## `-function` なしの旧モード
 
 `databases/` のMigrationを抽出して `migrations.go` を生成します。Query・Command・Validationは生成器内の固定内容で、Sourceに依存しません。例外は一番上の `queries/` で、そこに置いたファイルはQueryとして生成物に入ります（`order_entry` で、項目の追加、ApplicationのQueryのSQL、`uses validation` の変更では版の値しか変わらず、`queries/` のSQLの追加では変わることを2026-12-26に確認）。P0-Aの試験はこの旧モードを対象とします。
+
+このモードは `tei.workspace.yaml` の `sources` を見ず、一番上の `semantic`・`applications`・`queries`・`databases` を固定で読みます。その中に `sources` に含まれないファイルがあると、生成物が変わっても `sourceRevision` に出ないので、生成前にファイル名を示して止まります。フォルダー名を、大文字小文字もエラーに出たとおりに `sources` へ足すか、ファイルをこの4つのフォルダーの外へ移してください。生成器が読まないファイル（メモなど）では止まりません。
 
 `-out` には、空のフォルダーを絶対パスで指定します。終了コード0で結果のJSONが出たときだけ、その出力先を使えます。どの段階で失敗しても終了コードは2で、結果のJSONは出ません。
 
