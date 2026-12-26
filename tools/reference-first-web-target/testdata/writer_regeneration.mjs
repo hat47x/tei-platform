@@ -51,7 +51,13 @@ try {
   await form.locator('.operation-answer[data-write="unknown"]').waitFor();
   assert.equal(await page.evaluate(id => JSON.stringify(localStorage).includes(id), attempt), true);
   console.log(JSON.stringify({ phase: "lost", attempt }));
-  assert.equal((await receive()).attempt, attempt);
+  const reply = await receive();
+  assert.equal(reply.attempt, attempt);
+  // The regenerated app is served at a new loopback address: same cookies and
+  // session headers (port-agnostic), and the old origin's localStorage is
+  // carried over explicitly because localStorage is per origin.
+  const nextUrl = new URL(reply.url);
+  nextUrl.search = url.search;
 
   // The Go test has generated the app again from the changed sources and put
   // it at the same address. A new tab shares the origin's localStorage (the
@@ -59,20 +65,23 @@ try {
   // the regenerated binary: the source hash is different.
   const savedLocal = await page.evaluate(() => Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])));
   const context2 = await browser.newContext({ extraHTTPHeaders: input.headers });
-  await context2.addCookies(Object.entries(input.cookies).map(([name, value]) => ({ name, value, url: url.origin })));
+  await context2.addCookies(Object.entries(input.cookies).map(([name, value]) => ({ name, value, url: nextUrl.origin })));
   await context2.addInitScript(({ origin, entries }) => {
     if (location.origin === origin) {
       for (const [k, v] of Object.entries(entries)) localStorage.setItem(k, v);
     }
-  }, { origin: url.origin, entries: savedLocal });
+  }, { origin: nextUrl.origin, entries: savedLocal });
   const tab = await context2.newPage();
   const freshPosts = [];
   tab.on("pageerror", error => errors.push(error.message));
   tab.on("request", request => {
-    if (request.method() === "POST" && new URL(request.url()).origin === url.origin) freshPosts.push(new URL(request.url()).pathname);
+    if (request.method() === "POST" && new URL(request.url()).origin === nextUrl.origin) freshPosts.push(new URL(request.url()).pathname);
   });
-  await tab.goto(url.href + "&dsh07regenerated=" + Date.now(), { waitUntil: "domcontentloaded" });
+  const cdp = await context2.newCDPSession(tab);
+  await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+  await tab.goto(nextUrl.href + "&dsh07regenerated=" + Date.now(), { waitUntil: "domcontentloaded" });
   const fresh = tab.locator("form.operation");
+  console.error("regeneration location", await tab.url());
   console.error("regeneration chrome", await fresh.getAttribute("data-recovery"), oldSource,
     await tab.evaluate(async () => (await fetch(location.href, { cache: "no-store" })).text().then(t => (t.match(/data-recovery="([0-9a-f]+)"/) || [])[1])));
   assert.notEqual(await fresh.getAttribute("data-recovery"), oldSource);
@@ -115,7 +124,7 @@ try {
   // blocked the fresh operation. Only this explicit click may save again.
   await fresh.locator('input[name="unit_price"]').fill("120");
   const [saved] = await Promise.all([
-    tab.waitForResponse(r => r.url() === url.origin + input.route && r.request().method() === "POST"),
+    tab.waitForResponse(r => r.url() === nextUrl.origin + input.route && r.request().method() === "POST"),
     fresh.locator('button[type="submit"]').click(),
   ]);
   assert.equal(saved.status(), 200);
