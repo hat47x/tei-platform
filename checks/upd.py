@@ -135,7 +135,7 @@ for act,named,eff in (("",0,"FOREIGN KEY constraint failed"),(" ON UPDATE NO ACT
         if who=="main": continue
         p=db2(less); w=fkws(); g=plan2("sqlite",w[0],p,"-write-version",b=x); v=[open(os.path.join(a,f)).read() for a,_,fs in os.walk(w[0]+"/databases/sales-core/migrations") for f in fs]
         ck(who+": version adds only the column",g[0]==0 and len(v)==1 and v[0].count("ALTER TABLE")==1 and "ADD COLUMN" in v[0] and "UPDATE" not in v[0],(g[0],g[2],v))
-        ck(who+": the action is still there afterwards",effect(p,['ALTER TABLE "main"."o" ADD COLUMN "note" TEXT;'])==eff)
+        e=effect(p,['ALTER TABLE "main"."o" ADD COLUMN "note" TEXT;']); ck(who+": the action is still there afterwards",e==eff,e)
 print("## the referenced table written in another case")
 q=(DB%(", note TEXT","(ID) ON UPDATE CASCADE",",NULL")).replace("REFERENCES p","REFERENCES P")
 for who,x in AB.items():
