@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"tei/internal/command"
@@ -556,6 +557,16 @@ func TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates(t *testing.
 	hook = func() error { return nil }
 	shelfRefused(t, "rule with a raw slash", send("SL/3"), http.StatusForbidden, "COMMAND_UNAUTHORIZED")
 	unchanged("rule with a raw slash")
+	// The refused key is the caller's text: it stays on the log line it is in.
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	got = send("SL-1\nFORGED")
+	log.SetOutput(os.Stderr)
+	shelfRefused(t, "key with a line break", got, http.StatusForbidden, "COMMAND_UNAUTHORIZED")
+	if line := logged.String(); strings.Count(line, "\n") != 1 || !strings.Contains(line, "FORGED") {
+		t.Errorf("the refused key broke the log line: %q", line)
+	}
+	unchanged("key with a line break")
 	// A grant given before keys were encoded names the row whose key is the
 	// literal text "SL%2F3". It must keep that row and must not reach "SL/3".
 	changed := func(step, want string) {
@@ -813,7 +824,7 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 		// A database fault is not a refusal, its text stays in the Host's log, and
 		// only a fault at COMMIT leaves the effect unknown.
 		raise := func(code string) string {
-			return `raise exception E'driver text\nforged line' using errcode = '` + code + `';`
+			return `raise exception E'driver text\nforged line' using errcode = '` + code + `', schema = 'driver text', table = 'driver text', column = 'driver text', constraint = E'driver text\nforged line';`
 		}
 		const disconnect = `perform pg_terminate_backend(pg_backend_pid());`
 		for _, fault := range []struct {
@@ -828,6 +839,9 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 			{"statement timeout in the update", "update", raise("57014"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"constraint in the update", "update", raise("23505"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
 			{"check in the update", "update", raise("23514"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			{"code taken from a value in the update", "update", raise("ACME1"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			// PostgreSQL itself checks this constraint, whose names are values.
+			{"table named after a value in the update", "update", `create temporary table "driver text" (n integer constraint "driver text" check (n > 0)) on commit drop; insert into "driver text" values (0);`, http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
 			{"missing database grant in the update", "update", raise("42501"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"reference restricts", "reference", "", http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
 			{"disconnected at commit", "commit", disconnect, http.StatusBadGateway, "COMMAND_EFFECT_UNKNOWN", "unknown"},
@@ -903,8 +917,14 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				if strings.Contains(got.raw, "driver") || strings.Contains(got.raw, "SQLSTATE") {
 					t.Errorf("the driver's text reached the caller: %s", got.raw)
 				}
-				if strings.Contains(logged.String(), "\nforged") {
-					t.Errorf("the database's text starts a line of its own in the log: %q", logged.String())
+				if strings.Contains(logged.String(), "driver text") || strings.Contains(logged.String(), "forged") || strings.Contains(logged.String(), "Key (") || strings.Contains(logged.String(), "ACME1") {
+					t.Errorf("the database's text reached the Host's log: %q", logged.String())
+				}
+				if state := regexp.MustCompile(`errcode = '(\w+)'`).FindStringSubmatch(fault.body); state != nil && !strings.Contains(logged.String(), "SQLSTATE "+strings.Replace(state[1], "ACME1", "not listed", 1)) {
+					t.Errorf("the Host's log does not name SQLSTATE %s: %q", state[1], logged.String())
+				}
+				if fault.where == "reference" && (!strings.Contains(logged.String(), "SQLSTATE 23") || strings.Contains(logged.String(), "driver_")) {
+					t.Errorf("the Host's log holds more or less than the SQLSTATE: %q", logged.String())
 				}
 				if !strings.Contains(logged.String(), "declared update") {
 					t.Errorf("the Host's log does not hold the reason: %q", logged.String())
