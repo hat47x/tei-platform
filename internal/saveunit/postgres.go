@@ -552,24 +552,13 @@ func (t *PostgresTransaction) Rollback(_ context.Context) error {
 	return t.tx.Rollback()
 }
 
-// UnitOfWork returns the transaction factory a Saver uses with this store.
-func (s *PostgresStore) UnitOfWork() UnitOfWorkTx {
-	return UnitOfWorkTx{Start: func(ctx context.Context) (Transaction, error) {
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return nil, err
-		}
-		return &PostgresTransaction{tx: tx}, nil
-	}}
-}
-
 // ErrIsolationPrerequisite means the connection's default isolation level is not
-// the one a guarded save was designed for.
+// the one a save was designed for.
 var ErrIsolationPrerequisite = errors.New("ENVIRONMENT_PREREQUISITE_MISMATCH: default_transaction_isolation")
 
 // CheckDefaultIsolation refuses a database, role or connection whose default
 // isolation level is not read committed. A Host calls it before it serves a
-// guarded save, so a raised default is found at startup and not per request.
+// save, so a raised default is found at startup and not per request.
 func (s *PostgresStore) CheckDefaultIsolation(ctx context.Context) error {
 	return checkDefaultIsolation(s.db.QueryRowContext(ctx, "SHOW default_transaction_isolation"))
 }
@@ -580,17 +569,18 @@ func checkDefaultIsolation(row rowScanner) error {
 		return err
 	}
 	if level != "read committed" {
-		return fmt.Errorf("%w is %q, but a save that compares a detail set needs \"read committed\"; writers outside this application may depend on the raised level, so set it for this application's role explicitly", ErrIsolationPrerequisite, level)
+		return fmt.Errorf("%w is %q, but a save needs \"read committed\"; writers outside this application may depend on the raised level, so set it for this application's role explicitly", ErrIsolationPrerequisite, level)
 	}
 	return nil
 }
 
-// ReadCommittedUnitOfWork begins every transaction at READ COMMITTED explicitly.
-// A guarded save locks the header and then reads the details in a new statement;
-// at a higher level that statement would still see the rows from before the lock.
+// UnitOfWork returns the transaction factory a Saver uses with this store. Every
+// transaction states READ COMMITTED: at a higher level a save that waited for
+// another writer ends in a serialization failure instead of a version conflict,
+// and a detail set read after the header lock is still the one from before it.
 // The connection's default is checked again because the pool can reconnect with
 // another one.
-func (s *PostgresStore) ReadCommittedUnitOfWork() UnitOfWorkTx {
+func (s *PostgresStore) UnitOfWork() UnitOfWorkTx {
 	return UnitOfWorkTx{Start: func(ctx context.Context) (Transaction, error) {
 		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 		if err != nil {

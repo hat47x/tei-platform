@@ -296,10 +296,8 @@ func buildDeclaredUpdateWiring(
 	if err != nil {
 		return nil, err
 	}
-	if update.DetailRelation != "" {
-		if err := store.CheckDefaultIsolation(context.Background()); err != nil {
-			return nil, fmt.Errorf("declared update %s: %w", config.OperationID, err)
-		}
+	if err := store.CheckDefaultIsolation(context.Background()); err != nil {
+		return nil, fmt.Errorf("declared update %s: %w", config.OperationID, err)
 	}
 	// The declared transition target is written even when the Capability has no
 	// input for it.

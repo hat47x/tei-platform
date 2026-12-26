@@ -1,0 +1,138 @@
+//go:build !tei_order_only && !tei_repair_only
+
+package main
+
+import (
+	"database/sql"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"tei/internal/workspace"
+)
+
+func TestReview01LocalLineWiring(t *testing.T) {
+	db, err := sql.Open("pgx", "postgres://x:x@127.0.0.1:1/x?connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := buildGuardWiring(t, normalStartWorkspace(t), normalStartOperationID, normalStartHostAction, db, nil)
+	t.Logf("LOCAL %v", host.update.Mutable)
+}
+
+type isoAnswer struct {
+	code          int
+	refusal, text string
+}
+
+// sendWhile starts the save, reports whether it ended or waited for a lock, then runs release and returns the answer.
+func sendWhile(t *testing.T, db *sql.DB, host guardWiringFixture, base string, body map[string]any, release func()) (bool, isoAnswer) {
+	done := make(chan isoAnswer, 1)
+	go func() {
+		code, answer := host.send(t, base, body)
+		done <- isoAnswer{code, answer.Code, answer.Message}
+	}()
+	for end := time.Now().Add(8 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		select {
+		case got := <-done:
+			release()
+			return false, got
+		default:
+		}
+		var waited bool
+		if err := db.QueryRow(`select exists(select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock')`).Scan(&waited); err != nil {
+			t.Fatal(err)
+		}
+		if waited {
+			release()
+			return true, <-done
+		}
+	}
+	t.Fatal("the save neither ended nor waited")
+	return false, isoAnswer{}
+}
+
+// Does an ordinary TEI update of one line wait for a session that holds the header FOR UPDATE?
+func TestReview01LineUpdateAndTheHeaderLock(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	host := buildGuardWiring(t, normalStartWorkspace(t), normalStartOperationID, normalStartHostAction, db, nil)
+	server := httptest.NewServer(host.wiring.Handler)
+	t.Cleanup(server.Close)
+	var order, price string
+	if err := db.QueryRow(`select order_id::text, unit_price::text from public.order_lines where order_line_id=3`).Scan(&order, &price); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback()
+	if _, err := holder.Exec(`select 1 from public.orders where order_id=` + order + ` for update`); err != nil {
+		t.Fatal(err)
+	}
+	waited, got := sendWhile(t, db, host, server.URL, map[string]any{"order_line_id": "3", "unit_price": "777", "expected": map[string]string{"unit_price": price}, "expectedVersion": "1", "workspaceRevision": host.revision}, func() {})
+	var line, header string
+	if err := db.QueryRow(`select unit_price::text||' v'||row_version, (select 'v'||row_version from public.orders where order_id=`+order+`) from public.order_lines where order_line_id=3`).Scan(&line, &header); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("RESULT line-update while header %s is locked: waited=%v %d %s %s | line %s -> %s, header %s", order, waited, got.code, got.refusal, got.text, price, line, header)
+}
+
+// A raised default stops the Host at startup; lowering it for the application's role alone starts it again,
+// and a save that meets a concurrent change is then a version conflict.
+func TestReview01DefaultIsolation(t *testing.T) {
+	admin := normalStartDB(t)
+	normalStartLineTables(t, admin)
+	t.Cleanup(func() {
+		_, _ = admin.Exec(`alter database tei_fixture reset default_transaction_isolation`)
+		_, _ = admin.Exec(`alter role tei reset default_transaction_isolation`)
+		_, _ = admin.Exec(`alter role tei in database tei_fixture reset default_transaction_isolation`)
+	})
+	root := dayFormWorkspace(t, false)
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, level := range []string{"repeatable read", "serializable"} {
+		detailGuardExec(t, admin, `alter role tei in database tei_fixture reset default_transaction_isolation`,
+			`alter database tei_fixture set default_transaction_isolation = '`+level+`'`)
+		config, authz, _, _ := normalStartCommandConfig(t, root)
+		rewriteDeclaredOperation(t, config, dayFormOperation, normalStartTransitionAction)
+		appendAuthorizationRule(t, authz, normalStartTransitionAction)
+		_, err := buildDeclaredUpdateWiring(config, "order_entry", loaded, root, legacyFixturePath(t, "users.json"), authz, normalStartDB(t), nil, nil)
+		t.Logf("RESULT default=%s startup: %v", level, err)
+		if err == nil || !strings.Contains(err.Error(), "ENVIRONMENT_PREREQUISITE_MISMATCH") {
+			t.Errorf("default=%s: the Host started: %v", level, err)
+		}
+		for _, lowered := range []string{`alter role tei set default_transaction_isolation = 'read committed'`, `alter role tei in database tei_fixture set default_transaction_isolation = 'read committed'`} {
+			detailGuardExec(t, admin, `alter role tei reset default_transaction_isolation`, lowered)
+			var seen string
+			if err := normalStartDB(t).QueryRow(`show default_transaction_isolation`).Scan(&seen); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("RESULT default=%s after %q a new connection sees %s", level, lowered, seen)
+		}
+		host := buildGuardWiring(t, root, dayFormOperation, normalStartTransitionAction, normalStartDB(t), nil)
+		server := httptest.NewServer(host.wiring.Handler)
+		detailGuardExec(t, admin, `update public.orders set row_version=1, ordered_on='2026-11-05' where order_id=1001`)
+		other, err := admin.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := other.Exec(`update public.orders set row_version=2, ordered_on='2026-11-07' where order_id=1001`); err != nil {
+			t.Fatal(err)
+		}
+		waited, got := sendWhile(t, admin, host, server.URL, map[string]any{"order_id": "1001", "ordered_on": "2026-11-06", "expected": map[string]string{"ordered_on": "2026-11-05"}, "expectedVersion": "1", "workspaceRevision": host.revision}, func() {
+			if err := other.Commit(); err != nil {
+				t.Error(err)
+			}
+		})
+		server.Close()
+		t.Logf("RESULT default=%s role lowered, version moved while waiting: waited=%v %d %s", level, waited, got.code, got.refusal)
+		if !waited || got.code != 409 {
+			t.Errorf("default=%s: want a version conflict", level)
+		}
+	}
+}

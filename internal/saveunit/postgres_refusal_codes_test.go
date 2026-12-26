@@ -69,11 +69,27 @@ func (c *refusalConn) ExecContext(_ context.Context, query string, _ []driver.Na
 }
 
 func (c *refusalConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	if query == "SHOW default_transaction_isolation" {
+		return &isolationRow{}, nil
+	}
 	c.db.statements = append(c.db.statements, query)
 	if c.db.queryErr != nil {
 		return nil, c.db.queryErr
 	}
 	return emptyRows{}, nil
+}
+
+// isolationRow answers the check every save transaction makes when it begins.
+type isolationRow struct{ read bool }
+
+func (*isolationRow) Columns() []string { return []string{"default_transaction_isolation"} }
+func (*isolationRow) Close() error      { return nil }
+func (r *isolationRow) Next(dest []driver.Value) error {
+	if r.read {
+		return io.EOF
+	}
+	r.read, dest[0] = true, "read committed"
+	return nil
 }
 
 type refusalTx struct{}
