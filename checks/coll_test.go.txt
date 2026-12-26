@@ -15,6 +15,8 @@ func TestReviewCollation(t *testing.T) {
 	}
 	u := func(k physical.IndexKey) physical.Index { return physical.Index{Name: "u", Unique: true, Keys: []physical.IndexKey{k}} }
 	v := func(k physical.IndexKey) physical.Index { i := u(k); i.Name = "v"; return i }
+	desc := key("NOCASE")
+	desc.Order = physical.IndexOrderDesc
 	moved := u(physical.ColumnIndexKey("other"))
 	audit := physical.Table{Schema: "main", Name: "audit", Columns: []physical.Column{{Name: "x", PhysicalType: "TEXT"}},
 		ForeignKeys: []physical.ForeignKey{{Name: "f", Columns: []string{"x"}, ReferencedTable: "o", ReferencedColumns: []string{"code"}}}}
@@ -26,7 +28,7 @@ func TestReviewCollation(t *testing.T) {
 		mapped, observed physical.Table
 		refused          bool
 	}{
-		{"u becomes NOCASE", table(nil, u(key("NOCASE"))), table(nil, u(key(""))), true},
+		{"u becomes NOCASE desc", table(nil, u(desc)), table(nil, u(key(""))), true},
 		{"moved to a NOCASE v", table(nil, moved, v(key("NOCASE"))), table(nil, u(key(""))), true},
 		{"moved to a plain v", table(nil, moved, v(key(""))), table(nil, u(key(""))), false},
 		{"NOCASE moved to a NOCASE v", table(nil, moved, v(key("nocase"))), table(nil, u(key("NOCASE"))), false},

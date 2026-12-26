@@ -108,7 +108,7 @@ print("## controls: same result before and after, the kept table works")
 for label,line,col in (("u moves, u2 plain",P+"\n    "+N,"TEXT"),("u itself desc",ux("u","note","order desc"),"TEXT"),("NOCASE under another name",ux("u2","note",NC),"TEXT"),("column is NOCASE, u2 plain",P+"\n    "+N,"TEXT COLLATE NOCASE"),("column is NOCASE, u2 states NOCASE",P+"\n    "+ux("u2","note",NC),"TEXT COLLATE NOCASE")):
     r=[lite(line,x,col)[:2] for x in (M,B)]; ck(label,r[0]==r[1] and r[0][0][0]==0 and r[0][1][0]=="ok",r[1])
 print("## recorded, no expectation")
-for label,line,col in (("u2 states BINARY",P+"\n    "+ux("u2","note",'collation "BINARY"'),"TEXT")):
+for label,line,col in (("u2 states BINARY",P+"\n    "+ux("u2","note",'collation "BINARY"'),"TEXT"),):
     for who,x in (("main",M),("fix",B)): rec(label+": "+who,lite(line,x,col)[:2])
 print("## postgres")
 line=P+"\n    "+ux("u2","note",'collation "pg_catalog.C"')
