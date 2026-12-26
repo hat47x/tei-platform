@@ -25,15 +25,15 @@ jobs:
         with: {go-version-file: go.mod}
       - env:
           PART: ${{ matrix.part }}
-          TEI_TEST_POSTGRES_DSN: ${{ matrix.part == 'http' && 'postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable' || '' }}
+          TEI_TEST_POSTGRES_DSN: ${{ (matrix.part == 'http' || matrix.part == 'before') && 'postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable' || '' }}
           TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
         run: |
-          git checkout -q 13da48e803204a6a5448f39f4bcbdbaf9891e899
+          git checkout -q 831bd60fd9f38386d0f4a65fd7d283acfeef160f
           case "$PART" in
           http) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestThePublishedCreateRequestNamesWhatTheHostTakes|TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp|TestTheNormalHostStartServesADeclaredCreatePage|TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart|TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget)$' ;;
           ops) go test ./internal/operations ./internal/studiohost ./internal/applicationview ./cmd/tei ./reference/... -count=1 -v ;;
           internal) go test $(go list ./internal/... | grep -vE '/internal/(applicationview|operations|studiohost)$') -count=1 -v ;;
           tools) go test ./tools/reference-remote-supply ./tools/repository-ci-selection/... -count=1 -v ;;
-          before) git checkout -q a1ff7c4d531bf15efc88d78e3db385f6f5ed1b7b; go test ./internal/operations -run 'TestTheRequestSchemaAdmits|TestACreateMayLeave' -count=1 -v ;;
+          before) git checkout -q 99ba6b5086408952c31ee39b10e96c87b8b265e6 && go test ./tools/reference-first-web-target -run '^(TestThePublishedCreateRequestNamesWhatTheHostTakes|TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp|TestTheNormalHostStartServesADeclaredCreatePage)$' -count=1 -v ;;
           docs) go test ./tools/repository-plan-check -count=1 -v ;;
           esac

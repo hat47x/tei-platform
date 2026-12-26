@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -405,6 +406,106 @@ func normalStartHostAndServer(t *testing.T, db *sql.DB, root string) (string, op
 	return "http://" + address, update, private, csrfIssuer
 }
 
+// normalStartHandler is the declared update's Host without the session around it.
+func normalStartHandler(t *testing.T, db *sql.DB, root string) (operations.DeclaredUpdate, webcomposition.DeclaredUpdateHandler) {
+	t.Helper()
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mappings, err := command.PostgresMappingsFromWorld(loaded.World)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := saveunit.NewPostgresStore(db, command.WorldSemantics{World: loaded.World}, mappings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return update, webcomposition.DeclaredUpdateHandler{Update: update, Revision: "r1", Invoker: command.Invoker{
+		World: loaded.World, Executor: command.PostgresDataExecutor{World: loaded.World, Store: store},
+		Authorizer: command.ReferenceAuthorizer{}, DurableStore: true,
+	}}
+}
+
+// publishedRequest is what a caller reads to write a request: the items to send
+// and, for each, the values its schema admits.
+func publishedRequest(t *testing.T, root, operation string) (required []string, admits func(item, value string) bool) {
+	t.Helper()
+	api, err := operations.OperationAPIWorkspace(root, "order_entry", operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(api.Components.Schemas[operation+"Input"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	type values struct {
+		Type, Pattern, Format string
+		MinLength             int
+		MaxLength             *int
+		AnyOf                 []values
+	}
+	var schema struct {
+		Required   []string
+		Properties map[string]values
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	var admit func(v values, value string) bool
+	admit = func(v values, value string) bool {
+		layout := map[string]string{"date": time.DateOnly, "date-time": time.RFC3339}[v.Format]
+		if _, err := time.Parse(layout, value); layout != "" && err != nil {
+			return false
+		}
+		return regexp.MustCompile(v.Pattern).MatchString(value) && len([]rune(value)) >= v.MinLength &&
+			(v.MaxLength == nil || len([]rune(value)) <= *v.MaxLength) &&
+			(v.AnyOf == nil || slices.ContainsFunc(v.AnyOf, func(one values) bool { return admit(one, value) }))
+	}
+	return schema.Required, func(item, value string) bool {
+		return schema.Properties[item].Type == "string" && admit(schema.Properties[item], value)
+	}
+}
+
+// The Host takes a value exactly when the published update schema admits it.
+func thePublishedUpdateRequestIsWhatTheHostTakes(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	root := normalStartWorkspace(t)
+	update, handler := normalStartHandler(t, db, root)
+	required, admits := publishedRequest(t, root, normalStartOperationID)
+	for item, values := range map[string][]string{
+		"unit_price":    {"25", ".5", "5.", "+1", "-1", "", "1e3", "1,5", "NaN", "."},
+		"order_line_id": {"3", "", "x"},
+	} {
+		for _, value := range values {
+			if _, err := db.Exec(`update public.order_lines set unit_price = 0, row_version = 1 where order_line_id = 3`); err != nil {
+				t.Fatal(err)
+			}
+			known := map[string]any{"order_line_id": "3", "expected": map[string]string{"unit_price": "0"}, "expectedVersion": "1"}
+			// The generated application's route adds the Workspace revision.
+			body := map[string]any{"unit_price": "25", "workspaceRevision": "r1"}
+			for _, name := range required {
+				body[name] = known[name]
+			}
+			body[item] = value
+			raw, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer := httptest.NewRecorder()
+			handler.ServeHTTP(answer, httptest.NewRequest(http.MethodPost, update.Route, bytes.NewReader(raw)))
+			if admits(item, value) != (answer.Code == http.StatusOK) {
+				t.Errorf("%s=%q: the schema admits it: %v, the Host answers %d %s", item, value, admits(item, value), answer.Code, answer.Body)
+			}
+		}
+	}
+}
+
 // A create refuses an empty required text, so an update must not empty one. A
 // row that already holds an empty text can still be saved unchanged.
 func aRequiredTextCannotBeEmptied(t *testing.T) {
@@ -430,26 +531,7 @@ func aRequiredTextCannotBeEmptied(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	loaded, err := workspace.Load(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	mappings, err := command.PostgresMappingsFromWorld(loaded.World)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := saveunit.NewPostgresStore(db, command.WorldSemantics{World: loaded.World}, mappings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	handler := webcomposition.DeclaredUpdateHandler{Update: update, Revision: "r1", Invoker: command.Invoker{
-		World: loaded.World, Executor: command.PostgresDataExecutor{World: loaded.World, Store: store},
-		Authorizer: command.ReferenceAuthorizer{}, DurableStore: true,
-	}}
+	update, handler := normalStartHandler(t, db, root)
 	for _, c := range []struct {
 		stored, sent string
 		applied      bool
@@ -481,6 +563,7 @@ func aRequiredTextCannotBeEmptied(t *testing.T) {
 
 func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp(t *testing.T) {
 	t.Run("a required text cannot be emptied", aRequiredTextCannotBeEmptied)
+	t.Run("the published request is what the Host takes", thePublishedUpdateRequestIsWhatTheHostTakes)
 	db := normalStartDB(t)
 	normalStartLineTables(t, db)
 	before := normalStartSnapshot(t, db)
@@ -1257,6 +1340,31 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		t.Logf("%s: %s=%v -> %d %s", tc.name, tc.item, tc.value, got.status, strings.TrimSpace(got.raw))
 	}
 
+	t.Run("the published request is what the Host takes", func(t *testing.T) {
+		required, admits := publishedRequest(t, root, noteOperation)
+		for item, values := range map[string][]string{
+			"note_code": {"S-1", ""},
+			"urgent":    {"true", "false", "", "t", "TRUE"},
+			"due":       {"2027-01-31", "", "2026-02-30", "31/01/2027"},
+			"weight":    {"12.50", ".5", "5.", "+1", "-1", "", "1e3", "1,5", "."},
+			"memo":      {"x", "", strings.Repeat("あ", 20), strings.Repeat("あ", 21)},
+			"seen":      {"2027-01-31T08:15:00+09:00", "", "x"},
+		} {
+			for _, value := range values {
+				body := map[string]any{}
+				for _, name := range required {
+					body[name] = map[string]string{"note_code": "S-1", "urgent": "true"}[name]
+				}
+				body[item] = value
+				got := shelfPost(t, route, sessionKey, csrfIssuer, "editor", body)
+				if admits(item, value) != (got.status == http.StatusOK) {
+					t.Errorf("%s=%q: the schema admits it: %v, the Host answers %d %s", item, value, admits(item, value), got.status, got.raw)
+				}
+				run(`delete from public.shelf_notes where note_code <> 'N-1'`)
+			}
+		}
+	})
+
 	t.Run("no declared time zone", func(t *testing.T) {
 		root := shelfNoteWorkspace(t, "")
 		appPath := filepath.Join(root, "applications", "order-entry", "application.tei")
@@ -1377,20 +1485,38 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 // A page that shows a value the create would lose does not start.
 func TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart(t *testing.T) {
 	normalStartDB(t)
-	root := shelfNoteWorkspace(t, "        item sales.shelf_note.written_by\n")
-	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
-	rewriteDeclaredOperation(t, configPath, noteOperation, normalStartHostAction)
-	setShelfScope(t, configPath, "")
 	t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
-	err := runCombinedWebTargetWithHost(context.Background(), webHostWiring{}, []string{
-		"-workspace", root, "-application", "order_entry",
-		"-baseline-id", testBaselineID, "-baseline-revision", testBaselineRevision,
-		"-target-revision", testTargetRevision, "-listen", freeLoopbackAddress(t),
-		"-legacy-users", legacyFixturePath(t, "users.json"), "-legacy-authorization", authzPath,
-		"-serve-read-from-db", "-declared-update-config", configPath,
-	})
-	if err == nil || !strings.Contains(err.Error(), "sales.shelf_note.written_by, which the create does not take") {
-		t.Fatalf("err=%v", err)
+	for _, tc := range []struct{ name, extraItem, writtenBy, want string }{
+		{"an item the create does not take", "        item sales.shelf_note.written_by\n", "", "sales.shelf_note.written_by, which the create does not take"},
+		{"a required attribute nobody fills", "", " required", "does not take the required sales.shelf_note.written_by"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := shelfNoteWorkspace(t, tc.extraItem)
+			notePath := filepath.Join(root, "semantic", "sales", "shelf-note.tei")
+			note, err := os.ReadFile(notePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const writtenBy = "writtenBy type std.text"
+			if err := os.WriteFile(notePath, []byte(strings.Replace(string(note), writtenBy, writtenBy+tc.writtenBy, 1)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+			rewriteDeclaredOperation(t, configPath, noteOperation, normalStartHostAction)
+			setShelfScope(t, configPath, "")
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			defer cancel()
+			err = runCombinedWebTargetWithHost(ctx, webHostWiring{}, []string{
+				"-workspace", root, "-application", "order_entry",
+				"-baseline-id", testBaselineID, "-baseline-revision", testBaselineRevision,
+				"-target-revision", testTargetRevision, "-listen", freeLoopbackAddress(t),
+				"-legacy-users", legacyFixturePath(t, "users.json"), "-legacy-authorization", authzPath,
+				"-serve-read-from-db", "-declared-update-config", configPath,
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err=%v", err)
+			}
+		})
 	}
 }
 

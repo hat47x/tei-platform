@@ -513,9 +513,13 @@ func apiForContract(world ir.World, applicationID core.CanonicalID, contract Ope
 	}
 	out.Unresolved = append(out.Unresolved, responseGaps...)
 
-	// A declared route is served by whoever implements it, from these JSON types.
-	// Every other create and update reaches the entrance TEI generates.
-	generated := bound == nil && (contract.Kind == "create" || contract.Kind == "update")
+	// A create or update reaches TEI's Host when a record pattern runs it. A route
+	// declared without one is served by a counterparty, from these JSON types.
+	generated := contract.Kind == "create" || contract.Kind == "update"
+	if generated && bound != nil {
+		_, _, err := recordPatternRunning(world, applicationID, core.CanonicalID(contract.Operation), out.XTeiOperation)
+		generated = err == nil
+	}
 	if generated {
 		writeAsEntranceText(world, types, requestProperties, contract.Kind == "create")
 	}
@@ -827,10 +831,9 @@ func apiSchemaFor(
 	return schema, gap
 }
 
-// writeAsEntranceText states the properties of a request as the entrance TEI
-// generates reads them (attribute contract §3.2): every value is JSON text in
-// the spelling CheckInputValue takes, and a create may send "" where that check
-// takes it.
+// writeAsEntranceText states the properties of a request as TEI's Host reads
+// them (attribute contract §3.2): every value is JSON text in the spelling
+// CheckInputValue takes, and a create may send "" only where that check takes it.
 func writeAsEntranceText(world ir.World, types map[core.CanonicalID]semantic.Type, properties map[string]any, create bool) {
 	attributes := semanticAttributeIndex(world)
 	for _, property := range properties {
@@ -848,8 +851,11 @@ func writeAsEntranceText(world ir.World, types map[core.CanonicalID]semantic.Typ
 		if column := InputColumn(world, attribute, storage, text("x-tei-column")); create && column != nil {
 			_, refusal := CheckInputValue(primitive, column, attributes[attribute].Required, "")
 			empty = refusal == nil
+			if !empty && plainStringPrimitive(primitive) {
+				schema["minLength"] = 1
+			}
 		}
-		// An identifier may be kept as a number.
+		// The column of an identifier may be an integer; its JSON is text either way.
 		kind := storageOfPrimitive(primitive)
 		if kind == "" {
 			kind = persistence.StorageType(storage)
