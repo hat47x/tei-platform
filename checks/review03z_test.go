@@ -153,13 +153,17 @@ type review03zLog struct {
 	bytes.Buffer
 }
 
-func (l *review03zLog) Write(p []byte) (int, error) { l.Lock(); defer l.Unlock(); return l.Buffer.Write(p) }
+func (l *review03zLog) Write(p []byte) (int, error) {
+	l.Lock()
+	defer l.Unlock()
+	return l.Buffer.Write(p)
+}
 
 func TestReview03ZLog(t *testing.T) {
 	fail := func(context.Context, string, string) error {
 		return fmt.Errorf("read limit: %w", &pgconn.PgError{Code: "22P02", Message: `invalid input syntax for type numeric: "STORED-VALUE-9911"`})
 	}
-	h := review03zStart(t, webHostWiring{hostEffect: fail, targetEffect: fail})
+	h := review03zStart(t, webHostWiring{hostEffect: fail})
 	var seen review03zLog
 	log.SetOutput(&seen)
 	defer log.SetOutput(os.Stderr)
