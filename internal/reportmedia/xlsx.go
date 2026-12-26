@@ -39,6 +39,9 @@ func XLSX(document Document) ([]byte, error) {
 	if err := document.Validate(); err != nil {
 		return nil, err
 	}
+	if err := validateXLSXDocumentText(document); err != nil {
+		return nil, err
+	}
 	sheet, breaks, headerRows := xlsxSheet(document)
 	files := []struct {
 		name string
@@ -272,9 +275,8 @@ func columnName(column int) string {
 	return name
 }
 
-// xmlEscape escapes text for an XML text node. Control characters that XML 1.0
-// cannot carry are refused rather than dropped, for the same reason a missing
-// glyph is: a report that quietly changes its text is not a report.
+// xmlEscape escapes XML text already checked by the XLSX entry point.
+// EscapeText alone silently replaces invalid XML characters.
 func xmlEscape(text string) string {
 	var out strings.Builder
 	if err := xml.EscapeText(&out, []byte(text)); err != nil {
