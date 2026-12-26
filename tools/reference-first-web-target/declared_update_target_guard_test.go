@@ -487,8 +487,8 @@ func TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget(t *testing.T) {
 	answered = guardedShelfSend(func() shelfAnswer { return send("editor", "SL-2", "1") })
 	query := strings.ToLower(f.waiting(t, answered))
 	_, where, _ := strings.Cut(query, " where ")
-	if !strings.HasPrefix(query, "update") {
-		t.Fatalf("the Host waits on %q, want its update", query)
+	if !strings.HasPrefix(query, "update") && !strings.HasSuffix(query, "for no key update") {
+		t.Fatalf("the Host waits on %q, want its update or the row lock before it", query)
 	}
 	// The driver writes the values into the statement text, so compare them too.
 	compact := strings.Join(strings.Fields(where), " ")
@@ -929,7 +929,7 @@ if not found then return false; end if; return v_enabled and v_policy=p_policy; 
 		}
 		saved := make(chan string, 1)
 		go func() { saved <- save(true) }()
-		waiting(t, pid, "update%order_lines%")
+		waiting(t, pid, "%order_lines%")
 		var savePid int
 		if err := db.QueryRow(`select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid)) limit 1`, pid).Scan(&savePid); err != nil {
 			t.Fatal(err)

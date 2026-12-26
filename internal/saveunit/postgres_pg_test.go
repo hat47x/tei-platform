@@ -34,6 +34,7 @@ import (
 //	  TEI_SAVEUNIT_PG_CONFIRM_ISOLATED=tei_saveunit_e2e \
 //	  go test ./internal/saveunit -run TestPostgresSaveUnitAgainstIsolatedPostgres -v
 func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
+	t.Run("an update that changes nothing keeps the version", unchangedUpdateKeepsTheVersion)
 	const databaseName = "tei_saveunit_e2e"
 	dsn := os.Getenv("TEI_SAVEUNIT_PG_DSN")
 	if dsn == "" {
