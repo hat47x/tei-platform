@@ -1,0 +1,104 @@
+//go:build !tei_order_only && !tei_repair_only
+
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"tei/internal/operations"
+	"tei/internal/workspace"
+	webcomposition "tei/reference/web-composition/go-host"
+)
+
+// The browser stays an ordinary one: a proxy in front of the page adds the session, as an entry point would.
+func TestReview01ChromeSavesTheDayShown(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	build := buildDetailGuardBinaries(t)
+	for name, guard := range map[string]bool{"list": false, "detail": true} {
+		root := dayFormWorkspace(t, guard)
+		host := buildGuardWiring(t, root, dayFormOperation, normalStartTransitionAction, db, nil)
+		server := httptest.NewServer(host.wiring.Handler)
+		t.Cleanup(server.Close)
+		chain := startDetailGuardApp(t, build.generateOperation(t, root, dayFormOperation), detailGuardHost{address: strings.TrimPrefix(server.URL, "http://")})
+		target, _ := url.Parse(chain.appURL)
+		proxy := httputil.NewSingleHostReverseProxy(target)
+		direct := proxy.Director
+		proxy.Director = func(r *http.Request) {
+			direct(r)
+			r.Header.Set(normalStartHostHeader, normalStartToken(t, host.sessionKey, "editor"))
+			issued, err := host.csrfIssuer.Issue(webcomposition.Principal{ProviderID: normalStartHostProvider, Issuer: normalStartHostIssuer, Subject: "editor", PrincipalID: "principal-editor"})
+			if err == nil {
+				r.AddCookie(issued.Cookie)
+				r.Header.Set("X-CSRF-Token", issued.Token)
+			}
+		}
+		front := httptest.NewServer(proxy)
+		t.Cleanup(front.Close)
+		page := front.URL + "/?" + url.Values{"order_id": {"1001"}, "selected": {`{"sales.order.order_id":"1001"}`}}.Encode()
+		if guard {
+			page = front.URL + "/detail?order_id=1001"
+		}
+		for _, entered := range []string{"", "2026-11-06"} {
+			detailGuardExec(t, db, `update public.orders set row_version = 1, ordered_on = '2026-11-05' where order_id = 1001`)
+			label := name + "-untouched"
+			if entered != "" {
+				label = name + "-retyped"
+			}
+			out, err := exec.Command("node", os.Getenv("ZZ_CHROME"), "google-chrome", page, "ordered_on", entered, filepath.Join(os.Getenv("ZZ_SHOTS"), label+".png")).CombinedOutput()
+			var saved string
+			if scan := db.QueryRow(`select to_char(ordered_on, 'YYYY-MM-DD') || ' v' || row_version from public.orders where order_id = 1001`).Scan(&saved); scan != nil {
+				t.Fatal(scan)
+			}
+			t.Logf("RESULT chrome %s | row %s | %v %s", label, saved, err, out)
+		}
+	}
+}
+
+func immutableDay(t *testing.T) string {
+	t.Helper()
+	root := dayFormWorkspace(t, false)
+	full := filepath.Join(root, "semantic", "sales", "order.tei")
+	raw, err := os.ReadFile(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(strings.Replace(string(raw), "attribute orderedOn type std.date\n", "attribute orderedOn type std.date immutable\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestReview01LocalImmutable(t *testing.T) {
+	loaded, err := workspace.Load(immutableDay(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", dayFormOperation)
+	t.Logf("LOCAL immutable %v %v", update.Mutable, err)
+}
+
+func TestReview01ImmutableDay(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	host := buildGuardWiring(t, immutableDay(t), dayFormOperation, normalStartTransitionAction, db, nil)
+	server := httptest.NewServer(host.wiring.Handler)
+	t.Cleanup(server.Close)
+	for _, entered := range []string{"2026-11-05", "2026-11-06"} {
+		detailGuardExec(t, db, `update public.orders set row_version = 1, ordered_on = '2026-11-05' where order_id = 1001`)
+		code, answer := host.send(t, server.URL, map[string]any{"order_id": "1001", "ordered_on": entered, "expected": map[string]string{"ordered_on": "2026-11-05"}, "expectedVersion": "1", "workspaceRevision": host.revision})
+		var saved string
+		if err := db.QueryRow(`select to_char(ordered_on, 'YYYY-MM-DD') || ' v' || row_version from public.orders where order_id = 1001`).Scan(&saved); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("RESULT immutable stored 2026-11-05 sent %s: %d %s %s | row %s", entered, code, answer.Code, answer.Message, saved)
+	}
+}
