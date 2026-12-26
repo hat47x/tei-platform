@@ -521,7 +521,7 @@ func TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead(t *testing.T) {
 
 // Direct calls of the start wiring; nothing is served.
 func TestGuardedShelfEmbeddedStartup(t *testing.T) {
-	db, err := sql.Open("pgx", "")
+	db, err := sql.Open("pgx", "postgres://127.0.0.1:1/none?connect_timeout=2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -542,8 +542,8 @@ func TestGuardedShelfEmbeddedStartup(t *testing.T) {
 			legacyFixturePath(t, "users.json"), authzPath, db, nil, nil)
 		return err
 	}
-	if err := start(true, true, ""); err != nil {
-		t.Errorf("a stored guard read must start: %v", err)
+	if err := start(true, true, ""); err == nil || !strings.Contains(err.Error(), "failed to connect") {
+		t.Errorf("a stored guard read must reach the database: %v", err)
 	}
 	for _, refusal := range []struct {
 		name                 string

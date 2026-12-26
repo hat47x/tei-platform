@@ -878,24 +878,26 @@ func TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown(
 		}
 	}
 
-	t.Run("raised default isolation refuses to start the guarded Host", func(t *testing.T) {
-		host := build.hostCommand(t, root, raisedIsolationDSN(t, os.Getenv("TEI_TEST_POSTGRES_DSN")))
-		if err := host.cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		exited := make(chan error, 1)
-		go func() { exited <- host.cmd.Wait() }()
-		select {
-		case err := <-exited:
-			if err == nil || !strings.Contains(host.stderr.String(), "ENVIRONMENT_PREREQUISITE_MISMATCH") {
-				t.Fatalf("exit=%v stderr=%s", err, host.stderr.String())
+	for name, root := range map[string]string{"guarded": root, "unguarded": detailGuardWorkspace(t, false, false)} {
+		t.Run("raised default isolation refuses to start the "+name+" Host", func(t *testing.T) {
+			host := build.hostCommand(t, root, raisedIsolationDSN(t, os.Getenv("TEI_TEST_POSTGRES_DSN")))
+			if err := host.cmd.Start(); err != nil {
+				t.Fatal(err)
 			}
-		case <-time.After(25 * time.Second):
-			_ = host.cmd.Process.Kill()
-			<-exited
-			t.Fatalf("the Host kept running under repeatable read; stderr=%s", host.stderr.String())
-		}
-	})
+			exited := make(chan error, 1)
+			go func() { exited <- host.cmd.Wait() }()
+			select {
+			case err := <-exited:
+				if err == nil || !strings.Contains(host.stderr.String(), "ENVIRONMENT_PREREQUISITE_MISMATCH") {
+					t.Fatalf("exit=%v stderr=%s", err, host.stderr.String())
+				}
+			case <-time.After(25 * time.Second):
+				_ = host.cmd.Process.Kill()
+				<-exited
+				t.Fatalf("the Host kept running under repeatable read; stderr=%s", host.stderr.String())
+			}
+		})
+	}
 
 	t.Run("isolation raised while the Host runs refuses the save until it is restored", func(t *testing.T) {
 		detailGuardReset(t, db)
@@ -976,10 +978,6 @@ func TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown(
 		detailGuardUnchanged(t, independent, before)
 		code, answer = plain.submit(t, plain.appURL, body)
 		detailGuardApplied(t, independent, before, code, answer)
-
-		// The same unguarded Host starts under the raised level.
-		raised := build.hostCommand(t, unguarded, raisedIsolationDSN(t, os.Getenv("TEI_TEST_POSTGRES_DSN")))
-		startDetailGuardProcess(t, raised.cmd, raised.address, raised.stderr)
 	})
 
 	t.Run("partial detail read offers no form", func(t *testing.T) {

@@ -1,15 +1,15 @@
 name: Stored moments outside the writable years (test only)
 on:
   push:
-    branches: ['review/01-isolation-prototype-20261226']
+    branches: ['review/01-isolation-prototype2-20261226']
 permissions:
   contents: read
 concurrency:
-  group: evidence-01-isolation-prototype
+  group: evidence-01-isolation-prototype2
   cancel-in-progress: true
 jobs:
   moment:
-    strategy: {fail-fast: false, matrix: {code: [probe, guard, store]}}
+    strategy: {fail-fast: false, matrix: {code: [guard]}}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:

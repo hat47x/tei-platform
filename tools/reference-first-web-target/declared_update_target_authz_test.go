@@ -599,8 +599,9 @@ func TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates(t *testing.
 }
 
 func TestPerTargetDeclaredUpdateRefusesAnOrderScopeAndUnmappedRequiresAtStart(t *testing.T) {
-	// The start refusals happen before the database is used; this one never connects.
-	db, err := sql.Open("pgx", "")
+	// The start refusals happen before the database is used; this one cannot be
+	// connected to, so an accepted update stops at the check of the database.
+	db, err := sql.Open("pgx", "postgres://127.0.0.1:1/none?connect_timeout=2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -630,8 +631,8 @@ func TestPerTargetDeclaredUpdateRefusesAnOrderScopeAndUnmappedRequiresAtStart(t 
 			legacyFixturePath(t, "users.json"), authzPath, db, nil, nil)
 		return err
 	}
-	if err := start("", "", true); err != nil {
-		t.Fatalf("control: a per-target update without a scope must start: %v", err)
+	if err := start("", "", true); err == nil || !strings.Contains(err.Error(), "failed to connect") {
+		t.Fatalf("control: a per-target update without a scope must reach the database: %v", err)
 	}
 	if err := start("", "", false); err == nil || !strings.Contains(err.Error(), "no business row version") {
 		t.Fatalf("unversioned: %v", err)
@@ -639,8 +640,8 @@ func TestPerTargetDeclaredUpdateRefusesAnOrderScopeAndUnmappedRequiresAtStart(t 
 	if err := start("", "1001", true); err == nil || !strings.Contains(err.Error(), "scopeOrderId applies only to order keys") {
 		t.Fatalf("scopeOrderId: %v", err)
 	}
-	if err := start("sales.shelf_label.still_draft", "", true); err != nil {
-		t.Fatalf("requires on a mapped read must start: %v", err)
+	if err := start("sales.shelf_label.still_draft", "", true); err == nil || !strings.Contains(err.Error(), "failed to connect") {
+		t.Fatalf("requires on a mapped read must reach the database: %v", err)
 	}
 	// The same rule, reading an attribute that no column stores.
 	unmappedRead := func(root string) {
