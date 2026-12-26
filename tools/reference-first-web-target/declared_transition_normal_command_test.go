@@ -347,13 +347,18 @@ func buildDetailGuardBinaries(t *testing.T) detailGuardBuild {
 // generated application.
 func (b detailGuardBuild) generate(t *testing.T, root string) string {
 	t.Helper()
+	return b.generateOperation(t, root, detailGuardOperation)
+}
+
+func (b detailGuardBuild) generateOperation(t *testing.T, root, operation string) string {
+	t.Helper()
 	dest := filepath.Join(t.TempDir(), "app")
 	out, err := exec.Command(b.cli, "target",
 		"-workspace", root, "-out", dest, "-module", "example.com/detail-guard-proof",
 		"-reader", "sales_core/sales_core.order/find_by_id/sql/postgres",
 		"-detail-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
 		"-detail-input", "order_id=sales.order.order_id",
-		"-operation", detailGuardOperation, "-build", "-no-checkout",
+		"-operation", operation, "-build", "-no-checkout",
 	).CombinedOutput()
 	if err != nil {
 		t.Fatalf("tei target: %v\n%s", err, out)
