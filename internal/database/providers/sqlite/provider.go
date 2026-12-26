@@ -142,10 +142,16 @@ func physicalIndex(meta IndexMeta) (physical.Index, error) {
 			NullsOrder: physical.IndexNullsOrder(key.NullsOrder),
 		})
 	}
-	return physical.Index{
+	index := physical.Index{
 		Name:   meta.Name,
 		Unique: meta.Unique,
 		Method: meta.Method,
 		Keys:   keys,
-	}, nil
+	}
+	if index.Unique {
+		// SQLite has no other treatment. Left empty, a declared unique index
+		// would never compare equal to itself.
+		index.UniqueNullTreatment = RealizationPolicy{}.IndexDefaults().UniqueNullTreatment
+	}
+	return index, nil
 }
