@@ -27,7 +27,7 @@ verified-at: 2026-12-09
 ```tei-ops-step
 | step id | action | expect | note |
 | --- | --- | --- | --- |
-| rewrite-rule-document | manual:replace-unit-price-document | - | `edit/rewrite-unit-price.tei.md`へ差し替える |
+| rewrite-rule-document | manual:replace-unit-price-document | - | 初回手順で作った使い捨ての作業領域に限り、`edit/rewrite-unit-price.tei.md`へ差し替える。通常の案件は規則と例の箇所だけ編集し、Gitの差分を確認する（`docs/second-change.md` §1） |
 | rewrite-registration | manual:rewrite-application-registration | - | `uses validation`の行を1行だけ書き換える |
 | select-implementation | manual:add-implementation-selection | - | `tei.workspace.yaml`へ`sales.non_negative`の実装選択を足す |
 | validate-after-edit | manual:run-tei-validate | - | 作業領域が`ok`で通る |
