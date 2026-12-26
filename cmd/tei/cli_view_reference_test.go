@@ -232,6 +232,7 @@ func TestViewReferenceHonoursResultCardinalityOnRealPostgreSQL(t *testing.T) {
 	if digest() != before {
 		t.Fatal("the read changed the table")
 	}
+	t.Run("lookup outputs", func(t *testing.T) { checkLookupProposalOnRealPostgreSQL(t, db, digest) })
 	// A table that no longer honours the declared primary key returns two rows
 	// for one key: the contract is violated, the first row is not adopted.
 	for _, statement := range []string{

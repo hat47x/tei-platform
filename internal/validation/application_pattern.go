@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"slices"
 	"strings"
 
 	"sort"
@@ -749,6 +750,7 @@ func validateRecordPatternInteraction(
 
 	dataAttributes := semanticDataAttributes[pattern.Data]
 	seen := map[core.CanonicalID]struct{}{}
+	outputItems := map[core.CanonicalID]bool{}
 	for _, item := range pattern.Interaction.Items {
 		if _, exists := seen[item.Attribute]; exists {
 			out = append(out, errFor(
@@ -876,6 +878,7 @@ func validateRecordPatternInteraction(
 				item.Lookup.TargetAttribute,
 			))
 		}
+		out = append(out, validateLookupOutputs(patternSubject, pattern, item, relation, dataAttributes, targetAttributes, outputItems)...)
 	}
 
 	usedSemantics := map[core.CanonicalID]bool{}
@@ -1519,4 +1522,53 @@ func relationDeclaresKeyPair(keys []semantic.RelationKey, source, target core.Ca
 		}
 	}
 	return false
+}
+
+// validateLookupOutputsは、lookupが選んだ一行から写す対応を検査する。
+// filledは、Pattern全体で既に写す先になった項目で、二つの出どころを断るために使う。
+func validateLookupOutputs(
+	patternSubject subject.Subject,
+	pattern application.Pattern,
+	item application.InteractionItem,
+	relation applicationPatternRelationRef,
+	dataAttributes, targetAttributes map[core.CanonicalID]core.CanonicalID,
+	filled map[core.CanonicalID]bool,
+) []Diagnostic {
+	var out []Diagnostic
+	if len(item.Lookup.Outputs) == 0 {
+		return nil
+	}
+	refuse := func(code, format string, args ...any) {
+		out = append(out, errFor(patternSubject, code,
+			"record pattern %s interaction item %s "+format, append([]any{pattern.ID, item.Attribute}, args...)...))
+	}
+	if len(relation.Keys) == 0 {
+		refuse("APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_KEYLESS", "copies values through lookup pattern %s, but its relation declares no key; the selected row cannot be identified", item.Lookup.Pattern)
+		return out
+	}
+	for _, output := range item.Lookup.Outputs {
+		sourceType, ok := targetAttributes[output.SourceAttribute]
+		if !ok {
+			refuse("APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_SOURCE_UNKNOWN", "copies %s, which is not an attribute of lookup target %s", output.SourceAttribute, relation.Target)
+			continue
+		}
+		index := slices.IndexFunc(pattern.Interaction.Items, func(i application.InteractionItem) bool { return i.Attribute == output.Item })
+		if index < 0 {
+			refuse("APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_UNKNOWN", "copies %s to %s, which is not an interaction item of the pattern", output.SourceAttribute, output.Item)
+			continue
+		}
+		isKey := slices.ContainsFunc(relation.Keys, func(k semantic.RelationKey) bool { return k.SourceAttribute == output.Item })
+		if isKey || pattern.Interaction.Items[index].Lookup != nil {
+			refuse("APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_IS_SELECTION", "copies %s to %s, which selects a referenced row itself", output.SourceAttribute, output.Item)
+			continue
+		}
+		if itemType, known := dataAttributes[output.Item]; known && itemType != sourceType {
+			refuse("APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_TYPE_MISMATCH", "copies %s of type %s to %s of type %s", output.SourceAttribute, sourceType, output.Item, itemType)
+		}
+		if filled[output.Item] {
+			refuse("APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_DUPLICATE", "copies %s to %s, which already receives another lookup output", output.SourceAttribute, output.Item)
+		}
+		filled[output.Item] = true
+	}
+	return out
 }

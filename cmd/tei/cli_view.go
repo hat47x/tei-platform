@@ -632,6 +632,28 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			}
 			return writeReferenceReadText(out, read)
 		}
+		if order, _ := lookupOutputs(loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID)); len(order) > 0 {
+			if *format != "text" && *format != "json" {
+				return fail("INVALID_ARGUMENT",
+					fmt.Sprintf("view -environment on a record Pattern supports -format text or json, not %q", *format), 2)
+			}
+			proposal, err := readLookupProposal(
+				loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID),
+				core.CanonicalID(*environmentID), values,
+			)
+			if errors.Is(err, errViewEnvironmentInput) {
+				return fail("INVALID_ARGUMENT", err.Error(), 2)
+			}
+			if err != nil {
+				return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+			}
+			report.OK = true
+			report.Result = proposal
+			if *format == "json" {
+				return writeViewReport(out, report, 0)
+			}
+			return writeLookupProposalText(out, proposal)
+		}
 		if kind == application.PatternBrowse {
 			browse, err := readBrowseRows(
 				loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID),
@@ -1121,6 +1143,9 @@ func writeViewText(out io.Writer, view applicationview.View) (int, error) {
 			if item.Lookup != nil {
 				line += fmt.Sprintf(" lookup %s (%s) -> %s : %s",
 					item.Lookup.Pattern, item.Lookup.Kind, item.Lookup.TargetAttribute, item.Lookup.TargetType)
+				for _, output := range item.Lookup.Outputs {
+					line += fmt.Sprintf(" output %s -> %s", output.SourceAttribute, output.Item)
+				}
 			}
 			if _, err := fmt.Fprintln(out, line); err != nil {
 				return 2, err

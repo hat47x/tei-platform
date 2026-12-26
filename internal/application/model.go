@@ -66,6 +66,15 @@ type ContractQueryInvocation struct {
 type InteractionLookup struct {
 	Pattern         core.CanonicalID `json:"pattern"`
 	TargetAttribute core.CanonicalID `json:"targetAttribute"`
+	// Outputsは、選んだ一行から画面の項目へ写す値の対応である。
+	// 写した値は入力の提案であり、利用者が直せる。導出でも保存でもない。
+	Outputs []InteractionLookupOutput `json:"outputs,omitempty"`
+}
+
+// InteractionLookupOutputは、参照先のattributeの値を提案する画面の項目を表す。
+type InteractionLookupOutput struct {
+	SourceAttribute core.CanonicalID `json:"sourceAttribute"`
+	Item            core.CanonicalID `json:"item"`
 }
 
 // InteractionItemは、対話に現れる項目と、その値の由来を表す。
