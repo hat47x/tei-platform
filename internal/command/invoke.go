@@ -508,6 +508,16 @@ func businessDateOf(plan applicationview.CommandPlan, period applicationview.Com
 	return ""
 }
 
+// provesNothingWritten reports whether a failed Execute left nothing written. It
+// asks which Executor failed, not what the error says: PostgresDataExecutor with
+// its own Saver writes one transaction, which has not reached COMMIT unless the
+// error says the effect is unknown. An Executor that wraps it may have written
+// first, and a replaced Saver may run hooks with outside effects.
+func (i Invoker) provesNothingWritten(err error) bool {
+	executor, direct := i.Executor.(PostgresDataExecutor)
+	return direct && executor.Saver == nil && !EffectMayBeUnknown(err)
+}
+
 func (i Invoker) execute(ctx context.Context, request Request, plan applicationview.CommandPlan) (Result, error) {
 	result, err := i.Executor.Execute(ctx, request)
 	if err != nil {
@@ -522,6 +532,13 @@ func (i Invoker) execute(ctx context.Context, request Request, plan applicationv
 				Message: inputErr.Error(),
 				Cause:   err,
 			}
+		}
+		// What ConfirmInTransaction answered came before anything was
+		// written, so it stays that answer. An Executor's own
+		// COMMAND_UNAUTHORIZED proves no such thing: it may follow a write.
+		var refused confirmRefusal
+		if errors.As(err, &refused) && i.provesNothingWritten(err) {
+			return Result{}, refused.answer
 		}
 		// A Provider that cannot tell whether its write landed reports an
 		// unknown effect. Preserve that marker across the boundary so the
