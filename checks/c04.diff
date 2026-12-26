@@ -1,0 +1,33 @@
+--- a/internal/database/migration/plan.go
++++ b/internal/database/migration/plan.go
+@@ -136,10 +136,20 @@
+ 			}
+ 		}
+ 	}
++	// SQLite does not accept a unique index under another collation as the key.
++	collatedKey := func(change schemadiff.Change) string {
++		columns := slices.Clone(uniqueColumns(change))
++		if change.Index != nil {
++			for i := range columns {
++				columns[i] += "\x1e" + change.Index.Keys[i].Collation
++			}
++		}
++		return uniqueKey(change.Table, columns)
++	}
+ 	added := map[string]bool{}
+ 	for _, change := range diff.Changes {
+ 		if change.Kind == schemadiff.AddUniqueConstraint || change.Kind == schemadiff.AddIndex {
+-			added[uniqueKey(change.Table, uniqueColumns(change))] = true
++			added[collatedKey(change)] = true
+ 		}
+ 	}
+ 	var changes []schemadiff.Change
+@@ -175,7 +185,7 @@
+ 				kept = append(kept, item)
+ 				continue
+ 			}
+-			if referenced := uniqueKey(change.Table, uniqueColumns(change)); referencedByKept[referenced] && !added[referenced] {
++			if referencedByKept[uniqueKey(change.Table, uniqueColumns(change))] && !added[collatedKey(change)] {
+ 				return schemadiff.Diff{}, nil, fmt.Errorf("%s %s on %s: the mapping replaces it, but a foreign key that is kept references it. Give the mapped index or constraint another name", kind, name, change.Table)
+ 			}
+ 		case schemadiff.AlterColumn:
