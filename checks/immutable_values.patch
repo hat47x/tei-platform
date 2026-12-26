@@ -8,7 +8,16 @@
  
  	"github.com/jackc/pgx/v5/pgconn"
  
-@@ -704,7 +705,7 @@
+@@ -626,7 +627,7 @@
+ 		return err
+ 	}
+ 	for i := range dest {
+-		if text, ok := dest[i].(*sql.NullString); ok && padded[i] && text.Valid {
++		if text, ok := dest[i].(*snapshotText); ok && padded[i] && text.Valid {
+ 			text.String = blankpadded.Text(text.String)
+ 		}
+ 	}
+@@ -673,7 +674,7 @@
  	}
  	for attribute := range immutable {
  		patch, named := change.Fields[string(attribute)]
@@ -17,7 +26,7 @@
  			continue
  		}
  		// The snapshot is keyed by attribute, not by column: the store projects
-@@ -713,20 +714,46 @@
+@@ -682,20 +683,46 @@
  		if !held || old == nil {
  			continue
  		}
@@ -67,3 +76,35 @@
  // immutableAttributes collects the attributes of one Data that the meaning
  // declares immutable.
  func (s *PostgresStore) immutableAttributes(data core.CanonicalID) map[core.CanonicalID]bool {
+@@ -915,7 +942,7 @@
+ 			return nil, err
+ 		}
+ 		query := "select " + strings.Join(projected, ", ") + " from " + table + " where " + condition
+-		targets := make([]sql.NullString, len(entry.Mapping.Columns))
++		targets := make([]snapshotText, len(entry.Mapping.Columns))
+ 		destinations := make([]any, len(entry.Mapping.Columns))
+ 		for i := range targets {
+ 			destinations[i] = &targets[i]
+@@ -940,6 +967,22 @@
+ 	return out, nil
+ }
+ 
++// snapshotText is one stored value as text. database/sql would write a moment as
++// RFC3339 in the Host's zone, which loses the instant where that zone's year has
++// five digits (the end of 9999 UTC, read in Japan) or its offset has seconds
++// (local mean time, before 1888 in Japan). Those moments are written in UTC.
++type snapshotText struct{ sql.NullString }
++
++func (s *snapshotText) Scan(raw any) error {
++	if at, ok := raw.(time.Time); ok {
++		if _, offset := at.Zone(); offset%60 != 0 || at.Year() < 1 || at.Year() > 9999 {
++			at = at.UTC()
++		}
++		raw = at.Format(time.RFC3339Nano)
++	}
++	return s.NullString.Scan(raw)
++}
++
+ // keyCondition builds "col = $1 and col = $2 ..." for the declared key parts.
+ func keyCondition(columns []keyColumn, values map[string]string, firstPlaceholder int) (string, []any, error) {
+ 	parts := make([]string, 0, len(columns))
