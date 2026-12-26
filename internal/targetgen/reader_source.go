@@ -383,10 +383,11 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 				row[column.Attribute] = nil
 				continue
 			}
-			text := formatCell(cell)
+			databaseType := columnTypes[position[column.Column]].DatabaseTypeName()
+			text := formatCell(cell, databaseType)
 			// The driver pads a char(n) value with blanks the database does not
 			// compare or measure. varchar and text keep theirs: they are data.
-			if columnTypes[position[column.Column]].DatabaseTypeName() == "BPCHAR" {
+			if databaseType == "BPCHAR" {
 				text = strings.TrimRight(text, " ")
 			}
 			row[column.Attribute] = &text
@@ -492,12 +493,16 @@ func readerPhysicalReadQualifies(ctx context.Context, tx *sql.Tx) (bool, string)
 // formatCell renders one SQL value as the text a Rule's reader parses. The
 // generated Rules already decide what a value of their type can carry, so
 // this only turns the driver's value into text; it does not round, normalise
-// or reinterpret it.
-func formatCell(cell any) string {
+// or reinterpret it. The driver hands a day over as a moment, so the column's
+// type says which of the two the database holds.
+func formatCell(cell any, databaseType string) string {
 	switch value := cell.(type) {
 	case []byte:
 		return string(value)
 	case time.Time:
+		if databaseType == "DATE" {
+			return value.Format("2006-01-02")
+		}
 		return value.Format(time.RFC3339Nano)
 	case string:
 		return value

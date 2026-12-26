@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [before, after, units, internal, cmd, docs]
+        part: [http, units, internal, docs, studio, docs-only]
     services:
       postgres:
         image: postgres:16-alpine
@@ -25,15 +25,14 @@ jobs:
         with: {go-version-file: go.mod}
       - env:
           PART: ${{ matrix.part }}
-          TEI_TEST_POSTGRES_DSN: ${{ (matrix.part == 'before' || matrix.part == 'after') && 'postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable' || '' }}
+          TEI_TEST_POSTGRES_DSN: ${{ matrix.part == 'http' && 'postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable' || '' }}
           TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
         run: |
-          W='^(TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp|TestTheNormalHostStartServesADeclaredCreatePage)$'
+          case "$PART" in studio) git checkout -q ad7b35ad8494886f832d3c42edd535d710031a77 ;; docs-only) git checkout -q c95d507b20ade2d942d4d8175b45c64a9b5e020e ;; *) git checkout -q a8c3fd68f775a63b4bffcbc7c5ab6d8a06a2728c ;; esac
           case "$PART" in
-          before) git checkout 0d4b4ec72d715ba0d7891142f379b7377f5677b5 -- internal/applicationview/command_plan.go; go test ./tools/reference-first-web-target -count=1 -v -run "$W" ;;
-          after) go test ./tools/reference-first-web-target -count=1 -v -run "$W" ;;
+          http) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp|TestTheNormalHostStartServesADeclaredCreatePage|TestTheDeclaredDetailGuardComparesDaysAndMoments)$' ;;
           units) go test ./internal/applicationview ./internal/command ./internal/operations ./internal/studiohost ./reference/... -count=1 -v ;;
           internal) go test $(go list ./internal/... | grep -vE '/internal/(applicationview|command|operations|studiohost)$') -count=1 -v ;;
-          cmd) go test ./cmd/... -count=1 -v ;;
-          docs) git checkout -q 72ac08d9eb2e6df1f6e30034c34ce90196e58a8b; go test ./tools/repository-plan-check -count=1 -v ;;
+          studio) go test ./internal/studiohost ./internal/standardadapter ./internal/operations ./cmd/tei-studio/... ./cmd/tei -count=1 -v ;;
+          docs*) go test ./tools/repository-plan-check -count=1 -v ;;
           esac
