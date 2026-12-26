@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
@@ -66,6 +67,48 @@ func TestThreeElementSubcommandsMatchTheDispatch(t *testing.T) {
 	if strings.Join(dispatched, "|") != strings.Join(advertised, "|") {
 		t.Fatalf("dispatch and advertisement differ:\n dispatch:   %v\n advertised: %v",
 			dispatched, advertised)
+	}
+}
+
+// The prose in commands presents choices to a human or coding assistant.
+// Match it to the typed record and to what the same binary accepts.
+func TestThreeElementDiscoveryChoicesMatchTheCLI(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	raw, code := runCLIProcess(t, binary, "commands")
+	var catalog cliCommandCatalog
+	if err := json.Unmarshal(raw, &catalog); code != 0 || err != nil || catalog.SchemaVersion != "tei.cli.discovery/v0" {
+		t.Fatalf("commands exit=%d decode=%v schemaVersion=%q", code, err, catalog.SchemaVersion)
+	}
+	var parent *cliCommandRecord
+	for i := range catalog.Commands {
+		if catalog.Commands[i].Name == "three-element" {
+			parent = &catalog.Commands[i]
+			break
+		}
+	}
+	if parent == nil || len(parent.Subcommands) == 0 {
+		t.Fatal("commands did not publish the three-element subcommands")
+	}
+	var names []string
+	for _, subcommand := range parent.Subcommands {
+		names = append(names, subcommand.Name)
+	}
+	choices := strings.Join(names, "|")
+	if len(parent.Required) != 1 || parent.Required[0] != "a subcommand: "+choices {
+		t.Errorf("human choices = %q, want all typed choices: %s", parent.Required, choices)
+	}
+
+	help, code := runCLIProcess(t, binary, "three-element", "-help")
+	usage, _, _ := strings.Cut(string(help), "\n")
+	if code != 0 || usage != "usage: tei three-element <"+choices+"> [options]" {
+		t.Errorf("three-element -help exit=%d usage=%q, want choices %s", code, usage, choices)
+	}
+
+	failure, code := runCLIProcess(t, binary, "three-element")
+	var refusal threeElementResponse
+	if err := json.Unmarshal(failure, &refusal); code != 2 || err != nil || refusal.OK || refusal.Error == nil ||
+		refusal.Error.Code != "INVALID_ARGUMENT" || refusal.Error.Message != "three-element requires a subcommand: "+choices {
+		t.Errorf("three-element without a subcommand exit=%d decode=%v response=%s", code, err, failure)
 	}
 }
 
