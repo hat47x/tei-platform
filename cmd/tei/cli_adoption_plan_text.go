@@ -99,6 +99,17 @@ func writeAdoptionTablesText(out io.Writer, plan adoption.Plan) error {
 			return err
 		}
 	}
+	uniformOwners := adoptionTextUniformTableOwners(plan.Tables)
+	if uniformOwners != nil {
+		if _, err := fmt.Fprintf(out, "owner (all %d tables with a next step):\n", uniformOwners.count); err != nil {
+			return err
+		}
+		for _, line := range uniformOwners.lines {
+			if _, err := fmt.Fprintln(out, line); err != nil {
+				return err
+			}
+		}
+	}
 	for _, table := range plan.Tables {
 		data := string(table.SemanticData)
 		if data == "" {
@@ -128,7 +139,7 @@ func writeAdoptionTablesText(out io.Writer, plan adoption.Plan) error {
 		// when the surface cannot run alone: an `author-candidate-key` row goes to
 		// an Owner decision, and that decision is reached through a command whose
 		// argument comes from another command.
-		if table.NextStep != adoption.StepNone {
+		if table.NextStep != adoption.StepNone && uniformOwners == nil {
 			writeAdoptionTextOwners(out, table.Owner)
 		}
 	}
@@ -185,6 +196,28 @@ func writeAdoptionNextActionsText(out io.Writer, report adoption.NextActionsRepo
 		totals.Actions, totals.Observe, totals.Author, totals.AskOwner, totals.None); err != nil {
 		return err
 	}
+	uniformActionReasons := adoptionTextUniformActionReasons(report.Actions)
+	if uniformActionReasons != nil {
+		if _, err := fmt.Fprintf(out, "why (all %d actions with a reason):\n", uniformActionReasons.count); err != nil {
+			return err
+		}
+		for _, line := range uniformActionReasons.lines {
+			if _, err := fmt.Fprintln(out, line); err != nil {
+				return err
+			}
+		}
+	}
+	uniformActionOwners := adoptionTextUniformActionOwners(report.Actions)
+	if uniformActionOwners != nil {
+		if _, err := fmt.Fprintf(out, "owner (all %d actions with an owner):\n", uniformActionOwners.count); err != nil {
+			return err
+		}
+		for _, line := range uniformActionOwners.lines {
+			if _, err := fmt.Fprintln(out, line); err != nil {
+				return err
+			}
+		}
+	}
 	for _, action := range report.Actions {
 		gate := string(action.Gate)
 		if gate == "" {
@@ -194,12 +227,14 @@ func writeAdoptionNextActionsText(out io.Writer, report adoption.NextActionsRepo
 			action.Object, action.Aspect, action.Coverage, action.Stage, action.Action, gate); err != nil {
 			return err
 		}
-		for _, owner := range action.Owner {
-			if _, err := fmt.Fprintf(out, "  owner: %s\n", owner.Command); err != nil {
-				return err
+		if uniformActionOwners == nil {
+			for _, owner := range action.Owner {
+				if _, err := fmt.Fprintf(out, "  owner: %s\n", owner.Command); err != nil {
+					return err
+				}
 			}
 		}
-		if len(action.Reasons) != 0 {
+		if len(action.Reasons) != 0 && uniformActionReasons == nil {
 			if _, err := fmt.Fprintf(out, "  why: %s\n", strings.Join(action.Reasons, ", ")); err != nil {
 				return err
 			}
@@ -222,29 +257,107 @@ func writeAdoptionTextDetail(out io.Writer, label string, values []string) error
 	return nil
 }
 
-// writeAdoptionTextOwners prints the first owner surface a report named for one
-// object. The first surface is the one the plan's next step names; the others are
-// alternatives, so they stay in the JSON and in -aspect next-actions rather than
-// turning a one-line summary into a list. The prerequisite is printed when it
-// exists because a surface that cannot run alone would otherwise send the reader
-// into a failed command.
-func writeAdoptionTextOwners(out io.Writer, owners []adoption.OwnerHandoff) {
+// adoptionTextOwnerLines renders the owner surfaces a report named for one
+// object: the first surface, and a count for the alternatives that stay in the
+// JSON. The first surface is the one the plan's next step names. The prerequisite
+// is included when it exists because a surface that cannot run alone would
+// otherwise send the reader into a failed command.
+func adoptionTextOwnerLines(owners []adoption.OwnerHandoff) []string {
 	printed := 0
+	var lines []string
 	for _, owner := range owners {
 		if owner.Command == "" || printed > 0 {
 			continue
 		}
 		if prereq := owner.Prerequisite; prereq != nil && prereq.Command != "" {
-			fmt.Fprintf(out, "  owner: %s  (first: %s, which produces %s)\n",
-				owner.Command, prereq.Command, prereq.Produces)
+			lines = append(lines, fmt.Sprintf("  owner: %s  (first: %s, which produces %s)",
+				owner.Command, prereq.Command, prereq.Produces))
 		} else {
-			fmt.Fprintf(out, "  owner: %s\n", owner.Command)
+			lines = append(lines, fmt.Sprintf("  owner: %s", owner.Command))
 		}
 		printed++
 	}
 	if remaining := len(owners) - printed; remaining > 0 {
-		fmt.Fprintf(out, "  more surfaces: %d (see the JSON or -aspect next-actions)\n", remaining)
+		lines = append(lines, fmt.Sprintf("  more surfaces: %d (see the JSON or -aspect next-actions)", remaining))
 	}
+	return lines
+}
+
+// writeAdoptionTextOwners prints the lines of one object's owner block.
+func writeAdoptionTextOwners(out io.Writer, owners []adoption.OwnerHandoff) {
+	for _, line := range adoptionTextOwnerLines(owners) {
+		fmt.Fprintln(out, line)
+	}
+}
+
+// adoptionTextUniformOwnerBlock is a detachable owner summary: its lines and how
+// many objects share them.
+type adoptionTextUniformOwnerBlock struct {
+	lines []string
+	count int
+}
+
+// adoptionTextSameLines reports whether two rendered blocks are identical.
+func adoptionTextSameLines(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
+}
+
+// adoptionTextUniformLines returns the block every object with an owner shares,
+// or nil when they differ or when an object has no owner. A nil answer also
+// covers the case where some objects have no owner: those rows stay bare, so a
+// summary would not describe the report.
+func adoptionTextUniformLines(blocks [][]string) *adoptionTextUniformOwnerBlock {
+	var first []string
+	count := 0
+	for _, block := range blocks {
+		if len(block) == 0 {
+			return nil
+		}
+		if count == 0 {
+			first = block
+		} else if !adoptionTextSameLines(first, block) {
+			return nil
+		}
+		count++
+	}
+	if count == 0 {
+		return nil
+	}
+	return &adoptionTextUniformOwnerBlock{lines: first, count: count}
+}
+
+// adoptionTextUniformTableOwners summarises the owner blocks of the tables whose
+// state names a next step.
+func adoptionTextUniformTableOwners(tables []adoption.TableAdoption) *adoptionTextUniformOwnerBlock {
+	blocks := make([][]string, 0, len(tables))
+	for _, table := range tables {
+		if table.NextStep == adoption.StepNone {
+			continue
+		}
+		blocks = append(blocks, adoptionTextOwnerLines(table.Owner))
+	}
+	return adoptionTextUniformLines(blocks)
+}
+
+// adoptionTextUniformActionOwners summarises the owner blocks of the actions that
+// name an owner.
+func adoptionTextUniformActionOwners(actions []adoption.NextAction) *adoptionTextUniformOwnerBlock {
+	blocks := make([][]string, 0, len(actions))
+	for _, action := range actions {
+		if len(action.Owner) == 0 {
+			continue
+		}
+		blocks = append(blocks, adoptionTextOwnerLines(action.Owner))
+	}
+	return adoptionTextUniformLines(blocks)
 }
 
 // adoptionTextUniformDiagnostics returns the diagnostics every table shares, or
@@ -267,4 +380,19 @@ func adoptionTextUniformDiagnostics(tables []adoption.TableAdoption) []string {
 		}
 	}
 	return first
+}
+
+// adoptionTextUniformActionReasons summarises the reason lines of the actions
+// that state reasons. It counts reasons, not owners: a finished or undecidable
+// object states a reason and names no owner. It is nil when the reasons differ,
+// so a mixed report keeps a line per action.
+func adoptionTextUniformActionReasons(actions []adoption.NextAction) *adoptionTextUniformOwnerBlock {
+	blocks := make([][]string, 0, len(actions))
+	for _, action := range actions {
+		if len(action.Reasons) == 0 {
+			continue
+		}
+		blocks = append(blocks, []string{"  why: " + strings.Join(action.Reasons, ", ")})
+	}
+	return adoptionTextUniformLines(blocks)
 }
