@@ -126,6 +126,10 @@ const (
 	// resultCodeMigrationApplyFailed is for a plan whose statements started
 	// to run and did not finish. Part of the plan may have been applied.
 	resultCodeMigrationApplyFailed = "MIGRATION_APPLY_FAILED"
+	// resultCodeMigrationModelDiffers is for a version that was applied and
+	// recorded as the last one, on a database that is still not what the model
+	// states, or that could not be compared with it.
+	resultCodeMigrationModelDiffers = "MIGRATION_MODEL_DIFFERS"
 	// The decision command's own codes (order 6 of #6961). A semantic miss is
 	// separate from a bad argument: a caller that asked about an operator the
 	// Workspace does not state fixes the operator name, and one that asked

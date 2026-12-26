@@ -10,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"tei/internal/database/migration"
+	"tei/internal/database/physical"
+	"tei/internal/database/realization"
 	"tei/internal/environment"
 	"tei/internal/validation"
 	"tei/internal/workspace"
@@ -114,7 +116,25 @@ func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, erro
 		return emitResult(out, resultFailureMigrationApply(resultCodeMigrationApplyFailed, err, false, len(result.Statements)), 1)
 	}
 	result.Applied = true
-	return emitResult(out, resultEnvelope("migration-apply", "declared-apply", result), 0)
+	comparison, err := migration.CompareWithModel(context.Background(), conn, config.Database, definition.Database, loaded.World.Migrations, func() (physical.SchemaSnapshot, error) {
+		mappings := realization.WithSemanticVarcharWidths(loaded.World.Persistence, realization.SemanticAttributeIndex(loaded.World))
+		return realization.RealizeDesired(mappings, string(definition.Database), environment.ProviderPostgres)
+	})
+	result.Model = &comparison
+	// The version is committed and stays recorded: only a later version, or the
+	// model, can correct what is left.
+	switch {
+	case err != nil:
+		err = fmt.Errorf("version %s was applied and recorded, but the database could not be compared with the model: %w", definition.ID, err)
+	case len(comparison.Statements) != 0:
+		err = fmt.Errorf("version %s was applied and recorded, but the database is not what the model states. plan-migration would still write:\n%s\nAdd a version with these changes, or correct the model",
+			definition.ID, strings.Join(comparison.Statements, "\n"))
+	default:
+		return emitResult(out, resultEnvelope("migration-apply", "declared-apply", result), 0)
+	}
+	envelope := resultFailure("migration-apply", resultCodeMigrationModelDiffers, err)
+	envelope.Result = result
+	return emitResult(out, envelope, 1)
 }
 
 // validationErrorsOfWorkspace returns the Workspace diagnostics that stop a
