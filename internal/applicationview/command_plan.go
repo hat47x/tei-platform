@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 
 	"tei/internal/application"
 	"tei/internal/core"
@@ -280,7 +281,12 @@ func periodForEffect(world ir.World, data core.CanonicalID) *CommandPeriodRef {
 func checkInput(world ir.World, effect *CommandEffect, attributeID, typeRef core.CanonicalID, value string, values map[string]string, types map[core.CanonicalID]semantic.Type) (string, bool, string) {
 	column, required := inputColumn(world, effect, attributeID)
 	create := effect != nil && effect.Kind == string(semantic.DataEffectCreate)
-	if read, stated := values["expected:"+string(attributeID)]; !create && stated && read == value {
+	read, stated := values["expected:"+string(attributeID)]
+	if !stated {
+		// A precondition may use the attribute's local name.
+		read, stated = values["expected:"+string(attributeID[strings.LastIndex(string(attributeID), ".")+1:])]
+	}
+	if !create && stated && read == value {
 		// The row already holds this value, so its column is not asked again.
 		column = nil
 	}
