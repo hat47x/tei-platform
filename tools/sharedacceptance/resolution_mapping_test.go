@@ -196,9 +196,8 @@ func TestResolutionMappingRefusesAResolvedModelFromElsewhere(t *testing.T) {
 	}
 }
 
-// An open conflict leaves its identity out of the resolved model, so the diff
-// sees a Data removal -- which has no operation. Decision ① refuses the whole
-// candidate with the reason, instead of applying the expressible remainder.
+// An open conflict refuses the entire candidate for that reason, not because
+// the omitted identity happens to look like a Data removal in the diff.
 func TestResolutionMappingRefusesTheWholeCandidateOnAnOpenConflict(t *testing.T) {
 	base := mappingModel(mappingData("sales.order", "Order"))
 	ours := mappingModel(mappingData("sales.order", "Order (ours)"))
@@ -220,8 +219,8 @@ func TestResolutionMappingRefusesTheWholeCandidateOnAnOpenConflict(t *testing.T)
 	}
 	if inexpressible[0].Category != threeelement.DiffCategoryData ||
 		inexpressible[0].ID != "sales.order" ||
-		inexpressible[0].Reason != InexpressibleReasonDataRemoval {
-		t.Fatalf("inexpressible = %+v, want the data removal reason", inexpressible)
+		inexpressible[0].Reason != InexpressibleReasonConflictLeftOpen {
+		t.Fatalf("inexpressible = %+v, want conflict-left-open", inexpressible)
 	}
 }
 
@@ -444,5 +443,82 @@ func TestResolutionMappingRefusesAnIdenticalBaseAndResolved(t *testing.T) {
 	}
 	if len(inexpressible) != 0 {
 		t.Fatalf("inexpressible = %+v, want none: there was no diff at all", inexpressible)
+	}
+}
+
+func TestResolutionMappingRefusesAnOpenConflictAlongsideAnExpressibleRename(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		kind     string
+		category string
+		id       string
+	}{
+		{"add-add", threeelement.MergeConflictAddAdd, threeelement.DiffCategoryData, "sales.order_line"},
+		{"duplicate-identity", threeelement.MergeConflictDuplicateIdentity, threeelement.DiffCategoryData, "sales.order_line"},
+		{"header", threeelement.MergeConflictHeader, threeelement.DiffCategoryModel, "name"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := mappingModel(mappingData("sales.order", "Order"))
+			ours := mappingModel(mappingData("sales.order", "order"))
+			theirs := mappingModel(mappingData("sales.order", "Order"))
+			switch tc.name {
+			case "add-add":
+				ours.DataElements = append(ours.DataElements, mappingData(tc.id, "Ours"))
+				theirs.DataElements = append(theirs.DataElements, mappingData(tc.id, "Theirs"))
+			case "duplicate-identity":
+				ours.DataElements = append(ours.DataElements, mappingData(tc.id, "First"), mappingData(tc.id, "Second"))
+			case "header":
+				ours.Name, theirs.Name = "Ours name", "Theirs name"
+			}
+			merge := threeelement.MergeModels(base, ours, theirs)
+			if len(merge.Conflicts) != 1 || merge.Conflicts[0].Kind != tc.kind ||
+				merge.Conflicts[0].Category != tc.category || merge.Conflicts[0].ID != tc.id {
+				t.Fatalf("unexpected fixture conflicts: %+v", merge.Conflicts)
+			}
+			candidate, inexpressible, resolution, err := mappingRun(t, base, ours, theirs, mappingDeclaration(base))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(resolution.Unresolved) != 1 || resolution.Unresolved[0].ID != tc.id {
+				t.Fatalf("unexpected unresolved conflicts: %+v", resolution.Unresolved)
+			}
+			if candidate.ID != "" || len(candidate.Delta) != 0 || len(candidate.Evidence) != 0 {
+				t.Fatalf("partial candidate: %+v", candidate)
+			}
+			want := InexpressibleDiff{Category: tc.category, ID: tc.id, Reason: "conflict-left-open"}
+			if len(inexpressible) != 1 || inexpressible[0] != want {
+				t.Fatalf("inexpressible = %+v, want %+v", inexpressible, want)
+			}
+		})
+	}
+}
+
+func TestResolutionMappingKeepsAnExpressibleRenameAfterAgreedElementOmission(t *testing.T) {
+	base := mappingModel(mappingData("sales.order", "Order"))
+	ours := mappingModel(mappingData("sales.order", "order"), mappingData("sales.order_line", "Ours"))
+	theirs := mappingModel(mappingData("sales.order", "Order"), mappingData("sales.order_line", "Theirs"))
+	merge := threeelement.MergeModels(base, ours, theirs)
+	aggregation, err := threeelement.AggregateReviews(merge, []threeelement.MergeReview{{
+		Reviewer: "reviewer",
+		Decisions: []threeelement.ReviewDecision{{
+			Category: threeelement.DiffCategoryData, ID: "sales.order_line", Choice: threeelement.ReviewChoiceOmit,
+		}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolution, err := threeelement.ResolveReviews(merge, ours, theirs, aggregation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resolution.Applied) != 1 || resolution.Applied[0].Choice != threeelement.ReviewChoiceOmit || len(resolution.Unresolved) != 0 {
+		t.Fatalf("unexpected resolution: %+v", resolution)
+	}
+	candidate, inexpressible, err := MapResolutionToCandidate(mappingDeclaration(base), merge, aggregation, resolution, base, resolution.Resolved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inexpressible) != 0 || candidate.ID == "" || len(candidate.Delta) != 1 || candidate.Delta[0].Op != opSetSymbol || len(candidate.Evidence) != 1 {
+		t.Fatalf("agreed omission must leave one rename candidate, got %+v / %+v", candidate, inexpressible)
 	}
 }
