@@ -87,6 +87,7 @@ type webHostWiring struct {
 	// it is "<Data ID>/escaped/<label>=<value>" with "%" and "/" inside the
 	// value written "%25" and "%2F". It runs no standard check when nil, and
 	// reports an error as TARGET_PERMISSION_UNAVAILABLE.
+	// A declared create passes the resource "<Data ID>": its row has no name yet.
 	hostEffect func(ctx context.Context, subjectID, resourceID string) error
 	// confirmEffect asks the same question as hostEffect once more, first in the
 	// transaction that saves a declared update, so a permission revoked after
@@ -184,7 +185,7 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 		scopedRoutes    = flags.Bool("scoped-routes", false, "diagnostic: expose only the selected Application's HTTP routes")
 	)
 	var declaredUpdateConfigs stringList
-	flags.Var(&declaredUpdateConfigs, "declared-update-config", "JSON config for one declared update route; repeatable to mount several declared operations on one Host; each uses the existing session verifier, CSRF verifier, canonical authorizer and -serve-read-from-db")
+	flags.Var(&declaredUpdateConfigs, "declared-update-config", "JSON config for one declared update or create route; repeatable to mount several declared operations on one Host; each uses the existing session verifier, CSRF verifier, canonical authorizer and -serve-read-from-db")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
