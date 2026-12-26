@@ -55,14 +55,19 @@ SQLite は FK 制約を `PRAGMA foreign_keys = ON` で初めて強制する。
 | 項目 | モデル | SQLiteへ出すSQL | SQLiteからの観測 | 比較 |
 | --- | --- | --- | --- | --- |
 | 外部キーの列、参照先の列 | 書く | 出す | 読める | 比べる |
-| 参照先の表 | 書く | 表名だけ。`REFERENCES` はスキーマを書けない | 実際の表名とスキーマ `main`。`REFERENCES P` と書いてあっても、表が `p` なら `p` | 比べる（大文字と小文字は区別しない） |
+| 参照先の表 | 書く | 表名だけ。`REFERENCES` はスキーマを書けない | 実際の表名とスキーマ `main`。`REFERENCES P` と書いてあっても、表が `p` なら `p` | 比べる。大文字と小文字は区別しない（下の注） |
 | `ON DELETE` | 書ける | 出す | 読める | 比べる。書いていない場合と `NO ACTION` は同じ |
 | `ON UPDATE` | 書けない | 出さない | 読める | 比べず、`NO ACTION` 以外なら知らせる |
+| `DEFERRABLE`、`MATCH` | 書けない | 出さない | 読まない | 比べず、知らせもしない |
 | 制約の名前 | 書ける | 一意制約だけ出す | 読めない。`fk_<表>_<番号>` などの仮の名前を付け、`nameGenerated` を真にする | 比べない（仮決め。規則の正本は[制約出力の設計](POSTGRES_CONSTRAINT_RENDERING_DESIGN_2026-10.md)の「2番目の仮決め」） |
 | 一意索引の `null-treatment not-distinct` | 書ける | 出せないので断る（仮決め） | 一意索引は常に `distinct` | 計画が断る |
 
 制約の名前は `sqlite_master.sql` の文字列には残っている。読むにはSQLの解析が要り、名前が違っても
 制約の働きは同じなので、読まない。
+
+注：SQLiteは名前の大文字と小文字を区別しないので、`P` と `p` は同じ表である。PostgreSQLの引用符付きの名前では、
+`"P"` と `p` は別の表になる。比較の処理は両方で共通のため、PostgreSQLでもこの違いは差分に出ない。大文字と小文字だけが違う
+名前がDBに2つあるときは、どちらを指すか決められないので断る。参照先の列名は、外部キーに書かれた綴りのまま観測する。
 
 ### 4.3 操作ごとの結果（Function）
 
@@ -84,10 +89,10 @@ SQLite は FK 制約を `PRAGMA foreign_keys = ON` で初めて強制する。
 ## 5. 部分インデックスと式インデックス
 
 SQLite は `CREATE INDEX ... WHERE ...` と式インデックスをサポートするが、
- introspection で `sqlite_master` から式の内容を取得する方法は限定される。
+`PRAGMA` は条件や式の内容を返さない。
 
-**safe default**: 式インデックスは `Index.Expression` が `nil` として観測される場合、
-診断 `expression-index-skipped` をemitし、TEI の AccessPath としては記録しない。
+**safe default**: どちらかの索引が1つでもあると、`db-introspect` は索引名を出して終了コード1で止まり、
+観測ファイルを書かない。読み飛ばして続けると、普通の索引と同じだと誤って扱うおそれがあるためである。
 
 ## 6. ビューの依存性追跡
 
