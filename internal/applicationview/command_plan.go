@@ -277,7 +277,8 @@ func periodForEffect(world ir.World, data core.CanonicalID) *CommandPeriodRef {
 // checkInput applies the shared input check and returns the text to store, or
 // whether it is NULL, or why the value is refused. A create stores what the
 // check returns. An update stores the text as given, and an empty value there
-// would clear a stored one, so it is refused.
+// would clear a stored one, so it is refused; a text that need not hold a value
+// may become empty.
 func checkInput(world ir.World, effect *CommandEffect, attributeID, typeRef core.CanonicalID, value string, values map[string]string, types map[core.CanonicalID]semantic.Type) (string, bool, string) {
 	column, required := inputColumn(world, effect, attributeID)
 	create := effect != nil && effect.Kind == string(semantic.DataEffectCreate)
@@ -286,13 +287,14 @@ func checkInput(world ir.World, effect *CommandEffect, attributeID, typeRef core
 		// A precondition may use the attribute's local name.
 		read, stated = values["expected:"+string(attributeID[strings.LastIndex(string(attributeID), ".")+1:])]
 	}
-	if !create && stated && read == value && column != nil {
+	unchanged := !create && stated && read == value
+	if unchanged && column != nil {
 		// The row already holds this value, so only its spelling is asked, not whether it fits.
 		unbounded := *column
 		unbounded.MaxLength, unbounded.Precision, unbounded.Scale = nil, nil, nil
 		column = &unbounded
 	}
-	stored, refusal := operations.CheckInputValue(primitiveTypeOf(typeRef, types), column, create && required, value)
+	stored, refusal := operations.CheckInputValue(primitiveTypeOf(typeRef, types), column, required && !unchanged, value)
 	switch {
 	case refusal != nil:
 		return value, false, refusalSentence(refusal.Code, value, column)
