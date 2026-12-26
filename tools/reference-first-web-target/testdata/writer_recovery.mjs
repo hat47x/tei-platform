@@ -61,6 +61,28 @@ try {
     });
     return context;
   };
+  if (input.oidc) {
+    // The session at the login entry ends while the screen is open. The entry
+    // refuses the save, so signing in again must leave the row ready to save.
+    const ended = await login(input.initial);
+    const open = await ended.newPage();
+    await navigate(open, url, input.initial);
+    await open.locator('form.operation input[name="unit_price"]').fill("35");
+    await ended.clearCookies();
+    const [refusal] = await Promise.all([
+      open.waitForResponse(r => r.url() === url.origin + input.route && r.request().method() === "POST"),
+      open.locator('form.operation button[type="submit"]').click(),
+    ]);
+    assert.equal(refusal.status(), 401);
+    await open.locator('.operation-answer[data-category="known-rejection"]').waitFor();
+    const next = await ended.newPage();
+    await navigate(next, url, input.initial);
+    assert.equal(await next.locator('form.operation input[name="unit_price"]').inputValue(), "25");
+    assert.equal(await next.locator('form.operation button[type="submit"]').isEnabled(), true);
+    await ended.close();
+    posts.length = 0;
+    console.error("ended session: save refused by the login entry, row ready after signing in again");
+  }
   let context = await login(input.initial);
   let page = await context.newPage();
   const form = page.locator("form.operation");
@@ -289,7 +311,12 @@ try {
   checkpoint("empty");
 } catch (error) {
   // Playwright diagnostics can contain authorization URLs and form values.
-  if (input.oidc) throw Error("OIDC browser failure at " + (error.stack?.split("\n").find(line => line.includes("writer_recovery.mjs:"))?.match(/mjs:\d+/)?.[0] || "unknown step"));
+  // Print it now: closing the device can fail too and would replace this error.
+  if (input.oidc) {
+    const failure = Error("OIDC browser failure at " + (error.stack?.split("\n").find(line => line.includes("writer_recovery.mjs:"))?.match(/mjs:\d+/)?.[0] || "unknown step"));
+    console.error(failure.message);
+    throw failure;
+  }
   console.error("writer recovery browser failure", error);
   throw error;
 } finally {
