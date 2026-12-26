@@ -5,6 +5,7 @@ import (
 	"sort"
 
 	"tei/internal/ir"
+	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 	"tei/internal/validation"
 	"tei/internal/workspace"
@@ -81,12 +82,9 @@ type ModelSectionScope struct {
 	// sectioned. With this list they can read the artefact back immediately
 	// (#4128).
 	ReadableWithoutSection []string `json:"readableWithoutSection"`
-	// NotReadableWithoutSection are the kinds in NotCoveredKinds that no
-	// read-only command resolves by name today. Listing the complement keeps
-	// the answer from being a difference the caller must compute: an absent
-	// kind would otherwise read as "not sectioned yet" rather than "no route
-	// exists", and a designer who just declared one would look for a command
-	// that is not there (#4128).
+	// NotReadableWithoutSection are the kinds in NotCoveredKinds that
+	// inspect cannot resolve by name. This does not rule out reading the
+	// World or a command-specific projection of the declaration (#4128).
 	NotReadableWithoutSection []string `json:"notReadableWithoutSection"`
 }
 
@@ -112,6 +110,29 @@ var declaredLayerKinds = []struct {
 	{"contract-query-executor-binding", func(w ir.World) int { return len(w.ContractQueryExecutorBindings) }},
 	{"contract-query-sql-realization", func(w ir.World) int { return len(w.ContractQuerySQLRealizations) }},
 	{"contract-query-callable-realization", func(w ir.World) int { return len(w.ContractQueryCallableRealizations) }},
+	{"semantic-operator", func(w ir.World) int {
+		return countNamespaceDeclarations(w, func(ns semantic.Namespace) int { return len(ns.Operators) })
+	}},
+	{"semantic-period", func(w ir.World) int {
+		return countNamespaceDeclarations(w, func(ns semantic.Namespace) int { return len(ns.Periods) })
+	}},
+	{"semantic-calendar", func(w ir.World) int {
+		return countNamespaceDeclarations(w, func(ns semantic.Namespace) int { return len(ns.Calendars) })
+	}},
+	{"semantic-effect-rule", func(w ir.World) int {
+		return countNamespaceDeclarations(w, func(ns semantic.Namespace) int { return len(ns.EffectRules) })
+	}},
+	{"semantic-run-plan", func(w ir.World) int {
+		return countNamespaceDeclarations(w, func(ns semantic.Namespace) int { return len(ns.RunPlans) })
+	}},
+}
+
+func countNamespaceDeclarations(world ir.World, count func(semantic.Namespace) int) int {
+	total := 0
+	for _, ns := range world.Semantics {
+		total += count(ns)
+	}
+	return total
 }
 
 // sectionScope derives the scope statement from the catalog and the World.
