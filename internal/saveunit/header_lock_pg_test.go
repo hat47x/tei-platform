@@ -236,3 +236,43 @@ func TestALineMovedWhileTheWriteWaitsLocksItsNewHeader(t *testing.T) {
 		t.Errorf("stored\n got %s\nwant %s", got, want)
 	}
 }
+
+// Two lines that swap their headers must not wait for each other forever: a
+// move locks both headers in key order, not in "from, to" order. Here R1 is
+// taken, so a move from R2 to R1 waits for it without holding R2.
+func TestALineMoveLocksItsTwoHeadersInKeyOrder(t *testing.T) {
+	db, store, world := headerOnlyFixture(t)
+	guardRequestLines(world)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	// Stores R1 after R2, so the order cannot come from the table by chance.
+	mustExec(t, db, `DELETE FROM public.hdr_request WHERE request_no='R1'`)
+	mustExec(t, db, `INSERT INTO public.hdr_request VALUES ('R1','open',7)`)
+	holder, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback()
+	mustExec(t, holder, lockHeader)
+	line := make(chan error, 1)
+	go func() {
+		line <- saveLine(ctx, store, store.UnitOfWork(), world, lineChange(ChangeKindUpdate, "4", "desk.line.request_no", "R1"))
+	}()
+	waitForLock(t, db, line)
+	var free bool
+	if err := db.QueryRow(`select exists(select 1 from public.hdr_request where request_no='R2' for update skip locked)`).Scan(&free); err != nil {
+		t.Fatal(err)
+	}
+	if !free {
+		t.Error("the move holds R2 while it waits for R1; the opposite move would deadlock with it")
+	}
+	if err := holder.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-line; err != nil {
+		t.Fatal(err)
+	}
+	if got, want := storedLines(t, db), "1:R1:30.00 2:R1:70.00 3:-:70.00 4:R1:40.00"; got != want {
+		t.Errorf("stored\n got %s\nwant %s", got, want)
+	}
+}

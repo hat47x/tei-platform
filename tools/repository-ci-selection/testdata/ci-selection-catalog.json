@@ -621,10 +621,11 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestALineMovedWhileTheWriteWaitsLocksItsNewHeader$|^TestALineWriteLocksTheHeaderWhoseLinesAreCompared$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestShownDigestLeftOutIsNotRefusedByTheSaveUnit$|^TestShownEmptySet$|^TestShownLineValuesByType$|^TestShownLinesAndATEILineUpdateInProgress$|^TestShownLinesAndAWriterThatLeavesTheHeaderAlone$|^TestShownLinesAndAnAttachUnderAForeignKey$|^TestShownLinesAndDigestMustComeFromOneSnapshot$|^TestShownLinesGuardAHeaderWithoutAVersion$|^TestShownReadCannotTakeTheHeaderLock$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$",
+      "pattern": "^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestALineMoveLocksItsTwoHeadersInKeyOrder$|^TestALineMovedWhileTheWriteWaitsLocksItsNewHeader$|^TestALineWriteLocksTheHeaderWhoseLinesAreCompared$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestShownDigestLeftOutIsNotRefusedByTheSaveUnit$|^TestShownEmptySet$|^TestShownLineValuesByType$|^TestShownLinesAndATEILineUpdateInProgress$|^TestShownLinesAndAWriterThatLeavesTheHeaderAlone$|^TestShownLinesAndAnAttachUnderAForeignKey$|^TestShownLinesAndDigestMustComeFromOneSnapshot$|^TestShownLinesGuardAHeaderWithoutAVersion$|^TestShownReadCannotTakeTheHeaderLock$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$",
       "tests": [
         "TestABlankPaddedColumnIsReadWithoutItsPadding",
         "TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute",
+        "TestALineMoveLocksItsTwoHeadersInKeyOrder",
         "TestALineMovedWhileTheWriteWaitsLocksItsNewHeader",
         "TestALineWriteLocksTheHeaderWhoseLinesAreCompared",
         "TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown",
@@ -1915,6 +1916,7 @@
       "TestAGuardRefusalNeverOpensTheTransaction",
       "TestALimitThatKeepsBothRowsStillReadsPartly",
       "TestALimitedQueryIsPartialAndKeepsFewerRows",
+      "TestALineMoveLocksItsTwoHeadersInKeyOrder",
       "TestALineMovedWhileTheWriteWaitsLocksItsNewHeader",
       "TestALineWriteLocksTheHeaderWhoseLinesAreCompared",
       "TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring",
