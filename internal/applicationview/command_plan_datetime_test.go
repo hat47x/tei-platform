@@ -68,9 +68,10 @@ func TestAnUpdateChecksOnlyAChangedValueAgainstItsColumn(t *testing.T) {
 	code.MaxLength, amount.Precision, amount.Scale = &width, &precision, &scale
 	world := ir.World{Persistence: []persistence.Mapping{{SemanticData: "s.d", Columns: []persistence.ColumnMapping{
 		code, amount, column("clock", persistence.StorageVarchar), column("day", persistence.StorageDate),
-		column("note", persistence.StorageText), column("owner", persistence.StorageInt64),
+		column("note", persistence.StorageText), column("name", persistence.StorageText), column("owner", persistence.StorageInt64),
 	}}}, Semantics: []semantic.Namespace{{ID: "s", Data: []semantic.Data{{ID: "s.d", Attributes: []semantic.Attribute{
 		{ID: "s.d.note", Symbol: "note", TypeRef: "std.text", MaxLength: &declared},
+		{ID: "s.d.name", Symbol: "name", TypeRef: "std.text", Required: true},
 	}}}}}}
 	for _, c := range []struct {
 		kind             semantic.DataEffectKind
@@ -92,6 +93,10 @@ func TestAnUpdateChecksOnlyAChangedValueAgainstItsColumn(t *testing.T) {
 		{"update", "note", "std.text", "ABCD", "ABCD", "ABCD", "", false},
 		{"update", "note", "std.text", "ABC", "ABCD", "ABCD", "ABCDは3文字を超えています", false},
 		{"create", "note", "std.text", "", "ABCD", "ABCD", "ABCDは3文字を超えています", false},
+		// A required text cannot be emptied; one stored empty may be sent back.
+		{"update", "name", "std.text", "Ada", "", "", "値が空です", false},
+		{"update", "name", "std.text", "", "", "", "", false},
+		{"update", "note", "std.text", "ABC", "", "", "", false},
 		// An identifier kept as a number is still asked for a number.
 		{"update", "owner", "std.identifier", "X-1", "X-1", "X-1", "X-1は整数ではありません", false},
 		{"update", "owner", "std.identifier", "7", "7", "7", "", false},
