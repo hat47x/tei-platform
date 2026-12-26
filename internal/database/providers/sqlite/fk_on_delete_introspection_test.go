@@ -257,6 +257,24 @@ func TestSQLiteUpdateActionIsReportedAndTheReferencedTableIsSpelledAsItIs(t *tes
 	}
 }
 
+// SQLite folds the case of ASCII letters only. Taking one of these tables for the
+// other would turn a broken reference into one that looks sound.
+func TestSQLiteReferencedTableKeepsNonASCIICase(t *testing.T) {
+	for name, ddl := range map[string]string{
+		"both exist":    `CREATE TABLE "Ä" (id INTEGER PRIMARY KEY); CREATE TABLE "ä" (id INTEGER PRIMARY KEY);`,
+		"only one does": `CREATE TABLE "Ä" (id INTEGER PRIMARY KEY);`,
+	} {
+		db := onDeleteDB(t)
+		if _, err := db.Exec(ddl + `CREATE TABLE c (pid INTEGER REFERENCES "ä" (id))`); err != nil {
+			t.Fatal(err)
+		}
+		c, _ := introspectOnDelete(t, db).Table("main.c")
+		if len(c.ForeignKeys) != 1 || c.ForeignKeys[0].ReferencedTable != "ä" {
+			t.Fatalf("%s: foreign keys=%#v", name, c.ForeignKeys)
+		}
+	}
+}
+
 // TestSQLiteRebuildKeepsTheDeclaredOnDeleteClause fixes the rebuild side of the
 // policy: a declared cascade reaches the DDL, and a later rebuild (SQLite's
 // only form for a declared-type change) recreates the foreign keys from the

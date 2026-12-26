@@ -107,10 +107,19 @@ func (p Provider) Introspect(ctx context.Context, instance environment.DatabaseI
 }
 
 // tableName returns the table's own spelling: REFERENCES keeps the one it was
-// written with, and SQLite matches names without regard to case.
+// written with. SQLite ignores the case of ASCII letters only, so "Ä" and "ä" are
+// two tables, and a reference to a missing one is left as it is written.
 func tableName(snapshot physical.SchemaSnapshot, name string) string {
+	lower := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if 'A' <= r && r <= 'Z' {
+				return r + 'a' - 'A'
+			}
+			return r
+		}, s)
+	}
 	for _, table := range snapshot.Tables {
-		if strings.EqualFold(table.Name, name) {
+		if lower(table.Name) == lower(name) {
 			return table.Name
 		}
 	}
