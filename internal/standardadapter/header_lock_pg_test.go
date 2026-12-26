@@ -57,7 +57,8 @@ func TestAOneRowWriteLocksTheHeaderWhoseLinesAreCompared(t *testing.T) {
 		input                    map[string]any
 	}{
 		{"update", "school.enrollment.save", "10:1:left", map[string]any{
-			"school.enrollment.enrollment_id": int64(10), "school.enrollment.status": "left"}},
+			"school.enrollment.enrollment_id": int64(10), "school.enrollment.status": "left",
+			"expected:school.enrollment.status": "enrolled"}},
 		{"create", "school.enrollment.register", "10:1:enrolled 11:1:enrolled", map[string]any{
 			"school.enrollment.enrollment_id": int64(11), "school.enrollment.course_id": int64(1),
 			"school.enrollment.student_id": int64(501), "school.enrollment.status": "enrolled"}},
