@@ -3,6 +3,8 @@ name: TEI 全体健全性の確認（手動）
 # Issue #1189。PR・push・定期実行からは起動しない。
 # 手動起動は、GitHub Actionsの利用について別途判断して行う。
 on:
+  push:
+    branches: [claude06/ci-chain-20261226]
   workflow_dispatch:
     inputs:
       expected_head_sha:

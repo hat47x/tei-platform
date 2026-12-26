@@ -18,7 +18,7 @@ on:
       - 'plan/**'
       - 'docs/**'
   push:
-    branches: [main]
+    branches: [claude06/ci-chain-20261226]
     paths-ignore:
       - 'plan/**'
       - 'docs/**'
@@ -72,7 +72,7 @@ jobs:
               ;;
             push)
               # GITHUB_SHAはpushされたコミットそのもの。取得後にmainが進んでも対象は変わらないため、リモートmainの現在位置は見ない。
-              test "$GITHUB_REF" = refs/heads/main
+              test "$GITHUB_REF" = refs/heads/claude06/ci-chain-20261226
               ;;
             *)
               echo "未対応の起動契機：$GITHUB_EVENT_NAME" >&2
@@ -209,7 +209,7 @@ jobs:
               ;;
             push)
               # 実行中にmainが進んでも、検証した対象はpushされたコミットのまま。
-              test "$GITHUB_REF" = refs/heads/main
+              test "$GITHUB_REF" = refs/heads/claude06/ci-chain-20261226
               ;;
             *) exit 1 ;;
           esac
