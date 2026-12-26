@@ -7,15 +7,20 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/x509"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -531,6 +536,7 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 // two normal Host processes. The independent SQL connections never use the
 // application's writer selection or read route.
 type writerProbe struct {
+	oidc map[string]string
 	// refuseAt names the Host that answers a save whose first copy is held.
 	refuseAt                                                            atomic.Value
 	held                                                                chan *http.Request
@@ -942,13 +948,6 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 		}
 		p.assertDB(0)
 	}
-	// Reusing a writer identifier after deployment must not move the
-	// authority to confirm a save. A copied receipt alone does not suffice.
-	if !legacy {
-		p.reboundHost = start(selectedWriter, otherName, "dbname="+otherName, "", "1001", authzPath)
-	}
-	p.deniedHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1001", legacyFixturePath(t, "authorization.json"))
-	p.outOfScopeHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1002", authzPath)
 	p.target.Store(p.otherHost)
 	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		save := r.URL.Path == p.route
@@ -1206,6 +1205,22 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 	if _, err := p.selectedDB.Exec("alter table public.tei_update_receipts rename column old_column to resume_request"); err != nil {
 		t.Fatal(err)
 	}
+	// The protocol controls above use the original EdDSA setup. In the
+	// Keycloak lane every Host used from the first browser save onward
+	// instead verifies ID tokens from the disposable realm.
+	if os.Getenv("TEI_OIDC_ISSUER") != "" {
+		rawConfig = p.startOIDC(t, configPath)
+		p.selectedHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1001", authzPath)
+		p.otherHost = start(otherWriter, otherName, "dbname="+otherName, "", "1001", authzPath)
+		p.target.Store(p.selectedHost)
+	}
+	// Reusing a writer identifier after deployment must not move the
+	// authority to confirm a save. A copied receipt alone does not suffice.
+	if !legacy {
+		p.reboundHost = start(selectedWriter, otherName, "dbname="+otherName, "", "1001", authzPath)
+	}
+	p.deniedHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1001", legacyFixturePath(t, "authorization.json"))
+	p.outOfScopeHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1002", authzPath)
 	p.relogin = func() http.Header { return sessionHeaders("editor") }
 	checkWriterRecovery(t, p)
 	read("35", "3")
@@ -1213,7 +1228,11 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string) {
 	if p.attempts.Load() != 6 || p.dropped.Load() != 1 {
 		t.Fatalf("unexpected writes=%d or lost replies=%d", p.attempts.Load(), p.dropped.Load())
 	}
-	checkWriterRelease(t, p)
+	// Giving an attempt up is checked with the signed headers of the other lane.
+	// The login entry accepts none of them.
+	if p.oidc == nil {
+		checkWriterRelease(t, p)
+	}
 }
 
 // A refusal may answer the second copy of a POST while the first is still on
@@ -1485,9 +1504,21 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		}
 		return map[string]any{"headers": headers, "cookies": cookies}
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	timeout := 2 * time.Minute
+	if p.oidc != nil {
+		timeout = 4 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", filepath.Join("testdata", "writer_recovery.mjs"))
+	// Do not pass database credentials, provider configuration or test
+	// passwords in the environment inherited by Node and Chromium.
+	cmd.Env = []string{}
+	for _, key := range []string{"PATH", "HOME", "TMPDIR", "LANG", "XDG_RUNTIME_DIR", "TEI_PLAYWRIGHT_ROOT", "TEI_BROWSER_BINARY"} {
+		if value, ok := os.LookupEnv(key); ok {
+			cmd.Env = append(cmd.Env, key+"="+value)
+		}
+	}
 	cmd.Stderr = os.Stderr
 	input, err := cmd.StdinPipe()
 	if err != nil {
@@ -1512,10 +1543,13 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 			t.Fatal(err)
 		}
 	}
-	send(map[string]any{
-		"url": p.appURL, "route": p.route, "rebound": p.reboundHost != "",
-		"initial": credentials(p.headers), "peer": credentials(p.peerHeaders),
-	})
+	initial := map[string]any{"url": p.appURL, "route": p.route, "rebound": p.reboundHost != ""}
+	if p.oidc != nil {
+		initial["oidc"], initial["initial"], initial["peer"] = p.oidc, "editor", "viewer"
+	} else {
+		initial["initial"], initial["peer"] = credentials(p.headers), credentials(p.peerHeaders)
+	}
+	send(initial)
 	events := json.NewDecoder(output)
 	var attempt string
 	read := func(phase string) {
@@ -1606,7 +1640,7 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	if !regexp.MustCompile(`^\{"key":\{"order_line_id":"3"\},"requestDigest":"[0-9a-f]{64}"\}$`).MatchString(kept) {
 		t.Fatalf("the receipt keeps more than the key and a digest: %s", kept)
 	}
-	// ask sends a lookup without the browser. The generated endpoint answers it.
+	// ask sends a lookup without the browser, with the headers of the signed lane. The generated endpoint answers it.
 	ask := func(body map[string]any, wantStatus int, want string) {
 		t.Helper()
 		raw, err := json.Marshal(body)
@@ -1638,15 +1672,17 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	stated := func() map[string]any {
 		return map[string]any{"order_line_id": "3", "unit_price": "35", "expectedVersion": "2", "expected": map[string]string{"unit_price": "25"}}
 	}
-	// Replay neither the update nor its current version. Each negative probe
-	// asks the real generated endpoint for a differently bound attempt.
-	for field, value := range map[string]any{
-		"unit_price": "36", "expectedVersion": "3", "expected": map[string]string{"unit_price": "26"},
-	} {
-		body := stated()
-		body[field] = value
-		ask(body, http.StatusBadGateway, "409 LOOKUP_NOT_RECORDED")
-		t.Logf("changed %s with same attempt refused", field)
+	if p.oidc == nil {
+		// Replay neither the update nor its current version. Each negative probe
+		// asks the real generated endpoint for a differently bound attempt.
+		for field, value := range map[string]any{
+			"unit_price": "36", "expectedVersion": "3", "expected": map[string]string{"unit_price": "26"},
+		} {
+			body := stated()
+			body[field] = value
+			ask(body, http.StatusBadGateway, "409 LOOKUP_NOT_RECORDED")
+			t.Logf("changed %s with same attempt refused", field)
+		}
 	}
 	p.target.Store(p.otherHost)
 	lookup("same-tab", "409 WRITER_MISMATCH", true, false)
@@ -1691,47 +1727,51 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	alter("{key,order_line_id}", "4")
 	lookup("altered", "409 LOOKUP_NOT_RECORDED", true, false)
 	restore()
-	resume := map[string]any{"resume": true}
-	alter("{requestDigest}", strings.Repeat("0", 64))
-	ask(resume, http.StatusBadGateway, "409 LOOKUP_NOT_RECORDED")
-	restore()
-	// Clearing the column after a retention period ends the lookup from another
-	// tab. It never says that the save did not happen, and the original request
-	// still confirms it from the rest of the receipt.
-	if _, err := p.selectedDB.Exec("update public.tei_update_receipts set resume_request=null where operation_id=$1", attempt); err != nil {
-		t.Fatal(err)
-	}
-	ask(resume, http.StatusBadGateway, "409 LOOKUP_NOT_RECORDED")
-	ask(stated(), http.StatusOK, "200 LOOKUP_CONFIRMED")
-	// The cleared row is still a candidate. It must neither be listed nor hide
-	// the rest of the list behind a failure.
-	list := func(want ...string) {
-		t.Helper()
-		r, err := http.NewRequestWithContext(ctx, "POST", p.appURL+p.route+"/result", strings.NewReader(`{"pending":true}`))
-		if err != nil {
+	// The login entry takes no identity header, so these direct probes and the
+	// signed-out one belong to the lane without it.
+	if p.oidc == nil {
+		resume := map[string]any{"resume": true}
+		alter("{requestDigest}", strings.Repeat("0", 64))
+		ask(resume, http.StatusBadGateway, "409 LOOKUP_NOT_RECORDED")
+		restore()
+		// Clearing the column after a retention period ends the lookup from another
+		// tab. It never says that the save did not happen, and the original request
+		// still confirms it from the rest of the receipt.
+		if _, err := p.selectedDB.Exec("update public.tei_update_receipts set resume_request=null where operation_id=$1", attempt); err != nil {
 			t.Fatal(err)
 		}
-		r.Header = p.headers.Clone()
-		r.Header.Set("X-Tei-Lookup", "1")
-		response, err := http.DefaultClient.Do(r)
-		if err != nil {
-			t.Fatal(err)
+		ask(resume, http.StatusBadGateway, "409 LOOKUP_NOT_RECORDED")
+		ask(stated(), http.StatusOK, "200 LOOKUP_CONFIRMED")
+		// The cleared row is still a candidate. It must neither be listed nor hide
+		// the rest of the list behind a failure.
+		list := func(want ...string) {
+			t.Helper()
+			r, err := http.NewRequestWithContext(ctx, "POST", p.appURL+p.route+"/result", strings.NewReader(`{"pending":true}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Header = p.headers.Clone()
+			r.Header.Set("X-Tei-Lookup", "1")
+			response, err := http.DefaultClient.Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			var got struct{ Attempts []string }
+			if err := json.NewDecoder(response.Body).Decode(&got); err != nil || response.StatusCode != http.StatusOK || strings.Join(got.Attempts, ",") != strings.Join(want, ",") {
+				t.Fatalf("pending list: %s %v, want %v: %v", response.Status, got.Attempts, want, err)
+			}
+			if status := <-p.lookupResults; status != "200 pending" {
+				t.Fatalf("pending list: Host answered %s", status)
+			}
 		}
-		defer response.Body.Close()
-		var got struct{ Attempts []string }
-		if err := json.NewDecoder(response.Body).Decode(&got); err != nil || response.StatusCode != http.StatusOK || strings.Join(got.Attempts, ",") != strings.Join(want, ",") {
-			t.Fatalf("pending list: %s %v, want %v: %v", response.Status, got.Attempts, want, err)
-		}
-		if status := <-p.lookupResults; status != "200 pending" {
-			t.Fatalf("pending list: Host answered %s", status)
-		}
+		list()
+		restore()
+		list(attempt)
+		ask(resume, http.StatusOK, "200 LOOKUP_CONFIRMED")
+		t.Log("cleared resume_request: another tab gets no result, the original request still confirms")
+		lookup("signed-out", "401", true, false)
 	}
-	list()
-	restore()
-	list(attempt)
-	ask(resume, http.StatusOK, "200 LOOKUP_CONFIRMED")
-	t.Log("cleared resume_request: another tab gets no result, the original request still confirms")
-	lookup("signed-out", "401", true, false)
 	p.target.Store(p.deniedHost)
 	lookup("revoked", "403", true, false)
 	p.target.Store(p.outOfScopeHost)
@@ -1739,12 +1779,17 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	// receipt owner check, before the original row could be reconstructed.
 	lookup("scope", "409 LOOKUP_NOT_RECORDED", true, false)
 	read("browser-exited")
-	relogin := p.relogin()
-	if relogin.Get(normalStartHostHeader) == p.headers.Get(normalStartHostHeader) {
-		t.Fatal("relogin must use a fresh signed session")
+	if p.oidc != nil {
+		send("editor")
+		t.Log("original Chromium exited; a separate browser must authenticate again through Keycloak")
+	} else {
+		relogin := p.relogin()
+		if relogin.Get(normalStartHostHeader) == p.headers.Get(normalStartHostHeader) {
+			t.Fatal("relogin must use a fresh signed session")
+		}
+		send(credentials(relogin))
+		t.Log("original Chromium exited; issued a new signed session for a separate browser process")
 	}
-	send(credentials(relogin))
-	t.Log("original Chromium exited; issued a new signed session for a separate browser process")
 	// No local state remains. Even a caller who knows the exact attempt ID
 	// must not learn the result or remove it from the owner's pending list.
 	refuse := func(phase, host, list, known string, copied bool) {
@@ -1794,4 +1839,81 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		t.Fatal("extra save or lookup")
 	}
 	t.Log("browser: only authorized lookup on original target confirmed the saved operation; reopening order 1001 showed 35 without a pending lookup")
+}
+
+// startOIDC pins the public signing key selected by run-oidc-writer.sh
+// and shares that exact session configuration with every browser-facing Host.
+// Only the browser receives the synthetic login credentials, via stdin.
+func (p *writerProbe) startOIDC(t *testing.T, configPath string) []byte {
+	t.Helper()
+	required := func(key string) string {
+		t.Helper()
+		value := os.Getenv("TEI_OIDC_" + key)
+		if value == "" {
+			t.Fatalf("missing TEI_OIDC_%s", key)
+		}
+		return value
+	}
+	decode := func(name string) *big.Int {
+		t.Helper()
+		raw, err := base64.RawURLEncoding.DecodeString(required(name))
+		if err != nil {
+			t.Fatalf("invalid RSA parameter %s", name)
+		}
+		return new(big.Int).SetBytes(raw)
+	}
+	exponent := decode("E")
+	if exponent.BitLen() > 31 {
+		t.Fatal("invalid RSA exponent")
+	}
+	der, err := x509.MarshalPKIXPublicKey(&rsa.PublicKey{N: decode("N"), E: int(exponent.Int64())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := readDeclaredUpdateStartupConfig(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Session.Issuer = required("ISSUER")
+	cfg.Session.ClientID = required("CLIENT_ID")
+	cfg.Session.Algorithm = "RS256"
+	cfg.Session.KeyID = required("KID")
+	cfg.Session.PublicKey = base64.RawURLEncoding.EncodeToString(der)
+	editor, viewer := required("EDITOR_SUB"), required("VIEWER_SUB")
+	if editor == viewer {
+		t.Fatal("fixture requires distinct Keycloak subjects")
+	}
+	cfg.Links = map[string]string{editor: cfg.Links["editor"], viewer: cfg.Links["viewer"]}
+	parsed, err := url.Parse(required("REDIRECT_URI"))
+	if err != nil || parsed.Scheme != "http" || parsed.Hostname() != "127.0.0.1" || parsed.Port() == "" || parsed.Path != "/callback" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		t.Fatal("expected the disposable loopback callback")
+	}
+	issuer, err := url.Parse(cfg.Session.Issuer)
+	if err != nil || issuer.Scheme != "http" || issuer.Hostname() != "127.0.0.1" || issuer.Port() == "" || issuer.Path != "/realms/writer" || issuer.User != nil || issuer.RawQuery != "" || issuer.Fragment != "" {
+		t.Fatal("expected the disposable Keycloak realm")
+	}
+	origin := "http://" + parsed.Host
+	handler, err := newOIDCBrowser(cfg, origin, p.appURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", parsed.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(handler)
+	_ = server.Listener.Close()
+	server.Listener = listener
+	server.Start()
+	t.Cleanup(server.Close)
+	if server.URL != origin {
+		t.Fatal("browser listener does not match registered redirect")
+	}
+	p.appURL = origin
+	p.oidc = map[string]string{"issuer": cfg.Session.Issuer, "editor": required("EDITOR_PASSWORD"), "viewer": required("VIEWER_PASSWORD")}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }

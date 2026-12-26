@@ -5,6 +5,8 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rsa"
+	"crypto/x509"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -52,6 +54,7 @@ type declaredUpdateStartupConfig struct {
 		ProviderID      string `json:"providerId"`
 		Issuer          string `json:"issuer"`
 		ClientID        string `json:"clientId"`
+		Algorithm       string `json:"algorithm,omitempty"`
 		KeyID           string `json:"keyId"`
 		PublicKey       string `json:"publicKey"`
 		PrincipalPrefix string `json:"principalPrefix"`
@@ -98,6 +101,35 @@ func readDeclaredUpdateStartupConfig(path string) (declaredUpdateStartupConfig, 
 		return declaredUpdateStartupConfig{}, errors.New("declared update config needs links")
 	}
 	return config, nil
+}
+
+// declaredSessionConfig pins both the signing algorithm and the public key
+// in deployment configuration. The callback and the update Host use the same
+// verifier inputs. No token header can select a different trust source.
+func declaredSessionConfig(config declaredUpdateStartupConfig) (oidclogin.Config, error) {
+	s := config.Session
+	key := oidcjws.Key{Kid: s.KeyID}
+	raw, err := base64.RawURLEncoding.DecodeString(s.PublicKey)
+	switch oidcjws.Algorithm(s.Algorithm) {
+	case "", oidcjws.AlgEdDSA:
+		if err != nil || len(raw) != ed25519.PublicKeySize {
+			return oidclogin.Config{}, errors.New("declared update session publicKey must be a base64url raw Ed25519 public key")
+		}
+		key.Alg, key.Public = oidcjws.AlgEdDSA, ed25519.PublicKey(raw)
+	case oidcjws.AlgRS256:
+		parsed, parseErr := x509.ParsePKIXPublicKey(raw)
+		public, ok := parsed.(*rsa.PublicKey)
+		if err != nil || parseErr != nil || !ok || public.N.BitLen() < 2048 {
+			return oidclogin.Config{}, errors.New("RS256 requires a base64url PKIX DER RSA public key of at least 2048 bits")
+		}
+		key.Alg, key.Public = oidcjws.AlgRS256, public
+	default:
+		return oidclogin.Config{}, errors.New("declared update session algorithm must be EdDSA or RS256")
+	}
+	return oidclogin.Config{
+		ProviderID: s.ProviderID, ExpectedIssuer: s.Issuer, ClientID: s.ClientID,
+		ClockSkew: 30 * time.Second, Keys: []oidcjws.Key{key},
+	}, nil
 }
 
 // orderScopedKey reports whether the derived key is one the order scope guard
@@ -244,17 +276,13 @@ func buildDeclaredUpdateWiring(
 		return nil, fmt.Errorf("compose the workspace operator implementations for the declared update: %w", err)
 	}
 
-	publicKey, err := base64.RawURLEncoding.DecodeString(config.Session.PublicKey)
-	if err != nil || len(publicKey) != ed25519.PublicKeySize {
-		return nil, errors.New("declared update session publicKey must be a base64url raw Ed25519 public key")
+	sessionConfig, err := declaredSessionConfig(config)
+	if err != nil {
+		return nil, err
 	}
 	verifier := webcomposition.TokenSessionVerifier{
 		HeaderName: config.Session.HeaderName,
-		Config: oidclogin.Config{
-			ProviderID: config.Session.ProviderID, ExpectedIssuer: config.Session.Issuer,
-			ClientID: config.Session.ClientID, ClockSkew: 30 * time.Second,
-			Keys: []oidcjws.Key{{Kid: config.Session.KeyID, Alg: oidcjws.AlgEdDSA, Public: ed25519.PublicKey(publicKey)}},
-		},
+		Config:     sessionConfig,
 		PrincipalID: func(identity identitylink.ExternalIdentity) (string, error) {
 			return config.Session.PrincipalPrefix + identity.Subject, nil
 		},
