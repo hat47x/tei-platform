@@ -472,6 +472,7 @@ erDiagram
 | 証明できない実行部品の拒否を、そのまま拒否と答える | 書込み済みの保存を、未実施と読む | `TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve` |
 | 一覧の候補を、検査せずに返す | 権限を失った対象の試行IDが見える | `TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone` |
 | 作り直した画面で、前の版の試行を「記録なし」として閉じさせる | 確定した保存を、確かめないまま手放す | `TestGeneratedWriterPair` |
+| 利用者が送った書込先の名前（`X-Tei-Writer`）を、生成物がそのまま渡す | 書込先を選んでいない生成物からの保存が、Hostの照合を通る | `TestTheGeneratedLookupRouteRefusesWhatItCannotTieToOneAttempt` |
 
 ### 仮決めと、まだ決めていないこと
 
