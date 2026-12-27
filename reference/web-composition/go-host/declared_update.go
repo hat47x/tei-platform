@@ -344,24 +344,29 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		ExpectedState: guardExpected,
 		DetailDigest:  input.DetailDigest,
 	})
+	reply(invocationAnswer(err))
+}
+
+// invocationAnswer says what an Invoker result means to the caller.
+func invocationAnswer(err error) (int, DeclaredUpdateAnswer) {
 	code, message, _ := command.ReportedFailure(err)
 	var conflict *saveunit.ExpectedStateConflict
 	switch {
 	case err == nil:
-		reply(http.StatusOK, DeclaredUpdateAnswer{Status: "applied"})
+		return http.StatusOK, DeclaredUpdateAnswer{Status: "applied"}
 	case command.EffectMayBeUnknown(err):
 		log.Printf("declared update effect unknown: %q", LogReason(err))
-		reply(http.StatusBadGateway, DeclaredUpdateAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "the change may have been applied; read the row before deciding, do not resend"})
+		return http.StatusBadGateway, DeclaredUpdateAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "the change may have been applied; read the row before deciding, do not resend"}
 	// An Executor that wraps the save may have written before the conflict, and
 	// the Invoker does not report that as a conflict.
 	case code == "COMMAND_RESOURCE_CONFLICT" && errors.As(err, &conflict):
-		reply(http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: conflict.FailureCode(), Conflict: conflictKind(conflict)})
+		return http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: conflict.FailureCode(), Conflict: conflictKind(conflict)}
 	case code == "COMMAND_RESOURCE_CONFLICT" && saveRefusedWith(err, "SAVE_DETAIL_DIGEST_CONFLICT"):
-		reply(http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: "SAVE_DETAIL_DIGEST_CONFLICT", Message: "the detail rows are no longer the ones the caller read"})
+		return http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: "SAVE_DETAIL_DIGEST_CONFLICT", Message: "the detail rows are no longer the ones the caller read"}
 	case code == "COMMAND_RESOURCE_CONFLICT" && saveRefusedWith(err, "SAVE_PG_PARENT_MISSING"):
-		reply(http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: "SAVE_EXPECTED_STATE_CONFLICT", Conflict: ConflictMissing})
+		return http.StatusConflict, DeclaredUpdateAnswer{Status: "rejected", Code: "SAVE_EXPECTED_STATE_CONFLICT", Conflict: ConflictMissing}
 	case code == "COMMAND_TRANSACTION_BEGIN_FAILED" && errors.Is(err, saveunit.ErrIsolationPrerequisite):
-		reply(http.StatusServiceUnavailable, DeclaredUpdateAnswer{Status: "rejected", Code: "ENVIRONMENT_PREREQUISITE_MISMATCH", Message: "default_transaction_isolation"})
+		return http.StatusServiceUnavailable, DeclaredUpdateAnswer{Status: "rejected", Code: "ENVIRONMENT_PREREQUISITE_MISMATCH", Message: "default_transaction_isolation"}
 	default:
 		status := http.StatusBadRequest
 		if code == "COMMAND_UNAUTHORIZED" {
@@ -385,7 +390,7 @@ func (h DeclaredUpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 			log.Printf("declared update failed: %q", LogReason(err))
 			message = "the request failed; the Host's log has the reason"
 		}
-		reply(status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message})
+		return status, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message}
 	}
 }
 
