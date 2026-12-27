@@ -26,6 +26,7 @@ import (
 	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/driver"
+	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/realization"
 	"tei/internal/saveunit"
@@ -514,4 +515,346 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 		t.Fatalf("normal-start declared update changed the wrong rows:\n got %v\nwant %v", after, want)
 	}
 	_ = stderr
+}
+
+// A Capability input whose name is bound to another attribute is refused where
+// the declaration becomes a declared update: CLI generation and Host wiring.
+// The positive declaration is exercised by the existing generated-app -> Host
+// tests.
+func TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring(t *testing.T) {
+	root := normalStartWorkspace(t)
+	patternPath := filepath.Join(root, "applications", "order-entry", "patterns", "line-update-http.tei")
+	raw, err := os.ReadFile(patternPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const original = "            input unit_price sales.order_line.unit_price\n"
+	const misbound = "            input unit_price sales.order_line.quantity\n"
+	if strings.Count(string(raw), original) != 1 {
+		t.Fatalf("line-update-http does not hold the original unit_price binding exactly once")
+	}
+	if err := os.WriteFile(patternPath, []byte(strings.Replace(string(raw), original, misbound, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The misbound declaration still loads and validates; only the update
+	// derivation refuses it, before either entry can generate or listen.
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatalf("the misbound declaration no longer reaches the derivation boundary: %v", err)
+	}
+	db := normalStartDB(t)
+	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+	want := "input unit_price is bound to attribute sales.order_line.quantity"
+	_, err = buildDeclaredUpdateWiring(
+		configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
+	)
+	if err == nil || !strings.Contains(err.Error(), want) ||
+		!strings.Contains(err.Error(), "request field named unit_price is attribute sales.order_line.unit_price") {
+		t.Fatalf("Host wiring error=%v, want the misbound Capability input refused with both attributes", err)
+	}
+
+	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
+	cli := filepath.Join(t.TempDir(), "tei")
+	if runtime.GOOS == "windows" {
+		cli += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", cli, "./cmd/tei")
+	build.Dir = repo
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build tei CLI: %v\n%s", err, out)
+	}
+	dest := filepath.Join(t.TempDir(), "app")
+	out, err := exec.Command(cli, "target",
+		"-workspace", root, "-out", dest, "-module", "example.com/misbound-proof",
+		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
+		"-operation", normalStartOperationID, "-build", "-no-checkout",
+	).CombinedOutput()
+	if err == nil {
+		t.Fatalf("CLI generated a misbound declared update: %s", out)
+	}
+	if !strings.Contains(string(out), want) {
+		t.Fatalf("CLI generation error does not name the misbinding: %v\n%s", err, out)
+	}
+}
+
+// An attribute that the Contract permits writing but no Capability input names
+// is not this operation's request field. It is removed from the request
+// projection, so CLI generation and Host wiring stay usable for operations
+// sharing that write scope, while an explicit memo field is refused before any
+// write instead of being silently dropped.
+func TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest(t *testing.T) {
+	root := normalStartWorkspace(t)
+	edit := func(path, old, replacement string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), old) != 1 {
+			t.Fatalf("%s does not hold %q exactly once", path, old)
+		}
+		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), old, replacement, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Add a writable attribute to the Contract and mapping but to no Capability
+	// input or command binding. It stays a permitted Database Contract write,
+	// but this operation's request must not offer it.
+	edit("semantic/sales/order.tei",
+		"    attribute version type std.integer\n}",
+		"    attribute version type std.integer\n    attribute memo type std.text\n}")
+	edit("databases/sales-core/persistence/order-line.tei",
+		"    column sales.order_line.version -> row_version storage int64 required\n",
+		"    column sales.order_line.version -> row_version storage int64 required\n    column sales.order_line.memo -> memo storage varchar optional\n")
+	edit("databases/sales-core/contracts/order-line.tei",
+		"    write sales.order_line.unit_price\n",
+		"    write sales.order_line.unit_price\n    write sales.order_line.memo\n")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatalf("the write-scope declaration no longer reaches the derivation boundary: %v", err)
+	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("a shared write scope whose Capability omits memo must derive: %v", err)
+	}
+	if _, offered := update.Mutable["memo"]; offered {
+		t.Fatalf("DeclaredUpdate.Mutable still offers memo: %v", update.Mutable)
+	}
+	if update.Mutable["unit_price"] != "sales.order_line.unit_price" {
+		t.Fatalf("the supported mutable field unit_price is missing: %v", update.Mutable)
+	}
+	db := normalStartDB(t)
+	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+	_, err = buildDeclaredUpdateWiring(
+		configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
+	)
+	if err != nil {
+		t.Fatalf("Host wiring must still accept the shared write scope: %v", err)
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision := sourceindex.ModelRevision(index)
+	bodyText := `{"order_line_id":"3","unit_price":"25","memo":"x","expected":{"unit_price":"0"},"expectedVersion":"1"}`
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(bodyText), &body); err != nil {
+		t.Fatal(err)
+	}
+	if _, status, answer := webcomposition.ValidateDeclaredUpdateRequest(update, revision, body); status != http.StatusBadRequest ||
+		answer == nil || answer.Code != "INVALID_REQUEST" || !strings.Contains(answer.Message, "field memo is not part of this operation") {
+		t.Fatalf("explicit memo field: status=%d answer=%+v, want 400 INVALID_REQUEST naming memo", status, answer)
+	}
+	delete(body, "memo")
+	body["workspaceRevision"], _ = json.Marshal(revision)
+	if _, status, answer := webcomposition.ValidateDeclaredUpdateRequest(update, revision, body); status != 0 || answer != nil {
+		t.Fatalf("the supported request without memo: status=%d answer=%+v", status, answer)
+	}
+
+	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
+	cli := filepath.Join(t.TempDir(), "tei")
+	if runtime.GOOS == "windows" {
+		cli += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", cli, "./cmd/tei")
+	build.Dir = repo
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build tei CLI: %v\n%s", err, out)
+	}
+	dest := filepath.Join(t.TempDir(), "app")
+	out, err := exec.Command(cli, "target",
+		"-workspace", root, "-out", dest, "-module", "example.com/write-scope-only-proof",
+		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
+		"-operation", normalStartOperationID, "-build", "-no-checkout",
+	).CombinedOutput()
+	if err != nil {
+		t.Fatalf("CLI must generate the shared-write-scope operation without memo in its request: %v\n%s", err, out)
+	}
+}
+
+func declaredUpdateProjectionInputNames(t *testing.T, world ir.World) (formField, preconditionField, dialogueField, apiField bool) {
+	t.Helper()
+	form, err := operations.BuildOperationForm(world, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("form: %v", err)
+	}
+	for _, field := range form.Fields {
+		if string(field.Name) == "unit_price" && !field.ReadOnly {
+			formField = true
+		}
+	}
+	for _, pre := range form.ReadPreconditions {
+		for _, name := range pre.Fields {
+			if string(name) == "unit_price" {
+				preconditionField = true
+			}
+		}
+	}
+	channel, err := operations.BuildDialogueChannel(world, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("dialogue: %v", err)
+	}
+	for _, slot := range channel.Slots {
+		if string(slot.Name) == "unit_price" && !slot.ReadOnly {
+			dialogueField = true
+		}
+	}
+	api, err := operations.BuildOperationAPI(world, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("api: %v", err)
+	}
+	schema, _ := api.Components.Schemas[api.Operation+"Input"].(map[string]any)
+	props, _ := schema["properties"].(map[string]any)
+	if _, ok := props["unit_price"]; ok {
+		apiField = true
+	}
+	return
+}
+
+func declaredUpdateBuildCLI(t *testing.T) string {
+	t.Helper()
+	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
+	cli := filepath.Join(t.TempDir(), "tei")
+	if runtime.GOOS == "windows" {
+		cli += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", cli, "./cmd/tei")
+	build.Dir = repo
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build tei CLI: %v\n%s", err, out)
+	}
+	return cli
+}
+
+func declaredUpdateGenerate(t *testing.T, cli, root string) ([]byte, error) {
+	t.Helper()
+	dest := filepath.Join(t.TempDir(), "app")
+	return exec.Command(cli, "target",
+		"-workspace", root, "-out", dest, "-module", "example.com/binding-contract-proof",
+		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
+		"-operation", normalStartOperationID, "-build", "-no-checkout",
+	).CombinedOutput()
+}
+
+// A Capability input whose name differs from the attribute it is bound to is
+// still that attribute's binding. The update scope and the API/Form/Dialogue/
+// ReadPreconditions all name the attribute's field, but the generated route can
+// only send the Capability's own input names: it is refused before generation
+// and before Host wiring, not silently mis-written.
+func TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused(t *testing.T) {
+	root := normalStartWorkspace(t)
+	edit := func(path, old, replacement string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), old) != 1 {
+			t.Fatalf("%s does not hold %q exactly once", path, old)
+		}
+		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), old, replacement, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit("semantic/sales/line-actions.tei", "    input unit_price std.money\n", "    input price std.money\n")
+	edit("applications/order-entry/patterns/line-update.tei",
+		"            input unit_price sales.order_line.unit_price\n",
+		"            input price sales.order_line.unit_price\n")
+	edit("applications/order-entry/patterns/line-update-http.tei",
+		"            input unit_price sales.order_line.unit_price\n",
+		"            input price sales.order_line.unit_price\n")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contract, err := operations.BuildOperationContract(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("contract: %v", err)
+	}
+	if contract.UpdateScope == nil || !contract.UpdateScope.Derived {
+		t.Fatalf("the aliased binding lost the derived scope: %+v", contract.UpdateScope)
+	}
+	scoped := false
+	for _, attribute := range contract.UpdateScope.Attributes {
+		if attribute == "sales.order_line.unit_price" {
+			scoped = true
+		}
+	}
+	if !scoped {
+		t.Fatalf("an input bound under another name left the update scope: %v", contract.UpdateScope.Attributes)
+	}
+	formField, preconditionField, dialogueField, apiField := declaredUpdateProjectionInputNames(t, loaded.World)
+	if !formField || !preconditionField || !dialogueField || !apiField {
+		t.Fatalf("the projections do not agree on the aliased attribute's field: form=%v expected=%v dialogue=%v api=%v",
+			formField, preconditionField, dialogueField, apiField)
+	}
+	want := "Capability sales.update_line input price is not a Key or client-mutable field of the declared update request"
+	if _, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID)); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("the alias declaration must be refused before the route can be generated: %v", err)
+	}
+	db := normalStartDB(t)
+	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+	if _, err := buildDeclaredUpdateWiring(
+		configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
+	); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Host wiring error=%v, want the alias declaration refused before listening", err)
+	}
+	cli := declaredUpdateBuildCLI(t)
+	out, err := declaredUpdateGenerate(t, cli, root)
+	if err == nil || !strings.Contains(string(out), want) {
+		t.Fatalf("CLI generation must refuse the alias declaration and name the capability input: err=%v\n%s", err, out)
+	}
+}
+
+// A Pattern may bind only some of a Capability's inputs. An unbound input keeps
+// its attribute-local name, which is the request field's own attribute; the
+// projections and normal generation/Host wiring agree on it.
+func TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput(t *testing.T) {
+	root := normalStartWorkspace(t)
+	patternPath := filepath.Join(root, "applications", "order-entry", "patterns", "line-update.tei")
+	raw, err := os.ReadFile(patternPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const bound = "            input unit_price sales.order_line.unit_price\n"
+	if strings.Count(string(raw), bound) != 1 {
+		t.Fatalf("line-update does not hold the unit_price binding exactly once")
+	}
+	if err := os.WriteFile(patternPath, []byte(strings.Replace(string(raw), bound, "", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	formField, preconditionField, dialogueField, apiField := declaredUpdateProjectionInputNames(t, loaded.World)
+	if !formField || !preconditionField || !dialogueField || !apiField {
+		t.Fatalf("the projections do not agree on the unbound input's attribute field: form=%v expected=%v dialogue=%v api=%v",
+			formField, preconditionField, dialogueField, apiField)
+	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("a partially bound update must derive: %v", err)
+	}
+	if update.Mutable["unit_price"] != "sales.order_line.unit_price" {
+		t.Fatalf("the unbound input did not resolve by its attribute-local name: %v", update.Mutable)
+	}
+	db := normalStartDB(t)
+	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+	if _, err := buildDeclaredUpdateWiring(
+		configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
+	); err != nil {
+		t.Fatalf("Host wiring refused a partially bound update: %v", err)
+	}
+	cli := declaredUpdateBuildCLI(t)
+	if out, err := declaredUpdateGenerate(t, cli, root); err != nil {
+		t.Fatalf("CLI refused to generate a partially bound update: %v\n%s", err, out)
+	}
 }
