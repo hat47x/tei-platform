@@ -130,7 +130,7 @@ sequenceDiagram
 - **調べる順**：対象の範囲（`updateScope`）→ `immutable` → 書く値の正準化。順を変えると、変えられない項目への書込みが、書き方の誤りとして返る。
 - **読み値の予約名（#9481、CLI入力map）**：`expected:<属性>` は読み値、`expected_null:<属性>` は「値がなかった（NULL）」の読み値で、値は空。`expected:<属性>=`（空文字）は空文字のtextを読んだ値であり、NULLではない。この2つは §3.2 の保存値の区別（textの空は `""`、非textの空はNULL）と一致させる。名前が capability の入力名と衝突する場合は断る。`expected_version`/`expectedVersion` は版、`workspaceRevision` はモデル版で、いずれも読み値 `expected:` ではない。キーの書き方（§3.5）とは別の層（キーは行選択・認可、expected は読み値の比較）。
 
-### 3.4 変更不可の項目：何を「変更」と見なすか（C09、実装は #9427 統合後の別PR）
+### 3.4 変更不可の項目：何を「変更」と見なすか（2026-12-26、#8363）
 
 `immutable` の項目は、一度値が入ったら変えられない。比べるのは**値の意味**であり、書き方ではない。型ごとの「同じ値」は §3.2 の「保存する値」が同じことをいい、ここでは定義し直さない。
 
@@ -149,8 +149,12 @@ sequenceDiagram
 | 宣言した更新、`tei view -postgres-store`、実行計画 | `saveunit` の `CheckImmutableChange` | 上の表 |
 | 明細の一括保存 | `standardadapter` の `CollectionAdapter` | 上の表 |
 | Studioの一行更新 | `standardadapter` の `Adapter` | 値を読まずに断る（契約がその項目を入力に出さないため） |
+| 参照実行（メモリ。業務データを書かない） | `command` の `ReferenceDataExecutor` | 文字が保存済みと同じかだけで比べる。書き方の違う同じ値も断る（上の表との差） |
+| `saveunit` の `Save` を直接呼ぶコード | 呼ぶ側 | `Save` は `immutable` を見ない。先に `CheckImmutableChange` を呼ぶ |
 
 `expected:`・版との役割の違いは §3.3 にある。どれか一つが断れば書かない。
+
+`CheckImmutableChange` は、書込みとは別の文で、書く前に読む。NULLの項目に2人が同時に最初の値を入れると、2人ともこの判定を通る。後の人を断るのは、更新の文が比べる版か読んだ値（NULL）である。どちらも述べない更新は、先に入った値を上書きする。述べる義務は[標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)の2.1（版）と5.2のN-1127-03（読んだ値）が決める。明細の一括保存がロックするのは見出しの行で、明細の行はロックせずに読んで比べる。その見出しをロックせずに明細を1行ずつ書く処理とは、同じようにすれ違う。どの書き手が待つかは[saveunit](../../internal/saveunit/README.md)の「明細の集合の照合」にある。
 
 保存済みの日時は瞬間で比べる。Hostの時間帯では時差つきの文字に正しく書けない日時（現地の年が0001〜9999の外、時差に秒がある）も、違う瞬間と取り違えない。
 

@@ -1435,6 +1435,7 @@ jobs:
             'TestEnvironmentDateInputReadsRealPostgresRows/2026-04-01'
             'TestEnvironmentDateInputReadsRealPostgresRows/2026-05-01'
             'TestEnvironmentReportsWhetherTheDeclarationWasChecked'
+            'TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres'
             'TestExistentialPresenceRulesDecidePartialReadsFromPostgres'
             'TestExpectedStateAllowsTheSecondWriterAfterAReRead'
             'TestExpectedStateStopsTheSecondWriter'
