@@ -43,6 +43,7 @@ go run ./tools/reference-application-binary/cmd/tei-application-binary \
 - 生成器の読み方がTEI本体と食い違う版（SQLの行が `database` や `recovery` で始まる、手順の見出しの空白が2つ、`migrations/<版>/migration.tei` 以外の場所にある、など）
 - Applicationが使わない `database` の版、または版の `database` が2つ以上あるWorkspace
 - `BEGIN` や `COMMIT` など、トランザクションを自分で区切る文がある版
+- `ATTACH` で別のDBファイルを開く版
 - `ownership` が `external-observed` の `database` の版
 
 `tei plan-migration -provider sqlite -write-version` が書く版には `based-on`（計画したときのDBの状態）が付くので、この入口では使えません。`based-on` を確かめてSQLiteの版を適用するコマンドは、まだTEIにありません（`tei migration-apply` はPostgreSQL用です）。行を消しても安全にはならず、DBが計画時と違うことに気づけなくなるだけです。空のDBを新しく作るときは、`tei desired-schema -provider sqlite -format sql` が出すSQLを見て版を書きます。既存のDBを、計画時の状態と照合して変える手段は、SQLiteにはまだありません。

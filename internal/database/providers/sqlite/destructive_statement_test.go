@@ -54,7 +54,7 @@ func TestMigrationStatementsNamesWhatNeedsConsent(t *testing.T) {
 			t.Errorf("%s\n got %q, want %q", tc.sql, got, tc.want)
 		}
 	}
-	for _, sql := range []string{`DROP TABLE t; COMMIT;`, `end;`, `SAVEPOINT s`, "INSERT INTO t VALUES (1); \ufeffCOMMIT;", "INSERT INTO t VALUES (1); \vCOMMIT;", `SELECT 'open`} {
+	for _, sql := range []string{`DROP TABLE t; COMMIT;`, `end;`, `SAVEPOINT s`, "INSERT INTO t VALUES (1); \ufeffCOMMIT;", "INSERT INTO t VALUES (1); \vCOMMIT;", `SELECT 'open`, `INSERT INTO t VALUES (1); /* c */ attach 'o.db' AS o;`} {
 		if _, err := sqlite.MigrationStatements(sql); err == nil {
 			t.Errorf("%s was accepted", sql)
 		}

@@ -167,6 +167,7 @@ ALTER TABLE public.tei_migration_history ADD COLUMN server_identity text NOT NUL
 | `parent` も `based-on` も無い版が、版名の順に反する | 前の版が未適用か、後の版が適用済みなら断る（[#9404](https://github.com/hat47x/tei-platform/pull/9404)） | 後の版が適用済みなら断る（[#9469](https://github.com/hat47x/tei-platform/pull/9469)）。前の版が未適用なら、先に適用する |
 | 破壊的な文か、分類できない文を含む版を、名指ししたか | 断る。履歴も表も無いDBに適用する最初の版では求めない | 同じ（[#9469](https://github.com/hat47x/tei-platform/pull/9469)） |
 | 版の中で、トランザクションを区切っていないか | 断る | 生成時に断る（[#9469](https://github.com/hat47x/tei-platform/pull/9469)） |
+| 版の中で、`ATTACH` で別のDBファイルを開いていないか | 対象外 | 生成時に断る（[#9469](https://github.com/hat47x/tei-platform/pull/9469)）。最初の版で名指しを省けるのは、空のDBに失う行が無いからで、別のファイルには当てはまらない |
 | 履歴に、Sourceに無い版か、適用した後に変わった版がある | 断る（[#9488](https://github.com/hat47x/tei-platform/pull/9488)）。失敗の記録と、指紋の無い記録も断る | 断る（[#9469](https://github.com/hat47x/tei-platform/pull/9469)）。指紋の無い記録も、変わった版として断る。失敗を記録する列は無い |
 | 接続先のサーバーが履歴と同じか | 断る。§5の限界がある | 対象外 |
 | `verify` の宣言と測定値 | 断る | 断る |

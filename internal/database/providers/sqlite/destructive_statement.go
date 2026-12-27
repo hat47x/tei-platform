@@ -15,7 +15,9 @@ type MigrationStatement struct {
 // MigrationStatements splits one block the way SQLite reads it and classifies
 // each statement. What it cannot classify as additive needs consent too.
 // Transaction control is always an error: a version runs in one transaction with
-// its history row, and a COMMIT inside it would separate the two.
+// its history row, and a COMMIT inside it would separate the two. ATTACH is one
+// too: the first version of an empty database needs no consent because there is
+// nothing to lose, and another file may hold rows.
 func MigrationStatements(block string) ([]MigrationStatement, error) {
 	var out []MigrationStatement
 	var words []string
@@ -28,6 +30,8 @@ func MigrationStatements(block string) ([]MigrationStatement, error) {
 		switch verb {
 		case "BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE":
 			return fmt.Errorf("migration transaction control is forbidden: %s", verb)
+		case "ATTACH":
+			return fmt.Errorf("a migration changes one database, and ATTACH opens another file: remove it from the version")
 		}
 		out = append(out, MigrationStatement{strings.TrimSpace(block[start:end]), verb, migrationRisk(words)})
 		words = nil

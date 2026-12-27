@@ -268,6 +268,7 @@ func TestL5GenerationRefusesWhatMigrateCannotCarryOut(t *testing.T) {
 		{"parent", "sales_core", "    parent " + l5MigrationID + "\n" + data, "parent"},
 		{"based-on", "sales_core", "    based-on \"sha256:0\"\n" + data, "based-on"},
 		{"a step that ends the transaction", "sales_core", "    data sql sqlite {\n        DELETE FROM orders; COMMIT;\n    }\n", "COMMIT"},
+		{"a step that opens another database file", "sales_core", "    data sql sqlite {\n        ATTACH 'other.db' AS o; DELETE FROM o.orders;\n    }\n", "ATTACH"},
 		{"a database this Source only observes", "master_data", data, "only observes the database"},
 		{"PostgreSQL", "master_data", "    parent " + l5MigrationID + "\n" + step("data", "postgres") + step("data", "postgres"), ""},
 	} {
