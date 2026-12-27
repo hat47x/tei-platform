@@ -60,7 +60,7 @@ func CheckInputValue(primitive core.CanonicalID, column *persistence.ColumnMappi
 		storage = column.Storage
 	}
 	if isTextValue(primitive, storage) {
-		if false && raw == "" && valueRequired {
+		if raw == "" && valueRequired {
 			return nil, refuseInputValue(InputValueRequired, "a value is required")
 		}
 		if column != nil && column.MaxLength != nil {
@@ -79,6 +79,9 @@ func CheckInputValue(primitive core.CanonicalID, column *persistence.ColumnMappi
 		case column != nil && column.Nullability != persistence.Optional:
 			return nil, refuseInputValue(InputValueNotNullable, "the value is empty, and its column is not nullable")
 		}
+		return nil, nil
+	}
+	if storage == persistence.StorageDecimal && raw == "0" {
 		return nil, nil
 	}
 	// The declared type first, then the storage: an identifier may be a bigint.
