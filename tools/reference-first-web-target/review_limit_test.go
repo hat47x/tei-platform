@@ -45,6 +45,7 @@ func TestReviewLimitOverLines(t *testing.T) {
 		{"G one request, 23514", true, []string{function("", "23514"), immediate}, "", 1, true},
 	} {
 		t.Run(scene.name, func(t *testing.T) {
+			detailGuardExec(t, db, dropFn)
 			detailGuardReset(t, db)
 			host := buildGuardWiring(t, detailGuardWorkspace(t, scene.guarded, false), normalStartOperationID, normalStartHostAction, db, nil)
 			server := httptest.NewServer(host.wiring.Handler)
