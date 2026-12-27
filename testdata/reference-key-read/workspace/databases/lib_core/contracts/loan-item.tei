@@ -1,7 +1,0 @@
-contract lib_core.loan_item v1.0 {
-    read lib.loan_item
-    query find_by_loan {
-        input loan_id type lib.loan_id
-        result lib.loan_item many
-    }
-}
