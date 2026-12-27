@@ -78,8 +78,10 @@ func TestTheGeneratedApplicationRefusesAnotherDatabase(t *testing.T) {
 	if !strings.Contains(text, "sales_core") {
 		t.Fatalf("the refusal does not name the declared database:\n%s", text)
 	}
-	if !strings.Contains(text, "not_the_declared_database") {
-		t.Fatalf("the refusal does not name the database it reached:\n%s", text)
+	// It names the setting to correct and neither database: the page shows the
+	// same sentence.
+	if !strings.Contains(text, "TEI_TARGET_PG_DATABASE") || strings.Contains(text, "not_the_declared_database") {
+		t.Fatalf("the refusal does not name the setting alone:\n%s", text)
 	}
 }
 
