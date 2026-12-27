@@ -1,0 +1,42 @@
+name: 9501 DSN registration (test only)
+on:
+  push:
+    branches: ['review/01-9501-registration-probe-20261228']
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [guards, pg]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_saveunit_e2e}
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U tei -d tei_saveunit_e2e" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with: {go-version-file: go.mod}
+      - if: matrix.part == 'guards'
+        run: |
+          go run ./tools/repository-ci-selection -check -catalog-out tools/repository-ci-selection/testdata/ci-selection-catalog.json && echo "RESULT check ok"
+          set -o pipefail
+          go test ./tools/repository-ci-selection ./tools/repository-architecture-check -count=1 -v 2>&1 | tee /tmp/a.log | grep -E '^ *--- FAIL|DSNGated|^ok|^FAIL|_test.go:' | cut -c1-300
+          echo "RESULT $(grep -E '^ok' /tmp/a.log | tr '\n' ';')"
+      - if: matrix.part == 'pg'
+        env:
+          TEI_SAVEUNIT_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_saveunit_e2e?sslmode=disable
+          TEI_SAVEUNIT_PG_CONFIRM_ISOLATED: tei_saveunit_e2e
+        run: |
+          set -o pipefail
+          run=$(grep -oE "^          go test -count=1 -v -timeout 10m -run '[^']*TestHeaderOnlyReadRefusesAKeyTheColumnCannotHold[^']*'" .github/workflows/tei-postgres-unrun-suites-ci.yml | sed "s/.*-run '//;s/'$//")
+          test -n "$run"
+          go test -count=1 -v -timeout 10m -run "$run" ./internal/saveunit 2>&1 | tee /tmp/a.log | grep -E '^--- |^ok|^FAIL|_test.go:' | cut -c1-300
+          echo "RESULT pass=$(grep -cE '^--- PASS' /tmp/a.log) skip=$(grep -cE '^ *--- SKIP' /tmp/a.log)"
