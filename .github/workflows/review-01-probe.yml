@@ -1,0 +1,24 @@
+name: Ledger count of the union (test only)
+on:
+  push:
+    branches: ['review/01-ledger-union-20261227']
+permissions:
+  contents: read
+jobs:
+  ledger:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with: {go-version-file: go.mod}
+      - run: |
+          go run ./tools/reference-declared-mechanism-wiring -write-baseline /tmp/now.json
+          python3 - <<'P'
+          import json
+          a=json.load(open('tools/reference-declared-mechanism-wiring/testdata/not_reached_baseline.json')); b=json.load(open('/tmp/now.json'))
+          for k in sorted(set(a)|set(b)):
+              if a.get(k)!=b.get(k): print('RESULT', k, 'recorded', a.get(k), 'measured', b.get(k))
+          P
+          go run ./tools/reference-declared-mechanism-wiring -n 100000 | grep -E 'internal/saveunit\.(Scan|LockGuardedHeaders|IsConcurrentAbort)$' | sed 's/^ */RESULT listed /'
