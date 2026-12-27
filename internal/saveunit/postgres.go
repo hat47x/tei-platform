@@ -1370,6 +1370,10 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 	}
 	assignments := make([]string, 0, len(fields)+1)
 	args := make([]any, 0, len(fields)+len(keyValues)+1)
+	// What the assignments write, for the comparison with the stored row.
+	var names []string
+	var columns []persistence.ColumnMapping
+	var sent []any
 	for _, field := range fields {
 		switch {
 		case field.change.Unchanged:
@@ -1398,6 +1402,7 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 			}
 			args = append(args, nil)
 			assignments = append(assignments, fmt.Sprintf("%s = $%d", quoted, len(args)))
+			names, columns, sent = append(names, quoted), append(columns, field.mapped), append(sent, nil)
 		case field.change.Value != nil:
 			if _, isKey := keyValues[field.mapped.Attribute]; isKey {
 				return &SaveError{
@@ -1416,6 +1421,7 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 			}
 			args = append(args, bound)
 			assignments = append(assignments, fmt.Sprintf("%s = $%d", quoted, len(args)))
+			names, columns, sent = append(names, quoted), append(columns, field.mapped), append(sent, *field.change.Value)
 		}
 	}
 	if len(assignments) == 0 {
@@ -1434,45 +1440,25 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 		// an ordinary field and make the version disagree with this write.
 		assignments = append(assignments, quotedVersion+" = "+quotedVersion+" + 1")
 	}
-	where, keyArgs, err := s.keyConditionFromKey(change.Data, change.Key, len(args)+1)
+	// The key, the expected state and the version are one condition: the row as the
+	// caller read it.
+	where, whereArgs, guarded, err := s.readRowCondition(change, versionColumn, hasVersion, len(args)+1)
 	if err != nil {
 		return err
 	}
-	args = append(args, keyArgs...)
-
-	// The expected-state guard is part of the same WHERE clause, so the comparison
-	// and the write are one statement inside one transaction. A caller that read
-	// the row, then another writer changed it, gets zero affected rows: a business
-	// conflict, not a silent overwrite. Doing the comparison in a second statement
-	// would leave a window between the read and the write.
-	guard, guardArgs, err := s.expectedStateCondition(change, len(args)+1)
-	if err != nil {
-		return err
-	}
-	if guard != "" {
-		where += " and " + guard
-		args = append(args, guardArgs...)
-	}
-	guarded := guard != ""
 	if hasVersion {
-		expected, err := postgresValue(versionColumn, *change.ExpectedVersion)
-		if err != nil {
-			return &SaveError{
-				Code:    "SAVE_PG_VERSION_TYPE",
-				Message: fmt.Sprintf("%s version column %s cannot carry the value %q the caller read", change.Data, versionColumn.Column, *change.ExpectedVersion),
-				Cause:   err,
-			}
-		}
-		quotedVersion, err := quotePostgresIdentifier(versionColumn.Column)
+		// An update that changes nothing is not written, so the version stays and
+		// nobody else's read becomes stale. The lock is the one the update would
+		// take: the row the caller read stays as it is until this unit commits.
+		held, err := s.rowHolds(ctx, tx, table, change, versionColumn, names, columns, sent)
 		if err != nil {
 			return err
 		}
-		// Compare the exact stored counter and write the next one under the same
-		// WHERE. A second writer that read the same old counter matches zero rows.
-		where += fmt.Sprintf(" and %s = $%d", quotedVersion, len(args)+1)
-		args = append(args, expected)
-		guarded = true
+		if held {
+			return s.requireSingleRow(ctx, tx, change, 1)
+		}
 	}
+	args = append(args, whereArgs...)
 
 	statement := "update " + table + " set " + strings.Join(assignments, ", ") + " where " + where
 	result, err := tx.ExecContext(ctx, statement, args...)
@@ -1484,6 +1470,69 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 		return &SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: err.Error(), Cause: err}
 	}
 	return s.updateMatchedRow(ctx, tx, change, guarded, affected)
+}
+
+// readRowCondition is the condition that names the row as the caller read it: its
+// key, the expected state and the version, with placeholders from first. guarded
+// reports whether it carries more than the key.
+func (s *PostgresStore) readRowCondition(change EntityChange, versionColumn persistence.ColumnMapping, hasVersion bool, first int) (string, []any, bool, error) {
+	where, args, err := s.keyConditionFromKey(change.Data, change.Key, first)
+	if err != nil {
+		return "", nil, false, err
+	}
+
+	// The expected-state guard is part of the same WHERE clause, so the comparison
+	// and the write are one statement inside one transaction. A caller that read
+	// the row, then another writer changed it, gets zero affected rows: a business
+	// conflict, not a silent overwrite. Doing the comparison in a second statement
+	// would leave a window between the read and the write.
+	guard, guardArgs, err := s.expectedStateCondition(change, first+len(args))
+	if err != nil {
+		return "", nil, false, err
+	}
+	if guard != "" {
+		where += " and " + guard
+		args = append(args, guardArgs...)
+	}
+	guarded := guard != ""
+	if hasVersion {
+		expected, err := postgresValue(versionColumn, *change.ExpectedVersion)
+		if err != nil {
+			return "", nil, false, &SaveError{
+				Code:    "SAVE_PG_VERSION_TYPE",
+				Message: fmt.Sprintf("%s version column %s cannot carry the value %q the caller read", change.Data, versionColumn.Column, *change.ExpectedVersion),
+				Cause:   err,
+			}
+		}
+		quotedVersion, err := quotePostgresIdentifier(versionColumn.Column)
+		if err != nil {
+			return "", nil, false, err
+		}
+		// Compare the exact stored counter and write the next one under the same
+		// WHERE. A second writer that read the same old counter matches zero rows.
+		where += fmt.Sprintf(" and %s = $%d", quotedVersion, first+len(args))
+		args = append(args, expected)
+		guarded = true
+	}
+	return where, args, guarded, nil
+}
+
+// rowHolds locks the row as the caller read it and reports whether it already
+// stores every value of the update.
+func (s *PostgresStore) rowHolds(ctx context.Context, tx *sql.Tx, table string, change EntityChange, versionColumn persistence.ColumnMapping, names []string, columns []persistence.ColumnMapping, sent []any) (bool, error) {
+	where, args, _, err := s.readRowCondition(change, versionColumn, true, 1)
+	if err != nil {
+		return false, err
+	}
+	forms := make([]detaildigest.Column, len(columns))
+	for i, column := range columns {
+		forms[i] = detaildigest.Column{Attribute: string(column.Attribute), Storage: column.Storage, Precision: column.Precision, Scale: column.Scale}
+	}
+	held, err := detaildigest.RowHolds(ctx, tx, table+" where "+where+" for no key update", names, forms, sent, args...)
+	if err != nil {
+		return false, classifyPostgresWriteError(err, change)
+	}
+	return held, nil
 }
 
 // updateMatchedRow turns how many rows an update changed into the save result.
