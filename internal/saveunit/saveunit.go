@@ -790,11 +790,10 @@ func hookCode(id string) string {
 	return upper
 }
 
-// A save whose outcome is unknown may be stored, so repeating it could apply it
-// twice.
+// A save whose outcome is unknown is not transient: saving again may write twice.
 func isTransientSaveError(err error) bool {
 	var saveErr *SaveError
-	return errors.As(err, &saveErr) && saveErr.Code == "SAVE_PROVIDER_TRANSIENT" && !saveErr.EffectUnknown
+	return errors.As(err, &saveErr) && saveErr.Retryable() == failure.Retryable
 }
 
 func toPersistenceState(method string) PersistenceState {
