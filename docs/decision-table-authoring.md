@@ -203,6 +203,8 @@ tei decide -workspace <workspace> -operator sales.band \
 
 `records.json` は記録の配列です。集まりの中の各記録は**それぞれ独立に**決まります。
 
+**`-records` に書くのは、表が読む入力の値です。** 表に `derives`（§13.7）を書いていても、規則からは導きません。導出の元になる項目（canonical属性ID）を書くと、`the decision reads no input named ...` と断ります。導出が要る記録は、`-record`（§13.10）で1件ずつ当てます。同じ記録が2件あれば、2件として答えます。
+
 **`-format markdown` を付けると、集まりが一枚のページになります。** 件数の要約と、記録ごとの一行（判定・行・答え・補足）を持ちます。`examples/decision-table` の表に3件を当てた実測出力です。
 
 ```
@@ -271,6 +273,8 @@ so this decision was not applied to them)
 `-format json` では `decisionNotApplied` に、`-format html` では「当てなかった決定」の節に出ます。**三つの形は同じことを告げます。**
 
 **「当てなかった」は「一致した」ではありません。** 答えが出ていないだけです。
+
+**当てた決定の、行ごとの答えは `-format json` にだけ出ます**（`decisionPerRow`）。text と html は、行ごとの規則の答えと、当てなかった決定を出しますが、当てた決定の答えは出しません。
 
 ## 9. 結果の読み方
 
@@ -542,7 +546,7 @@ the decisions wait for each other: sales.a -> sales.b; a decision in a cycle can
 まだ返さず、[#8141](https://github.com/hat47x/tei-platform/issues/8141) が扱います。
 短絡した規則は「宣言はされているが読まれなかった」ことがあり、**ページが述べる
 一覧は宣言であって評価の全量ではありません**。
-実DBの行から事実を導く経路は `tei view -environment` です。
+実DBの行を読む `tei view -environment` は、この宣言を使いません（§13.7）。
 
 ### 13.7 事実の導出を宣言する（`derives`）
 
@@ -565,7 +569,11 @@ the decisions wait for each other: sales.a -> sales.b; a decision in a cycle can
   残します。既定値で埋めません。
 - 宣言の読み取り・解決と `tei decide -record` による記録からの導出は
   [#8141](https://github.com/hat47x/tei-platform/issues/8141)（PR #8206）で実装済みです。
-  実DBの行から導く経路は `tei view -environment` です。
+- **`tei view -environment` は `derives` を使いません。** 入力と同じ名前の項目を、読んだ行から
+  そのまま読みます。導く計算は Contract Query のSQLに書きます。SQLがその項目を返さなければ、
+  元の規則がすべて成り立つ行でも、表は `undecided`（`not read`）と答えます。
+  同じ判断が規則とSQLの二か所にあるので、アプリケーションに `uses validation` で元の規則も
+  宣言し、行ごとの規則の答えとSQLが返した値が一致することを確かめます。
 
 ### 13.8 順序つきの決定を試す
 
