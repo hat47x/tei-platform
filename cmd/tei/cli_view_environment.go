@@ -148,7 +148,10 @@ type destinationDecisionInput struct {
 	// Name is the input name the table's header states.
 	Name string `json:"name"`
 	// Item is the Data item the rows carry the value in.
-	Item core.CanonicalID `json:"item"`
+	Item core.CanonicalID `json:"item,omitempty"`
+	// DerivedFrom are the rules the table derives the value from (`derives`).
+	// An input has an item or these rules, never both.
+	DerivedFrom []core.CanonicalID `json:"derivedFrom,omitempty"`
 }
 
 // destinationDecisionAnswer is what one decision made of one row.
@@ -164,6 +167,9 @@ type destinationDecisionAnswer struct {
 	Rows    []int    `json:"rows,omitempty"`
 	Missing []string `json:"missing,omitempty"`
 	Unread  []string `json:"unread,omitempty"`
+	// Derived are the inputs derived from this row, as `tei decide -record`
+	// reports them, so an undecided input names the rule that left it open.
+	Derived []decisionDerivedReport `json:"derived,omitempty"`
 }
 
 // postgresPhysicalReadAllowsComplete verifies that the physical table used by
@@ -628,6 +634,10 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 	if err := collectViewPredecessors(loaded, table, map[string]bool{string(table.Operator): true}, &predecessorTables); err != nil {
 		return false, err
 	}
+	derivedValues, derivedReports, err := viewDerivedInputs(loaded, detail, table, fed)
+	if err != nil {
+		return false, err
+	}
 	placeholders := viewPlaceholderItems(loaded.World, detail)
 	itemOf := map[string]core.CanonicalID{}
 	for _, input := range table.Inputs {
@@ -648,6 +658,9 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 				return false, nil
 			}
 			itemOf[input.Name] = placeholder
+			continue
+		}
+		if _, isDerived := derivedValues[input.Name]; isDerived {
 			continue
 		}
 		item, ok := viewDecisionItem(loaded.World, detail, input.Name)
@@ -688,7 +701,7 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 			To:   after.Takes,
 		})
 	}
-	read, err := detail.ApplyOrderedDecision(table.AsDecisionTable(), predecessorTables, itemOf, predecessorItems, bindings)
+	read, err := detail.ApplyOrderedDecision(table.AsDecisionTable(), predecessorTables, itemOf, derivedValues, predecessorItems, bindings)
 	if err != nil {
 		return false, fmt.Errorf("decision %s could not be applied after its predecessors: %w", table.Operator, err)
 	}
@@ -698,7 +711,7 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 		HitPolicy: string(table.HitPolicy),
 	}
 	for _, input := range table.Inputs {
-		entry.Inputs = append(entry.Inputs, destinationDecisionInput{Name: input.Name, Item: itemOf[input.Name]})
+		entry.Inputs = append(entry.Inputs, viewDecisionInputOf(table, input.Name, itemOf))
 	}
 	result.DecisionTables = append(result.DecisionTables, entry)
 	if result.DecisionPerRow == nil {
@@ -720,6 +733,7 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 			Rows:    inference.Rows,
 			Missing: inference.Missing,
 			Unread:  inference.Unread,
+			Derived: derivedReports[rowRead.Row],
 		}
 	}
 	return true, nil
@@ -833,9 +847,16 @@ func applyViewDecisionTables(loaded workspace.Result, detail *validationread.Det
 			}
 			continue
 		}
+		derivedValues, derivedReports, err := viewDerivedInputs(loaded, detail, table, nil)
+		if err != nil {
+			return err
+		}
 		itemOf := map[string]core.CanonicalID{}
 		unresolved := ""
 		for _, input := range table.Inputs {
+			if _, isDerived := derivedValues[input.Name]; isDerived {
+				continue
+			}
 			item, ok := viewDecisionItem(loaded.World, detail, input.Name)
 			if !ok {
 				unresolved = input.Name
@@ -863,7 +884,7 @@ func applyViewDecisionTables(loaded workspace.Result, detail *validationread.Det
 			})
 			continue
 		}
-		read, err := detail.ApplyDecision(table.AsDecisionTable(), itemOf)
+		read, err := detail.ApplyDecision(table.AsDecisionTable(), itemOf, derivedValues)
 		if err != nil {
 			return fmt.Errorf("decision %s could not be applied to the rows: %w", table.Operator, err)
 		}
@@ -873,10 +894,7 @@ func applyViewDecisionTables(loaded workspace.Result, detail *validationread.Det
 			HitPolicy: string(table.HitPolicy),
 		}
 		for _, input := range table.Inputs {
-			entry.Inputs = append(entry.Inputs, destinationDecisionInput{
-				Name: input.Name,
-				Item: itemOf[input.Name],
-			})
+			entry.Inputs = append(entry.Inputs, viewDecisionInputOf(table, input.Name, itemOf))
 		}
 		result.DecisionTables = append(result.DecisionTables, entry)
 		if result.DecisionPerRow == nil {
@@ -898,10 +916,119 @@ func applyViewDecisionTables(loaded workspace.Result, detail *validationread.Det
 				Rows:    inference.Rows,
 				Missing: inference.Missing,
 				Unread:  inference.Unread,
+				Derived: derivedReports[rowRead.Row],
 			}
 		}
 	}
 	return nil
+}
+
+// viewDerivedInputs derives the inputs a table declares with `derives` from each
+// row, using the derivation `tei decide -record` uses.
+//
+// Two inputs stay with the caller, which looks for an item of the same name: one
+// whose rules read another Data, and one the Query itself returns without
+// returning everything the rules read. An input fed by an earlier decision keeps
+// that source.
+//
+// The values are per input, one per row; the reports are one list per row.
+func viewDerivedInputs(loaded workspace.Result, detail *validationread.Detail, table workspace.DecisionTable, fed map[string]core.CanonicalID) (map[string][]decisiontable.DecisionInputValue, [][]decisionDerivedReport, error) {
+	values := map[string][]decisiontable.DecisionInputValue{}
+	reports := make([][]decisionDerivedReport, detail.Len())
+	derivations := table.Derivations
+	table.Derivations = nil
+	for _, derivation := range derivations {
+		if _, isFed := fed[derivation.Input]; isFed {
+			continue
+		}
+		reads, ofTheseRows := viewRuleItems(loaded.World, detail, derivation.Rules)
+		if !ofTheseRows {
+			continue
+		}
+		item, hasItem := viewDecisionItem(loaded.World, detail, derivation.Input)
+		if hasItem && detail.FetchedItem(item) && slices.ContainsFunc(reads, func(read core.CanonicalID) bool { return !detail.FetchedItem(read) }) {
+			continue
+		}
+		table.Derivations = append(table.Derivations, derivation)
+		values[derivation.Input] = make([]decisiontable.DecisionInputValue, detail.Len())
+	}
+	if len(table.Derivations) == 0 {
+		return values, reports, nil
+	}
+	for index := range reports {
+		row, err := detail.Row(index)
+		if err != nil {
+			return nil, nil, err
+		}
+		_, derived, err := workspace.DeriveInputsFrom(loaded, table, row)
+		if err != nil {
+			return nil, nil, fmt.Errorf("decision %s, row %d: %w", table.Operator, index, err)
+		}
+		for _, input := range derived {
+			value := decisiontable.DecisionInputValue{State: decisiontable.DecisionValueNotFetched}
+			if input.Value != "" {
+				value = decisiontable.DecisionInputValue{State: decisiontable.DecisionValuePresent, Truth: input.Value == "true"}
+			}
+			values[input.Input][index] = value
+			reports[index] = append(reports[index], decisionDerivedReport{
+				Input:     input.Input,
+				Rules:     decisionDerivedRuleNames(input.Rules),
+				Value:     input.Value,
+				Undecided: input.Undecided,
+			})
+		}
+	}
+	return values, reports, nil
+}
+
+// viewRuleItems returns the items the rules read. It reports false when a rule is
+// not about one record, or reads an item of another Data.
+func viewRuleItems(world ir.World, detail *validationread.Detail, ruleIDs []core.CanonicalID) ([]core.CanonicalID, bool) {
+	var read []core.CanonicalID
+	rules := map[core.CanonicalID]semantic.Validation{}
+	var operators []semantic.Operator
+	for _, namespace := range world.Semantics {
+		for _, rule := range namespace.Validations {
+			rules[rule.ID] = rule
+		}
+		operators = append(operators, namespace.Operators...)
+	}
+	for _, id := range ruleIDs {
+		reads, err := semantic.ProjectRuleDirectReads(rules[id], operators)
+		if err != nil || reads.Relation != "" {
+			return nil, false
+		}
+		items := []core.CanonicalID{reads.Attribute, reads.Compared}
+		for _, input := range reads.Inputs {
+			if input.OfEachRow {
+				return nil, false
+			}
+			items = append(items, input.Attribute)
+		}
+		for _, item := range items {
+			if item == "" {
+				continue
+			}
+			if !detail.HoldsItem(item) {
+				return nil, false
+			}
+			read = append(read, item)
+		}
+	}
+	return read, true
+}
+
+// viewDecisionInputOf states the one source an applied input was read from.
+func viewDecisionInputOf(table workspace.DecisionTable, name string, itemOf map[string]core.CanonicalID) destinationDecisionInput {
+	if item, held := itemOf[name]; held {
+		return destinationDecisionInput{Name: name, Item: item}
+	}
+	for _, derivation := range table.Derivations {
+		if derivation.Input == name {
+			return destinationDecisionInput{Name: name, DerivedFrom: derivation.Rules}
+		}
+	}
+	return destinationDecisionInput{Name: name}
 }
 
 // viewDecisionItem finds the Data item of the rows a decision input names.

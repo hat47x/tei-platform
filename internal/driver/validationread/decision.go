@@ -52,29 +52,22 @@ type DecisionRead struct {
 // the attribute the rows carry. An input with no item, and an item the rows do
 // not hold, are refused before any row is read. A decision over values the rows
 // do not carry would answer from nothing.
-func (d *Detail) ApplyDecision(table decisiontable.DecisionTable, itemOf map[string]core.CanonicalID) (DecisionRead, error) {
+//
+// derived holds the inputs that are not items of the rows but were derived from
+// them: one value per row, in the order of the rows. An input has one source, so
+// it is named in itemOf or in derived, never in both.
+func (d *Detail) ApplyDecision(table decisiontable.DecisionTable, itemOf map[string]core.CanonicalID, derived map[string][]decisiontable.DecisionInputValue) (DecisionRead, error) {
 	if table.HitPolicy == "" {
 		return DecisionRead{}, fmt.Errorf("decision %s states no hit policy", table.Operator)
 	}
-	if len(itemOf) != len(table.Inputs) {
-		return DecisionRead{}, fmt.Errorf("decision %s reads %d inputs, but %d items were named", table.Operator, len(table.Inputs), len(itemOf))
-	}
-	inputs := make(map[string]decisiontable.DecisionInput, len(table.Inputs))
-	for _, input := range table.Inputs {
-		attribute, named := itemOf[input.Name]
-		if !named {
-			return DecisionRead{}, fmt.Errorf("decision %s reads input %s, but no item was named for it", table.Operator, input.Name)
-		}
-		if _, err := d.kindOf(attribute); err != nil {
-			return DecisionRead{}, fmt.Errorf("decision %s, input %s: %w", table.Operator, input.Name, err)
-		}
-		inputs[input.Name] = input
+	if err := d.checkDecisionInputs(table, itemOf, derived); err != nil {
+		return DecisionRead{}, err
 	}
 	out := DecisionRead{Decision: table.Operator, Coverage: d.coverage}
 	for index := range d.rows {
 		record := decisiontable.DecisionRecord{}
 		for _, input := range table.Inputs {
-			value, err := d.decisionValue(index, input, itemOf[input.Name])
+			value, err := d.decisionInputValue(index, input, itemOf, derived)
 			if err != nil {
 				return DecisionRead{}, fmt.Errorf("row %d: %w", index, err)
 			}
@@ -87,6 +80,38 @@ func (d *Detail) ApplyDecision(table decisiontable.DecisionTable, itemOf map[str
 		out.Rows = append(out.Rows, DecisionRowInference{Row: index, Inference: inference})
 	}
 	return out, nil
+}
+
+// checkDecisionInputs refuses a table whose inputs do not each have exactly one
+// source, before any row is read.
+func (d *Detail) checkDecisionInputs(table decisiontable.DecisionTable, itemOf map[string]core.CanonicalID, derived map[string][]decisiontable.DecisionInputValue) error {
+	if len(itemOf)+len(derived) != len(table.Inputs) {
+		return fmt.Errorf("decision %s reads %d inputs, but %d items were named and %d inputs were derived", table.Operator, len(table.Inputs), len(itemOf), len(derived))
+	}
+	for _, input := range table.Inputs {
+		if values, isDerived := derived[input.Name]; isDerived {
+			if len(values) != len(d.rows) {
+				return fmt.Errorf("decision %s, input %s: %d values were derived for %d rows", table.Operator, input.Name, len(values), len(d.rows))
+			}
+			continue
+		}
+		attribute, named := itemOf[input.Name]
+		if !named {
+			return fmt.Errorf("decision %s reads input %s, but no item was named for it", table.Operator, input.Name)
+		}
+		if _, err := d.kindOf(attribute); err != nil {
+			return fmt.Errorf("decision %s, input %s: %w", table.Operator, input.Name, err)
+		}
+	}
+	return nil
+}
+
+// decisionInputValue takes one input of one row from its one source.
+func (d *Detail) decisionInputValue(index int, input decisiontable.DecisionInput, itemOf map[string]core.CanonicalID, derived map[string][]decisiontable.DecisionInputValue) (decisiontable.DecisionInputValue, error) {
+	if values, isDerived := derived[input.Name]; isDerived {
+		return values[index], nil
+	}
+	return d.decisionValue(index, input, itemOf[input.Name])
 }
 
 // decisionValue reads one input of one row as the value the decision wants.
@@ -128,6 +153,17 @@ func (d *Detail) decisionValue(index int, input decisiontable.DecisionInput, att
 func (d *Detail) HoldsItem(attribute core.CanonicalID) bool {
 	_, known := d.kinds[attribute]
 	return known
+}
+
+// FetchedItem reports whether the read returned an item for every row. An item
+// the Data declares but the Query did not return is held and not fetched.
+func (d *Detail) FetchedItem(attribute core.CanonicalID) bool {
+	for _, row := range d.rows {
+		if _, held := row.Attributes[attribute]; !held {
+			return false
+		}
+	}
+	return true
 }
 
 // OrderedDecisionRead is what applying one decision after its stated
@@ -174,23 +210,15 @@ func (d *Detail) ApplyOrderedDecision(
 	table decisiontable.DecisionTable,
 	predecessors decisiontable.DecisionTables,
 	itemOf map[string]core.CanonicalID,
+	derived map[string][]decisiontable.DecisionInputValue,
 	predecessorItems map[string]map[string]core.CanonicalID,
 	bindings []decisiontable.DecisionAnswerBinding,
 ) (OrderedDecisionRead, error) {
 	if table.HitPolicy == "" {
 		return OrderedDecisionRead{}, fmt.Errorf("decision %s states no hit policy", table.Operator)
 	}
-	if len(itemOf) != len(table.Inputs) {
-		return OrderedDecisionRead{}, fmt.Errorf("decision %s reads %d inputs, but %d items were named", table.Operator, len(table.Inputs), len(itemOf))
-	}
-	for _, input := range table.Inputs {
-		attribute, named := itemOf[input.Name]
-		if !named {
-			return OrderedDecisionRead{}, fmt.Errorf("decision %s reads input %s, but no item was named for it", table.Operator, input.Name)
-		}
-		if _, err := d.kindOf(attribute); err != nil {
-			return OrderedDecisionRead{}, fmt.Errorf("decision %s, input %s: %w", table.Operator, input.Name, err)
-		}
+	if err := d.checkDecisionInputs(table, itemOf, derived); err != nil {
+		return OrderedDecisionRead{}, err
 	}
 	// The evaluator resolves the predecessors by operator among the tables it is
 	// given, so the table itself leads the set and the predecessors follow.
@@ -199,7 +227,7 @@ func (d *Detail) ApplyOrderedDecision(
 	for index := range d.rows {
 		record := decisiontable.DecisionRecord{}
 		for _, input := range table.Inputs {
-			value, err := d.decisionValue(index, input, itemOf[input.Name])
+			value, err := d.decisionInputValue(index, input, itemOf, derived)
 			if err != nil {
 				return OrderedDecisionRead{}, fmt.Errorf("row %d: %w", index, err)
 			}
