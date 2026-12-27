@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"tei/internal/database/migration"
+	"tei/internal/database/physical"
 	"tei/internal/syntax"
 )
 
@@ -134,6 +135,41 @@ func TestChangedServerIdentityIsRefused(t *testing.T) {
 	}
 	if got := len(historyRows(t, db)); got != 1 {
 		t.Fatalf("history holds %d entries after the refusal, want 1", got)
+	}
+
+	// The comparison after an apply may reach another server too. One that has not
+	// received the version, or where it ran separately, is not the applied database.
+	compare := func(recorded migration.AppliedMigration) error {
+		_, err := migration.CompareWithModel(context.Background(), db, currentDatabaseName(t, db), "sales_core", recorded, []migration.Definition{first},
+			func() (physical.SchemaSnapshot, error) {
+				return physical.SchemaSnapshot{Database: "sales_core"}, nil
+			})
+		return err
+	}
+	if err := compare(historyRows(t, db)[0]); err == nil || !strings.Contains(err.Error(), "the comparison reached server "+observed) {
+		t.Fatalf("the model was compared on another server: %v", err)
+	}
+	set := func(column, value string) {
+		t.Helper()
+		if _, err := db.Exec(`UPDATE public.`+migration.MigrationHistoryTable+` SET `+column+` = $1`, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("server_identity", observed)
+	row := historyRows(t, db)[0]
+	if err := compare(row); err != nil {
+		t.Fatalf("the recorded server was not compared: %v", err)
+	}
+	missing, elsewhere := row, row
+	missing.ID, elsewhere.ServerIdentity = "20261212_204", otherServer
+	for _, recorded := range []migration.AppliedMigration{missing, elsewhere} {
+		if err := compare(recorded); err == nil || !strings.Contains(err.Error(), "does not hold the history row") {
+			t.Fatalf("a database without the row this apply wrote was compared: %v", err)
+		}
+	}
+	set("checksum", "")
+	if err := compare(historyRows(t, db)[0]); err == nil || !strings.Contains(err.Error(), first.ID+" as this apply left it") {
+		t.Fatalf("a version without a checksum was compared: %v", err)
 	}
 }
 
