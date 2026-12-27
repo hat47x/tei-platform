@@ -154,6 +154,27 @@ func TestDeclaredCommitReplyLost(t *testing.T) {
 	}
 }
 
+// A constraint checked at commit makes the database answer with an error. That is
+// a rollback it reported, even with no connection target to read the history from.
+func TestDeclaredCommitRefusedByDatabase(t *testing.T) {
+	db, _ := historyTestDBWithDSN(t)
+	def := migration.Definition{
+		ID: "20261227_001", Database: core.MustCanonicalID("sales_core"), Recovery: migration.RecoveryForwardFix,
+		Steps: []migration.Step{
+			{Kind: migration.StepSchema, SQL: &migration.SQLStep{Provider: environment.ProviderPostgres, Source: "CREATE TABLE public.commit_refused (id bigint UNIQUE DEFERRABLE INITIALLY DEFERRED)"}},
+			{Kind: migration.StepData, SQL: &migration.SQLStep{Provider: environment.ProviderPostgres, Source: "INSERT INTO public.commit_refused VALUES (4242), (4242)"}},
+		},
+	}
+	err := migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), def, nil, db, "", currentDatabaseName(t, db), migration.DeclaredApplyPolicy{})
+	if err == nil || errors.Is(err, migration.ErrCommitOutcomeUnknown) || !strings.Contains(err.Error(), "SQLSTATE 23505") || strings.Contains(err.Error(), "4242") {
+		t.Fatalf("a commit the database refused must be a rollback that names the cause and no row value: %v", err)
+	}
+	var unchanged bool
+	if err := db.QueryRow("SELECT to_regclass('public.commit_refused') IS NULL AND to_regclass('public.tei_migration_history') IS NULL").Scan(&unchanged); err != nil || !unchanged {
+		t.Fatalf("the refused commit left something behind: %v", err)
+	}
+}
+
 func TestDeclaredWrongDatabase(t *testing.T) {
 	actual, _ := historyTestDBWithDSN(t)
 	_, expectedDSN := historyTestDBWithDSN(t)

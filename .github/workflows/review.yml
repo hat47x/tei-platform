@@ -9,9 +9,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: fixed-suite, ref: "502b58977d72118715703c99a0c5019d466eb89d"}
-          - {name: fixed-outcome, ref: "502b58977d72118715703c99a0c5019d466eb89d"}
-          - {name: before-outcome, ref: "ac699f6fca41165e1c3f7cdd92e5591ada57cfed"}
+          - {name: fixed-suite, ref: "@N@"}
+          - {name: fixed-outcome, ref: "@N@"}
+          - {name: before-outcome, ref: "9bd8d99515a0e22faee65549f33eed0deea7973e"}
     services:
       postgres:
         image: postgres:16
@@ -43,7 +43,7 @@ jobs:
             go test -count=1 -v -timeout 18m ./internal/database/migration ./cmd/tei -run 'Migration|Migrate|Ancestor|Version|ServerIdentity|DeclaredVerify|AccountFor|Commit|Instruction|Violation|DatabaseReconcile|StatesNoOrder|ModelStates|Recipes|ResultCode|StockLedgerSixStage' > /tmp/t 2>&1 || X=1
           else
             cp ../review/outcome/*_test.go internal/database/migration/
-            go test -count=1 -v -timeout 10m ./internal/database/migration -run 'TestReviewTwoServers|TestDeclaredCommitReplyLost' > /tmp/t 2>&1 || X=1
+            go test -count=1 -v -timeout 10m ./internal/database/migration -run 'TestReviewTwoServers|TestDeclaredCommitReplyLost|TestDeclaredCommitRefusedByDatabase' > /tmp/t 2>&1 || X=1
             grep -vE '^=== ' /tmp/t | cut -c1-400 | head -80
           fi
           for k in PASS FAIL SKIP; do echo "count $k $(grep -c "^--- $k" /tmp/t)"; done; grep -E '^(ok |FAIL|--- (FAIL|SKIP))' /tmp/t | cut -c1-200 || true
