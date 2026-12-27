@@ -1709,6 +1709,7 @@ jobs:
             'TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp'
             'TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp'
             'TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp/the_published_request_is_what_the_Host_takes'
+            'TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp/a_refusal_says_why_and_writes_nothing'
             'TestTheObservedDeleteActionIsComparedAndChangedByARealPlan'
             'TestTheObservedUpdateActionIsReportedAsUndeclared'
             'TestTheObservedUpdateCascadeIsEnforced'

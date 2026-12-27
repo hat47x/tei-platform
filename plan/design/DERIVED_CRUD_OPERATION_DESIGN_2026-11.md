@@ -133,6 +133,19 @@ sequenceDiagram
 
 - 版にできるのは、主キーの外にある必須の `int64` 列だけである。それ以外の宣言は、書く前に拒否する。
 - 一行の更新が0行だったとき、標準の書込みは「行がない」と「版が進んでいる」を区別せず `conflict` を返す。汎用保存機構の直接経路の拒否コードと削除の扱いは[汎用保存機構](../../internal/saveunit/README.md)に置く。
+- 宣言した更新のHost（`DeclaredUpdateHandler`）は、断った理由を分けて答える。**どの行も、何も書かない。** 複数に当てはまる時は、上の行で答える。
+
+  | 断る理由 | HTTP | 符号 | `conflict` | 次にすること |
+  | --- | --- | --- | --- | --- |
+  | ログインしていない | 401 | `HOST_REFUSED`（生成したアプリの答え） | — | ログインし直す |
+  | 操作の権限がない、画面から送られた証拠（CSRF）がない | 403 | 同上 | — | 権限を確かめる。版や値の違いは知らせない |
+  | 版か、読んだ値を述べていない | 422 | `PRECONDITION_REQUIRED` | — | 読み直して、述べる |
+  | 版か、読んだ値が、その型として読めない | 400 | `INVALID_COMMAND_INPUT` | — | 読んだ文字列をそのまま送る |
+  | 行がない | 409 | `SAVE_EXPECTED_STATE_CONFLICT` | `missing` | 一覧から選び直す |
+  | 版が違う | 409 | 同上 | `row-version` | 読み直してから、改めて決める |
+  | 版は同じで、変える項目の読んだ値が違う | 409 | 同上 | `expected-state` | 同上 |
+
+  2項目を変えて片方だけ読んだ値が違う時も、両方書かない。成功した要求をもう一度送ると、版が進んでいるので `row-version` で断る。生成したアプリから実PostgreSQLまでを、`TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp` の `a refusal says why and writes nothing` が、この表から手で書いた期待値で確かめる。
 - 参照実行（メモリ）は版を比べられないので、版を述べた要求を拒否する。
 - 振る舞いは `internal/standardadapter/declared_version_pg_test.go` が実PostgreSQLで固定する。
 
