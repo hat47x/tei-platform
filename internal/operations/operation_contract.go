@@ -336,7 +336,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 			})
 			continue
 		}
-		if len(bound) > 0 && !bound[core.CanonicalID(attributeID)] && !requiredButNullable(data, mapping, core.CanonicalID(attributeID)) {
+		if len(bound) > 0 && !bound[core.CanonicalID(attributeID)] {
 			continue
 		}
 		field, err := fieldFromMapping(data, mapping, core.CanonicalID(attributeID), true, true)
