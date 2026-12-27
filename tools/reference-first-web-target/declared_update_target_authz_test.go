@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"runtime"
 	"strings"
 	"tei/internal/command"
+	"tei/internal/saveunit"
 	"testing"
 	"time"
 
@@ -734,6 +736,10 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 		"unavailable": &command.ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "driver text", Cause: webcomposition.ErrTargetPermissionUnavailable},
 		"begin":       &command.ExecutionError{Code: "COMMAND_TRANSACTION_BEGIN_FAILED", Message: "driver text", Cause: webcomposition.ErrTargetPermissionUnavailable},
 		"bare":        fmt.Errorf("driver text: %w", webcomposition.ErrTargetPermissionUnavailable),
+		"conflict":    &saveunit.ExpectedStateConflict{},
+		"digest":      &saveunit.SaveError{Code: "SAVE_DETAIL_DIGEST_CONFLICT", Message: "driver text"},
+		"header gone": &saveunit.SaveError{Code: "SAVE_PG_PARENT_MISSING", Message: "driver text"},
+		"isolation":   fmt.Errorf("driver text: %w", saveunit.ErrIsolationPrerequisite),
 	} {
 		body := `{"order_line_id":"3","unit_price":"25","expected":{"unit_price":"0"},"expectedVersion":"1","workspaceRevision":"` + revision + `"}`
 		recorder := httptest.NewRecorder()
@@ -806,7 +812,9 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 		}
 		// A database fault is not a refusal, its text stays in the Host's log, and
 		// only a fault at COMMIT leaves the effect unknown.
-		raise := func(code string) string { return `raise exception 'driver text' using errcode = '` + code + `';` }
+		raise := func(code string) string {
+			return `raise exception E'driver text\nforged line' using errcode = '` + code + `';`
+		}
 		const disconnect = `perform pg_terminate_backend(pg_backend_pid());`
 		for _, fault := range []struct {
 			name, where, body string
@@ -818,7 +826,10 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 			{"deadlock in the update", "update", raise("40P01"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"lock timeout in the update", "update", raise("55P03"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"statement timeout in the update", "update", raise("57014"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
-			{"constraint in the update", "update", raise("23505"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"constraint in the update", "update", raise("23505"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			{"check in the update", "update", raise("23514"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			{"missing database grant in the update", "update", raise("42501"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"reference restricts", "reference", "", http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
 			{"disconnected at commit", "commit", disconnect, http.StatusBadGateway, "COMMAND_EFFECT_UNKNOWN", "unknown"},
 			{"serialization failure at commit", "commit", raise("40001"), http.StatusBadGateway, "COMMAND_EFFECT_UNKNOWN", "unknown"},
 			{"disconnected in the check", "check", disconnect, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
@@ -842,6 +853,15 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				switch fault.where {
 				case "check":
 					inCheck = `do $$ begin ` + fault.body + ` end $$`
+				case "reference":
+					// Real references: 23503, or 23001 from PostgreSQL 18.
+					exec(`alter table public.order_lines add constraint driver_line_key unique (order_line_id, unit_price);
+						create table public.driver_line_ref as select order_line_id, unit_price from public.order_lines;
+						alter table public.driver_line_ref add constraint driver_line_fk foreign key (order_line_id, unit_price) references public.order_lines (order_line_id, unit_price) on update restrict;
+						alter table public.shelf_labels add constraint driver_shelf_key unique (label_code, status);
+						create table public.driver_shelf_ref as select label_code, status from public.shelf_labels;
+						alter table public.driver_shelf_ref add constraint driver_shelf_fk foreign key (label_code, status) references public.shelf_labels (label_code, status) on update restrict`)
+					restore = `drop table public.driver_line_ref, public.driver_shelf_ref`
 				case "deadline":
 					holder, err := db.Begin()
 					if err != nil {
@@ -868,7 +888,10 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 						exec(trigger + table + deferred + ` for each row execute function public.fail_save()`)
 					}
 				}
+				var logged bytes.Buffer
+				log.SetOutput(&logged)
 				got := send()
+				log.SetOutput(os.Stderr)
 				inCheck, between = "", func() {}
 				if release != nil {
 					_ = release.Rollback()
@@ -879,6 +902,12 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				}
 				if strings.Contains(got.raw, "driver") || strings.Contains(got.raw, "SQLSTATE") {
 					t.Errorf("the driver's text reached the caller: %s", got.raw)
+				}
+				if strings.Contains(logged.String(), "\nforged") {
+					t.Errorf("the database's text starts a line of its own in the log: %q", logged.String())
+				}
+				if !strings.Contains(logged.String(), "declared update") {
+					t.Errorf("the Host's log does not hold the reason: %q", logged.String())
 				}
 				if row := path.row(); row != path.before {
 					t.Errorf("row %s, want %s", row, path.before)
