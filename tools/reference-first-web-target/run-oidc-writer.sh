@@ -20,21 +20,21 @@ PY
 )
 export TEI_OIDC_EDITOR_PASSWORD TEI_OIDC_VIEWER_PASSWORD TEI_OIDC_REDIRECT_URI
 image=$(docker build --quiet ./keycloak)
-unset TEI_OIDC_ADMIN_PORT TEI_WRITER_NODE
+unset TEI_OIDC_ADMIN_PORT TEI_WRITER_NODE TEI_PARTITION_NODE TEI_PARTITION_PEER TEI_PARTITION_TC
 network= db= cid= peer=
 cleanup() {
-    if [[ -n "${TEI_WRITER_NODE:-}" ]]; then docker unpause "$cid" >/dev/null 2>&1 || true; fi
+    if [[ -n "${TEI_WRITER_NODE:-}${TEI_PARTITION_NODE:-}" ]]; then docker unpause "$cid" >/dev/null 2>&1 || true; fi
     for id in "$peer" "$cid" "$db"; do
         if [[ -n "$id" ]]; then docker rm -fv "$id" >/dev/null 2>&1 || true; fi
     done
     if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null; fi
 }
 trap cleanup EXIT
-if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight]" >&2; exit 2; fi
+if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight|--partition]" >&2; exit 2; fi
 case "${1:-}" in
     "") cid=$(docker create --rm -p 127.0.0.1::8080 "$image" \
             start-dev --cache=local --import-realm) ;;
-    --two-nodes|--in-flight)
+    --two-nodes|--in-flight|--partition)
         network=$(docker network create "tei-idp-$(openssl rand -hex 8)")
         # Separate from the two application databases. No published SQL port.
         POSTGRES_PASSWORD=$(openssl rand -hex 24)
@@ -47,10 +47,22 @@ case "${1:-}" in
         done
         docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d identity >/dev/null
         labels=()
-        if [[ "$1" == --in-flight ]]; then labels=(--label tei.writer-test=in-flight); fi
+        browser_port=''
+        if [[ "$1" == --partition ]]; then
+            # Only the disposable sidecars get NET_ADMIN, never Keycloak.
+            : "${TEI_TC_IMAGE:?supply the local immutable image ID of a tc entrypoint}"
+            [[ $TEI_TC_IMAGE =~ ^sha256:[a-f0-9]{64}$ ]]
+            export TEI_PARTITION_TC="$TEI_TC_IMAGE"
+            # Preserve the issuer across a cold rejoin of the disconnected node.
+            browser_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+            [[ "$TEI_OIDC_REDIRECT_URI" != "http://127.0.0.1:$browser_port/callback" ]]
+        fi
+        if [[ "$1" == --in-flight || "$1" == --partition ]]; then labels=(--label tei.writer-test=in-flight); fi
         create_node() {
+            local port=
+            if [[ "$1" == browser-node ]]; then port=$browser_port; fi
             KC_DB_PASSWORD="$POSTGRES_PASSWORD" docker create --rm "${labels[@]}" --network "$network" \
-                --hostname "$1" -p 127.0.0.1::8080 -e KC_DB_PASSWORD \
+                --hostname "$1" -p "127.0.0.1:$port:8080" -e KC_DB_PASSWORD \
                 -e KC_DB=postgres -e KC_DB_USERNAME=postgres \
                 -e KC_DB_URL=jdbc:postgresql://identity-db:5432/identity \
                 -e JAVA_OPTS_APPEND=-XX:ActiveProcessorCount=2 \
@@ -60,7 +72,7 @@ case "${1:-}" in
         cid=$(create_node browser-node --import-realm)
         peer=$(create_node admin-node)
         unset POSTGRES_PASSWORD ;;
-    *) echo "usage: $0 [--two-nodes|--in-flight]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--two-nodes|--in-flight|--partition]" >&2; exit 2 ;;
 esac
 # Stream a per-run realm into the disposable container. Never write credentials
 # to the checkout or pass them on the Docker command line.
@@ -124,7 +136,7 @@ if [[ -n "$peer" ]]; then
     admin=$(docker port "$peer" 8080/tcp | cut -d: -f2)
     [[ "$admin" != "$port" ]]
     joined() {
-        docker logs "$1" 2>&1 | awk '/ISPN000094:/ {view=$0} END {print view}' |
+        docker logs "$1" 2>&1 | awk '/ISPN00009[34]:/ {view=$0} END {print view}' |
             grep -E '[(]2[)].*browser-node.*admin-node' >/dev/null
     }
     for _ in {1..300}; do
@@ -141,6 +153,9 @@ if [[ -n "$peer" ]]; then
         python3 -c 'import json,os,sys; assert json.load(sys.stdin)["issuer"] == os.environ["TEI_OIDC_ISSUER"]'
     export TEI_OIDC_ADMIN_PORT=$admin
     if [[ "$1" == --in-flight ]]; then export TEI_WRITER_NODE=$cid; fi
+    if [[ "$1" == --partition ]]; then
+        export TEI_PARTITION_NODE="$cid" TEI_PARTITION_PEER="$peer"
+    fi
     echo "Keycloak cluster verified: browser-node and admin-node joined; shared issuer"
 fi
 echo "Disposable Keycloak is ready for authorization code + PKCE (S256), RS256"

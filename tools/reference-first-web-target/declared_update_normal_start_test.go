@@ -1321,7 +1321,8 @@ type writerReplyBarrier struct {
 	release chan struct{}
 }
 type writerProbe struct {
-	barrier atomic.Pointer[writerReplyBarrier]
+	barrier                    atomic.Pointer[writerReplyBarrier]
+	failedOver, stale, revoked atomic.Int32
 
 	oidc          map[string]string
 	changeAccount func(*testing.T, string)
@@ -2485,6 +2486,9 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	timeout := 2 * time.Minute
 	if p.oidc != nil {
 		timeout = 4 * time.Minute
+		if os.Getenv("TEI_PARTITION_NODE") != "" {
+			timeout = 7 * time.Minute
+		}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
@@ -2521,7 +2525,8 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 			t.Fatal(err)
 		}
 	}
-	initial := map[string]any{"inFlight": inFlight, "url": p.appURL, "route": p.route, "rebound": p.reboundHost != ""}
+	partition := p.oidc != nil && os.Getenv("TEI_PARTITION_NODE") != ""
+	initial := map[string]any{"partition": partition, "inFlight": inFlight, "url": p.appURL, "route": p.route, "rebound": p.reboundHost != ""}
 	if p.oidc != nil {
 		initial["oidc"], initial["initial"], initial["peer"] = p.oidc, "editor", "viewer"
 	} else {
@@ -2908,6 +2913,35 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 				expect(p.otherDB, false)
 				t.Logf("Keycloak %s: %d independent owner sessions listed the same attempt", phase, count)
 			}
+			if partition && action == "logout" {
+				func() {
+					resume := writerNetworkFault(t, "outage", "restore")
+					defer resume()
+					send("failover")
+					read("failover")
+					if p.failedOver.Load() != 3 || len(p.lookupResults) != 0 {
+						t.Fatalf("expected three refusals before Host with a live alternative, got %d", p.failedOver.Load())
+					}
+					expect(p.selectedDB, true)
+					expect(p.otherDB, false)
+				}()
+				t.Log("failover: primary unavailable, peer accepted all three; edge returned 503, no Host lookup")
+				rejectSessions("recovered")
+			}
+			if partition && action == "disable" {
+				func() {
+					heal := writerNetworkFault(t, "split", "heal")
+					defer heal()
+					before := p.revoked.Load()
+					p.changeAccount(t, action)
+					rejectSessions(action)
+					if p.revoked.Load()-before != 3 {
+						t.Fatal("expected three independent denials on admin node")
+					}
+					t.Logf("partition: admin-node denied all three; browser-node still accepted %d", p.stale.Load())
+				}()
+				continue
+			}
 			p.changeAccount(t, action)
 			rejectSessions(action)
 		}
@@ -3009,7 +3043,24 @@ func (p *writerProbe) startOIDC(t *testing.T, configPath string) []byte {
 		t.Fatal("expected the disposable Keycloak realm")
 	}
 	origin := "http://" + parsed.Host
-	handler, err := newOIDCBrowser(cfg, origin, p.appURL)
+	peer := ""
+	if os.Getenv("TEI_PARTITION_NODE") != "" {
+		peer = required("ADMIN_PORT")
+	}
+	handler, err := newPairedOIDCBrowser(cfg, origin, p.appURL, peer, func(a, b int) {
+		if a != 200 || b != 200 {
+			t.Logf("UserInfo primary=%d peer=%d", a, b)
+		}
+		if a == 503 && b == 200 {
+			p.failedOver.Add(1)
+		}
+		if b == 401 {
+			p.revoked.Add(1)
+			if a == 200 {
+				p.stale.Add(1)
+			}
+		}
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3039,6 +3090,7 @@ func (p *writerProbe) startOIDC(t *testing.T, configPath string) []byte {
 func pauseBrowserNode(t *testing.T) func() {
 	t.Helper()
 	id := os.Getenv("TEI_WRITER_NODE")
+
 	port, err := url.Parse(os.Getenv("TEI_OIDC_ISSUER"))
 	if err != nil || !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(id) || port.Hostname() != "127.0.0.1" || os.Getenv("TEI_OIDC_ADMIN_PORT") == "" {
 		t.Fatal("expected isolated Keycloak nodes")
@@ -3103,7 +3155,10 @@ func changeKeycloakAccount(t *testing.T, action, secret string) {
 				req.Header.Set("Content-Type", "application/json")
 			}
 		}
-		if adminPort != "" && grant.Token != "" && method != http.MethodGet {
+		if adminPort != "" && os.Getenv("TEI_PARTITION_NODE") != "" {
+			req.Host = issuer.Host
+			req.URL.Host = net.JoinHostPort("127.0.0.1", adminPort)
+		} else if adminPort != "" && grant.Token != "" && method != http.MethodGet {
 			req.Host = issuer.Host
 			req.URL.Host = net.JoinHostPort("127.0.0.1", adminPort)
 			t.Logf("Keycloak %s through admin-node, session observations through browser-node", action)
@@ -3187,4 +3242,20 @@ func changeKeycloakAccount(t *testing.T, action, secret string) {
 	} else if after == enabled || remaining != 0 {
 		t.Fatalf("%s did not change account state or retained old sessions", action)
 	}
+}
+
+func writerNetworkFault(t *testing.T, start, end string) func() {
+	t.Helper()
+	run := func(action string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "bash", "testdata/writer-partition.sh", action)
+		out, err := cmd.CombinedOutput()
+		t.Logf("Keycloak %s: %s", action, out)
+		if err != nil {
+			t.Fatalf("%s: %v", action, err)
+		}
+	}
+	run(start)
+	return func() { run(end) }
 }

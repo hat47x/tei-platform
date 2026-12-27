@@ -28,6 +28,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -2119,6 +2120,19 @@ func TestOIDCBrowserBindsLoginAndOrigin(t *testing.T) {
 	cfg.CSRFKey = browserRandom()
 	const origin = "https://app.example"
 	const app = "http://127.0.0.1:8082"
+	if _, err := newPairedOIDCBrowser(cfg, origin, app, "8083", nil); err == nil {
+		t.Fatal("accepted a loopback peer for a remote issuer")
+	}
+	local := cfg
+	local.Session.Issuer = "http://127.0.0.1:8080/realms/test"
+	for _, port := range []string{"0", "8080", "08080", "8082", "65536", "other", "8081/path"} {
+		if _, err := newPairedOIDCBrowser(local, origin, app, port, nil); err == nil {
+			t.Fatal("accepted peer", port)
+		}
+	}
+	if _, err := newPairedOIDCBrowser(local, origin, app, "8083", nil); err != nil {
+		t.Fatal(err)
+	}
 	for _, bad := range []string{"http://app.example", "https://someone@app.example", "https://app.example/path", app} {
 		if _, err := newOIDCBrowser(cfg, bad, app); err == nil {
 			t.Fatal("accepted", bad)
@@ -2452,4 +2466,54 @@ func TestOIDCBrowserRejectsASessionThatEndsWhileItIsChecked(t *testing.T) {
 	})
 	code, body = post()
 	expect("expired", code, body, http.StatusUnauthorized, 1)
+}
+
+// A replacement for the first responder must not replace a missing vote.
+func TestWriterUserInfoFailoverRequiresBothNodes(t *testing.T) {
+	var mu sync.Mutex
+	var primaryStatus, peerStatus int
+	var order, expectedHost string
+	node := func(name string, code *int) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			if r.Host != expectedHost || r.URL.Path != "/realms/test/protocol/openid-connect/userinfo" || r.Header.Get("Authorization") != "Bearer fixture" {
+				t.Error("unexpected issuer or request")
+			}
+			order += name
+			w.WriteHeader(*code)
+			fmt.Fprint(w, `{"sub":"owner"}`)
+		}))
+	}
+	a := node("A", &primaryStatus)
+	defer a.Close()
+	b := node("B", &peerStatus)
+	defer b.Close()
+	u, _ := url.Parse(a.URL)
+	mu.Lock()
+	expectedHost = u.Host
+	mu.Unlock()
+	v, _ := url.Parse(b.URL)
+	pair := identityPair{port: v.Port()}
+	session := browserSession{access: "fixture", principal: webcomposition.Principal{Subject: "owner", Issuer: a.URL + "/realms/test"}}
+	for _, row := range []struct {
+		a, b, want int
+		order      string
+	}{
+		{200, 200, 200, "AB"}, {503, 200, 503, "AB"}, {401, 200, 401, "BA"},
+		{200, 503, 503, "BA"}, {200, 401, 401, "AB"}, {503, 401, 401, "AB"},
+		{503, 503, 503, "BA"}, {200, 200, 200, "BA"},
+	} {
+		mu.Lock()
+		order = ""
+		primaryStatus, peerStatus = row.a, row.b
+		mu.Unlock()
+		got := pair.verify(t.Context(), a.Client(), session)
+		mu.Lock()
+		actual := order
+		mu.Unlock()
+		if got != row.want || actual != row.order {
+			t.Fatalf("%d/%d: got %d %s, want %d %s", row.a, row.b, got, actual, row.want, row.order)
+		}
+	}
 }

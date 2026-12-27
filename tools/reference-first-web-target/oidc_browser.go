@@ -14,8 +14,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"tei/internal/security/identitylink/oidclogin"
@@ -29,6 +31,14 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 	path := fs.String("declared-update-config", "", "same verifier configuration as the Host")
 	origin := fs.String("origin", "", "public browser origin")
 	app := fs.String("app", "", "private generated application origin")
+	var peer string
+	fs.Func("userinfo-peer-port", "second required Keycloak node on loopback (same issuer)", func(port string) error {
+		if port == "" || peer != "" {
+			return errors.New("expected one non-empty peer port")
+		}
+		peer = port
+		return nil
+	})
 	addr := fs.String("listen", "127.0.0.1:8081", "loopback listen address")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -41,7 +51,7 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	handler, err := newOIDCBrowser(cfg, *origin, *app)
+	handler, err := newPairedOIDCBrowser(cfg, *origin, *app, peer, nil)
 	if err != nil {
 		return err
 	}
@@ -109,12 +119,17 @@ func exchangeLogin(ctx context.Context, client *http.Client, cfg oidclogin.Confi
 // Check the access token from the same code exchange against the configured
 // Keycloak realm. No positive cache: even an acknowledgement after a successful
 // lookup must pass its own check. Never send this token to the app or browser.
-func (s browserSession) checkIdentity(ctx context.Context, client *http.Client) int {
+func (s browserSession) checkIdentity(ctx context.Context, client *http.Client, peer string) int {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.principal.Issuer+"/protocol/openid-connect/userinfo", nil)
 	if err != nil {
 		return http.StatusServiceUnavailable
+	}
+	if peer != "" {
+		// A second transport address for this issuer, never a different realm.
+		req.Host = req.URL.Host
+		req.URL.Host = net.JoinHostPort("127.0.0.1", peer)
 	}
 	req.Header.Set("Authorization", "Bearer "+s.access)
 	req.Header.Set("Cache-Control", "no-store, no-cache")
@@ -144,6 +159,47 @@ func (s browserSession) checkIdentity(ctx context.Context, client *http.Client) 
 }
 
 func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (http.Handler, error) {
+	return newPairedOIDCBrowser(config, origin, app, "", nil)
+}
+
+// The preferred node can change, but a successful check requires every
+// revocation authority. Never count a fallback twice or reuse a prior vote.
+type identityPair struct {
+	port       string
+	preferPeer atomic.Bool
+	observe    func(int, int)
+}
+
+func (pair *identityPair) verify(ctx context.Context, client *http.Client, session browserSession) int {
+	if pair.port == "" {
+		return session.checkIdentity(ctx, client, "")
+	}
+	first, second := "", pair.port
+	switched := pair.preferPeer.Load()
+	if switched {
+		first, second = second, first
+	}
+	a := session.checkIdentity(ctx, client, first)
+	b := session.checkIdentity(ctx, client, second)
+	if a == http.StatusServiceUnavailable && b != http.StatusServiceUnavailable {
+		pair.preferPeer.Store(!switched)
+	}
+	if switched {
+		a, b = b, a
+	}
+	if pair.observe != nil {
+		pair.observe(a, b)
+	}
+	if a == 401 || b == 401 {
+		return http.StatusUnauthorized
+	}
+	if a != 200 || b != 200 {
+		return http.StatusServiceUnavailable
+	}
+	return http.StatusOK
+}
+
+func newPairedOIDCBrowser(config declaredUpdateStartupConfig, origin, app, peer string, observe func(int, int)) (http.Handler, error) {
 	cfg, err := declaredSessionConfig(config)
 	if err != nil {
 		return nil, err
@@ -162,18 +218,34 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	callback := origin + "/callback"
 	public, _ := url.Parse(origin)
+	if peer != "" {
+		issuer, _ := url.Parse(cfg.ExpectedIssuer) // validated by browserURL above
+		n, err := strconv.ParseUint(peer, 10, 16)
+		primary, primaryErr := strconv.ParseUint(issuer.Port(), 10, 16)
+		if issuer.Scheme != "http" || issuer.Hostname() != "127.0.0.1" ||
+			primaryErr != nil || primary == 0 || n == primary ||
+			err != nil || n == 0 || strconv.Itoa(int(n)) != peer ||
+			app == "http://127.0.0.1:"+peer || origin == "http://127.0.0.1:"+peer {
+			return nil, errors.New("expected a distinct loopback Keycloak port")
+		}
+	}
+	pair := identityPair{port: peer, observe: observe}
 	var mu sync.Mutex
 	logins := map[string]browserLogin{}
 	sessions := map[string]browserSession{}
 	// Never hold the session lock across the IdP round trip. Another request
 	// may have retired the same session while UserInfo was in flight.
 	check := func(ctx context.Context, sid string, session browserSession) int {
-		status := session.checkIdentity(ctx, client)
+		status := pair.verify(ctx, client, session)
 		mu.Lock()
 		defer mu.Unlock()
 		if _, ok := sessions[sid]; !ok || !session.expires.After(time.Now()) || !session.deadline.After(time.Now()) || status == http.StatusUnauthorized {
 			delete(sessions, sid)
 			return http.StatusUnauthorized
+		}
+		if peer != "" && status != http.StatusOK {
+			// Do not resurrect an inconclusive session when connectivity returns.
+			delete(sessions, sid)
 		}
 		return status
 	}

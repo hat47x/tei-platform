@@ -314,7 +314,7 @@ try {
         assert.ok((await sessionCookie(session.context)) === session.cookie);
         assert.equal(session.requests, 0);
       };
-      const rejectAll = async (phase, group) => {
+      const rejectAll = async (phase, group, status = 401) => {
         assert.equal(await receive(), phase);
         for (const session of group) {
           if (group === dormant) await assertDormant(session);
@@ -329,7 +329,7 @@ try {
             });
             return {status: response.status, answer: await response.json()};
           }, {endpoint, attempt, body: session.body});
-          assert.deepEqual(result, {status: 401, answer: {status: "rejected", code: "HOST_REFUSED"}});
+          assert.deepEqual(result, {status, answer: {status: "rejected", code: "HOST_REFUSED"}});
           const request = await observed;
           if (group === dormant) {
             assert.equal(session.requests, 1);
@@ -342,6 +342,10 @@ try {
         if (group === active) for (const session of dormant) await assertDormant(session);
         checkpoint(phase);
       };
+      if (input.partition && action === "logout") {
+        await rejectAll("failover", active, 503);
+        await rejectAll("recovered", active);
+      }
       await rejectAll(action, active);
       if (action === "disable") {
         await rejectAll("enable", active);
@@ -349,7 +353,7 @@ try {
       }
       for (const session of [...active, ...dormant]) await session.context.close();
     }
-    assert.equal(revokedPosts, input.inFlight ? 27 : 21);
+    assert.equal(revokedPosts, input.partition ? 27 : input.inFlight ? 27 : 21);
   }
   const refused = ["peer", "wrong", "copied", ...(input.rebound ? ["moved"] : []), "denied"];
   for (const phase of refused) {
