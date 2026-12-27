@@ -548,7 +548,7 @@ func TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring(t *tes
 	want := "input unit_price is bound to attribute sales.order_line.quantity"
 	_, err = buildDeclaredUpdateWiring(
 		configPath, "order_entry", loaded, root,
-		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
 	)
 	if err == nil || !strings.Contains(err.Error(), want) ||
 		!strings.Contains(err.Error(), "request field named unit_price is attribute sales.order_line.unit_price") {
@@ -630,7 +630,7 @@ func TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest(
 	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
 	_, err = buildDeclaredUpdateWiring(
 		configPath, "order_entry", loaded, root,
-		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
 	)
 	if err != nil {
 		t.Fatalf("Host wiring must still accept the shared write scope: %v", err)
@@ -801,7 +801,7 @@ func TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused(t 
 	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
 	if _, err := buildDeclaredUpdateWiring(
 		configPath, "order_entry", loaded, root,
-		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
 	); err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("Host wiring error=%v, want the alias declaration refused before listening", err)
 	}
@@ -849,7 +849,7 @@ func TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput(t *testing.T) 
 	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
 	if _, err := buildDeclaredUpdateWiring(
 		configPath, "order_entry", loaded, root,
-		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
 	); err != nil {
 		t.Fatalf("Host wiring refused a partially bound update: %v", err)
 	}
