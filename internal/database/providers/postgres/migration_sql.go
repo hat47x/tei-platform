@@ -29,8 +29,8 @@ func RenderMigrationSQL(diff schemadiff.Diff) ([]string, error) {
 }
 
 func validateResolvedMigrationDiff(diff schemadiff.Diff) error {
-	if len(diff.Unresolved) > 0 {
-		return fmt.Errorf("migration SQL rendering requires a fully resolved schema diff: %d unresolved comparison(s)", len(diff.Unresolved))
+	if err := schemadiff.RequireResolved(diff); err != nil {
+		return err
 	}
 	for _, change := range diff.Changes {
 		switch change.Kind {
