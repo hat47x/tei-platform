@@ -197,6 +197,19 @@ sequenceDiagram
   入口-->>画面: 上の表のどれか
 ```
 
+**Hostのログから、運用の人が理由を追える。** 画面には理由の分類までしか出さない。ログにも、人が入れた値と、DBのエラー文は残さない。何を残すかの規則は、[第一Web実行先のREADME](../../tools/reference-first-web-target/README.md)を正本とする。
+
+| 起きたこと | 画面の答え | ログに残ること |
+| --- | --- | --- |
+| 保存した、または項目・値の形が合わない | 保存した／保存していない | なし |
+| 権限の規則が断った | 受け付けられなかった | 操作と、対象のデータの種類。誰が送ったかと、入れた番号は残らない |
+| 権限が、保存の前か取引の中で取り消されていた | 受け付けられなかった | Hostの確認が断ったこと |
+| 権限を確かめられない | 受け付けられなかった | エラーの分類 |
+| 同じキーの行がある | 受け付けられなかった | 拒否コードと `SQLSTATE 23505`。どの番号かは残さない |
+| 確定の成否が不明、またはDBがほかの理由で断った | 分からない | 拒否コードと、一覧にあるSQLSTATEかエラーの分類 |
+
+ログの見出しは更新と共通の `declared update` で、作成かどうかは見出しでは分からない。
+
 - **値の規則**は[属性操作契約](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)の §3.2、時差のない日時の読み方と起動の設定は[第一Web実行先のREADME](../../tools/reference-first-web-target/README.md)を正本とする。ここでは繰り返さない。
 - **画面の項目名は、属性名の最後の部分である。** 操作の入力名と違ってもよい。どの列に書くかは、`record` のパターンの結び付けだけで決める。入力名で送られた値は、知らない項目として断る。
 - **キーは人が入れる。** 採番はしない（§2のとおり #1129）。同じキーの行があればDBが断る。
@@ -224,6 +237,7 @@ sequenceDiagram
 | 必須の選ぶ項目が空でも、保存へ進む | 空のまま保存する | `TestDeclaredCreateStoresThePageValuesThroughTheHost`（必須の項目が空の場面） |
 | `immutable` の項目を、作成でも読取り専用にする | 必須なら1件も作れない | `TestTheNormalHostStartServesADeclaredCreatePage` |
 | 応答がない時に「保存していない」と答える | 保存済みなのに、もう一度送る | `TestTheNormalHostStartServesADeclaredCreatePage`（実Chromeの場面） |
+| DBのエラーを、そのままログに書く | 人が入れた番号がログに残る | `TestTheNormalHostStartServesADeclaredCreatePage`（同じ番号の場面） |
 | 入力にない必須の属性を見ずに起動する | 必須の項目がNULLの行が増える | `TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart` |
 
 `TestTheNormalHostStartServesADeclaredCreatePage` は、通常の起動からHTTPと実Chromeで保存し、実PostgreSQLを別に読む。
