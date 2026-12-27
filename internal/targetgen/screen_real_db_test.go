@@ -615,6 +615,12 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 		t.Fatalf("the screen reads changed the fixture: A lines=%d orders=%d, want 2 and 4", detailLines, orderRows)
 	}
 
+	// PostgreSQL repeats a value it cannot read in its message; the page does not.
+	refusedDetail, status := getScreen(t, "http://"+datedAddr+"/?order_id=R-701&ordered_on=marker-day")
+	if status != http.StatusBadGateway || strings.Contains(refusedDetail, "marker-day") {
+		t.Fatalf("a day the database cannot read answered %d: %s", status, refusedDetail)
+	}
+
 	// A failed read is a fetch failure, not an empty successful page. Removing
 	// each table makes the same query fail at the database boundary.
 	if _, err := db.Exec(`drop table public.order_lines`); err != nil {

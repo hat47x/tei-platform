@@ -72,8 +72,8 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader 
 		b.WriteString("\t\"sort\"\n")
 		b.WriteString("\t\"strconv\"\n")
 		b.WriteString("\t\"strings\"\n")
-		b.WriteString("\t\"time\"\n\n")
-		b.WriteString("\t\"github.com/jackc/pgx/v5/pgconn\"\n")
+		b.WriteString("\t\"syscall\"\n")
+		b.WriteString("\t\"time\"\n")
 		b.WriteString(")\n\n")
 	} else {
 		b.WriteString("\t\"encoding/json\"\n")
@@ -257,29 +257,59 @@ func readRecord(input io.Reader) (record, error) {
 		writeRelationEmitter(&b, relationEntries)
 	}
 	if reader != nil {
-		b.WriteString(`// readFailure is what the caller of a page or a JSON route is told about a
-// failed read: this program's own sentence. The driver's text can hold a stored
-// value, a submitted one or the connection, so it is not sent, and the log gets
-// it only for a failed connection.
+		b.WriteString(`// readError is a failed read. Message is this program's own sentence and holds
+// declared names only. The text of Cause can hold a stored value, a submitted
+// one or the connection.
+type readError struct {
+	Message string
+	Cause   error
+}
+
+func (e *readError) Error() string {
+	if e.Cause == nil {
+		return e.Message
+	}
+	return e.Message + ": " + e.Cause.Error()
+}
+
+func (e *readError) Unwrap() error { return e.Cause }
+
+// readFailure is what the caller of a page or a JSON route is told about a
+// failed read. The log adds the kind of the cause, not its text.
 func readFailure(err error) string {
-	cause := errors.Unwrap(err)
-	if cause == nil {
-		fmt.Fprintln(os.Stderr, err)
-		return err.Error()
+	var failed *readError
+	if !errors.As(err, &failed) {
+		fmt.Fprintf(os.Stderr, "the read failed: %T\n", err)
+		return "the read failed"
 	}
-	told := strings.TrimSuffix(err.Error(), ": "+cause.Error())
-	var connect *pgconn.ConnectError
-	var config *pgconn.ParseConfigError
-	var refused *pgconn.PgError
+	if failed.Cause == nil {
+		fmt.Fprintln(os.Stderr, failed.Message)
+	} else {
+		fmt.Fprintf(os.Stderr, "%s: %s\n", failed.Message, causeKind(failed.Cause))
+	}
+	return failed.Message
+}
+
+// causeKind names a cause by an error whose text is fixed, by its SQLSTATE or
+// by its type. SQL can raise any five characters as its code, so only these are
+// shown.
+func causeKind(err error) string {
+	var system syscall.Errno
+	var refused interface{ SQLState() string }
 	switch {
-	case errors.As(cause, &connect), errors.As(cause, &config):
-		fmt.Fprintln(os.Stderr, err)
-	case errors.As(cause, &refused):
-		fmt.Fprintf(os.Stderr, "%s: SQLSTATE %s\n", told, refused.Code)
-	default:
-		fmt.Fprintf(os.Stderr, "%s: %T\n", told, cause)
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.As(err, &system):
+		return system.Error()
+	case errors.As(err, &refused):
+		switch refused.SQLState() {
+		case "22007", "22008", "22P02", "25006", "28000", "28P01", "3D000", "40001", "42501", "42601",
+			"42703", "42804", "42846", "42883", "42P01", "53300", "57014", "57P01", "57P03":
+			return "SQLSTATE " + refused.SQLState()
+		}
+		return "SQLSTATE not listed"
 	}
-	return told
+	return fmt.Sprintf("%T", err)
 }
 
 `)
