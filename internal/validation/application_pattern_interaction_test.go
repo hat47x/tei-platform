@@ -300,6 +300,17 @@ func TestLookupOutputs(t *testing.T) {
 		"not an item":    {outputs: []application.InteractionLookupOutput{{SourceAttribute: name.SourceAttribute, Item: "sales.order.customer_code"}}, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_UNKNOWN"},
 		"other type":     {outputs: []application.InteractionLookupOutput{{SourceAttribute: "customer.customer.customer_id", Item: name.Item}}, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_TYPE_MISMATCH"},
 		"two sources":    {outputs: []application.InteractionLookupOutput{name, name}, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_DUPLICATE"},
+		"two lookups": {outputs: []application.InteractionLookupOutput{name},
+			change: func(w *ir.World) {
+				// Another item selects its own row and fills the same item.
+				for i := range w.Applications[0].Patterns {
+					if p := &w.Applications[0].Patterns[i]; p.ID == "order_entry.order_record" {
+						second := *interactionItem(t, w, "sales.order.customer_id")
+						second.Attribute = "sales.order.customer_code"
+						p.Interaction.Items = append(p.Interaction.Items, second)
+					}
+				}
+			}, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_DUPLICATE"},
 		"the key itself": {outputs: []application.InteractionLookupOutput{{SourceAttribute: "customer.customer.customer_id", Item: "sales.order.customer_id"}}, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_IS_SELECTION"},
 		"keyless relation": {outputs: []application.InteractionLookupOutput{name},
 			change: func(w *ir.World) { w.Semantics[0].Data[0].Relations[0].Keys = nil }, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_KEYLESS"},

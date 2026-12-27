@@ -71,13 +71,21 @@ type FormField struct {
 	Label     string           `json:"label"`
 	Type      core.CanonicalID `json:"type,omitempty"`
 	Control   string           `json:"control"`
-	Required  bool             `json:"required"`
-	ReadOnly  bool             `json:"readOnly,omitempty"`
+	// Required on a create says the value cannot be empty. It comes from the
+	// attribute or business-key source of the attribute contract, not from the
+	// operation input: the request schema requires every create input to be
+	// sent, but an input the operation alone names may be sent empty (an empty
+	// date or number of a create is stored as NULL; an empty text stays empty).
+	// The API's required array states presence; this flag states the value.
+	Required bool `json:"required"`
+	ReadOnly bool `json:"readOnly,omitempty"`
 	// FixedValue is the server-bound value of a transition input. When set,
 	// ReadOnly is true and the caller cannot choose the value.
 	FixedValue string   `json:"fixedValue,omitempty"`
 	Key        bool     `json:"key,omitempty"`
 	Values     []string `json:"values,omitempty"`
+	// Typing is the TypingPattern of a create's input.
+	Typing string `json:"typing,omitempty"`
 	// Role carries the contract's role when it is not a plain attribute. A
 	// detail-set field is a set of rows, so a screen must not render it as a
 	// scalar control.
@@ -177,15 +185,23 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 			continue
 		}
 		facet, hasFacet := facets[input.Attribute]
+		required := input.Required
+		if contract.Kind == "create" && hasFacet {
+			required = requiredValueSources(facet.Required.Sources)
+		}
 		field := FormField{
 			Attribute: input.Attribute,
 			Name:      name,
 			Label:     labels[input.Attribute],
 			Type:      input.Type,
 			Control:   controlFor(input.Type, declared),
-			Required:  input.Required,
+			Required:  required,
 			Key:       keyed[input.Attribute],
 			Values:    values[input.Type],
+		}
+		if contract.Kind == "create" {
+			primitive, _ := primitiveOf(input.Type, declared)
+			field.Typing = TypingPattern(primitive, InputColumn(world, input.Attribute, input.Storage, input.Column))
 		}
 		if hasFacet {
 			carried := facet

@@ -221,6 +221,33 @@ Operatorの宣言は、入力ごとに次の四つを述べる。結果は当面
 - **暦日の列が本当に `date` であることは、実DBの試験が固定している（変異で確かめた）。** 試験が `shipped_on` を `time.Time` へ scan するので、共通表の宣言を `date` から `varchar` へ変えると `unsupported Scan, storing driver.Value type string into type *time.Time` で落ちる（`TestADayRuleDecidesRealPostgresRows`・`TestAReferenceCalendarDayColumnDecidesRealPostgresRows` の両方で実測）。**値の比較ではなく scan の型で固定している**ので、列を `text` に戻す変更は試験が止める。- **保存時の書式検査は無い。** `date` 型の列はDBが不正な日付を拒否するが、`varchar`／`text` に保存した場合は `2026-4-1` や `2026-02-30` が**読取の時に初めて誤りになる**。
 - **日時から暦日を得ることは、時間帯を入力に取るOperatorとして明示する。** 暗黙には行わない。
 
+**`date` 列を読む場所と、渡す形（2026年12月26日）**
+
+PostgreSQLの `date` 列は、ドライバーからUTCの0時の `time.Time` として届く。`2026-11-05` にする責任は、**列の型を知っている、最初に読む場所**が持つ。後ろの読み手は、時刻つきの文字を日付へ読み替えない。
+
+```mermaid
+flowchart LR
+  DB[("date列")] --> Q["Contract Queryの実行"]
+  DB --> P["生成アプリの読取り"]
+  DB --> S["保存前の現在行"]
+  DB --> D["明細の照合"]
+  Q -->|YYYY-MM-DD| R["規則の判定"]
+  P -->|YYYY-MM-DD| V["画面の表示、入力欄、比べる値"]
+  P -->|YYYY-MM-DD| G["生成した規則"]
+  S -->|"今は時刻つき（#9467）"| T["状態変更の条件（requires）"]
+  D -->|YYYY-MM-DD| H["明細集合の照合値"]
+```
+
+| 読む場所 | 列の型を知る方法 | 状態 |
+| --- | --- | --- |
+| Contract Queryの実行（`queryruntime/postgres/calendar_day_column.go`） | 結果の列の型 | 済み |
+| 明細の照合（`detaildigest` の `canonicalDay`） | 宣言した保存の型 | 済み |
+| 生成アプリの一覧と明細（`targetgen` の `formatCell`） | 結果の列の型 | 済み（#9466）。画面が出した日付を、そのまま操作へ送れる。作成済みのアプリは、作り直すまで時刻つきの形を出す |
+| 保存前の現在行（`saveunit` の `readSnapshot`） | 宣言した保存の型 | **未対応**（[#9467](https://github.com/hat47x/tei-platform/issues/9467)）。日付の規則を `requires` に書いた状態変更は、条件を満たしていても422になる。`readSnapshot` で直し、規則の読み手は広げない |
+
+- **残っている広い受け方**：生成した規則の `normalizeRelationDay` と、`validationread` の `date` は、0時ちょうどの日時も日付として受ける。この節の決定より広い。作成済みのアプリが使うので、ここでは狭めない。
+- **この節が決めないこと**：操作が受ける日付の範囲と、保存済みの値と比べる規則は、属性操作契約が決める。
+
 **保存の型を決めるときに動く層（2026年11月30日の実測、6つ）**
 
 1. `internal/database/persistence/model.go` — `StorageDate` 定数と `StorageTypes` への追加（`Valid()` は一覧を読むので自動で追随する）

@@ -38,7 +38,7 @@ func TestXTEAExampleWorkspace(t *testing.T) {
 		t.Fatalf("hook scope lost: %+v", view.Hooks[0])
 	}
 
-	plan, err := applicationview.BuildCommandPlan(loaded.World, "order_entry", "order_entry.order_record", "sales.submit_order", map[string]string{"order": "ORD-1"})
+	plan, err := applicationview.BuildCommandPlan(loaded.World, "order_entry", "order_entry.order_record", "sales.submit_order", map[string]string{"order": "1001"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,28 +78,28 @@ func TestXTEAExampleLifecycle(t *testing.T) {
 		return err
 	}
 	if err := invoke("order_entry.order_create", "sales.create_order", map[string]string{
-		"order_id": "ORD-1", "status": "open", "order_date": "2026-11-06",
+		"order_id": "1001", "status": "open", "order_date": "2026-11-06",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := invoke("order_entry.line_create", "sales.create_line", map[string]string{
-		"order_line_id": "L1", "order_id": "ORD-1", "quantity": "2",
+		"order_line_id": "L1", "order_id": "1001", "quantity": "2",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := invoke("order_entry.payment_create", "sales.create_payment", map[string]string{
-		"payment_id": "P1", "order_id": "ORD-1",
+		"payment_id": "P1", "order_id": "1001",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	refused := invoke("order_entry.order_delete", "sales.delete_order", map[string]string{"order_id": "ORD-1"})
+	refused := invoke("order_entry.order_delete", "sales.delete_order", map[string]string{"order_id": "1001"})
 	if refused == nil {
 		t.Fatal("restricting payment did not block order delete")
 	}
 	if outcome, ok := command.FailureOutcome(refused); !ok || outcome != "rule-rejected" {
 		t.Fatalf("outcome=%q ok=%t error=%v", outcome, ok, refused)
 	}
-	for _, want := range []string{"sales.payment.order", "delete of sales.order order_id=ORD-1"} {
+	for _, want := range []string{"sales.payment.order", "delete of sales.order order_id=1001"} {
 		if !strings.Contains(refused.Error(), want) {
 			t.Fatalf("refusal %q does not name %q", refused, want)
 		}
@@ -109,11 +109,11 @@ func TestXTEAExampleLifecycle(t *testing.T) {
 			len(store.Records("sales.order")), len(store.Records("sales.order_line")), len(store.Records("sales.payment")))
 	}
 	if err := invoke("order_entry.payment_delete", "sales.delete_payment", map[string]string{
-		"payment_id": "P1", "order_id": "ORD-1",
+		"payment_id": "P1", "order_id": "1001",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := invoke("order_entry.order_delete", "sales.delete_order", map[string]string{"order_id": "ORD-1"}); err != nil {
+	if err := invoke("order_entry.order_delete", "sales.delete_order", map[string]string{"order_id": "1001"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(store.Records("sales.order")) != 0 || len(store.Records("sales.order_line")) != 0 || len(store.Records("sales.payment")) != 0 {

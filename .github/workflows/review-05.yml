@@ -6,42 +6,39 @@ permissions:
   contents: read
 jobs:
   t:
-    name: t (load ${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        part: [a, b, c]
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    env:
-      TEI_OWDM_ADMIN_DSN: postgres://postgres@127.0.0.1:5432/tei_owdm?sslmode=disable
-      TEI_OWDM_CONFIRM_ISOLATED: tei_owdm
+        part: [http, m1old, m1new, m2old, m2new]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: {POSTGRES_USER: tei_browse, POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_fixture}
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U tei_browse" --health-interval 3s --health-timeout 4s --health-retries 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
-        with:
-          go-version-file: go.mod
-          cache: false
-      - shell: bash
-        env:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: go.mod}
+      - env:
           PART: ${{ matrix.part }}
+          TEI_TEST_POSTGRES_DSN: ${{ (true) && 'postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable' || '' }}
+          TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
         run: |
-          set -uo pipefail
-          docker run -d --name pg -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:5432:5432 postgres:16-alpine -c track_commit_timestamp=on
-          timeout 60 bash -c 'until docker exec pg pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done'
-          docker exec pg psql -U postgres -c 'CREATE DATABASE tei_owdm'
-          git worktree add -q ../main ac699f6fca41165e1c3f7cdd92e5591ada57cfed; git worktree add -q ../head 43923421f84a1145784c1a868f980181497180b4
-          for t in main head; do (cd ../$t && go test -run '^$' ./tools/reference-order-web-delivery-member) || exit 1; done
-          probe() { python3 -c "
-          import os,time
-          f=os.open('p.tmp',os.O_CREAT|os.O_WRONLY); l=[]; e=time.time()+3
-          while time.time()<e:
-              a=time.perf_counter(); os.pwrite(f,b'x'*8192,0); os.fdatasync(f); l.append((time.perf_counter()-a)*1000)
-          l.sort(); print('FSYNC n=%d p50=%.2f p99=%.2f max=%.1f'%(len(l),l[len(l)//2],l[int(len(l)*.99)],l[-1]))"; }
-          nproc; bad=0; order="main head head main main head head main"; [ "$PART" = b ] && order="head main main head head main main head"
-          i=0; for t in $order; do i=$((i+1)); echo "RUN $i $t"; probe
-            (cd ../$t && go test -count=1 -v -run '^TestPostgresPB2C02SurgeIsolation$' ./tools/reference-order-web-delivery-member 2>&1) || bad=$((bad+1)); done
-          probe; echo "BAD $bad"
+          case "$PART" in
+          m1old) git checkout -q 8de72a3ff09db822ac2d96620a2ffa4f5837aa83 ;;
+          m1new) git checkout -q 7533322719d8fbb810baaefa5e6dbf87c5b936a8 ;;
+          m2old) git checkout -q 93f20b6c1f9602e1828c8fa8faca33de96f0d642 ;;
+          m2new) git checkout -q 48a3aeac5424dfb4ca0517f3c1489568a04998a3 ;;
+          *) git checkout -q 1a57481c072dd75d9bcd39e1186fc94e608e1ad6 ;;
+          esac
+          case "$PART" in
+          http|m*) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestThePublishedCreateRequestNamesWhatTheHostTakes|TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp|TestTheNormalHostStartServesADeclaredCreatePage|TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart|TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget)$' ;;
+          ops) go test ./internal/operations ./internal/studiohost ./internal/applicationview ./cmd/tei ./reference/... -count=1 -v ;;
+          internal) go test $(go list ./internal/... | grep -vE '/internal/(applicationview|operations|studiohost)$') -count=1 -v ;;
+          tools) go test ./tools/reference-remote-supply ./tools/repository-ci-selection/... -count=1 -v ;;
+          docs) go test ./tools/repository-plan-check -count=1 -v ;;
+          esac
