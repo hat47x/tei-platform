@@ -29,6 +29,14 @@ type Trace struct {
 	// readers in the same feature and in other features. It is the change-scope
 	// projection of the Source Index, not a second dependency model.
 	Readers []SubjectReader `json:"readers"`
+	// SubtreeDeclares counts the subjects the units below this one declare. A
+	// parent's own files declare little, so its Readers alone read as "nothing
+	// changes here" although the rules and data live in its children.
+	SubtreeDeclares int `json:"subtreeDeclares,omitempty"`
+	// SubtreeReaders lists the places that read those descendants' subjects
+	// from outside the subtree. A reader inside the subtree closes within it,
+	// so it is not an outside change and is left out.
+	SubtreeReaders []SubjectReader `json:"subtreeReaders,omitempty"`
 }
 
 // SubjectReader is one place that reads a Subject this feature declares.
@@ -196,7 +204,94 @@ func (idx Index) TraceFeatureWithSources(id core.CanonicalID, sources sourceinde
 		}
 		return trace.Readers[i].Range.Start.Offset < trace.Readers[j].Range.Start.Offset
 	})
+	// A unit with descendants owns meaning its own files do not declare: the
+	// rules and data live in the children. Tracing the parent used to answer
+	// "change scope: none", which reads as "changing this subtree affects
+	// nothing", while readers of the children's meaning were never shown.
+	// The subtree scope keeps those readers separate: a reader inside the
+	// subtree closes within it, so only readers outside are an outside change.
+	below := map[core.CanonicalID]bool{}
+	for _, feature := range idx.Features {
+		if feature.ID == id {
+			continue
+		}
+		if idx.descendsFrom(feature.ID, id) {
+			below[feature.ID] = true
+		}
+	}
+	declaredBelow := map[sourceindex.Subject]bool{}
+	for _, reference := range sources.References {
+		if reference.Role != sourceindex.RoleDefinition {
+			continue
+		}
+		if below[owner[reference.ArtifactPath]] {
+			declaredBelow[reference.Subject] = true
+		}
+	}
+	trace.SubtreeDeclares = len(declaredBelow)
+	seenBelow := map[string]bool{}
+	for _, reference := range sources.References {
+		if !declaredBelow[reference.Subject] || reference.Role == sourceindex.RoleDefinition {
+			continue
+		}
+		if below[owner[reference.ArtifactPath]] {
+			continue
+		}
+		key := reference.Subject.Kind + "\x00" + reference.Subject.ID + "\x00" + reference.ArtifactPath +
+			"\x00" + string(reference.Role) + "\x00" + rangeKey(reference.Range)
+		if seenBelow[key] {
+			continue
+		}
+		seenBelow[key] = true
+		trace.SubtreeReaders = append(trace.SubtreeReaders, SubjectReader{
+			Subject:      reference.Subject.ID,
+			Feature:      owner[reference.ArtifactPath],
+			ArtifactPath: reference.ArtifactPath,
+			Role:         string(reference.Role),
+			Range:        reference.Range,
+			HasRange:     reference.Range.Start.Offset != 0 || reference.Range.Start.Line != 0,
+		})
+	}
+	sort.Slice(trace.SubtreeReaders, func(i, j int) bool {
+		if trace.SubtreeReaders[i].Subject != trace.SubtreeReaders[j].Subject {
+			return trace.SubtreeReaders[i].Subject < trace.SubtreeReaders[j].Subject
+		}
+		if trace.SubtreeReaders[i].Feature != trace.SubtreeReaders[j].Feature {
+			return trace.SubtreeReaders[i].Feature < trace.SubtreeReaders[j].Feature
+		}
+		return trace.SubtreeReaders[i].Range.Start.Offset < trace.SubtreeReaders[j].Range.Start.Offset
+	})
 	return trace, true
+}
+
+// descendsFrom reports whether the unit is below the named ancestor in the
+// projected tree. It follows the declared or directory parent the map already
+// decided, so the answer is the same tree the reading order uses.
+func (idx Index) descendsFrom(id, ancestor core.CanonicalID) bool {
+	seen := map[core.CanonicalID]bool{}
+	for current := id; ; {
+		if seen[current] {
+			return false
+		}
+		seen[current] = true
+		at, ok := idx.byID(current)
+		if !ok || at.Parent == nil {
+			return false
+		}
+		if *at.Parent == ancestor {
+			return true
+		}
+		current = *at.Parent
+	}
+}
+
+func (idx Index) byID(id core.CanonicalID) (Feature, bool) {
+	for _, feature := range idx.Features {
+		if feature.ID == id {
+			return feature, true
+		}
+	}
+	return Feature{}, false
 }
 
 func rangeKey(r sourceindex.Range) string {

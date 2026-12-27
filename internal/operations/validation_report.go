@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"tei/internal/projectindex"
 	"tei/internal/sourceindex"
 	"tei/internal/validation"
 	"tei/internal/workspace"
@@ -29,6 +30,7 @@ type WorkspaceValidationReport struct {
 	Proposals              []validation.Proposal                  `json:"proposals,omitempty"`
 	DeclarationCounts      *DeclarationCounts                     `json:"declarationCounts,omitempty"`
 	SourceRootFindings     []workspace.WorkspaceSourceRootFinding `json:"sourceRootFindings,omitempty"`
+	IndexFindings          []projectindex.Finding                 `json:"indexFindings,omitempty"`
 	Workspace              *workspace.WorkspaceIdentity           `json:"workspace,omitempty"`
 	// Incomplete states why coverage cannot be claimed. StoppedAt is present
 	// for a fail-fast run, not for a collection whose coverage is unverified.
@@ -75,6 +77,9 @@ func WorkspaceValidationReportFrom(result WorkspaceValidation) WorkspaceValidati
 	report := WorkspaceValidationReport{
 		SchemaVersion: ValidationSchemaVersion,
 		Diagnostics:   []WorkspaceValidationItem{},
+	}
+	if len(result.IndexFindings) > 0 {
+		report.IndexFindings = result.IndexFindings
 	}
 	if result.Direct != nil {
 		directs := append([]workspace.SourceDiagnostic{*result.Direct}, result.AdditionalDirect...)
@@ -150,6 +155,15 @@ func WorkspaceValidationReportFrom(result WorkspaceValidation) WorkspaceValidati
 	}
 	for _, item := range report.Diagnostics {
 		if item.Diagnostic.Severity == validation.Error {
+			report.OK = false
+			break
+		}
+	}
+	// An index that names a file this Workspace does not manage cannot be read
+	// as written. Reporting `ok` while `tei project-index` refuses the same map
+	// would let a broken index pass the gate an author runs.
+	for _, finding := range report.IndexFindings {
+		if string(finding.Severity) == "error" {
 			report.OK = false
 			break
 		}
