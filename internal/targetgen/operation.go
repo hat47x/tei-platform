@@ -51,7 +51,23 @@ type Operation struct {
 	TransitionFrom string
 	// Revision is the Workspace revision this generation read.
 	Revision string
-	Writer   string
+	// Writer is the explicit environment/alias/mapping this update goes to, and
+	// WriterDatabase its database definition. deriveOperation has already refused a
+	// list reader of another definition. Both are empty without a selection.
+	Writer         string
+	WriterDatabase core.CanonicalID
+}
+
+// offeredFrom drops the operations whose explicit writer uses another database
+// definition than reader: equal keys and versions there may be other rows.
+func offeredFrom(operations []Operation, reader *Reader) []Operation {
+	var out []Operation
+	for _, operation := range operations {
+		if operation.Writer == "" || operation.WriterDatabase == reader.Database {
+			out = append(out, operation)
+		}
+	}
+	return out
 }
 
 // deriveOperation resolves the operation ID against the Workspace.
@@ -124,6 +140,9 @@ func deriveOperation(root string, loaded workspace.Result, operationID, writer s
 		Revision:          sourceindex.ModelRevision(index),
 		Writer:            writer,
 	}
+	if writer != "" {
+		op.WriterDatabase = reader.Database
+	}
 	attributeByName := make(map[string]core.CanonicalID, len(form.Fields))
 	for _, field := range form.Fields {
 		attributeByName[string(field.Name)] = field.Attribute
@@ -189,15 +208,22 @@ func operationSource(op Operation) []byte {
 	b.WriteString("// The declared update route. It validates the request against the declaration\n")
 	b.WriteString("// and forwards it to the Host; it holds no store, no principal and no grant.\n\n")
 	b.WriteString("package main\n\nimport (\n\t\"bytes\"\n\t\"encoding/json\"\n\t\"io\"\n\t\"net/http\"\n\t\"os\"\n\t\"strings\"\n\t\"time\"\n)\n\n")
-	fmt.Fprintf(&b, "const opWriter = %s\n\n", strconv.Quote(op.Writer))
-	fmt.Fprintf(&b, "const (\n\topOperation = %s\n\topRoute     = %s\n\topVersioned = %t\n\t// opTransitionInput is the server-bound transition input. It is never accepted from the caller.\n\topTransitionInput = %s\n\topTransitionFrom  = %s\n\topTransitionTo    = %s\n\topTransitionToJSON = %s\n\t// opRevision is the Workspace revision this program was generated from.\n\topRevision = %s\n)\n\n",
-		strconv.Quote(op.ID), strconv.Quote(op.Route), op.Versioned,
+	if op.Writer != "" {
+		fmt.Fprintf(&b, "const opWriter = %s\n\n", strconv.Quote(op.Writer))
+	}
+	fmt.Fprintf(&b, "const (\n\topOperation = %s\n\topRoute     = %s\n\topVersioned = %t\n\t// opResumable says that a save can be looked up: only with an explicit writer.\n\topResumable = %t\n\t// opTransitionInput is the server-bound transition input. It is never accepted from the caller.\n\topTransitionInput = %s\n\topTransitionFrom  = %s\n\topTransitionTo    = %s\n\topTransitionToJSON = %s\n\t// opRevision is the Workspace revision this program was generated from.\n\topRevision = %s\n)\n\n",
+		strconv.Quote(op.ID), strconv.Quote(op.Route), op.Versioned, op.Writer != "",
 		strconv.Quote(transitionInput), strconv.Quote(transitionFrom), strconv.Quote(transitionTo),
 		strconv.Quote(strconv.Quote(transitionTo)), strconv.Quote(op.Revision))
 	fmt.Fprintf(&b, "var (\n\topKey     = %s\n\topMutable = %s\n)\n\n", quoteList(op.Key), quoteList(op.Mutable))
 	handler := operationHandlerSource
 	if op.DetailRelation != "" {
 		handler = guardedOperationHandlerSource
+	}
+	if op.Writer != "" {
+		handler = mustReplaceOnce(handler,
+			"\tforward.Header.Set(\"Content-Type\", \"application/json\")\n",
+			"\tforward.Header.Set(\"Content-Type\", \"application/json\")\n\tforward.Header.Set(\"X-Tei-Writer\", opWriter)\n")
 	}
 	b.WriteString(handler)
 	return b.Bytes()
@@ -212,7 +238,7 @@ func suffixOperationSource(source, suffix string) []byte {
 	for _, name := range []string{
 		"operationAnswer", "operationHandler", "forwardOperation", "opTransitionToJSON",
 		"opTransitionInput", "opTransitionFrom", "opTransitionTo",
-		"opOperation", "opWriter", "opVersioned", "opRevision", "opMutable", "opRoute", "opKey", "answer",
+		"opOperation", "opResumable", "opVersioned", "opRevision", "opMutable", "opRoute", "opKey", "answer",
 	} {
 		source = strings.ReplaceAll(source, name, name+suffix)
 	}
@@ -224,7 +250,7 @@ const operationHandlerSource = `func init() {
 	serveRoutes = func(mux *http.ServeMux) {
 		previous(mux)
 		mux.HandleFunc(opRoute, operationHandler)
-		if opWriter != "" {
+		if opResumable {
 			mux.HandleFunc(opRoute+"/result", func(w http.ResponseWriter, r *http.Request) {
 				operationHandlerFor(w, r, true)
 			})
@@ -288,7 +314,7 @@ func operationHandlerFor(w http.ResponseWriter, r *http.Request, lookup bool) {
 		return
 	}
 	if lookup || len(r.Header.Values("X-Tei-Attempt")) != 0 {
-		if opWriter == "" || len(r.Header.Values("X-Tei-Attempt")) != 1 || len(attempt) != 32 || strings.Trim(attempt, "0123456789abcdef") != "" {
+		if !opResumable || len(r.Header.Values("X-Tei-Attempt")) != 1 || len(attempt) != 32 || strings.Trim(attempt, "0123456789abcdef") != "" {
 			answer(w, http.StatusBadRequest, operationAnswer{Status: "unknown", Code: "INVALID_ATTEMPT"})
 			return
 		}
@@ -377,9 +403,6 @@ func forwardOperation(w http.ResponseWriter, r *http.Request, host, path, attemp
 		}
 	}
 	forward.Header.Set("Content-Type", "application/json")
-	if opWriter != "" {
-		forward.Header.Set("X-Tei-Writer", opWriter)
-	}
 	if lookup {
 		forward.Header.Set("X-Tei-Lookup", "1")
 	}

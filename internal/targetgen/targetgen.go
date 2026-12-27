@@ -1398,7 +1398,7 @@ func Generate(opts Options) (Application, error) {
 		}
 	}
 	if detailReader != nil {
-		guard, err := resolveDetailGuard(loaded.World, *detailReader, operations)
+		guard, err := resolveDetailGuard(loaded.World, *detailReader, offeredFrom(operations, detailReader))
 		if err != nil {
 			return Application{}, err
 		}
