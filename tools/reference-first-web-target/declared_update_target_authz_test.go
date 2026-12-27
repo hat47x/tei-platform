@@ -757,7 +757,7 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 		webcomposition.DeclaredUpdateHandler{Update: line, Revision: revision, Invoker: command.Invoker{
 			World: loaded.World, Authorizer: command.ReferenceAuthorizer{}, Executor: failingExecutor{answer},
 		}}.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, line.Route, strings.NewReader(body)))
-		if got := recorder.Body.String(); recorder.Code != http.StatusBadRequest || !strings.Contains(got, `"COMMAND_EXECUTION_FAILED"`) || strings.Contains(got, "driver") || strings.Contains(got, "not saved") {
+		if got := recorder.Body.String(); recorder.Code != http.StatusBadGateway || !strings.Contains(got, `"COMMAND_EFFECT_UNKNOWN"`) || strings.Contains(got, "driver") || strings.Contains(got, "not saved") {
 			t.Errorf("%s from an unproven Executor: status=%d body=%s", name, recorder.Code, got)
 		}
 	}
@@ -839,6 +839,7 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 			{"statement timeout in the update", "update", raise("57014"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"constraint in the update", "update", raise("23505"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
 			{"check in the update", "update", raise("23514"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			{"value too long in the update", "update", raise("22001"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
 			{"code taken from a value in the update", "update", raise("ACME1"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			// PostgreSQL itself checks this constraint, whose names are values.
 			{"table named after a value in the update", "update", `create temporary table "driver text" (n integer constraint "driver text" check (n > 0)) on commit drop; insert into "driver text" values (0);`, http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},

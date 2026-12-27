@@ -1838,8 +1838,9 @@ func classifyPostgresWriteError(err error, change EntityChange) error {
 func classifyPostgresRefusal(err error) error {
 	// Any other integrity constraint (class 23: a restricted delete, a missing
 	// parent, a check) refuses the change for the stored state, not for a fault.
+	// So does a value the column cannot hold.
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "23") {
+	if errors.As(err, &pgErr) && (strings.HasPrefix(pgErr.Code, "23") || slices.Contains([]string{"22001", "22003", "22P02"}, pgErr.Code)) {
 		// A code the table does not name is read from the message, which may
 		// answer "unknown"; the statement failed, so keep it a failure.
 		if refused := sqlgenpostgres.FailureOf(err); failure.IsBusinessRejection(refused) {
