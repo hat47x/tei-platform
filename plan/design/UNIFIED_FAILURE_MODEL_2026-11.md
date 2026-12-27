@@ -37,7 +37,16 @@
 | | | `lookup_first` | **先に同じ操作identityで結果を照会**してから再送を決める |
 | 効果不明 | `HasEffectUnknown()` | `bool` | 失敗後に副作用が残った可能性がある |
 
-加えて`FailureCode()`（機械可読な理由）、`FailureMessage()`（利用者向け）、`FailureCause()`（開発者向けの原因）を持つ。発生箇所は`Code`と、応答に残る`Stage`で表現する。
+加えて`FailureCode()`（機械可読な理由）、`FailureMessage()`（人が読む説明）、`FailureCause()`（開発者向けの原因）を持つ。発生箇所は`Code`と、応答に残る`Stage`で表現する。
+
+**`FailureMessage()`と`command.ReportedFailure`の文面を、利用者へそのまま返さない。** 技術障害と効果不明では、DBや記録の保存先が返したエラー文がそのまま入る。そこには、行の値や接続先が入ることがある（設計候補）。
+
+| 入口 | 返すもの | いまの実装 |
+| --- | --- | --- |
+| 業務の利用者がネットワーク越しに使う入口 | コード、再試行方針、入口が決めた固定の文 | 宣言した更新のHostは守る。[`reference/interface-adapter`](../../reference/interface-adapter/README.md)のHTTPとIPCは、文面をそのまま返す。合成の参照実装なので害は出ていないが、本番の入口の手本にはできない |
+| 開発者が手元で使うCLIとStudio | 文面もそのまま返す | そのまま返す。業務データのあるDBへつなぐと、値が画面に出る |
+
+ログに残してよいものは、[第一Web TargetのREADME](../../tools/reference-first-web-target/README.md)に書いてある。コードだけでは直せない拒否の理由は、入口が知っているコードごとに固定の文を用意する。
 
 **再試行の3値が要点である。**「リトライ可/不可」の2値では、commitのACKが失われた失敗を安全に扱えない。同じIDで送れば二重適用、別のIDで送れば重複——どちらも事故である。`lookup_first`は「**再送より照会が先**」を型で強制し、[Script設計 §3 のF07/F10](SCRIPT_INVOCATION_FAILURE_AND_RECOVERY_DESIGN_2026-11.md)と[#2854の別Key再適用という反例](https://github.com/hat47x/tei-platform/pull/2854)に対応する。
 
