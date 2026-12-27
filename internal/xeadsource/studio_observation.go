@@ -60,6 +60,7 @@ func ProjectStudioObservation(doc Document) (StudioObservation, error) {
 
 	out := StudioObservation{Tables: []StudioTable{}}
 	counts := make(map[studioDiagnosticKey]int)
+	tableIDs := make(map[string]int)
 	recordUnsupportedAttributes(counts, doc.Root, nil)
 	for _, child := range doc.Root.Children {
 		if child.Name != "Table" {
@@ -75,6 +76,8 @@ func ProjectStudioObservation(doc Document) (StudioObservation, error) {
 		if table.Source.ID == "" {
 			counts[studioDiagnosticKey{code: "missing-source-id", element: "Table", attribute: "ID"}]++
 		}
+		tableIDs[table.Source.ID]++
+		fieldIDs := make(map[string]int)
 		recordUnsupportedAttributes(counts, child, set("ID", "Name"))
 		for _, fieldNode := range child.Children {
 			if fieldNode.Name != "TableField" {
@@ -89,6 +92,7 @@ func ProjectStudioObservation(doc Document) (StudioObservation, error) {
 			if field.Source.ID == "" {
 				counts[studioDiagnosticKey{code: "missing-source-id", element: "TableField", attribute: "ID"}]++
 			}
+			fieldIDs[field.Source.ID]++
 			if typeID := studioAttribute(fieldNode, "DataTypeID"); typeID != "" {
 				field.DataType = &StudioSourceRef{Kind: "DataType", ID: typeID}
 			} else {
@@ -100,8 +104,10 @@ func ProjectStudioObservation(doc Document) (StudioObservation, error) {
 			}
 			table.Fields = append(table.Fields, field)
 		}
+		recordDuplicateIDs(counts, "field-id-duplicate", "TableField", fieldIDs)
 		out.Tables = append(out.Tables, table)
 	}
+	recordDuplicateIDs(counts, "table-id-duplicate", "Table", tableIDs)
 	if len(counts) > 0 {
 		out.Diagnostics = sortedStudioDiagnostics(counts)
 	}
@@ -115,6 +121,16 @@ func studioAttribute(node Node, name string) string {
 		}
 	}
 	return ""
+}
+
+// recordDuplicateIDs counts every element whose ID another element in the same
+// scope also carries. A missing ID is already reported as missing.
+func recordDuplicateIDs(counts map[studioDiagnosticKey]int, code, element string, ids map[string]int) {
+	for id, count := range ids {
+		if id != "" && count > 1 {
+			counts[studioDiagnosticKey{code: code, element: element, attribute: "ID"}] += count
+		}
+	}
 }
 
 func recordUnsupportedAttributes(counts map[studioDiagnosticKey]int, node Node, allowed map[string]struct{}) {
