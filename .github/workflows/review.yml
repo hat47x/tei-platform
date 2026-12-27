@@ -9,8 +9,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: fixed-suite, ref: "bd5c58003ad10eb357c07fd23015d18a0e08eb43"}
-          - {name: fixed-outcome, ref: "bd5c58003ad10eb357c07fd23015d18a0e08eb43"}
+          - {name: fixed-suite, ref: "80969891f46d779a652d5615511b38bd62961f0e"}
+          - {name: fixed-outcome, ref: "80969891f46d779a652d5615511b38bd62961f0e"}
           - {name: before-outcome, ref: "9bd8d99515a0e22faee65549f33eed0deea7973e"}
     services:
       postgres:
@@ -40,6 +40,7 @@ jobs:
           cd new; X=0; if go list -deps ./internal/database/migration | grep jackc; then echo "count DRIVER imported"; X=1; else echo "count DRIVER none"; fi
           if [ "${{ matrix.name }}" = fixed-suite ]; then
             go vet ./internal/database/migration ./cmd/tei || X=1
+            if go run ./tools/repository-ci-selection -check -catalog-out tools/repository-ci-selection/testdata/ci-selection-catalog.json && go test -count=1 ./tools/repository-ci-selection; then echo "count CATALOG ok"; else echo "count CATALOG stale"; X=1; fi
             go test -count=1 -v -timeout 18m ./internal/database/migration ./cmd/tei -run 'Migration|Migrate|Ancestor|Version|ServerIdentity|DeclaredVerify|AccountFor|Commit|Instruction|Violation|DatabaseReconcile|StatesNoOrder|ModelStates|Recipes|ResultCode|StockLedgerSixStage' > /tmp/t 2>&1 || X=1
           else
             cp ../review/outcome/*_test.go internal/database/migration/
