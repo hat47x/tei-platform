@@ -486,7 +486,7 @@ printf '移行版の保存先: %s\n' "$migration_demo/workspace/databases/sales-
 )
 ```
 
-最初の `migration-apply` は宣言の検査と実行予定の表示を行う。二回目の `-apply` は選んだインスタンスの環境宣言から接続変数を解決し、DB内で親版と履歴、`based-on` に記した観測の指紋を照合する。適用が成功すると `public.tei_migration_history` にこの版を記録する。宣言した版がすべて適用済みになると、DBをモデルと比べる。いま `plan-migration` を実行しても変更が出なければ成功で、出るときは `MIGRATION_MODEL_DIFFERS` で終わる。このとき版は適用済みのままなので、足りない変更を次の版に書くか、モデルを直す。接続が切れたときや、1つの表を複数の `persist` に分けていてモデルを組み立てられないときは、比べられなかったことを `MIGRATION_MODEL_NOT_COMPARED` で示す。このときも版は適用済みである。同じ版は二度適用できないので、直した後は `db-introspect` で観測し直し、`plan-migration` で変更が出ないことを確かめる。未適用の版が残っていれば比べず、その版を `model.pending` に示す。開始時の状態が違うDBでは停止する。作業領域に無い版、適用後に内容が変わった版、失敗した版が履歴にあるDBでも、何も適用せずに停止し、その版を示す。改行コード（LFとCRLF）だけの違いも、内容が変わった版とみなす。`based-on` のない手書きの版は、表があるのに履歴のないDBには適用しない。そのDBに手書きの版を最初に適用するときは、`db-introspect -database <DB> -snapshot-out observed.json` で観測し、内容を確かめてから、`migration-fingerprint -workspace <作業領域> -database <DB> -actual observed.json` が出す `based-on` の行を版に書く。`parent` も `based-on` もない版は、版名の文字順で前の版が未適用のとき、または後の版が適用済みのときも適用しない。生成した版は表示された保存先で確認できる。試行ごとの作業領域は、それぞれ固有の一時ディレクトリに残る。
+最初の `migration-apply` は宣言の検査と実行予定の表示を行う。二回目の `-apply` は選んだインスタンスの環境宣言から接続変数を解決し、DB内で親版と履歴、`based-on` に記した観測の指紋を照合する。適用が成功すると `public.tei_migration_history` にこの版を記録する。宣言した版がすべて適用済みになると、DBをモデルと比べる。いま `plan-migration` を実行しても変更が出なければ成功で、出るときは `MIGRATION_MODEL_DIFFERS` で終わる。このとき版は適用済みのままなので、足りない変更を次の版に書くか、モデルを直す。接続が切れたときや、1つの表を複数の `persist` に分けていてモデルを組み立てられないときは、比べられなかったことを `MIGRATION_MODEL_NOT_COMPARED` で示す。このときも版は適用済みである。同じ版は二度適用できないので、直した後は `db-introspect` で観測し直し、`plan-migration` で変更が出ないことを確かめる。未適用の版が残っていれば比べず、その版を `model.pending` に示す。確定（COMMIT）の応答を失ったときは、履歴を読み直して適用されたかを確かめる。それでも確かめられなければ、結果は `applied: null`・`commitOutcome: "unknown"` になる。版は適用済みかもしれないので、もう一度適用する前に、接続先と `public.tei_migration_history` を確かめる。開始時の状態が違うDBでは停止する。作業領域に無い版、適用後に内容が変わった版、失敗した版が履歴にあるDBでも、何も適用せずに停止し、その版を示す。改行コード（LFとCRLF）だけの違いも、内容が変わった版とみなす。`based-on` のない手書きの版は、表があるのに履歴のないDBには適用しない。そのDBに手書きの版を最初に適用するときは、`db-introspect -database <DB> -snapshot-out observed.json` で観測し、内容を確かめてから、`migration-fingerprint -workspace <作業領域> -database <DB> -actual observed.json` が出す `based-on` の行を版に書く。`parent` も `based-on` もない版は、版名の文字順で前の版が未適用のとき、または後の版が適用済みのときも適用しない。生成した版は表示された保存先で確認できる。試行ごとの作業領域は、それぞれ固有の一時ディレクトリに残る。
 
 適用を確定する瞬間に接続が切れると、適用されたかどうかを確かめられないことがある。このとき結果は `applied` が `null`、`commitOutcome` が `unknown` になる。版は適用済みのことも、未適用のこともある。もう一度適用する前に、適用先のDBの `public.tei_migration_history` にその版があるかを確かめる。
 
@@ -498,7 +498,7 @@ printf '移行版の保存先: %s\n' "$migration_demo/workspace/databases/sales-
 
 観測を `-actual` に渡し、`plan-migration -plan-out plan.json` でJSONの差分計画をファイルに書ける。`-plan-out` を使うと、PowerShell 5.1のリダイレクトによるUTF-16LEへの変換を防げる。`migration-apply -plan plan.json -confirm sales_core` は実行予定を表示する。実行する場合は `-apply -dsn "$TEI_MIGRATION_DEMO_DSN"` を付ける。`-confirm` が照合するのは差分計画に記された論理DB名なので、実行前にDSNの接続先も確認する。
 
-データを失う可能性がある文を含む計画には、表示だけの場合も、その計画の版IDを `-allow-destructive <版ID>` で指定する必要がある。実行時は再観測からSQLを組み立て、計画と食い違えば `MIGRATION_PRECONDITION_FAILED` で止まる。JSON計画の文は順に実行するため、途中で失敗した場合は一部の文が反映され得る。再実行の前にDBを確認する。
+データを失う可能性がある文か、そうでないと判定できない文（トリガー・ルール・関数・拡張の作成など）を含む計画には、表示だけの場合も、その計画の版IDを `-allow-destructive <版ID>` で指定する必要がある。実行時は再観測からSQLを組み立て、計画と食い違えば `MIGRATION_PRECONDITION_FAILED` で止まる。JSON計画の文は順に実行するため、途中で失敗した場合は一部の文が反映され得る。再実行の前にDBを確認する。
 
 使い捨てのPostgreSQLで、空の観測から作ったJSON計画を適用して受注・明細表ができることと、宣言版の生成・適用で受注データと版の履歴を確認できることを試験している。[実DB試験の再現手順](postgres-local-suites.md#空のdbで受注の初版を確かめる)
 
