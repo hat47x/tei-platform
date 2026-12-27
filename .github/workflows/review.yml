@@ -10,7 +10,7 @@ jobs:
       matrix: {name: [fixed, ignores-commit-error, all-l5]}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "eb0821c271e173f87ac96d0158f137661a919075"}
+        with: {ref: "394e2c4d0ab3380da0ffe812787516e03e52b264"}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
