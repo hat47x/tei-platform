@@ -9,6 +9,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"tei/internal/core"
+	"tei/internal/database/physical"
 	"tei/internal/database/provider"
 	"tei/internal/database/providers/sqlite"
 	"tei/internal/environment"
@@ -119,6 +120,14 @@ func TestSQLiteProviderIntrospectsPhysicalSchema(t *testing.T) {
 	}
 	if len(emailIndex.Keys) != 1 || emailIndex.Keys[0].Column != "email" {
 		t.Fatalf("index keys=%#v", emailIndex.Keys)
+	}
+	// A declared unique index carries this treatment, so an observation without
+	// it made every plan drop and recreate an unchanged index.
+	if emailIndex.UniqueNullTreatment != physical.UniqueNullTreatmentDistinct {
+		t.Fatalf("unique NULL treatment=%q", emailIndex.UniqueNullTreatment)
+	}
+	if len(orders.Indexes) != 1 || orders.Indexes[0].UniqueNullTreatment != "" {
+		t.Fatalf("an ordinary index has no unique NULL treatment: %#v", orders.Indexes)
 	}
 }
 
