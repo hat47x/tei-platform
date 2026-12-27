@@ -12,10 +12,24 @@ TEI_OIDC_VIEWER_PASSWORD=$(openssl rand -hex 24)
 TEI_OIDC_FIXTURE_SECRET=$(openssl rand -hex 32)
 export TEI_OIDC_FIXTURE_SECRET
 TEI_OIDC_REDIRECT_URI=$(python3 - <<'PY'
-import socket
-with socket.socket() as s:
-    s.bind(("127.0.0.1", 0))
-    print(f"http://127.0.0.1:{s.getsockname()[1]}/callback")
+# Keycloak pins the same callback across all three application starts.
+# Keep it outside the kernel's ephemeral range while the edge is between runs.
+import errno, secrets, socket
+from pathlib import Path
+lo, hi = map(int, Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split())
+ports = [p for p in range(1024, 65536) if p < lo or p > hi]
+for port in secrets.SystemRandom().sample(ports, min(len(ports), 16)):
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError as error:
+            if error.errno == errno.EADDRINUSE:
+                continue
+            raise
+        print(f"http://127.0.0.1:{port}/callback")
+        break
+else:
+    raise SystemExit("No available non-ephemeral callback port")
 PY
 )
 export TEI_OIDC_EDITOR_PASSWORD TEI_OIDC_VIEWER_PASSWORD TEI_OIDC_REDIRECT_URI
