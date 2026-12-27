@@ -57,9 +57,11 @@ func TestRenderWorkspaceRendersTheNegativeFixture(t *testing.T) {
 		if !strings.Contains(artifact.Content, operations.OperationSurfaceSchemaVersion) {
 			t.Fatalf("the surface artifact must carry the surface schema:\n%s", artifact.Content)
 		}
-		// The fixture has four gaps: note read/create, order list conflict and
-		// order retire. Each gap becomes one unresolved entry.
-		if len(artifact.Unresolved) != 4 {
+		// The fixture has five gaps: note read/create, the write-only archive
+		// alias for order list, and two writers for order create and update.
+		// Order retire is not reported while the writer is ambiguous. Each gap
+		// becomes one unresolved entry.
+		if len(artifact.Unresolved) != 5 {
 			t.Fatalf("every gap must be carried as unresolved: %+v", artifact.Unresolved)
 		}
 	}

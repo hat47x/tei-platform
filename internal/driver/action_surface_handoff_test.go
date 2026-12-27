@@ -2,8 +2,9 @@ package driver_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
-	"runtime"
+	"strings"
 	"testing"
 
 	"tei/internal/core"
@@ -19,12 +20,7 @@ import (
 // already guarantees business-target equality: that acceptance rule belongs to
 // the caller's contract and the real Provider/Host (issue #2598/#1174).
 func TestActionSurfaceToBoundRequestWrongTarget(t *testing.T) {
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot determine fixture location")
-	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(filename), "..", ".."))
-	fixture := filepath.Join(root, "reference", "standard-crud", "workspace")
+	fixture := singleWriterWorkspace(t)
 
 	surface, err := operations.SurfaceWorkspace(fixture, "ledger")
 	if err != nil {
@@ -114,4 +110,28 @@ func TestActionSurfaceToBoundRequestWrongTarget(t *testing.T) {
 	if businessVerified {
 		t.Fatal("wrong-subject execution must never count as BusinessVerified")
 	}
+}
+
+// The reference workspace intentionally has two writers. Execution tests
+// require the sales binding alone, while the surface tests retain both.
+func singleWriterWorkspace(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.CopyFS(root, os.DirFS("../../reference/standard-crud/workspace")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "applications", "ledger", "application.tei")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	const archive = "    database archive {\n        target sales_archive\n        access write\n    }\n"
+	if strings.Count(text, archive) != 1 {
+		t.Fatal("expected one archive requirement")
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(text, archive, "", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return root
 }
