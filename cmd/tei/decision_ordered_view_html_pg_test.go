@@ -16,13 +16,8 @@ import (
 // from rows that came from a real database while ordered decisions are applied
 // beside the rules.
 //
-// What the page states, and what it does not: the destination page renders the
-// rules' answers and the decisions the read did not apply. It does not render
-// the decision tables' per-row answers (the JSON read states those, §89). So
-// the expectations here are about the page: it renders, it does not claim a
-// decision went unapplied when the JSON read applied it, and the undecided row
-// the JSON test states does not turn the page into a claim of an unapplied
-// decision either.
+// The page states each decision's per-row answer, as the JSON read does (§89),
+// and it does not turn an undecided row into a claim of an unapplied decision.
 
 func TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied(t *testing.T) {
 	dsn := os.Getenv("TEI_VIEW_PG_DSN")
@@ -92,6 +87,13 @@ func TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied(t *t
 		t.Fatalf("the page claims a decision went unapplied, but both decisions were applied:\n%s",
 			excerptForTest(page, "当てなかった決定"))
 	}
+	// Lines 1 and 2 (quantity 2 and 0) are band 1, which answers 10. Line 3
+	// (quantity 5) is outside the earlier decision, so the later one has no band.
+	const rate10 = `<td>sales.final_rate</td><td>matched</td><td>10</td><td>rows 1</td>`
+	const noBand = `<td>sales.final_rate</td><td>undecided</td><td></td><td>not read: band</td>`
+	if strings.Count(page, rate10) != 2 || strings.Count(page, noBand) != 1 {
+		t.Fatalf("order 1001: want two rows answered 10 and one without a band:\n%s", page)
+	}
 
 	// Order 1002: its line has quantity 7, which the earlier decision does not
 	// answer. The JSON read states the row undecided; the page renders the same
@@ -115,6 +117,9 @@ func TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied(t *t
 	if strings.Contains(nullPage, "当てなかった決定") {
 		t.Fatalf("the page claims a decision went unapplied for a null quantity, but the undecided row is the decision being applied:\n%s",
 			excerptForTest(nullPage, "当てなかった決定"))
+	}
+	if !strings.Contains(nullPage, `<td>sales.quantity_band</td><td>undecided</td><td></td><td>no value: quantity</td>`) {
+		t.Fatalf("the page does not say line 3 has no quantity:\n%s", nullPage)
 	}
 }
 
