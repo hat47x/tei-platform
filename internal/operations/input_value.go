@@ -81,6 +81,9 @@ func CheckInputValue(primitive core.CanonicalID, column *persistence.ColumnMappi
 		}
 		return nil, nil
 	}
+	if storage == persistence.StorageDecimal && raw == "0" {
+		return nil, nil
+	}
 	// The declared type first, then the storage: an identifier may be a bigint.
 	for _, kind := range []persistence.StorageType{storageOfPrimitive(primitive), storage} {
 		if refusal := spellingRefusal(kind, raw); refusal != nil {
