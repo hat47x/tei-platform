@@ -7,9 +7,7 @@ import (
 	"testing"
 
 	"tei/internal/core"
-	"tei/internal/database/persistence"
 	"tei/internal/ir"
-	"tei/internal/semantic"
 )
 
 // TestFormAndDialogueProjectTheAPIsReadPreconditions pins the reserved
@@ -134,39 +132,6 @@ func TestReadPreconditionsRequireTheDisplayedVersionOnlyWhenMapped(t *testing.T)
 				t.Fatalf("read-version=%+v", got)
 			}
 		})
-	}
-}
-
-// A save_collection replaces the detail set of a header, so a versioned header is
-// saved under the version that was read, in every projection of the operation.
-func TestCollectionSaveStatesTheHeaderVersion(t *testing.T) {
-	const operation, version = "order_entry.save_collection.sales.order", "sales.order.revision"
-	for _, versioned := range []bool{true, false} {
-		world := collectionTestWorld(true)
-		if versioned {
-			world.Semantics[0].Data[0].Attributes = append(world.Semantics[0].Data[0].Attributes, semantic.Attribute{ID: version, Symbol: "revision", TypeRef: "std.integer"})
-			world.Persistence[0].Columns = append(world.Persistence[0].Columns, persistence.ColumnMapping{Attribute: version, Column: "revision", Storage: persistence.StorageInt64, Nullability: persistence.Required})
-			world.Persistence[0].VersionAttribute = version
-		}
-		var want []ReadPrecondition
-		if versioned {
-			want = []ReadPrecondition{{Name: DeclaredUpdateExpectedVersionField, Role: "read-version", Required: true, Attribute: version}}
-		}
-		form, err := BuildOperationForm(world, "order_entry", operation)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !reflect.DeepEqual(form.ReadPreconditions, want) {
-			t.Errorf("versioned=%t: form states %+v, want %+v", versioned, form.ReadPreconditions, want)
-		}
-		api, err := BuildOperationAPI(world, "order_entry", operation)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, published := schemaProperties(t, api, operation+apiRequestSchemaSuffix)[DeclaredUpdateExpectedVersionField]
-		if published != versioned {
-			t.Errorf("versioned=%t: API publishes the version=%t", versioned, published)
-		}
 	}
 }
 

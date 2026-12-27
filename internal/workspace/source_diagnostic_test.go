@@ -40,7 +40,7 @@ func TestWorkspaceParseErrorBecomesRelativeSourceDiagnostic(t *testing.T) {
 	if got := string(content[start:end]); got != "unknown" {
 		t.Fatalf("range text=%q range=%+v", got, diagnostic.Source.Range)
 	}
-	if diagnostic.Message != "expected database, uses, binds, or time-zone" {
+	if diagnostic.Message != "expected database, uses, or binds" {
 		t.Fatalf("message=%q", diagnostic.Message)
 	}
 }

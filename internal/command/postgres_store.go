@@ -12,7 +12,6 @@ import (
 	"tei/internal/applicationview"
 	"tei/internal/core"
 	"tei/internal/database/persistence"
-	"tei/internal/detaildigest"
 	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/saveunit"
@@ -119,11 +118,6 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	change, err := postgresEntityChange(e.World, capability.Effect, values)
 	if err != nil {
 		return Result{}, err
-	}
-	for _, input := range plan.Inputs {
-		if input.Null {
-			change.Fields[string(input.Attribute)] = saveunit.FieldChange{SetNull: true}
-		}
 	}
 	if err := applyPostgresExpectations(e.World, capability.Effect, change, request, nil); err != nil {
 		return Result{}, err
@@ -370,7 +364,7 @@ func postgresAttributeValues(world ir.World, plan applicationview.CommandPlan, d
 	attributes := dataAttributes(world, data)
 	out := map[core.CanonicalID]string{}
 	for _, input := range plan.Inputs {
-		if !input.Provided || input.Null {
+		if !input.Provided {
 			continue
 		}
 		attribute, ok := bindings[input.Name]
@@ -471,11 +465,7 @@ func postgresEntityChange(world ir.World, effect *semantic.DataEffect, values ma
 			return nil, fmt.Errorf("%s needs the key value of %s to address a row", effect.Data, attribute)
 		}
 		keyAttributeSet[attribute] = true
-		spelled, err := keySpelling(mapping, attribute, value)
-		if err != nil {
-			return nil, fmt.Errorf("the key value of %s does not address a row: %w", attribute, err)
-		}
-		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: spelled})
+		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: keySpelling(mapping, attribute, value)})
 	}
 
 	fields := saveunit.PatchSet{}
@@ -514,8 +504,7 @@ func postgresEntityChange(world ir.World, effect *semantic.DataEffect, values ma
 // where the pattern contract needs absence. Both sources are merged rather
 // than one silently winning. An expectation on a create is refused, as is an
 // undeclared attribute. An update or a delete of a Data whose mapping declares a
-// version column must state the version it read; an update of any other Data must
-// state the value it read for each attribute it writes.
+// version column must state the version it read.
 //
 // The mapping's declared version attribute is split out of expected state: its
 // value becomes ExpectedVersion and is advanced by the Store in the same UPDATE,
@@ -613,19 +602,6 @@ func applyPostgresExpectations(world ir.World, effect *semantic.DataEffect, chan
 		}
 	} else if request.ExpectedVersion != nil {
 		return invalidExpectedInput("%s declares no version column, so the expected version cannot be compared", effect.Data)
-	}
-	if change.Kind == saveunit.ChangeKindUpdate {
-		written := make([]core.CanonicalID, 0, len(change.Fields))
-		for attribute := range change.Fields {
-			written = append(written, core.CanonicalID(attribute))
-		}
-		missing := operations.UnstatedReads(mapping, written, func(attribute core.CanonicalID) bool {
-			_, stated := expected[attribute]
-			return stated || expectedNull[attribute]
-		})
-		if len(missing) > 0 {
-			return invalidExpectedInput("the update of %s does not state the value read for %s; name it as %s%s, or as %s%s if there was none", effect.Data, missing[0], ExpectedStateInputPrefix, missing[0], ExpectedNullInputPrefix, missing[0])
-		}
 	}
 	if len(expected) > 0 {
 		change.ExpectedState = expected
@@ -819,11 +795,7 @@ func PostgresEffectKey(world ir.World, request Request, effect *semantic.DataEff
 		if !provided {
 			return "", fmt.Errorf("%s needs the key value of %s to address a row", effect.Data, attribute)
 		}
-		spelled, err := keySpelling(mapping, attribute, value)
-		if err != nil {
-			return "", fmt.Errorf("the key value of %s does not address a row: %w", attribute, err)
-		}
-		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: spelled})
+		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: keySpelling(mapping, attribute, value)})
 	}
 	return saveunit.EncodeKey(parts...), nil
 }
@@ -882,22 +854,21 @@ func rowKindOf(row map[string]string) (string, bool, error) {
 	}
 }
 
-// keySpelling gives one stored key value one spelling, the canonical text of
-// its column's type. A column holds "1" and "01", or "1.0" and "1.00", as the
-// same row, so a key that kept the caller's spelling would let one save write
-// that row twice and would name it by several authorization resources (#8563).
-// Text keeps every character. A value without a canonical text is refused: the
-// database may read more spellings ("20261201", "yes") than this can recognise.
-func keySpelling(mapping persistence.Mapping, attribute core.CanonicalID, value string) (string, error) {
+// keySpelling gives one stored key value one spelling. An int64 column holds
+// "1", "01" and "+1" as the same row, so a key that kept the caller's spelling
+// would let one save write that row twice and would name it by several
+// authorization resources (#8563). Text keeps every character. A value the
+// column cannot hold is left as it is; the Store refuses it.
+func keySpelling(mapping persistence.Mapping, attribute core.CanonicalID, value string) string {
 	column, mapped := mappedColumnForAttribute(mapping, attribute)
-	if !mapped || column.Storage == "" {
-		return value, nil
+	if !mapped || column.Storage != persistence.StorageInt64 {
+		return value
 	}
-	canonical, err := detaildigest.CanonicalValue(detaildigest.Column{Storage: column.Storage}, value)
+	number, err := strconv.ParseInt(value, 10, 64)
 	if err != nil {
-		return "", err
+		return value
 	}
-	return *canonical, nil
+	return strconv.FormatInt(number, 10)
 }
 
 // postgresRowsToChildren converts the caller's rows into EntityChange children
@@ -965,13 +936,7 @@ func postgresRowToChange(data core.CanonicalID, mapping persistence.Mapping, att
 		if !provided {
 			return nil, fmt.Errorf("%s needs the key value of %s to address a row", data, attribute)
 		}
-		spelled, err := keySpelling(mapping, attribute, value)
-		if err != nil {
-			return nil, fmt.Errorf("the key value of %s does not address a row: %w", attribute, err)
-		}
-		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: spelled})
-		// A create also names the key among its fields: one value, one spelling.
-		keyValues[attribute] = spelled
+		parts = append(parts, saveunit.KeyValue{Attribute: attribute, Value: keySpelling(mapping, attribute, value)})
 	}
 	key := saveunit.EncodeKey(parts...)
 

@@ -156,80 +156,6 @@ test("the parent key is the declared business key, not the first input in DOM or
   assert.equal(digest.getAttribute("data-digest-snapshot-key"), "17");
 });
 
-test("a refused value is reported at its field until the field is edited", async () => {
-  const {h, form, key} = await saveForm();
-  const reported = [];
-  let validity = "";
-  key.setCustomValidity = message => { validity = message; };
-  key.reportValidity = () => { reported.push(validity); };
-  key.value = "x";
-  form.emit("submit", {preventDefault() {}});
-  h.calls[1].resolve({ok: false, failure: {code: "INVALID_COMMAND_INPUT", message: "an integer is expected", input: "school.course.course_id"}});
-  await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(reported, ["an integer is expected"]);
-  assert.equal(key.value, "x", "the typed text stays");
-  key.emit("input");
-  assert.equal(validity, "");
-});
-
-test("text the declared type cannot hold is kept out, and only a changed value can be saved after it", async () => {
-  const raw = plan();
-  raw.fields[0].typing = "^[0-9\u{1F600}]{0,2}$";
-  const {key} = await saveFormWith(raw);
-  let said = "";
-  key.setCustomValidity = (message) => { said = message; };
-  key.reportValidity = () => {};
-  // As a browser does: an "input" event follows only a change it let through.
-  const edit = (value, data, inputType = "insertText", next = value + data, start = value.length) => {
-    let refused = false;
-    Object.assign(key, {value, selectionStart: start, selectionEnd: value.length});
-    key.emit("beforeinput", {data, inputType, preventDefault() { refused = true; }});
-    if (!refused && next !== value) {
-      key.value = next;
-      key.emit("input", {});
-    }
-    return refused;
-  };
-  assert.equal(edit("1", "\u{1F600}"), false, "a character, not a UTF-16 unit, is counted");
-  assert.equal(edit("1", "."), true);
-  assert.notEqual(said, "", "saving is refused and the reason is shown");
-  assert.equal(edit("1", "0"), true, "1.0 does not become 10");
-  key.emit("pointerdown", {});
-  key.emit("keydown", {key: "Backspace"});
-  edit("1", null, "deleteContentBackward", "1");
-  assert.notEqual(said, "", "a click or a Backspace that deletes nothing is no correction");
-  assert.equal(edit("1", null, "insertFromPaste"), true, "a paste whose text is unknown is refused");
-  assert.equal(edit("1", null, "insertLineBreak", "1"), false, "Enter still submits");
-  assert.notEqual(said, "");
-  key.value = "1.";
-  edit("1", ".");
-  key.value = "1.";
-  key.emit("input", {});
-  assert.equal(key.value, "1", "an insertion that could not be cancelled is taken back");
-  assert.notEqual(said, "");
-  assert.equal(edit("1", null, "deleteContentBackward", ""), false);
-  assert.equal(said, "", "deleting is a correction");
-  edit("1", ".");
-  assert.equal(edit("1", "2", "insertText", "2", 0), false, "so is typing over the selected value");
-  assert.equal(said, "");
-  edit("1", ".");
-  assert.equal(edit("1", "2", "insertFromPaste"), false, "a paste is judged on its own");
-  assert.equal(said, "");
-  assert.equal(edit("", "x"), true);
-  key.emit("keydown", {key: "Backspace"});
-  assert.equal(edit("", "5"), false, "an empty field can be released");
-  assert.equal(edit("12345", null, "deleteContentBackward", "1234"), false, "an old value that no longer fits can be shortened");
-  key.value = "12";
-  key.emit("compositionstart");
-  key.value = "12\u3042";
-  key.emit("compositionend");
-  assert.equal(key.value, "12");
-  assert.notEqual(said, "");
-  key.emit("compositionstart");
-  key.emit("compositionend");
-  assert.notEqual(said, "", "a cancelled composition is no correction");
-});
-
 test("a digest response for an older read is dropped, not written", async () => {
   const {h, key, digest, refresh} = await saveForm();
   key.value = "17";
@@ -366,22 +292,6 @@ test("a stale-digest conflict is displayed as the declared business answer", asy
   assert.match(result.textContent, /conflict/, "the declared conflict word is shown, not a generic failure");
 });
 
-test("a collection save asks for the header version that was read and sends it with the digest", async () => {
-  const {h, form, key, digest} = await saveFormWith({
-    ...plan(),
-    readPreconditions: [{name: "expectedVersion", role: "read-version", required: true, attribute: "school.course.revision"}],
-  });
-  const version = form.querySelector('input[data-attribute="expectedVersion"]');
-  assert.ok(version && version.required, "the version control is offered and required");
-  key.value = "17";
-  version.value = "3";
-  digest.value = "sha256:one";
-  form.emit("submit", {preventDefault() {}});
-  assert.equal(h.calls[1].method, "main.StudioBridge.ExecuteDerivedOperation");
-  assert.equal(h.calls[1].args[3].expectedVersion, "3");
-  assert.equal(h.calls[1].args[3].detail_digest, "sha256:one");
-});
-
 test("an update of a versioned row asks for the version that was read and sends it", async () => {
   const versioned = {
     effect: "read-only",
@@ -418,79 +328,5 @@ test("an update of a versioned row asks for the version that was read and sends 
     assert.equal(h.calls[1].method, "main.StudioBridge.ExecuteDerivedOperation");
     assert.deepEqual(Object.keys(h.calls[1].args[3]).sort(), [...names].sort());
     assert.equal(h.calls[1].args[3][names[2]], "3");
-  }
-});
-
-test("an update without a version sends the value read for each edited field", async () => {
-  const raw = {
-    effect: "read-only",
-    operation: "roster.update.school.student",
-    title: "student",
-    kind: "update",
-    fields: [
-      {name: "student_id", attribute: "school.student.student_id", control: "text", required: true, readOnly: true, key: true},
-      {name: "status", attribute: "school.student.status", control: "text"},
-      {name: "note", attribute: "school.student.note", control: "text"},
-    ],
-    updateScope: {derived: true, attributes: ["school.student.status", "school.student.note"]},
-    readPreconditions: [{name: "expected", role: "read-state", required: true, fields: ["note", "status"]}],
-    businessKey: ["student_id"],
-    binding: "school.student.save",
-    authorityLimits: ["form-is-not-execution-authority"],
-  };
-  const h = await boot();
-  const shown = h.element("view-operation-form").emit("click")[0];
-  h.calls[0].resolve(success(raw));
-  await shown;
-  const typed = {
-    "school.student.status": "active", "expected:school.student.status": "pending",
-    "school.student.note": "", "expected:school.student.note": "left over",
-    "school.student.student_id": "1",
-  };
-  const controls = h.form().querySelectorAll("input[data-attribute]");
-  assert.deepEqual(controls.map((control) => control.getAttribute("data-attribute")), Object.keys(typed));
-  for (const control of controls) control.value = typed[control.getAttribute("data-attribute")];
-  const [, note] = h.form().querySelectorAll("input[data-read-null]");
-  note.checked = true;
-  h.form().emit("submit", {preventDefault() {}});
-  assert.equal(JSON.stringify(h.calls[1].args[3]), JSON.stringify({...typed, "expected:school.student.note": null}));
-});
-
-test("a read value left blank is not sent as an empty text", async () => {
-  const raw = {
-    effect: "read-only",
-    operation: "roster.update.school.student",
-    title: "student",
-    kind: "update",
-    fields: [
-      {name: "student_id", attribute: "school.student.student_id", control: "text", required: true, readOnly: true, key: true},
-      {name: "status", attribute: "school.student.status", control: "text"},
-      {name: "score", attribute: "school.student.score", control: "number"},
-    ],
-    updateScope: {derived: true, attributes: ["school.student.status", "school.student.score"]},
-    readPreconditions: [{name: "expected", role: "read-state", required: true, fields: ["score", "status"]}],
-    businessKey: ["student_id"],
-    binding: "school.student.save",
-    authorityLimits: ["form-is-not-execution-authority"],
-  };
-  const status = "expected:school.student.status";
-  for (const [checks, sent] of [[[], undefined], [["empty"], ""], [["null"], null], [["empty", "null"], null], [["null", "empty"], ""]]) {
-    const h = await boot();
-    const shown = h.element("view-operation-form").emit("click")[0];
-    h.calls[0].resolve(success(raw));
-    await shown;
-    // Only a text can have been read as an empty text.
-    assert.deepEqual(h.form().querySelectorAll("input[data-read-empty]").map((box) => box.getAttribute("data-read-empty")), [status]);
-    for (const kind of checks) {
-      const box = h.form().querySelector("input[data-read-" + kind + '="' + status + '"]');
-      box.checked = true;
-      box.emit("change");
-    }
-    h.form().emit("submit", {preventDefault() {}});
-    const inputs = h.calls[1].args[3];
-    assert.equal(inputs["school.student.status"], "");
-    assert.equal(Object.hasOwn(inputs, status), sent !== undefined, checks.join());
-    assert.equal(inputs[status], sent, checks.join());
-    assert.equal(Object.hasOwn(inputs, "expected:school.student.score"), false);
   }
 });

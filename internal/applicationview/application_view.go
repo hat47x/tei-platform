@@ -14,7 +14,6 @@ type ApplicationView struct {
 	SchemaVersion string                  `json:"schemaVersion"`
 	Application   core.CanonicalID        `json:"application"`
 	SemanticUses  []core.CanonicalID      `json:"semanticUses,omitempty"`
-	TimeZone      string                  `json:"timeZone,omitempty"`
 	Patterns      []ApplicationPatternRef `json:"patterns,omitempty"`
 	Packages      []ApplicationPackageRef `json:"packages,omitempty"`
 	Periods       []ApplicationPeriodRef  `json:"periods,omitempty"`
@@ -75,7 +74,6 @@ func BuildApplication(world ir.World, applicationID core.CanonicalID) (Applicati
 		SchemaVersion: SchemaVersion,
 		Application:   app.ID,
 		SemanticUses:  app.SemanticUses,
-		TimeZone:      app.TimeZone,
 	}
 	for _, pattern := range app.Patterns {
 		view.Patterns = append(view.Patterns, ApplicationPatternRef{ID: pattern.ID, Kind: pattern.Kind})

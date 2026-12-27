@@ -57,6 +57,6 @@ var DispositionMeanings = []DispositionMeaning{
 		Reason: "the commit answer was lost; the effect may or may not have been applied"},
 	{Disposition: Failed, Wrote: false, EffectKnown: false,
 		Reason: "the call failed outside the runner's business vocabulary; do not read it as an outcome"},
-	{Disposition: NotRecorded, Wrote: false, EffectKnown: false,
+	{Disposition: NotRecorded, Wrote: false, EffectKnown: true,
 		Reason: "a lookup found no receipt in this database"},
 }
