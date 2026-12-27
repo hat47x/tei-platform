@@ -102,12 +102,14 @@ sequenceDiagram
 - **残る重複**：対話の `dialoguePrimitiveRefusal` は、数と真偽を自分で読む。Studioの作成はこの節の検査も通すので、広く受けることはない。ただし、値が必須の文字の項目に空白だけを入れると、`CheckInputValue` は受けるが、対話の検査が断る（宣言した作成は受ける）。対話だけの入口では、桁・日付・日時を見ない。
 - **API文書（`operation-api`）の値**：実行入口が受ける形をそのまま書く。入口の方を文書に合わせて広げない。どの項目を載せるかは[操作の導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)の2.2が決める。書き方は、**要求を誰が受けるか**で分かれる。
 
+  **この書き方は、まだ実装していない**（#1127 の段2・3。[#9399](https://github.com/hat47x/tei-platform/pull/9399) の後に入れる）。今の `operation-api` は、どの要求も下の表の「相手側のサーバー」の行で書く。そのため、文書のとおりに整数を数、真偽を真偽で送ると、TEIのHostは断る。それまでは、すべて文字列で送る。実装と一緒に、検査の関数と実際のHostの両方に、文書を突き合わせる試験を入れる。
+
   | 要求を受ける所 | 見分け方 | 値の書き方 |
   | --- | --- | --- |
   | TEIのHost（作成・更新） | 経路の宣言（`bind http-api`）がない。または、操作を動かす `record` のパターンがある | すべてJSONの文字列。1つ目の表の「受ける値」を `pattern`・`format`・`maxLength` で書く。作成で空を受ける項目は `""` も載せ、受けない文字の項目は `minLength: 1` とする |
   | 相手側のサーバー | 経路の宣言があり、`record` のパターンがない（例：`examples/remote-supply`） | 意味の型のJSON。整数は数、真偽は真偽、小数・日付・識別子は文字列 |
 
-  保存集合の要求と、すべての応答は、相手側のサーバーの行と同じ書き方である。識別子は、保存する列が整数でも、どの行でも文字列とする。`expected` は読んだ文字列をそのまま送るので、この書き方の対象にしない（§3.3）。文書では書けず、Hostが断るものは、64ビットを超える整数、宣言の桁を超える小数、7桁以上の秒である。試験は `TestTheRequestSchemaAdmitsWhatTheEntranceTakes`（検査の関数と）と `the published request is what the Host takes`（実際のHostと）。この規則は [#1127](https://github.com/hat47x/tei-platform/issues/1127#issuecomment-8088084215) で決めた。
+  保存集合の要求と、すべての応答は、相手側のサーバーの行と同じ書き方である。識別子は、保存する列が整数でも、どの行でも文字列とする。`expected` は読んだ文字列をそのまま送るので、この書き方の対象にしない（§3.3）。文書では書けず、Hostが断るものは、64ビットを超える整数、宣言の桁を超える小数、7桁以上の秒である。この規則は [#1127](https://github.com/hat47x/tei-platform/issues/1127#issuecomment-8088084215) で決めた。
 - **対象外**：`json` の列（画面は従来どおり `maxlength` で止めるので、絵文字などを短く数える）、文字の列に置いた数や時刻の長さ（DBが断る）、PostgreSQL以外のDB、明細の集合。
 - **「読んだ時の値」の渡し方**は、型付きの `ExpectedState` と予約名 `expected:<属性>`（完全名・局所名）の3通りある。どれで渡しても②の答えは同じである。型付きと予約名が同じ項目で食い違えば断る。この値は、書く時に保存済みの行とも比べるので、違う値を渡して長さと桁の検査を外しても書き込まれない。省くのは検査だけで、書込みは省かない。同じ値を送っても版は進む。
 - **試験**：`TestTheSharedValueCheck`（値ごとの期待。①が②より狭くないことも見る）、`TestAnInputIsHeldToTheDeclaredLengthOfItsAttribute`（2つの長さ）、`TestAnUpdateChecksOnlyAChangedValueAgainstItsColumn`（更新で見る範囲）、`TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres`（渡し方）、`TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues`（保存される値）。
