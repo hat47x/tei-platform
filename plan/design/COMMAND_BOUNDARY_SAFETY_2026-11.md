@@ -311,7 +311,7 @@ CLIの `referenceCommandRun` とStudioの `CommandRunValue` に `authorizationMo
 
 この節は、宣言した更新を生成画面から保存し、答えを受け取れなかったときに結果を確かめるまでの、業務・機能・データの対応を決める。確定状態の三値と、答えや照会結果の読み方は[業務副作用の設計の4章と5章](BUSINESS_EFFECT_LIFECYCLE_DESIGN_2026-10.md#5-不明な結果の解消)、同じ操作を別の操作として再送しない規則は[#2564の仕様](CRITICAL_HEADLESS_ISSUE_IMPLEMENTATION_SPEC_2026-11.md#3-2564同じ操作を別の操作として再送しない)が正本で、ここではこの経路に当てはめた形だけを示す。
 
-- 状態: **設計候補**。対応する実装は[#9390](https://github.com/hat47x/tei-platform/pull/9390)（取引内の権限確認）、[#9391](https://github.com/hat47x/tei-platform/pull/9391)（保存先の拒否の分類）、[#9433](https://github.com/hat47x/tei-platform/pull/9433)（結果の照会）で、この節を書いた時点ではどれも`main`に入っていない。この節は、#9433の実装と同じ変更として入れる。
+- 状態: **設計候補**。取引内の権限確認（[#9390](https://github.com/hat47x/tei-platform/pull/9390)）と、保存先の拒否の分類（[#9391](https://github.com/hat47x/tei-platform/pull/9391)）の実装は、2026-12-27に`main`に入った。結果の照会は[#9433](https://github.com/hat47x/tei-platform/pull/9433)の実装で、この節の照会・業務の流れ・記録のデータは、#9433と同じ変更として入れる。
 - 経路・ヘッダ・列・SQL、記録の行の状態、画面の表示は、[第一Web TargetのREADME](../../tools/reference-first-web-target/README.md#保存応答を受け取れなかったとき9415)が正本。
 
 ### 業務：答えが届かなかった人が、次に何をするか
