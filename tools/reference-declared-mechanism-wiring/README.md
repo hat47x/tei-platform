@@ -78,10 +78,18 @@ go run ./tools/reference-declared-mechanism-wiring -write-baseline tools/referen
 
 ### 水位を上げた記録
 
+同じパッケージの水位を上げるPRが2本並ぶと、同じ数を書いた時に基準のファイルは競合せずに通り、統合後に足りなくなる。
+記録は、同じパッケージの前の記録のすぐ後に書く。そうすれば、この一覧が競合して気づける。後から入る方が数を足し直す。
+
 - #8563: `internal/saveunit` 56→59（`EncodeKey`・`KeyText`・`KeyResource`）、`internal/standardadapter` 5→11（`UnsupportedKeyError` の `failure.Failure` 実装6メソッド）。
   `KeyResource` は参照Host（`tools/reference-first-web-target`）が行ごとの認可に使うが、測定の起点は `cmd/` だけなので数えられる。
   ほかはどれも本番で呼ばれるが、呼出し元が Store・`failure.Failure` の interface 経由で、この呼出しグラフが辿れない偽陽性。呼出しを足すためだけの呼出しは作らず、水位を上げた。
 - #9368: `internal/saveunit` 59→62（`CheckDefaultIsolation`・`ReadCommittedUnitOfWork`・`DetailDigestUnsupported`）。どれも偽陽性。
   1つ目は参照Hostの起動時検査（`tools/reference-first-web-target`、測定の起点の外）が呼び、残る2つは `PostgresDataExecutor.Execute` が呼ぶ（`Executor` の interface 経由で、このグラフが辿れない）。
+<<<<<<< cf62f0b660c453b88006e0a7d8541b68629534e8
 - #8350: `internal/saveunit` 62→63（`IsConcurrentAbort`）。`internal/command` の `saveRefusalCode` が呼ぶので、偽陽性。
+=======
+- #9368: `internal/saveunit` 62→63（`LockGuardedHeaders`）、`internal/standardadapter` 11→12（`Semantics`）。どちらも偽陽性。
+  1つ目は `PostgresStore.ApplyChanges` と `Adapter` の1行の書込みが呼び、2つ目は1つ目が `SemanticWorld` として呼ぶ（どれも interface 経由で、このグラフが辿れない）。
+>>>>>>> f569f7839e57f65d0fece8f3324e6e1cbde5aaa7
 - #9368: `internal/database/blankpadded` 0→3（`Columns`・`Text`・`Values`）。偽陽性。`CollectionAdapter` の保存と要約値の読取りが呼ぶ（adapterのメソッド経由で、このグラフが辿れない）。

@@ -46,6 +46,7 @@ import (
 	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/operations"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 )
@@ -399,7 +400,7 @@ func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, m
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("build insert for %s: %w", mapping.Table, err)
 	}
-	if _, err := a.exec(ctx, statement); err != nil {
+	if _, err := a.exec(ctx, statement, mapping, nil, bound); err != nil {
 		if a.Dialect.IsUniqueViolation(err) {
 			// A duplicate key is a declared business outcome, not a failure:
 			// the operation completed and refused the second row.
@@ -469,6 +470,7 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
+	key := slices.Clone(where)
 	if _, named := values[string(mapping.VersionAttribute)]; version != "" && named {
 		return capabilityinvoke.BusinessResult{}, versionAsValueError(mapping)
 	}
@@ -534,7 +536,7 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("build update for %s: %w", mapping.Table, err)
 	}
-	affected, err := a.exec(ctx, statement)
+	affected, err := a.exec(ctx, statement, mapping, key, assignments)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
@@ -690,13 +692,27 @@ func (a *Adapter) keyConditions(mapping persistence.Mapping, values map[string]a
 
 // exec runs one statement in its own transaction and reports how many rows it
 // changed. The transaction is per call: the adapter does not hold a connection
-// across calls and does not touch a second Data.
-func (a *Adapter) exec(ctx context.Context, statement sqlgen.SQL) (int64, error) {
+// across calls and does not write a second Data. It first locks the header of a
+// detail row whose set is compared; key is empty for a row that is created.
+func (a *Adapter) exec(ctx context.Context, statement sqlgen.SQL, mapping persistence.Mapping, key []sqlgen.Condition, written map[string]any) (int64, error) {
 	tx, err := a.Writer.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("begin write transaction: %w", err)
 	}
 	defer tx.Rollback()
+	// SQLite has no row lock; its one writer at a time is the serialization.
+	if _, locks := a.Dialect.(rowLockingDialect); locks {
+		row := saveunit.DetailRowWrite{
+			World: worldSemantics(a.World.Semantics), Mapping: mapping, MappingFor: a.mappingFor,
+			Placeholder: func(n int) (string, error) { return placeholderAt(a.Dialect, n) }, Written: written,
+		}
+		for _, condition := range key {
+			row.Key = append(row.Key, saveunit.ColumnValue{Column: condition.Column, Value: condition.Value})
+		}
+		if err := saveunit.LockGuardedHeaders(ctx, tx, row); err != nil {
+			return 0, fmt.Errorf("lock the header of the row in %s: %w", mapping.Table, err)
+		}
+	}
 	result, err := tx.ExecContext(ctx, statement.Statement, statement.Args...)
 	if err != nil {
 		return 0, fmt.Errorf("execute write on %s: %w", statement.Statement, err)
@@ -710,6 +726,10 @@ func (a *Adapter) exec(ctx context.Context, statement sqlgen.SQL) (int64, error)
 	}
 	return affected, nil
 }
+
+type worldSemantics []semantic.Namespace
+
+func (w worldSemantics) Semantics() []semantic.Namespace { return w }
 
 func columnForAttribute(mapping persistence.Mapping, attribute core.CanonicalID) (string, bool) {
 	for _, column := range mapping.Columns {

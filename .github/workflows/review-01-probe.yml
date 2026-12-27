@@ -1,0 +1,28 @@
+name: Limit over several lines through the Host (test only)
+on:
+  push:
+    branches: ['review/01-9137-limit-20261227']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEI_TEST_POSTGRES_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable
+      TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with: {go-version-file: go.mod}
+      - run: |
+          set -o pipefail
+          go test ./tools/reference-first-web-target -count=1 -timeout 15m -run 'TestReviewLimitOverLines' -v 2>&1 | tee /tmp/a.log | grep -E 'RESULT|^ *--- |_test.go:|^ok|^FAIL|^# |panic:|declared update' | cut -c1-900
