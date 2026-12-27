@@ -180,14 +180,15 @@ func TestSQLiteRebuildChangesTheDeclaredTypeAndKeepsTheRows(t *testing.T) {
 
 	statements := applyRebuild(t, db, before, rebuildDesired(desired))
 
-	// The rebuild is a unit: it turns enforcement off, renames the old table
-	// aside, creates the new one, copies, drops, checks, and turns it back on.
+	// The rebuild is a unit: it turns enforcement off, creates the new table
+	// under a temporary name, copies, drops the old one, renames the new one,
+	// checks, and turns it back on.
 	joined := strings.Join(statements, "\n")
 	if !strings.Contains(joined, "PRAGMA foreign_keys=OFF;") || !strings.Contains(joined, "PRAGMA foreign_key_check;") {
 		t.Fatalf("the rebuild statements do not carry the foreign-key cycle: %v", statements)
 	}
 	if !strings.Contains(joined, "_tei_new") {
-		t.Fatalf("the rebuild statements do not rename the old table aside: %v", statements)
+		t.Fatalf("the rebuild statements do not create the new table under a temporary name: %v", statements)
 	}
 
 	rows := rebuildRows(t, db)
