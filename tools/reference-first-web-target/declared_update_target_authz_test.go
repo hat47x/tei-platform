@@ -9,17 +9,20 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"tei/internal/core"
 	"tei/internal/operations"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
@@ -726,9 +729,60 @@ func TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogethe
 	}
 }
 
-// The label code is stored as int64 here, so "1" and "01" are one row. A rule
-// for that row authorizes it in either spelling, and no other row.
+// An int64 label code holds "1" and "01" as one row, and so do the other types
+// with several spellings. A rule for that row authorizes it in each of them, and
+// no other row.
 func TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling(t *testing.T) {
+	t.Run("int64", func(t *testing.T) {
+		normalHostKeySpellings(t, "int64", "bigint", "1", "10", []hostKeyTrial{
+			{"rule 1, key 1", "1", "1", "approved:2 draft:1", http.StatusOK},
+			{"rule 1, key 01", "1", "01", "approved:2 draft:1", http.StatusOK},
+			{"rule 1, key 10", "1", "10", "draft:1 draft:1", http.StatusForbidden},
+			{"rule 1, key 010", "1", "010", "draft:1 draft:1", http.StatusForbidden},
+		})
+	})
+	t.Run("decimal", func(t *testing.T) {
+		normalHostKeySpellings(t, "decimal", "numeric(10,2)", "1", "1.01", []hostKeyTrial{
+			{"rule 1, key 1.00", "1", "1.00", "approved:2 draft:1", http.StatusOK},
+			{"rule 1, key 1.01", "1", "1.01", "draft:1 draft:1", http.StatusForbidden},
+			// A rule under a former spelling stops until it is given again.
+			{"rule 1.00, key 1.00", "1.00", "1.00", "draft:1 draft:1", http.StatusForbidden},
+			{"rules 1.00 and 1, key 1.00", "1.00 1", "1.00", "approved:2 draft:1", http.StatusOK},
+			// A refusal under a former name stops too, and that opens the row.
+			{"rule 1, the embedding Host refuses 1.00", "1 !1.00", "1.00", "approved:2 draft:1", http.StatusOK},
+			{"rule 1, the embedding Host refuses 1", "1 !1", "1.00", "draft:1 draft:1", http.StatusForbidden},
+		})
+	})
+	t.Run("datetime-tz", func(t *testing.T) {
+		normalHostKeySpellings(t, "datetime-tz", "timestamptz", "2026-12-01T00:00:00Z", "2026-12-01T09:00:00Z", []hostKeyTrial{
+			{"rule UTC, key +09:00", "2026-12-01T00:00:00.000000Z", "2026-12-01T09:00:00+09:00", "approved:2 draft:1", http.StatusOK},
+			{"rule UTC, another moment", "2026-12-01T00:00:00.000000Z", "2026-12-01T09:00:00Z", "draft:1 draft:1", http.StatusForbidden},
+		})
+	})
+	t.Run("boolean", func(t *testing.T) {
+		normalHostKeySpellings(t, "boolean", "boolean", "true", "false", []hostKeyTrial{
+			{"rule true, key true", "true", "true", "draft:1 approved:2", http.StatusOK},
+			{"rule true, key false", "true", "false", "draft:1 draft:1", http.StatusForbidden},
+		})
+	})
+	t.Run("date", func(t *testing.T) {
+		normalHostKeySpellings(t, "date", "date", "2026-12-01", "2026-12-02", []hostKeyTrial{
+			{"rule 1 December, its key", "2026-12-01", "2026-12-01", "approved:2 draft:1", http.StatusOK},
+			{"rule 1 December, another day", "2026-12-01", "2026-12-02", "draft:1 draft:1", http.StatusForbidden},
+		})
+	})
+	t.Run("the generated page", theGeneratedPageSendsAKeyTheHostAuthorizes)
+}
+
+type hostKeyTrial struct {
+	name   string
+	grant  string // the key values of the rules; "!" marks one the embedding Host refuses
+	key    string
+	rows   string // in key order
+	status int
+}
+
+func normalHostKeySpellings(t *testing.T, storage, column, first, other string, trials []hostKeyTrial) {
 	db := normalStartDB(t)
 	normalStartLineTables(t, db)
 	root := shelfWorkspace(t, shelfShape{})
@@ -741,7 +795,7 @@ func TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling(t *testing.T) {
 	if strings.Count(string(raw), before) != 1 {
 		t.Fatalf("the mapping does not hold %q once", before)
 	}
-	if err := os.WriteFile(mapping, []byte(strings.Replace(string(raw), before, "label_code -> label_code storage int64", 1)), 0o644); err != nil {
+	if err := os.WriteFile(mapping, []byte(strings.Replace(string(raw), before, "label_code -> label_code storage "+storage, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.shelf_labels`) })
@@ -754,33 +808,39 @@ func TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling(t *testing.T) {
 		t.Fatal(err)
 	}
 	revision := sourceindex.ModelRevision(index)
-	for _, trial := range []struct {
-		name, grant, key, rows string
-		status                 int
-	}{
-		{"rule 1, key 1", "1", "1", "1:approved:2 10:draft:1", http.StatusOK},
-		{"rule 1, key 01", "1", "01", "1:approved:2 10:draft:1", http.StatusOK},
-		{"rule 1, key 10", "1", "10", "1:draft:1 10:draft:1", http.StatusForbidden},
-		{"rule 1, key 010", "1", "010", "1:draft:1 10:draft:1", http.StatusForbidden},
-	} {
+	for _, trial := range trials {
 		t.Run(trial.name, func(t *testing.T) {
 			for _, statement := range []string{
 				`drop table if exists public.shelf_labels`,
-				`create table public.shelf_labels (label_code bigint primary key, status varchar not null, row_version bigint not null)`,
-				`insert into public.shelf_labels values (1,'draft',1), (10,'draft',1)`,
+				`create table public.shelf_labels (label_code ` + column + ` primary key, status varchar not null, row_version bigint not null)`,
+				`insert into public.shelf_labels values ('` + first + `','draft',1), ('` + other + `','draft',1)`,
 			} {
 				if _, err := db.Exec(statement); err != nil {
 					t.Fatal(err)
 				}
 			}
 			configPath, authzPath, sessionKey, csrfIssuer := shelfConfig(t, root)
-			appendRule(t, authzPath, "ORDER_EDITOR", shelfOperation, shelfResource+trial.grant)
+			refused := map[string]bool{}
+			for _, value := range strings.Fields(trial.grant) {
+				if name, no := strings.CutPrefix(value, "!"); no {
+					refused[shelfResource+name] = true
+					continue
+				}
+				appendRule(t, authzPath, "ORDER_EDITOR", shelfOperation, shelfResource+value)
+			}
 			address := freeLoopbackAddress(t)
 			t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan error, 1)
 			go func() {
-				done <- runCombinedWebTargetWithHost(ctx, webHostWiring{}, []string{
+				done <- runCombinedWebTargetWithHost(ctx, webHostWiring{
+					hostEffect: func(_ context.Context, _, resource string) error {
+						if refused[resource] {
+							return errHostEffectDenied
+						}
+						return nil
+					},
+				}, []string{
 					"-workspace", root, "-application", "order_entry",
 					"-baseline-id", testBaselineID, "-baseline-revision", testBaselineRevision,
 					"-target-revision", testTargetRevision, "-listen", address,
@@ -803,7 +863,7 @@ func TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling(t *testing.T) {
 			got := shelfPost(t, "http://"+address+"/shelf-labels/approve", sessionKey, csrfIssuer, "editor",
 				map[string]any{"label_code": trial.key, "expectedVersion": "1", "workspaceRevision": revision})
 			var rows string
-			if err := db.QueryRow(`select string_agg(label_code || ':' || status || ':' || row_version, ' ' order by label_code) from public.shelf_labels`).Scan(&rows); err != nil {
+			if err := db.QueryRow(`select string_agg(status || ':' || row_version, ' ' order by label_code) from public.shelf_labels`).Scan(&rows); err != nil {
 				t.Fatal(err)
 			}
 			t.Logf("OBS %s: status=%d code=%s rows=%s", trial.name, got.status, got.answer.Code, rows)
@@ -812,4 +872,160 @@ func TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling(t *testing.T) {
 			}
 		})
 	}
+}
+
+var rowSelectionLink = regexp.MustCompile(`href="([^"]*selected=[^"]*)"`)
+
+// The page writes a row's key in its own spelling. Saving the row it shows must
+// reach that row under the rule given for the one spelling (#8563).
+func theGeneratedPageSendsAKeyTheHostAuthorizes(t *testing.T) {
+	build := buildDetailGuardBinaries(t)
+	t.Setenv("TZ", "Asia/Tokyo") // the application writes a moment in its own zone
+	for _, scene := range []struct{ semantic, storage, column, stored, shown, granted string }{
+		{"std.decimal", "decimal", "numeric(10,2)", "1", "1.00", "1"},
+		{"std.datetime", "datetime-tz", "timestamptz", "2026-12-01T00:00:00Z", "2026-12-01T09:00:00+09:00", "2026-12-01T00:00:00.000000Z"},
+		{"std.boolean", "boolean", "boolean", "true", "true", "true"},
+	} {
+		t.Run(scene.storage, func(t *testing.T) {
+			// A connection keeps the plan of the table it saw, so each type has its own.
+			db := normalStartDB(t)
+			normalStartLineTables(t, db)
+			t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.shelf_labels`) })
+			root := keyPageWorkspace(t, scene.semantic, scene.storage)
+			loaded, err := workspace.Load(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			index, err := workspace.BuildSourceIndex(root, loaded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(shelfOperation))
+			if err != nil {
+				t.Fatal(err)
+			}
+			app := generateKeyPage(t, build.cli, root)
+			for grant, want := range map[string]string{scene.granted: "200 approved:2", "other": "403 draft:1"} {
+				for _, statement := range []string{
+					`drop table if exists public.shelf_labels`,
+					`create table public.shelf_labels (label_code ` + scene.column + ` primary key, status varchar not null, row_version bigint not null)`,
+					`insert into public.shelf_labels values ('` + scene.stored + `','draft',1)`,
+				} {
+					detailGuardExec(t, db, statement)
+				}
+				configPath, authzPath, sessionKey, csrfIssuer := shelfConfig(t, root)
+				appendRule(t, authzPath, "ORDER_EDITOR", shelfOperation, shelfResource+grant)
+				wiring, err := buildDeclaredUpdateWiring(configPath, "order_entry", loaded, root,
+					legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				server := httptest.NewServer(wiring.Handler)
+				t.Cleanup(server.Close)
+				host := guardWiringFixture{update: update, sessionKey: sessionKey, csrfIssuer: csrfIssuer, revision: sourceindex.ModelRevision(index)}
+				chain := startDetailGuardApp(t, app, detailGuardHost{address: strings.TrimPrefix(server.URL, "http://")})
+
+				link := rowSelectionLink.FindStringSubmatch(detailGuardPage(t, chain.appURL+"/"))
+				if link == nil {
+					t.Fatal("the page offers no row")
+				}
+				form := detailGuardFormBody.FindStringSubmatch(detailGuardPage(t, chain.appURL+"/"+strings.TrimPrefix(html.UnescapeString(link[1]), "/")))
+				if form == nil {
+					t.Fatal("the row offers no form")
+				}
+				var body map[string]any
+				if err := json.Unmarshal([]byte(html.UnescapeString(form[1])), &body); err != nil {
+					t.Fatal(err)
+				}
+				code, answer := host.send(t, chain.appURL, body)
+				var row string
+				if err := db.QueryRow(`select status || ':' || row_version from public.shelf_labels`).Scan(&row); err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("OBS rule %s, the page sends %v: %d %s, row %s", grant, body["label_code"], code, answer.Code, row)
+				wantCode := http.StatusOK
+				if strings.HasPrefix(want, "403") {
+					wantCode = http.StatusForbidden
+				}
+				if body["label_code"] != scene.shown || code != wantCode || row != want[4:] {
+					t.Errorf("rule %s: the page sends %v, got %d %s %+v, want %s and %s", grant, body["label_code"], code, row, answer, scene.shown, want)
+				}
+			}
+		})
+	}
+}
+
+// keyPageWorkspace offers the shelf labels on a list, keyed by one type.
+func keyPageWorkspace(t *testing.T, semantic, storage string) string {
+	t.Helper()
+	root := shelfWorkspace(t, shelfShape{})
+	for path, edits := range map[string][]string{
+		"databases/sales-core/persistence/shelf-label.tei": {"label_code -> label_code storage varchar", "label_code -> label_code storage " + storage},
+		"semantic/sales/shelf.tei": {
+			"attribute labelCode type sales.label_code", "attribute labelCode type " + semantic,
+			"input label_code sales.label_code", "input label_code " + semantic,
+			// A list needs a rule of its own.
+			"capability sales.shelf_label.approve", "validation sales.shelf_label.version_positive positive {\n    attribute sales.shelf_label.version\n}\n\ncapability sales.shelf_label.approve"},
+		"applications/order-entry/application.tei": {"    uses validation sales.order_line.quantity_positive\n",
+			"    uses validation sales.order_line.quantity_positive\n    uses validation sales.shelf_label.version_positive\n"},
+		"databases/sales-core/contracts/shelf-label.tei": {"    read sales.shelf_label\n",
+			"    read sales.shelf_label\n    query list_all {\n        result sales.shelf_label many\n    }\n"},
+	} {
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		for i := 0; i < len(edits); i += 2 {
+			if strings.Count(text, edits[i]) != 1 {
+				t.Fatalf("%s does not hold %q exactly once", path, edits[i])
+			}
+			text = strings.Replace(text, edits[i], edits[i+1], 1)
+		}
+		if err := os.WriteFile(full, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, text := range map[string]string{
+		"shelf-label-list.sql": "SELECT label_code, status, row_version FROM public.shelf_labels ORDER BY label_code;\n",
+		"shelf-label-list.tei": `contract-query-sql-realization {
+    database sales_core
+    contract sales_core.shelf_label
+    query list_all
+    sql postgres file "shelf-label-list.sql"
+    result {
+        column label_code -> sales.shelf_label.label_code
+        column status -> sales.shelf_label.status
+        column row_version -> sales.shelf_label.version
+    }
+}
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(root, "databases", "sales-core", "query-realizations", name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func generateKeyPage(t *testing.T, cli, root string) string {
+	t.Helper()
+	dest := filepath.Join(t.TempDir(), "app")
+	out, err := exec.Command(cli, "target", "-workspace", root, "-out", dest, "-module", "example.com/key-page-proof",
+		"-reader", "sales_core/sales_core.shelf_label/list_all/sql/postgres",
+		"-operation", shelfOperation, "-build", "-no-checkout").CombinedOutput()
+	var envelope struct {
+		Result struct {
+			BinaryPath string `json:"binaryPath"`
+		} `json:"result"`
+	}
+	if err != nil || json.Unmarshal(out, &envelope) != nil || envelope.Result.BinaryPath == "" {
+		t.Fatalf("tei target: %v\n%s", err, out)
+	}
+	binary := filepath.Join(dest, envelope.Result.BinaryPath)
+	if err := os.Chmod(binary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return binary
 }
