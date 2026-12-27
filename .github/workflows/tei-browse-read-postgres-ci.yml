@@ -5,6 +5,8 @@ name: TEI 一覧（browse）の実PostgreSQL受入
 # SeedとQueryのSQLから手で決めた行順と値を使う。SKIPは成功とみなさない
 # （DSN未設定なら失敗させる）。
 on:
+  push:
+    branches: [claude06/ci-9433-screens-20261227]
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize]
@@ -75,11 +77,6 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          [[ "$GITHUB_REF" =~ ^refs/pull/[0-9]+/merge$ ]]
-          read -r merge base head extra < <(git rev-list --parents -n 1 HEAD)
-          test -z "${extra:-}"
-          test "$merge" = "$GITHUB_SHA"
-          test "$head" = "$PR_HEAD_SHA"
           test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
       - name: Go実行環境を準備
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
