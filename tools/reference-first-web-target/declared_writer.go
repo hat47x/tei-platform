@@ -27,11 +27,20 @@ func matchesDeclaredWriter(header http.Header, expected string) bool {
 	return len(values) == 1 && values[0] == expected
 }
 
+// writerTargetMismatch carries a FailureCode because the Host log shows codes,
+// not the text of an error it does not know.
+type writerTargetMismatch struct{}
+
+func (writerTargetMismatch) FailureCode() string { return "WRITER_TARGET_MISMATCH" }
+func (e writerTargetMismatch) Error() string {
+	return e.FailureCode() + ": the selected writable PostgreSQL database could not be verified"
+}
+
 // A successful startup ping does not cover a replacement connection. Check the
 // server on the actual physical connection before first use and every checkout.
 // No DSN or discovered identity is returned to the caller.
 func openDeclaredWriter(dsn, database, systemID string) (*sql.DB, error) {
-	mismatch := errors.New("WRITER_TARGET_MISMATCH: the selected writable PostgreSQL database could not be verified")
+	mismatch := writerTargetMismatch{}
 	if dsn == "" || database == "" || systemID == "" {
 		return nil, mismatch
 	}

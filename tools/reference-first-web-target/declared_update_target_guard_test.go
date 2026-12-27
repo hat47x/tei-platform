@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1021,6 +1022,11 @@ func TestDeclaredWriterRejectsIncompletePhysicalIdentity(t *testing.T) {
 		db, err := openDeclaredWriter(in[0], in[1], in[2])
 		if db != nil || err == nil || !strings.Contains(err.Error(), "WRITER_TARGET_MISMATCH") || strings.Contains(err.Error(), "private") {
 			t.Fatal("expected a refusal without connection fragments")
+		}
+		// A connection opened later meets the same refusal inside a permission read.
+		reason := webcomposition.LogReason(fmt.Errorf("%w: %w", webcomposition.ErrTargetPermissionUnavailable, err))
+		if !strings.Contains(reason, "WRITER_TARGET_MISMATCH") || strings.Contains(reason, "private") {
+			t.Fatalf("the Host log must name the refusal: %q", reason)
 		}
 	}
 }

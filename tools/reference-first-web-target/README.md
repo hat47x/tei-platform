@@ -341,5 +341,5 @@ Hostの既存の `-declared-update-config` に次の3項目を一緒に指定す
 
 - 書込可能なAlias、Environmentのbind、Instanceの定義とProvider、Mappingが示すDataを照合する。キー・版・変更列・親の条件・CommandとStoreには選んだ経路を渡す。生成時のWorkspace版は原本全体から作り、明示指定を生成入力の指紋に含める。
 - 生成物は受信した `X-Tei-Writer` を取り除き、自身の固定値だけをHostへ渡す。Hostは認証・認可を行い、設定との不一致や重複を409 `WRITER_MISMATCH` で拒否する。この照合値は権限を与えない。中継とHostの通信は信頼できる経路に限定し、通常の認証・CSRF・対象認可を維持する。
-- 接続はHostの `TEI_WEB_READ_PG_DSN` を使用する。明示した更新用のプールで、物理接続の新設時と再貸出時にDB名、`pg_catalog.pg_control_system()` の識別子、リカバリ中でないこと、書込可否を確認する。照合権限がなければ拒否する。スーパーユーザー権限は要求しない。起動時に確認できなければ `WRITER_TARGET_MISMATCH` で停止する。
+- 接続はHostの `TEI_WEB_READ_PG_DSN` を使用する。明示した更新用のプールで、物理接続の新設時と再貸出時にDB名、`pg_catalog.pg_control_system()` の識別子、リカバリ中でないこと、書込可否を確認する。照合権限がなければ拒否する。スーパーユーザー権限は要求しない。起動時に確認できなければ `WRITER_TARGET_MISMATCH` で停止する。稼働中に確認できなければ、更新前に断る。応答では接続先の違いと知らせず、Hostのログに `WRITER_TARGET_MISMATCH` を残す。
 - この実装範囲は同じDB定義のReaderと一つの標準update、直接接続したPostgreSQL。明細の注文範囲はスキーマ修飾した表、業務キー、親を表すRelation Storageが必要。生成Readerの実接続、Tenant分離、複製元と同じ識別子を持つ物理コピー、接続の途中で宛先を変えるプロキシは別の照合を要する。結果不明時は再送せず、元の対象での照会に進む（#9415）。
