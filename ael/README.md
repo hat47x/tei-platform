@@ -7,7 +7,7 @@
 - 採用した検査設計と限界: [plan/design/AEL_TEI_SELF_DEVELOPMENT_ADOPTION_2026-12.md](../plan/design/AEL_TEI_SELF_DEVELOPMENT_ADOPTION_2026-12.md)
 - 実装: [`internal/ael`](../internal/ael)、CLI: [`cmd/tei/cli_ael.go`](../cmd/tei/cli_ael.go)
 
-`tei ael check`は宣言とGoソースを読み、`tei ael verify`は宣言したcommand条件を実行します。健康確認はcheckを常時、verifyをCI（`TEI_AEL_VERIFY=1`）で実行します。宣言を変えるときは、宣言・このREADME・`docs/ael.md`・試験を同じ変更で更新します。
+`tei ael check`は宣言とGoソースを読み、`tei ael verify`は宣言したcommand条件を実行します。健康確認はcheckを常時、verifyをCI（`TEI_AEL_VERIFY=1`）で実行します。宣言を変えるときは、意味を固定する試験も同じ変更で直します。このREADMEと`docs/ael.md`は、理由や使い方の説明が変わる場合だけ同じ変更で直します。
 
 ## 振る舞い仕様（README駆動BDD）
 
@@ -88,6 +88,6 @@
 }
 ```
 
-`domain → reference` の構成単位間の許可は、参照実装を比較対象とする試験に必要です。別の制約 `domain-must-not-import-reference-in-non-test-files` により、`domain` の非テストGoファイルから `tei/reference` 以下へのimportを拒否します。A1はこの制約を適用した実リポジトリで、既存の試験用importを許す側も確認します。
+`domain → reference` の構成単位間の許可は、参照実装を比較対象とする試験に必要です。別の制約 `domain-must-not-import-reference-in-non-test-files` と `domain-must-not-import-examples-in-non-test-files` により、`domain` の非テストGoファイルから `tei/reference` 以下と `tei/examples` 以下へのimportを拒否します。A1はこの制約を適用した実リポジトリで、既存の試験用importを許す側も確認します。
 
 検査は読み取り専用です。A1は「この版・この環境で宣言とソースが一致した」ことだけを述べ、意味受理やOwnerの判断ではありません。Windowsでは`verify`のcommand条件を実行できない場合があるため、このBDDは静的検査（check）だけを対象にしています。
