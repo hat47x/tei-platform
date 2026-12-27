@@ -1,3 +1,0 @@
-pattern library_desk.loan_record header-detail {
-    relation lib.loan.items
-}

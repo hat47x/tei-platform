@@ -242,13 +242,6 @@
       ]
     },
     {
-      "workflow": "tei-browse-read-postgres-ci.yml",
-      "pattern": "^TestViewReferenceHonoursResultCardinalityOnRealPostgreSQL$",
-      "tests": [
-        "TestViewReferenceHonoursResultCardinalityOnRealPostgreSQL"
-      ]
-    },
-    {
       "workflow": "tei-composition-go-node-integration.yml",
       "pattern": "^TestE(22|24|26|33|37)",
       "tests": [
@@ -577,10 +570,11 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring$|^TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput$|^TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredDetailGuardComparesDaysAndMoments$|^TestTheDeclaredDetailGuardComparesFixedLengthText$|^TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheDetailGuardAndThePermissionCheckShareOneSave$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartConfirmsThePermissionInsideTheSave$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$|^TestTheSaveConfirmsTheAuthorityInItsOwnTransaction$",
+      "pattern": "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused$|^TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring$|^TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput$|^TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredDetailGuardComparesDaysAndMoments$|^TestTheDeclaredDetailGuardComparesFixedLengthText$|^TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheDetailGuardAndThePermissionCheckShareOneSave$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartConfirmsThePermissionInsideTheSave$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalHostStartServesADeclaredCreatePage$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$|^TestTheSaveConfirmsTheAuthorityInItsOwnTransaction$",
       "tests": [
         "TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate",
         "TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused",
+        "TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart",
         "TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether",
         "TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring",
         "TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput",
@@ -606,6 +600,7 @@
         "TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank",
         "TestTheNormalHostStartConfirmsThePermissionInsideTheSave",
         "TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates",
+        "TestTheNormalHostStartServesADeclaredCreatePage",
         "TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow",
         "TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched",
         "TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp",
@@ -615,70 +610,6 @@
         "TestTheSaveConfirmsTheAuthorityInItsOwnTransaction"
       ],
       "package": "tools/reference-first-web-target"
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestShownDigestLeftOutIsNotRefusedByTheSaveUnit$|^TestShownEmptySet$|^TestShownLineValuesByType$|^TestShownLinesAndAWriterThatLeavesTheHeaderAlone$|^TestShownLinesAndAnAttachUnderAForeignKey$|^TestShownLinesAndDigestMustComeFromOneSnapshot$|^TestShownLinesGuardAHeaderWithoutAVersion$|^TestShownReadCannotTakeTheHeaderLock$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$",
-      "tests": [
-        "TestABlankPaddedColumnIsReadWithoutItsPadding",
-        "TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute",
-        "TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown",
-        "TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath",
-        "TestAnExtraPhysicalColumnDoesNotReachTheDigest",
-        "TestHeaderOnlyUpdateComparesTheLinesThatWereShown",
-        "TestPostgresRecordsAConfirmedResult",
-        "TestPostgresSaveUnitAgainstIsolatedPostgres",
-        "TestShownDigestLeftOutIsNotRefusedByTheSaveUnit",
-        "TestShownEmptySet",
-        "TestShownLineValuesByType",
-        "TestShownLinesAndAWriterThatLeavesTheHeaderAlone",
-        "TestShownLinesAndAnAttachUnderAForeignKey",
-        "TestShownLinesAndDigestMustComeFromOneSnapshot",
-        "TestShownLinesGuardAHeaderWithoutAVersion",
-        "TestShownReadCannotTakeTheHeaderLock",
-        "TestTheDetailDigestRefusesAParentThatDoesNotExist",
-        "TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize",
-        "TestTheExactTextCastIsWhatTheCanonicalFormTakes",
-        "TestTheGenericStoreDigestsADateAndJSONDetailAttribute",
-        "TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage",
-        "TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet"
-      ],
-      "package": "internal/saveunit"
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestABlankPaddedColumnReadsTheSameThroughEveryPath$|^TestAPartialListReadShowsTypedKeyAndVersionWithoutClaimingCompleteCoverage$|^TestFilterInitialBindingChangesOnlyTheScreenConsumer$|^TestGeneratedRelationsOnAPartialReaderDoNotClaimAWholeRelation$|^TestTheCompleteReaderScreenReportsCompleteCoverage$|^TestTheGeneratedAppFromAnOlderWorkspaceIsRefusedByTheHost$|^TestTheGeneratedAppSavesTheDeclaredLineThroughTheHostSession$|^TestTheGeneratedApplicationAgreesWithTheProductReadPath$|^TestTheGeneratedApplicationAnswersAnyRowComparisons$|^TestTheGeneratedApplicationAnswersDayRowComparisons$|^TestTheGeneratedApplicationAnswersNoOverlap$|^TestTheGeneratedApplicationAnswersPresenceRowOperators$|^TestTheGeneratedApplicationAnswersRangeRowComparisons$|^TestTheGeneratedApplicationAnswersRelationUnique$|^TestTheGeneratedApplicationAnswersRowComparisons$|^TestTheGeneratedApplicationAnswersTextRowOperators$|^TestTheGeneratedApplicationAnswersTruthRowOperators$|^TestTheGeneratedApplicationAnswersUnaryRowOperators$|^TestTheGeneratedApplicationReadsRealRows$|^TestTheGeneratedApplicationRefusesADuplicatedResultColumn$|^TestTheGeneratedApplicationRefusesAMissingRequiredInput$|^TestTheGeneratedApplicationRefusesAnotherDatabase$|^TestTheGeneratedApplicationRefusesWithoutAConnectionString$|^TestTheGeneratedIdentityKeyAndVersionDriveTheExistingCommandPrecondition$|^TestTheGeneratedSaveRouteNeedsAHostAndNeverResends$|^TestTheGeneratedServerReadsRealRowsOverHTTP$|^TestTheGeneratedServerWithoutAReaderOffersNoRead$|^TestTheListScreenShowsItsSettingsDerivedDefaultAndKeepsExplicitFrom$",
-      "tests": [
-        "TestABlankPaddedColumnReadsTheSameThroughEveryPath",
-        "TestAPartialListReadShowsTypedKeyAndVersionWithoutClaimingCompleteCoverage",
-        "TestFilterInitialBindingChangesOnlyTheScreenConsumer",
-        "TestGeneratedRelationsOnAPartialReaderDoNotClaimAWholeRelation",
-        "TestTheCompleteReaderScreenReportsCompleteCoverage",
-        "TestTheGeneratedAppFromAnOlderWorkspaceIsRefusedByTheHost",
-        "TestTheGeneratedAppSavesTheDeclaredLineThroughTheHostSession",
-        "TestTheGeneratedApplicationAgreesWithTheProductReadPath",
-        "TestTheGeneratedApplicationAnswersAnyRowComparisons",
-        "TestTheGeneratedApplicationAnswersDayRowComparisons",
-        "TestTheGeneratedApplicationAnswersNoOverlap",
-        "TestTheGeneratedApplicationAnswersPresenceRowOperators",
-        "TestTheGeneratedApplicationAnswersRangeRowComparisons",
-        "TestTheGeneratedApplicationAnswersRelationUnique",
-        "TestTheGeneratedApplicationAnswersRowComparisons",
-        "TestTheGeneratedApplicationAnswersTextRowOperators",
-        "TestTheGeneratedApplicationAnswersTruthRowOperators",
-        "TestTheGeneratedApplicationAnswersUnaryRowOperators",
-        "TestTheGeneratedApplicationReadsRealRows",
-        "TestTheGeneratedApplicationRefusesADuplicatedResultColumn",
-        "TestTheGeneratedApplicationRefusesAMissingRequiredInput",
-        "TestTheGeneratedApplicationRefusesAnotherDatabase",
-        "TestTheGeneratedApplicationRefusesWithoutAConnectionString",
-        "TestTheGeneratedIdentityKeyAndVersionDriveTheExistingCommandPrecondition",
-        "TestTheGeneratedSaveRouteNeedsAHostAndNeverResends",
-        "TestTheGeneratedServerReadsRealRowsOverHTTP",
-        "TestTheGeneratedServerWithoutAReaderOffersNoRead",
-        "TestTheListScreenShowsItsSettingsDerivedDefaultAndKeepsExplicitFrom"
-      ],
-      "package": "internal/targetgen"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
@@ -820,6 +751,34 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestShownDigestLeftOutIsNotRefusedByTheSaveUnit$|^TestShownEmptySet$|^TestShownLineValuesByType$|^TestShownLinesAndAWriterThatLeavesTheHeaderAlone$|^TestShownLinesAndAnAttachUnderAForeignKey$|^TestShownLinesAndDigestMustComeFromOneSnapshot$|^TestShownLinesGuardAHeaderWithoutAVersion$|^TestShownReadCannotTakeTheHeaderLock$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$",
+      "tests": [
+        "TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute",
+        "TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown",
+        "TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath",
+        "TestAnExtraPhysicalColumnDoesNotReachTheDigest",
+        "TestHeaderOnlyUpdateComparesTheLinesThatWereShown",
+        "TestPostgresRecordsAConfirmedResult",
+        "TestPostgresSaveUnitAgainstIsolatedPostgres",
+        "TestShownDigestLeftOutIsNotRefusedByTheSaveUnit",
+        "TestShownEmptySet",
+        "TestShownLineValuesByType",
+        "TestShownLinesAndAWriterThatLeavesTheHeaderAlone",
+        "TestShownLinesAndAnAttachUnderAForeignKey",
+        "TestShownLinesAndDigestMustComeFromOneSnapshot",
+        "TestShownLinesGuardAHeaderWithoutAVersion",
+        "TestShownReadCannotTakeTheHeaderLock",
+        "TestTheDetailDigestRefusesAParentThatDoesNotExist",
+        "TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize",
+        "TestTheExactTextCastIsWhatTheCanonicalFormTakes",
+        "TestTheGenericStoreDigestsADateAndJSONDetailAttribute",
+        "TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage",
+        "TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet"
+      ],
+      "package": "internal/saveunit"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestADeclarationEditedAfterItRanIsRefusedAsDivergence$|^TestADestructiveVersionFromAnEmptyDatabaseNeedsNoNaming$|^TestAFailedDeclarationRecordsNothing$|^TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice$|^TestAnInstructionOnlyEditIsADifferentVersion$|^TestCLIViewCommandCannotWriteADeclaredTransitionWithoutItsFixedBinding$|^TestConnectionTargetSelectsBeforeReadingSecrets$|^TestConnectionTargetSiblingInstances$|^TestDatabaseReconcileReadsTheRecordFromTheDatabase$|^TestDatabaseReconcileRefusesBothHistorySources$|^TestDatabaseReconcileReportsAHistoryFromAnotherServer$|^TestDeclaredMigrationTransactionBoundary$|^TestDeclaredVerifyBeforeRecording$|^TestDeclaredVerifyLegacyHistory$|^TestMigrationStatementBoundaries$|^TestRunPlanStepCannotWriteADeclaredTransition$",
       "tests": [
         "TestADeclarationEditedAfterItRanIsRefusedAsDivergence",
@@ -863,6 +822,40 @@
         "TestWithoutADeclaredBoundaryTheOperationIsRefused"
       ],
       "package": "internal/concern/pgunit"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestAPartialListReadShowsTypedKeyAndVersionWithoutClaimingCompleteCoverage$|^TestFilterInitialBindingChangesOnlyTheScreenConsumer$|^TestGeneratedRelationsOnAPartialReaderDoNotClaimAWholeRelation$|^TestTheCompleteReaderScreenReportsCompleteCoverage$|^TestTheGeneratedAppFromAnOlderWorkspaceIsRefusedByTheHost$|^TestTheGeneratedAppSavesTheDeclaredLineThroughTheHostSession$|^TestTheGeneratedApplicationAgreesWithTheProductReadPath$|^TestTheGeneratedApplicationAnswersAnyRowComparisons$|^TestTheGeneratedApplicationAnswersDayRowComparisons$|^TestTheGeneratedApplicationAnswersNoOverlap$|^TestTheGeneratedApplicationAnswersPresenceRowOperators$|^TestTheGeneratedApplicationAnswersRangeRowComparisons$|^TestTheGeneratedApplicationAnswersRelationUnique$|^TestTheGeneratedApplicationAnswersRowComparisons$|^TestTheGeneratedApplicationAnswersTextRowOperators$|^TestTheGeneratedApplicationAnswersTruthRowOperators$|^TestTheGeneratedApplicationAnswersUnaryRowOperators$|^TestTheGeneratedApplicationReadsRealRows$|^TestTheGeneratedApplicationRefusesADuplicatedResultColumn$|^TestTheGeneratedApplicationRefusesAMissingRequiredInput$|^TestTheGeneratedApplicationRefusesAnotherDatabase$|^TestTheGeneratedApplicationRefusesWithoutAConnectionString$|^TestTheGeneratedIdentityKeyAndVersionDriveTheExistingCommandPrecondition$|^TestTheGeneratedSaveRouteNeedsAHostAndNeverResends$|^TestTheGeneratedServerReadsRealRowsOverHTTP$|^TestTheGeneratedServerWithoutAReaderOffersNoRead$|^TestTheListScreenShowsItsSettingsDerivedDefaultAndKeepsExplicitFrom$",
+      "tests": [
+        "TestAPartialListReadShowsTypedKeyAndVersionWithoutClaimingCompleteCoverage",
+        "TestFilterInitialBindingChangesOnlyTheScreenConsumer",
+        "TestGeneratedRelationsOnAPartialReaderDoNotClaimAWholeRelation",
+        "TestTheCompleteReaderScreenReportsCompleteCoverage",
+        "TestTheGeneratedAppFromAnOlderWorkspaceIsRefusedByTheHost",
+        "TestTheGeneratedAppSavesTheDeclaredLineThroughTheHostSession",
+        "TestTheGeneratedApplicationAgreesWithTheProductReadPath",
+        "TestTheGeneratedApplicationAnswersAnyRowComparisons",
+        "TestTheGeneratedApplicationAnswersDayRowComparisons",
+        "TestTheGeneratedApplicationAnswersNoOverlap",
+        "TestTheGeneratedApplicationAnswersPresenceRowOperators",
+        "TestTheGeneratedApplicationAnswersRangeRowComparisons",
+        "TestTheGeneratedApplicationAnswersRelationUnique",
+        "TestTheGeneratedApplicationAnswersRowComparisons",
+        "TestTheGeneratedApplicationAnswersTextRowOperators",
+        "TestTheGeneratedApplicationAnswersTruthRowOperators",
+        "TestTheGeneratedApplicationAnswersUnaryRowOperators",
+        "TestTheGeneratedApplicationReadsRealRows",
+        "TestTheGeneratedApplicationRefusesADuplicatedResultColumn",
+        "TestTheGeneratedApplicationRefusesAMissingRequiredInput",
+        "TestTheGeneratedApplicationRefusesAnotherDatabase",
+        "TestTheGeneratedApplicationRefusesWithoutAConnectionString",
+        "TestTheGeneratedIdentityKeyAndVersionDriveTheExistingCommandPrecondition",
+        "TestTheGeneratedSaveRouteNeedsAHostAndNeverResends",
+        "TestTheGeneratedServerReadsRealRowsOverHTTP",
+        "TestTheGeneratedServerWithoutAReaderOffersNoRead",
+        "TestTheListScreenShowsItsSettingsDerivedDefaultAndKeepsExplicitFrom"
+      ],
+      "package": "internal/targetgen"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
@@ -1046,7 +1039,7 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestBatchedRelationQueryPostgresIntegration$|^TestCompositeKeyRelationQueryPostgresIntegration$|^TestDatabaseFunctionCallPostgresIntegration$|^TestFilteredSortedPagedRelationQueryPostgresIntegration$|^TestManyToManyRelationQueryPostgresIntegration$|^TestRelationQueryPostgresIntegration$|^TestTheRunnerReadsABlankPaddedColumnWithoutItsPadding$|^TestTwoStepRelationQueryPostgresIntegration$",
+      "pattern": "^TestBatchedRelationQueryPostgresIntegration$|^TestCompositeKeyRelationQueryPostgresIntegration$|^TestDatabaseFunctionCallPostgresIntegration$|^TestFilteredSortedPagedRelationQueryPostgresIntegration$|^TestManyToManyRelationQueryPostgresIntegration$|^TestRelationQueryPostgresIntegration$|^TestTwoStepRelationQueryPostgresIntegration$",
       "tests": [
         "TestBatchedRelationQueryPostgresIntegration",
         "TestCompositeKeyRelationQueryPostgresIntegration",
@@ -1054,7 +1047,6 @@
         "TestFilteredSortedPagedRelationQueryPostgresIntegration",
         "TestManyToManyRelationQueryPostgresIntegration",
         "TestRelationQueryPostgresIntegration",
-        "TestTheRunnerReadsABlankPaddedColumnWithoutItsPadding",
         "TestTwoStepRelationQueryPostgresIntegration"
       ],
       "package": "internal/driver/queryruntime/postgres"
@@ -1086,6 +1078,18 @@
         "TestCrossDBConstraintClassificationAgrees"
       ],
       "package": "internal/database/sqlgen"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres$|^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$|^TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues$",
+      "tests": [
+        "TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres",
+        "TestThePostgresExecutorRefusesADuplicateCandidateKey",
+        "TestThePostgresExecutorRefusesAnImmutableChange",
+        "TestThePostgresExecutorRefusesAnOutOfDomainValue",
+        "TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues"
+      ],
+      "package": "internal/command"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
@@ -1385,16 +1389,6 @@
         "TestTheDigestReadAnswersForAGuardedCapability",
         "TestTheDigestReadRefusesAnUnguardedCapability"
       ]
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$",
-      "tests": [
-        "TestThePostgresExecutorRefusesADuplicateCandidateKey",
-        "TestThePostgresExecutorRefusesAnImmutableChange",
-        "TestThePostgresExecutorRefusesAnOutOfDomainValue"
-      ],
-      "package": "internal/command"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
@@ -1875,8 +1869,6 @@
   "requiredByWorkflow": {
     "tei-postgres-unrun-suites-ci.yml": [
       "TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate",
-      "TestABlankPaddedColumnIsReadWithoutItsPadding",
-      "TestABlankPaddedColumnReadsTheSameThroughEveryPath",
       "TestABlankPaddedDetailKeyFindsItsStoredRow",
       "TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused",
       "TestAColumnWhoseInputComesFromAnotherAttributeIsAPartialRead",
@@ -1893,6 +1885,7 @@
       "TestACrossSourceAssignmentIsReadByTheEvaluator/order_1002",
       "TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn",
       "TestADayRuleDecidesRealPostgresRows",
+      "TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart",
       "TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether",
       "TestADestructiveVersionFromAnEmptyDatabaseNeedsNoNaming",
       "TestADetailSaveAdvancesTheDeclaredVersions",
@@ -2083,6 +2076,7 @@
       "TestEnvironmentDateInputReadsRealPostgresRows/2026-04-01",
       "TestEnvironmentDateInputReadsRealPostgresRows/2026-05-01",
       "TestEnvironmentReportsWhetherTheDeclarationWasChecked",
+      "TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres",
       "TestExistentialPresenceRulesDecidePartialReadsFromPostgres",
       "TestExpectedStateAllowsTheSecondWriterAfterAReRead",
       "TestExpectedStateStopsTheSecondWriter",
@@ -2351,11 +2345,15 @@
       "TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank",
       "TestTheNormalHostStartConfirmsThePermissionInsideTheSave",
       "TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates",
+      "TestTheNormalHostStartServesADeclaredCreatePage",
+      "TestTheNormalHostStartServesADeclaredCreatePage/in_a_browser",
+      "TestTheNormalHostStartServesADeclaredCreatePage/the_published_request_is_what_the_Host_takes",
       "TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow",
       "TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched",
       "TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp",
       "TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp",
       "TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp",
+      "TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp/the_published_request_is_what_the_Host_takes",
       "TestTheObservedDeleteActionIsComparedAndChangedByARealPlan",
       "TestTheObservedUpdateActionIsReportedAsUndeclared",
       "TestTheObservedUpdateCascadeIsEnforced",
@@ -2363,6 +2361,7 @@
       "TestThePlanFileRoundTripsThroughJSON",
       "TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText",
       "TestThePostgresExecutorAddressesASingleKeyHoldingASlash",
+      "TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues",
       "TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths",
       "TestTheReceiptIdentityNamesTheWholeTarget",
       "TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm",
@@ -2371,7 +2370,6 @@
       "TestTheReferenceTruthPredicateDecidesRealPostgresRows",
       "TestTheReferenceTypedPredicatesDecideRealPostgresRows",
       "TestTheReferenceWorkspaceRelationStorageJudgesTheRelationsOwnRows",
-      "TestTheRunnerReadsABlankPaddedColumnWithoutItsPadding",
       "TestTheSaveConfirmsTheAuthorityInItsOwnTransaction",
       "TestTheShippedExampleAdoptsItsOwnTablesFromTheDatabase",
       "TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck",

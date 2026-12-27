@@ -1,9 +1,0 @@
-pattern library_desk.member_optional reference {
-    relation lib.loan.member
-    datasource main
-    contract-query {
-        contract lib_core.member
-        query find_optional
-        input lib.member.member_id -> member_id
-    }
-}
