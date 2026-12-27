@@ -204,7 +204,7 @@ func (a *orderAdapter) invoke(ctx context.Context, capability core.CanonicalID, 
 	}
 	values := map[string]any{
 		"sales.order.order_id": sub.OrderID, "sales.order.customer_id": sub.CustomerID, "sales.order.ordered_at": sub.OrderedAt,
-		"sales.order.status": sub.Status, "sales.order.total": sub.Total, "sales.order.external_id": ptrValue(sub.ExternalID),
+		"sales.order.status": sub.Status, "sales.order.total": sub.Total, "sales.order.external_id": ptrValue(sub.ExternalID), "sales.order.ordered_on": nil,
 		a.attr: ptrValue(sub.DeliveryNote),
 	}
 	q, args, err := insertFor(a.w.order, values, nil)
@@ -217,7 +217,7 @@ func (a *orderAdapter) invoke(ctx context.Context, capability core.CanonicalID, 
 	for _, l := range sub.Lines {
 		q, args, err := insertFor(a.w.line, map[string]any{
 			"sales.order_line.order_line_id": l.ID, "sales.order_line.line_number": l.LineNumber, "sales.order_line.item_code": l.ItemCode,
-			"sales.order_line.quantity": l.Quantity, "sales.order_line.unit_price": l.UnitPrice,
+			"sales.order_line.quantity": l.Quantity, "sales.order_line.unit_price": l.UnitPrice, "sales.order_line.shipped_on": nil,
 		}, map[string]any{"sales.order.order_id": sub.OrderID})
 		if err != nil {
 			return capabilityinvoke.BusinessResult{}, err
