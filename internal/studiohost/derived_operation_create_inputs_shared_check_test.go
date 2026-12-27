@@ -139,9 +139,9 @@ func TestAStudioCreateStoresOnlyADeclaredChoice(t *testing.T) {
 	}
 }
 
-// TestAStudioCreateAsksForEveryStoredItem: the operation's own declaration names
-// neither the clock nor the code, yet the entrance asks for both, so a required
-// item cannot be left out without a word.
+// TestAStudioCreateAsksForEveryStoredItem: no declaration names the clock or the
+// code as an input, yet the entrance asks for both, so a required item cannot be
+// left out without a word.
 func TestAStudioCreateAsksForEveryStoredItem(t *testing.T) {
 	world, operation := sharedCheckWorld(t)
 	const code = "sales.order.code"

@@ -307,8 +307,8 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	versionAttribute := operationVersionAttribute(world, core.CanonicalID(operation.Target))
 	// A create offers only what the record pattern running it binds, because its
 	// Host takes nothing else; the database fills the other columns. A required item
-	// that would be left NULL stays: no Host starts with it unbound, and the Studio
-	// refuses it by name.
+	// that would be left NULL stays: no Host starts with it unbound, so the document
+	// and the Studio form must not drop it without a word.
 	bound := map[core.CanonicalID]bool{}
 	if operation.Kind == "create" {
 		_, bindings, _ := recordPatternRunning(world, applicationID, core.CanonicalID(operation.ID), APIOperationRef{Target: core.CanonicalID(operation.Target), Binding: operation.Binding})

@@ -44,6 +44,10 @@ func PatternRequirements(app application.Application, pattern application.Patter
 			if item.Lookup != nil {
 				add("application-pattern:"+string(item.Lookup.Pattern), "interaction-lookup-reference")
 				add("semantic-attribute:"+string(item.Lookup.TargetAttribute), "interaction-lookup-target-reference")
+				for _, output := range item.Lookup.Outputs {
+					add("semantic-attribute:"+string(output.SourceAttribute), "interaction-lookup-output-source-reference")
+					add("semantic-attribute:"+string(output.Item), "interaction-lookup-output-item-reference")
+				}
 			}
 		}
 		for _, navigation := range pattern.Interaction.Navigations {

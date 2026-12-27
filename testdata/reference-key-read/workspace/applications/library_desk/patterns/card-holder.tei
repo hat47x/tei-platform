@@ -1,0 +1,9 @@
+pattern library_desk.card_holder reference {
+    relation lib.loan.card_holder
+    datasource main
+    contract-query {
+        contract lib_core.member
+        query find_by_card
+        input lib.member.card_code -> card_code
+    }
+}

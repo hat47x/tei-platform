@@ -1616,7 +1616,7 @@ func TestThePublishedCreateRequestNamesWhatTheHostTakes(t *testing.T) {
 		{"the route binds more than the Host takes", [][3]string{
 			{route, memo, memo + "            input written_by sales.shelf_note.written_by\n"},
 		}, taken},
-		{"a required item no pattern binds stays, so the Studio can refuse it", [][3]string{
+		{"a required item no pattern binds stays", [][3]string{
 			{note, "    attribute writtenBy type std.text\n", "    attribute writtenBy type std.text required\n"},
 		}, taken + " written_by"},
 		{"no pattern binds an input", [][3]string{{record, bindings, ""}, {route, bindings, ""}}, taken + " written_by"},
