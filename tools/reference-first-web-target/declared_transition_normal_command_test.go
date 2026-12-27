@@ -822,6 +822,38 @@ func TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown(
 		detailGuardUnchanged(t, independent, before)
 	})
 
+	// The trigger stands in for the server: it raises the codes inside the save's
+	// own transaction, after the header is locked.
+	for _, abort := range []struct {
+		state, code string
+		status      int
+		shown       operationresultdisplay.Category
+	}{
+		{"40001", "COMMAND_RESOURCE_CONFLICT", http.StatusConflict, operationresultdisplay.CategoryKnownConflict},
+		{"40P01", "COMMAND_RESOURCE_CONFLICT", http.StatusConflict, operationresultdisplay.CategoryKnownConflict},
+		{"55P03", "COMMAND_EXECUTION_FAILED", http.StatusBadRequest, operationresultdisplay.CategoryFailed},
+	} {
+		t.Run("the database ends the save with "+abort.state, func(t *testing.T) {
+			detailGuardReset(t, db)
+			body := chain.guardedBody(t)
+			before := guardRows(t, independent)
+			const drop = `drop function if exists public.end_save() cascade`
+			t.Cleanup(func() { _, _ = db.Exec(drop) })
+			detailGuardExec(t, db, drop, fmt.Sprintf(`create function public.end_save() returns trigger language plpgsql as $$
+				begin raise exception 'synthetic' using errcode = '%s'; end $$`, abort.state),
+				`create trigger end_save before update on public.orders for each row execute function public.end_save()`)
+			code, answer := chain.submit(t, chain.appURL, body)
+			if code != abort.status || answer.Status != "rejected" || answer.Code != abort.code || answer.Conflict != "" || strings.Contains(answer.Message, "synthetic") {
+				t.Fatalf("save: status=%d answer=%+v, want %d rejected %s", code, answer, abort.status, abort.code)
+			}
+			detailGuardShownAs(t, answer, abort.shown)
+			detailGuardUnchanged(t, independent, before)
+			detailGuardExec(t, db, drop)
+			code, answer = chain.submit(t, chain.appURL, body)
+			detailGuardApplied(t, independent, before, code, answer)
+		})
+	}
+
 	for _, commit := range []bool{true, false} {
 		for repetition := 1; repetition <= 3; repetition++ {
 			t.Run(fmt.Sprintf("save waits for the header lock then writer commit=%t #%d", commit, repetition), func(t *testing.T) {
