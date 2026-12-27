@@ -152,6 +152,9 @@ type destinationDecisionInput struct {
 	// DerivedFrom are the rules the table derives the value from (`derives`).
 	// An input has an item or these rules, never both.
 	DerivedFrom []core.CanonicalID `json:"derivedFrom,omitempty"`
+	// DerivationNotUsed is why the read took the value from Item although the
+	// table declares rules to derive it from.
+	DerivationNotUsed string `json:"derivationNotUsed,omitempty"`
 }
 
 // destinationDecisionAnswer is what one decision made of one row.
@@ -591,7 +594,7 @@ func readEnvironmentRowsWithDeciderAndTables(
 //
 // Naming which of the two it is keeps a reader from waiting for an answer that
 // another read will never produce.
-func decisionNotAppliedReason(target core.CanonicalID, table workspace.DecisionTable, unresolved string) string {
+func decisionNotAppliedReason(target core.CanonicalID, table workspace.DecisionTable, unresolved string, notUsed map[string]string) string {
 	for _, after := range table.After {
 		if after.Takes == unresolved {
 			return fmt.Sprintf(
@@ -600,10 +603,14 @@ func decisionNotAppliedReason(target core.CanonicalID, table workspace.DecisionT
 			)
 		}
 	}
-	return fmt.Sprintf(
+	reason := fmt.Sprintf(
 		"the rows of %s do not carry the input %s, so this decision was not applied to them",
 		target, unresolved,
 	)
+	if notUsed[unresolved] != "" {
+		reason += "; it was not derived either: " + notUsed[unresolved]
+	}
+	return reason
 }
 
 // applyViewOrderedTable applies a table that states an order, together with the
@@ -634,7 +641,7 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 	if err := collectViewPredecessors(loaded, table, map[string]bool{string(table.Operator): true}, &predecessorTables); err != nil {
 		return false, err
 	}
-	derivedValues, derivedReports, err := viewDerivedInputs(loaded, detail, table, fed)
+	derivedValues, derivedReports, notUsed, err := viewDerivedInputs(loaded, detail, table, fed)
 	if err != nil {
 		return false, err
 	}
@@ -672,7 +679,7 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 				Operator: string(table.Operator),
 				File:     table.File,
 				Input:    input.Name,
-				Reason:   decisionNotAppliedReason(detail.TargetData(), table, input.Name),
+				Reason:   decisionNotAppliedReason(detail.TargetData(), table, input.Name, notUsed),
 			})
 			return false, nil
 		}
@@ -711,7 +718,7 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 		HitPolicy: string(table.HitPolicy),
 	}
 	for _, input := range table.Inputs {
-		entry.Inputs = append(entry.Inputs, viewDecisionInputOf(table, input.Name, itemOf))
+		entry.Inputs = append(entry.Inputs, viewDecisionInputOf(detail, table, input.Name, itemOf, notUsed))
 	}
 	result.DecisionTables = append(result.DecisionTables, entry)
 	if result.DecisionPerRow == nil {
@@ -847,7 +854,7 @@ func applyViewDecisionTables(loaded workspace.Result, detail *validationread.Det
 			}
 			continue
 		}
-		derivedValues, derivedReports, err := viewDerivedInputs(loaded, detail, table, nil)
+		derivedValues, derivedReports, notUsed, err := viewDerivedInputs(loaded, detail, table, nil)
 		if err != nil {
 			return err
 		}
@@ -875,7 +882,7 @@ func applyViewDecisionTables(loaded workspace.Result, detail *validationread.Det
 			// earlier decision (ﾂｧ78) is not a row item at all, and no amount of
 			// reading the rows will supply it; an input of another Data may be
 			// supplied by a read of that Data.
-			reason := decisionNotAppliedReason(detail.TargetData(), table, unresolved)
+			reason := decisionNotAppliedReason(detail.TargetData(), table, unresolved, notUsed)
 			result.DecisionNotApplied = append(result.DecisionNotApplied, destinationDecisionNotApplied{
 				Operator: string(table.Operator),
 				File:     table.File,
@@ -894,7 +901,7 @@ func applyViewDecisionTables(loaded workspace.Result, detail *validationread.Det
 			HitPolicy: string(table.HitPolicy),
 		}
 		for _, input := range table.Inputs {
-			entry.Inputs = append(entry.Inputs, viewDecisionInputOf(table, input.Name, itemOf))
+			entry.Inputs = append(entry.Inputs, viewDecisionInputOf(detail, table, input.Name, itemOf, notUsed))
 		}
 		result.DecisionTables = append(result.DecisionTables, entry)
 		if result.DecisionPerRow == nil {
@@ -926,45 +933,80 @@ func applyViewDecisionTables(loaded workspace.Result, detail *validationread.Det
 // viewDerivedInputs derives the inputs a table declares with `derives` from each
 // row, using the derivation `tei decide -record` uses.
 //
-// Two inputs stay with the caller, which looks for an item of the same name: one
-// whose rules read another Data, and one the Query itself returns without
+// Some inputs stay with the caller, which looks for an item of the same name:
+// one whose rules read another Data, and one the Query itself returns without
 // returning everything the rules read. An input fed by an earlier decision keeps
-// that source.
+// that source. The third result says why each of them was not derived, so the
+// read never replaces a declared derivation silently.
+//
+// Which source an input has follows from the columns the Query returns, not from
+// their values: the result mapping refuses a read that lacks a mapped column.
+//
+// The Query may return the input and everything the rules read. The two then have
+// to agree: a row where they differ is undecided, because nothing here says which
+// of them holds the condition the other lacks.
 //
 // The values are per input, one per row; the reports are one list per row.
-func viewDerivedInputs(loaded workspace.Result, detail *validationread.Detail, table workspace.DecisionTable, fed map[string]core.CanonicalID) (map[string][]decisiontable.DecisionInputValue, [][]decisionDerivedReport, error) {
+func viewDerivedInputs(loaded workspace.Result, detail *validationread.Detail, table workspace.DecisionTable, fed map[string]core.CanonicalID) (map[string][]decisiontable.DecisionInputValue, [][]decisionDerivedReport, map[string]string, error) {
 	values := map[string][]decisiontable.DecisionInputValue{}
 	reports := make([][]decisionDerivedReport, detail.Len())
+	notUsed := map[string]string{}
+	stated := map[string]core.CanonicalID{}
 	derivations := table.Derivations
 	table.Derivations = nil
 	for _, derivation := range derivations {
-		if _, isFed := fed[derivation.Input]; isFed {
+		if from, isFed := fed[derivation.Input]; isFed {
+			notUsed[derivation.Input] = fmt.Sprintf("the earlier decision %s supplies it", from)
 			continue
 		}
 		reads, ofTheseRows := viewRuleItems(loaded.World, detail, derivation.Rules)
 		if !ofTheseRows {
+			notUsed[derivation.Input] = fmt.Sprintf("its rules read more than one row of %s", detail.TargetData())
 			continue
 		}
-		item, hasItem := viewDecisionItem(loaded.World, detail, derivation.Input)
-		if hasItem && detail.FetchedItem(item) && slices.ContainsFunc(reads, func(read core.CanonicalID) bool { return !detail.FetchedItem(read) }) {
-			continue
+		if item, hasItem := viewDecisionItem(loaded.World, detail, derivation.Input); hasItem && detail.FetchedItem(item) {
+			var lacking []string
+			for _, read := range reads {
+				if !detail.FetchedItem(read) && !slices.Contains(lacking, string(read)) {
+					lacking = append(lacking, string(read))
+				}
+			}
+			if len(lacking) != 0 {
+				notUsed[derivation.Input] = "the Query does not return " + strings.Join(lacking, ", ") + ", which its rules read"
+				continue
+			}
+			stated[derivation.Input] = item
 		}
 		table.Derivations = append(table.Derivations, derivation)
 		values[derivation.Input] = make([]decisiontable.DecisionInputValue, detail.Len())
 	}
 	if len(table.Derivations) == 0 {
-		return values, reports, nil
+		return values, reports, notUsed, nil
 	}
 	for index := range reports {
 		row, err := detail.Row(index)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		_, derived, err := workspace.DeriveInputsFrom(loaded, table, row)
 		if err != nil {
-			return nil, nil, fmt.Errorf("decision %s, row %d: %w", table.Operator, index, err)
+			return nil, nil, nil, fmt.Errorf("decision %s, row %d: %w", table.Operator, index, err)
 		}
 		for _, input := range derived {
+			if item, isStated := stated[input.Input]; isStated && input.Value != "" {
+				held, err := row.ReadTruth(item)
+				if err != nil {
+					return nil, nil, nil, fmt.Errorf("decision %s, row %d, input %s: %w", table.Operator, index, input.Input, err)
+				}
+				carried := "NULL"
+				if held.State == validationeval.ValuePresent {
+					carried = strconv.FormatBool(held.Value)
+				}
+				if carried != input.Value {
+					input.Undecided = fmt.Sprintf("its rules derive %s, but the Query returns %s in %s", input.Value, carried, item)
+					input.Value = ""
+				}
+			}
 			value := decisiontable.DecisionInputValue{State: decisiontable.DecisionValueNotFetched}
 			if input.Value != "" {
 				value = decisiontable.DecisionInputValue{State: decisiontable.DecisionValuePresent, Truth: input.Value == "true"}
@@ -978,7 +1020,7 @@ func viewDerivedInputs(loaded workspace.Result, detail *validationread.Detail, t
 			})
 		}
 	}
-	return values, reports, nil
+	return values, reports, notUsed, nil
 }
 
 // viewRuleItems returns the items the rules read. It reports false when a rule is
@@ -1018,13 +1060,15 @@ func viewRuleItems(world ir.World, detail *validationread.Detail, ruleIDs []core
 	return read, true
 }
 
-// viewDecisionInputOf states the one source an applied input was read from.
-func viewDecisionInputOf(table workspace.DecisionTable, name string, itemOf map[string]core.CanonicalID) destinationDecisionInput {
+// viewDecisionInputOf states the one source an applied input was read from. A
+// read of no row used no source for an input the table derives: which columns
+// the Query returns is seen on the rows.
+func viewDecisionInputOf(detail *validationread.Detail, table workspace.DecisionTable, name string, itemOf map[string]core.CanonicalID, notUsed map[string]string) destinationDecisionInput {
 	if item, held := itemOf[name]; held {
-		return destinationDecisionInput{Name: name, Item: item}
+		return destinationDecisionInput{Name: name, Item: item, DerivationNotUsed: notUsed[name]}
 	}
 	for _, derivation := range table.Derivations {
-		if derivation.Input == name {
+		if derivation.Input == name && detail.Len() != 0 {
 			return destinationDecisionInput{Name: name, DerivedFrom: derivation.Rules}
 		}
 	}

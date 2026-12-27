@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"slices"
 	"sort"
+	"strings"
 )
 
 // destinationReadHTML is the self-contained page `tei view -environment
@@ -85,7 +87,17 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 {{end}}</tbody>
 </table>
 </div>
-{{else}}<p class="empty">この行に答えはない。</p>{{end}}
+{{else if not .Decisions}}<p class="empty">この行に答えはない。</p>{{end}}
+{{if .Decisions}}
+<div class="scroll">
+<table>
+<thead><tr><th>decision</th><th>outcome</th><th>answer</th><th>reason</th></tr></thead>
+<tbody>
+{{range .Decisions}}<tr><td>{{.Operator}}</td><td>{{.Outcome}}</td><td>{{.Answer}}</td><td>{{.Reason}}</td></tr>
+{{end}}</tbody>
+</table>
+</div>
+{{end}}
 {{end}}
 {{else}}<p class="empty">明細の行はない。</p>{{end}}
 {{if .RelationAnswers}}
@@ -102,6 +114,10 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 {{if .NotAsked}}
 <h2>尋ねなかった規則</h2>
 <ul>{{range .NotAsked}}<li><code>{{.Rule}}</code>: {{.Reason}}</li>{{end}}</ul>
+{{end}}
+{{if .NotDerived}}
+<h2>宣言した規則から導かなかった入力</h2>
+<ul>{{range .NotDerived}}<li><code>{{.Operator}}</code> の <code>{{.Input}}</code>: {{.Reason}}</li>{{end}}</ul>
 {{end}}
 {{if .NotApplied}}
 <h2>当てなかった決定</h2>
@@ -125,6 +141,9 @@ type destinationReadPage struct {
 	// NotApplied are the decision tables this read did not apply, ordered by
 	// operator, so the page states the same set the text form does (§84).
 	NotApplied []destinationDecisionNotApplied
+	// NotDerived are the inputs of the applied decisions that were not derived
+	// from the rules their table declares.
+	NotDerived []destinationDecisionNotApplied
 }
 
 type destinationReadRowPage struct {
@@ -135,6 +154,16 @@ type destinationReadRowPage struct {
 	Values       []browseReadPageCell
 	ValueColumns []string
 	Answers      []destinationReadAnswerPage
+	// Decisions are what each applied decision table made of this row, ordered
+	// by operator.
+	Decisions []destinationReadDecisionPage
+}
+
+type destinationReadDecisionPage struct {
+	Operator string
+	Outcome  string
+	Answer   string
+	Reason   string
 }
 
 type destinationReadAnswerPage struct {
@@ -199,6 +228,7 @@ func destinationReadPageOf(read destinationRead) destinationReadPage {
 			Values:       destinationReadValues(rowsByID[key], valueColumns),
 			ValueColumns: valueColumns,
 			Answers:      destinationReadAnswers(read.PerRow[key], read.PerRowUndecided[key]),
+			Decisions:    destinationReadDecisions(read.DecisionPerRow[key]),
 		})
 	}
 	page.RelationAnswers = destinationReadAnswers(read.PerRelation, read.PerRelationUndecided)
@@ -209,6 +239,13 @@ func destinationReadPageOf(read destinationRead) destinationReadPage {
 	sort.Strings(notAsked)
 	for _, id := range notAsked {
 		page.NotAsked = append(page.NotAsked, browseReadPageNotAsked{Rule: id, Reason: read.NotAsked[id]})
+	}
+	for _, table := range read.DecisionTables {
+		for _, input := range table.Inputs {
+			if input.DerivationNotUsed != "" {
+				page.NotDerived = append(page.NotDerived, destinationDecisionNotApplied{Operator: table.Operator, Input: input.Name, Reason: input.DerivationNotUsed})
+			}
+		}
 	}
 	// The decision tables this read did not apply are ordered by operator, the
 	// same order the text form prints, so both renderings of one read agree.
@@ -287,6 +324,45 @@ func destinationReadAnswers(answered, undecided map[string]string) []destination
 		})
 	}
 	return answers
+}
+
+// destinationReadDecisions orders one row's decisions by operator. The outcome
+// has its own cell, so an answer that happens to read "undecided" is not taken
+// for a row the decision could not answer.
+func destinationReadDecisions(decided map[string]destinationDecisionAnswer) []destinationReadDecisionPage {
+	decisions := make([]destinationReadDecisionPage, 0, len(decided))
+	for operator, decision := range decided {
+		var reasons []string
+		if len(decision.Rows) != 0 {
+			reasons = append(reasons, "rows "+joinDecisionRows(decision.Rows))
+		}
+		// A derived input is no item the Query could return, so its reason is the
+		// rule below and not a missing read.
+		unread := slices.DeleteFunc(slices.Clone(decision.Unread), func(name string) bool {
+			return slices.ContainsFunc(decision.Derived, func(input decisionDerivedReport) bool { return input.Input == name })
+		})
+		if len(unread) != 0 {
+			reasons = append(reasons, "not read: "+strings.Join(unread, ", "))
+		}
+		if len(decision.Missing) != 0 {
+			reasons = append(reasons, "no value: "+strings.Join(decision.Missing, ", "))
+		}
+		for _, input := range decision.Derived {
+			if input.Undecided != "" {
+				reasons = append(reasons, input.Input+" not derived: "+input.Undecided)
+				continue
+			}
+			reasons = append(reasons, input.Input+" = "+input.Value+" by "+strings.Join(input.Rules, ", "))
+		}
+		decisions = append(decisions, destinationReadDecisionPage{
+			Operator: operator,
+			Outcome:  decision.Outcome,
+			Answer:   decision.Answer,
+			Reason:   strings.Join(reasons, "; "),
+		})
+	}
+	sort.Slice(decisions, func(i, j int) bool { return decisions[i].Operator < decisions[j].Operator })
+	return decisions
 }
 
 func destinationReadAnswerClass(answer string) string {
