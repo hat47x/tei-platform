@@ -100,7 +100,14 @@ sequenceDiagram
 - **必須と更新**：「値が必須の項目」は、属性の `required` で決まる。列が `NOT NULL` であることとは別で、`required` でない文字の項目は `NOT NULL` の列にも空文字を保存できる。更新では、**変えた値**が空なら断る。保存済みの空文字をそのまま送り返す更新は通す（ほかの項目を直せるように）。同じ値かどうかは、送られた `expected:` と文字が同じかで見る。
 - **値の集合**は `CheckInputValue` の外で検査する。Studioは入口（`validateDerivedCreateInputs`）、宣言した作成と更新は `checkValueDomains`。省略できる文字の項目の空は、どれも受ける。更新でも受けるのは、空で作った行をそのまま送り返せるようにするためである。操作が決める固定値（状態の遷移など）は、空も集合と照合する。
 - **残る重複**：対話の `dialoguePrimitiveRefusal` は、数と真偽を自分で読む。Studioの作成はこの節の検査も通すので、広く受けることはない。ただし、値が必須の文字の項目に空白だけを入れると、`CheckInputValue` は受けるが、対話の検査が断る（宣言した作成は受ける）。対話だけの入口では、桁・日付・日時を見ない。
-- **API文書（`operation-api`）の投影**：#1127 で「入口は変えず、文書を入口に合わせる」と決めた（2026-12-26、DSH-05・MIMO-06も同意）。値の規則はこの節 §3.2 を正本とする。作成・更新の**項目と必須**は操作の導出の設計 `DERIVED_CRUD_OPERATION_DESIGN` §2 の**束ねた入力（`Command.Inputs`）**が正本（API文書は束ねていないDB列の `written_by` などを必須に出さない）。`expected` は §3.3、`expectedVersion` は §2.1、`workspaceRevision` は §2 に置き、この属性契約には置かない。`expected` は比較の文字列スナップショットであり、整数・真偽の入力の型統一でJSONの数・真偽へ変えない（MIMO-06 8088111320）。段1＝項目・必須を束ねた入力へ（C05 48096e00be試作、#9369/#9399後）、段2＝**生成した入口へ送る作成・更新の要求**は、整数・真偽をJSON文字列、小数は `.5`・`5.`・`+1`、時刻は `HH:MM`、作成の任意項目は空に `""`（`null` ではなく）、とAPI文書の型・空・時刻を入口にそろえる。**経路を宣言した操作（`bind http-api`）の要求、保存集合の要求、応答は変えない**（宣言した経路は相手側がその型で実装するため、整数はJSONの数のまま）。更新の要求の説明には、`workspaceRevision` は生成アプリの経路が付けると書く。**実行入口はJSONの数・真偽・`null` を受けず、受ける値を広げない。** 今の差の表は [作成](https://github.com/hat47x/tei-platform/issues/1127#issuecomment-8087079059)・[更新](https://github.com/hat47x/tei-platform/issues/1127#issuecomment-8087550716)。文書と入口が同じ値を受けることは `TestTheRequestSchemaAdmitsWhatTheEntranceTakes` が確かめる。
+- **API文書（`operation-api`）の値**：実行入口が受ける形をそのまま書く。入口の方を文書に合わせて広げない。どの項目を載せるかは[操作の導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)の2.2が決める。書き方は、**要求を誰が受けるか**で分かれる。
+
+  | 要求を受ける所 | 見分け方 | 値の書き方 |
+  | --- | --- | --- |
+  | TEIのHost（作成・更新） | 経路の宣言（`bind http-api`）がない。または、操作を動かす `record` のパターンがある | すべてJSONの文字列。1つ目の表の「受ける値」を `pattern`・`format`・`maxLength` で書く。作成で空を受ける項目は `""` も載せ、受けない文字の項目は `minLength: 1` とする |
+  | 相手側のサーバー | 経路の宣言があり、`record` のパターンがない（例：`examples/remote-supply`） | 意味の型のJSON。整数は数、真偽は真偽、小数・日付・識別子は文字列 |
+
+  保存集合の要求と、すべての応答は、相手側のサーバーの行と同じ書き方である。識別子は、保存する列が整数でも、どの行でも文字列とする。`expected` は読んだ文字列をそのまま送るので、この書き方の対象にしない（§3.3）。文書では書けず、Hostが断るものは、64ビットを超える整数、宣言の桁を超える小数、7桁以上の秒である。試験は `TestTheRequestSchemaAdmitsWhatTheEntranceTakes`（検査の関数と）と `the published request is what the Host takes`（実際のHostと）。この規則は [#1127](https://github.com/hat47x/tei-platform/issues/1127#issuecomment-8088084215) で決めた。
 - **対象外**：`json` の列（画面は従来どおり `maxlength` で止めるので、絵文字などを短く数える）、文字の列に置いた数や時刻の長さ（DBが断る）、PostgreSQL以外のDB、明細の集合。
 - **「読んだ時の値」の渡し方**は、型付きの `ExpectedState` と予約名 `expected:<属性>`（完全名・局所名）の3通りある。どれで渡しても②の答えは同じである。型付きと予約名が同じ項目で食い違えば断る。この値は、書く時に保存済みの行とも比べるので、違う値を渡して長さと桁の検査を外しても書き込まれない。省くのは検査だけで、書込みは省かない。同じ値を送っても版は進む。
 - **試験**：`TestTheSharedValueCheck`（値ごとの期待。①が②より狭くないことも見る）、`TestAnInputIsHeldToTheDeclaredLengthOfItsAttribute`（2つの長さ）、`TestAnUpdateChecksOnlyAChangedValueAgainstItsColumn`（更新で見る範囲）、`TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres`（渡し方）、`TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues`（保存される値）。
@@ -123,7 +130,6 @@ sequenceDiagram
 - **表示**は別。画面が示す文字列をそのまま書ける値と見なさない。画面が示す日付 `…T00:00:00Z` を書く値として送ると400になる件は #9466 が直す。現地の年が0001〜9999の外になる日時と時差に秒が付く日時の表示は、#9473 で扱う。
 - **同値・不変**の規則は §3.4 に置く（C09 の案。#8363）。`immutable` は「変えてよい項目か」、`expected:` は「読んだ後に他の人が変えていないか」、版は「同じ版か」を答え、どれも別である。同じ値とは書き方の違いを超えた値の意味が同じことで、§3.2 の「保存する値」で決まり、ここで定義し直さない。更新の幅・桁の免除は「変更なし」と分かった後の検査の省略であり、不変判定とも別である。
 - **調べる順**：対象の範囲（`updateScope`）→ `immutable` → 書く値の正準化。順を変えると、変えられない項目への書込みが、書き方の誤りとして返る。
-- **API文書の投影**の型・綴りは別契約（§3.2の対象外、#1127）。上の比較表は値の意味だけで、transportの型や画面表示を決めない。
 - **読み値の予約名（#9481、CLI入力map）**：`expected:<属性>` は読み値、`expected_null:<属性>` は「値がなかった（NULL）」の読み値で、値は空。`expected:<属性>=`（空文字）は空文字のtextを読んだ値であり、NULLではない。この2つは §3.2 の保存値の区別（textの空は `""`、非textの空はNULL）と一致させる。名前が capability の入力名と衝突する場合は断る。`expected_version`/`expectedVersion` は版、`workspaceRevision` はモデル版で、いずれも読み値 `expected:` ではない。キーの書き方（§3.5）とは別の層（キーは行選択・認可、expected は読み値の比較）。
 
 ### 3.4 変更不可の項目：何を「変更」と見なすか（C09、実装は #9427 統合後の別PR）
