@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"tei/internal/application"
@@ -424,8 +425,6 @@ func TestSurfaceWorkspaceStandardCRDFixture(t *testing.T) {
 		"ledger.list.sales.note",
 		"ledger.list.sales.order",
 		"ledger.read.sales.order",
-		"ledger.create.sales.order",
-		"ledger.update.sales.order",
 	}
 	var gotOperations []string
 	for _, operation := range surface.Operations {
@@ -443,8 +442,9 @@ func TestSurfaceWorkspaceStandardCRDFixture(t *testing.T) {
 	wantGaps := []string{
 		"sales.note/create/missing-semantics",
 		"sales.note/read/missing-semantics",
+		"sales.order/create/conflict",
 		"sales.order/list/conflict",
-		"sales.order/retire/missing-input",
+		"sales.order/update/conflict",
 	}
 	var gotGaps []string
 	for _, gap := range surface.Gaps {
@@ -464,13 +464,12 @@ func TestSurfaceWorkspaceStandardCRDFixture(t *testing.T) {
 		}
 	}
 
-	update, ok := findOperation(surface, "ledger.update.sales.order")
-	if !ok || update.Binding != "sales.order.cancel" {
-		t.Fatalf("update must bind to the capability that declares the effect: %+v", update)
-	}
-	create, ok := findOperation(surface, "ledger.create.sales.order")
-	if !ok || create.Binding != "sales.order.register" {
-		t.Fatalf("create must bind to the capability that declares the effect: %+v", create)
+	// Both writers must be named so the author can disambiguate them.
+	for _, kind := range []string{"create", "update"} {
+		gap, _ := findGap(surface, "sales.order", kind)
+		if !strings.Contains(gap.Detail, "archive") || !strings.Contains(gap.Detail, "sales ->") {
+			t.Fatalf("missing alternatives: %+v", gap)
+		}
 	}
 }
 
