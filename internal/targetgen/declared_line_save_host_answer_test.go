@@ -96,11 +96,12 @@ func TestTheGeneratedLookupRouteRefusesWhatItCannotTieToOneAttempt(t *testing.T)
 		body, attempt string
 	}
 	var reply atomic.Value
-	var path atomic.Value
+	var path, writers atomic.Value
 	var posts atomic.Int64
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		posts.Add(1)
 		path.Store(r.URL.Path)
+		writers.Store(strings.Join(r.Header.Values("X-Tei-Writer"), ","))
 		_, _ = io.Copy(io.Discard, r.Body)
 		answer := reply.Load().(hostAnswer)
 		if answer.attempt != "" {
@@ -110,7 +111,8 @@ func TestTheGeneratedLookupRouteRefusesWhatItCannotTieToOneAttempt(t *testing.T)
 		_, _ = io.WriteString(w, answer.body)
 	}))
 	defer host.Close()
-	bound := startDeclaredApp(t, root, host.URL, "development/sales/sales_core.order_line")
+	const writer = "development/sales/sales_core.order_line"
+	bound := startDeclaredApp(t, root, host.URL, writer)
 	unbound := startDeclaredApp(t, root, host.URL)
 
 	const save, result = "/order-lines/unit-price", "/order-lines/unit-price/result"
@@ -135,6 +137,7 @@ func TestTheGeneratedLookupRouteRefusesWhatItCannotTieToOneAttempt(t *testing.T)
 		{"an attempt that is not lower-case hexadecimal", bound, save, nil, []string{strings.ToUpper(attempt)}, hostAnswer{200, applied, ""}, 400, "unknown", "INVALID_ATTEMPT", 0},
 		{"two attempts", bound, save, nil, []string{attempt, other}, hostAnswer{200, applied, ""}, 400, "unknown", "INVALID_ATTEMPT", 0},
 		{"an attempt without an explicit writer", unbound, save, nil, []string{attempt}, hostAnswer{200, applied, ""}, 400, "unknown", "INVALID_ATTEMPT", 0},
+		{"a save without an explicit writer", unbound, save, nil, nil, hostAnswer{200, applied, ""}, 200, "applied", "", 1},
 		{"a save with one attempt", bound, save, nil, []string{attempt}, hostAnswer{200, applied, ""}, 200, "applied", "", 1},
 		{"a confirmed lookup", bound, result, []string{"1"}, []string{attempt}, hostAnswer{200, confirmed, attempt}, 200, "applied", "LOOKUP_CONFIRMED", 1},
 		{"the answer of a save", bound, result, []string{"1"}, []string{attempt}, hostAnswer{200, applied, attempt}, 502, "unknown", "LOOKUP_UNAVAILABLE", 1},
@@ -154,6 +157,7 @@ func TestTheGeneratedLookupRouteRefusesWhatItCannotTieToOneAttempt(t *testing.T)
 				t.Fatal(err)
 			}
 			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("X-Tei-Writer", "forged")
 			for _, marker := range tc.markers {
 				request.Header.Add("X-Tei-Lookup", marker)
 			}
@@ -177,6 +181,11 @@ func TestTheGeneratedLookupRouteRefusesWhatItCannotTieToOneAttempt(t *testing.T)
 			}
 			if tc.wantPosts == 1 && path.Load() != tc.route {
 				t.Errorf("the Host was asked at %v, want %s", path.Load(), tc.route)
+			}
+			// The caller never names the writer: the Host gets the generated one or none.
+			wantWriter := map[string]string{bound: writer}[tc.app]
+			if tc.wantPosts == 1 && writers.Load() != wantWriter {
+				t.Errorf("the Host was given the writer %q, want %q", writers.Load(), wantWriter)
 			}
 		})
 	}
