@@ -28,7 +28,9 @@ if [[ $1 == outage || $1 == restore ]]; then
     fi
     exit 0
 fi
-if [[ ${TEI_PERSISTENT:-} == 1 && $1 == heal ]]; then sleep 3; fi
+lost_packets() {
+    tc -s qdisc show dev eth0 | grep -A1 'qdisc netem' | grep -E 'dropped [1-9][0-9]*,'
+}
 for node in "$a" "$b"; do
     other=$ia
     if [[ $node == "$a" ]]; then other=$ib; fi
@@ -46,9 +48,16 @@ for node in "$a" "$b"; do
     esac
 done
 if [[ ${TEI_PERSISTENT:-} == 1 ]]; then
-    # Do not wait for failure detection. The edge must reject before either
-    # coordinator starts a new view. Packet loss is checked on restoration.
+    # Wait for actual bidirectional loss before revocation, not a fixed
+    # delay or a change in cluster membership. Recheck the counts on heal.
     for node in "$a" "$b"; do
+        if [[ $1 == split ]]; then
+            for _ in {1..12}; do
+                if lost_packets >/dev/null; then break; fi
+                sleep 0.5
+            done
+            lost_packets >/dev/null || { echo "no peer traffic dropped before revocation" >&2; exit 1; }
+        fi
         docker logs "$node" 2>&1 | awk '/ISPN00009[34]:/ {v=$0} END {print v}' |
             grep -F '(2) ['
     done
