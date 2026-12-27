@@ -40,7 +40,7 @@ jobs:
       - if: matrix.part == 'command'
         run: |
           set -o pipefail
-          go test ./internal/command ./internal/saveunit ./internal/database/sqlgen/... ./internal/queryruntime/... ./internal/concern/... ./internal/effectcommit/... ./reference/web-composition/go-host ./tools/reference-operation-result-display -p 1 -count=1 -timeout 15m -v 2>&1 | tee /tmp/a.log | grep -E '^ *--- (FAIL|SKIP)|_test.go:|^ok|^FAIL|^# |panic:' | cut -c1-500
+          go test ./internal/command ./internal/saveunit ./internal/database/sqlgen/... ./internal/driver/queryruntime ./internal/concern/... ./internal/security/effectcommit ./reference/web-composition/go-host ./tools/reference-operation-result-display -p 1 -count=1 -timeout 15m -v 2>&1 | tee /tmp/a.log | grep -E '^ *--- (FAIL|SKIP)|_test.go:|^ok|^FAIL|^# |panic:' | cut -c1-500
           grep -cE '^ *--- PASS' /tmp/a.log
           # control: the row an automatic "keep both" would leave must fail
           sed -i '/"written before the deadlock"/s/LookupFirst/Retryable/' internal/command/postgres_store_version_pg_test.go
