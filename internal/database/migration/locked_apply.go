@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -321,6 +322,10 @@ func checkConnectedDatabase(ctx context.Context, tx *sql.Tx, expected string) er
 // Read committed gives the history query a fresh snapshot after lock acquisition,
 // even when the server defaults to repeatable read. Do not expose connection
 // errors here: they can contain credentials or other DSN details.
+//
+// The new connection may reach another server under the same database name. Only
+// the row this transaction wrote shows that it committed, and only the server it
+// ran on can show that it did not.
 func committedOrLost(ctx context.Context, entry AppliedMigration, dsn, expectedDatabase string) error {
 	unknown := func(reason string) error {
 		return fmt.Errorf("declared migration %s: %w (%s); reconcile history before retrying", entry.ID, ErrCommitOutcomeUnknown, reason)
@@ -350,14 +355,15 @@ func committedOrLost(ctx context.Context, entry AppliedMigration, dsn, expectedD
 	if err != nil {
 		return unknown("cannot read history")
 	}
-	for _, recorded := range history.Entries {
-		if recorded.ID != entry.ID {
-			continue
-		}
-		if recorded.State == AppliedSucceeded && recorded.Checksum == entry.Checksum && recorded.Tool == entry.Tool {
-			return nil
-		}
-		return unknown("history does not match the expected successful version")
+	if slices.Contains(history.Entries, entry) {
+		return nil
+	}
+	if slices.ContainsFunc(history.Entries, func(recorded AppliedMigration) bool { return recorded.ID == entry.ID }) {
+		return unknown("the history row of this version is not the one this apply wrote")
+	}
+	server, err := ConnectionServerIdentity(ctx, tx)
+	if err != nil || server == "" || server != entry.ServerIdentity {
+		return unknown("cannot verify that the history is on the server this apply ran on")
 	}
 	return fmt.Errorf("declared migration %s: commit failed; no version recorded under the history lock", entry.ID)
 }
