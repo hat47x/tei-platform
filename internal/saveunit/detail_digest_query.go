@@ -32,13 +32,32 @@ func DetailDigestQueryFor(world SemanticWorld, ref DetailSetRef, mapping persist
 	}
 	var out DetailDigestQuery
 	var where []string
-	pairs, err := headerColumns(world, ref, mapping)
-	if err != nil {
-		return DetailDigestQuery{}, err
+	scope := func(parent core.CanonicalID, column string) {
+		where = append(where, fmt.Sprintf("t.%s = $%d", column, len(where)+1))
+		out.ParentKeys = append(out.ParentKeys, parent)
 	}
-	for i, pair := range pairs {
-		where = append(where, fmt.Sprintf("t.%s = $%d", pair.column, i+1))
-		out.ParentKeys = append(out.ParentKeys, pair.header)
+	// The columns that store the relation say which rows belong to the parent, as
+	// they do for the read's coverage. A mapping without them may map the
+	// relation's child key as ordinary columns instead.
+	for _, storage := range mapping.RelationStorage {
+		if storage.Relation != ref.Relation {
+			continue
+		}
+		for _, component := range storage.Components {
+			scope(component.SourceAttribute, component.Column)
+		}
+	}
+	if len(where) == 0 {
+		for _, key := range declaredRelationKeys(world, ref.Parent, ref.Relation) {
+			column, ok := columnForAttribute(mapping, key.TargetAttribute)
+			if !ok {
+				return DetailDigestQuery{}, &ConfigError{
+					Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
+					Message: fmt.Sprintf("%s child key %s does not resolve to a column", ref.Target, key.TargetAttribute),
+				}
+			}
+			scope(key.SourceAttribute, column.Column)
+		}
 	}
 	if len(where) == 0 {
 		return DetailDigestQuery{}, &SaveError{
@@ -87,43 +106,6 @@ func DetailDigestQueryFor(world SemanticWorld, ref DetailSetRef, mapping persist
 	}
 	out.SQL = fmt.Sprintf("SELECT %s FROM %s t WHERE %s ORDER BY %s",
 		strings.Join(selects, ", "), mapping.Table, strings.Join(where, " AND "), strings.Join(order, ", "))
-	return out, nil
-}
-
-// headerColumn is one attribute of a header's key and the detail column that
-// stores it.
-type headerColumn struct {
-	header core.CanonicalID
-	column string
-}
-
-// headerColumns says which detail columns name the header of a relation. The
-// columns that store the relation say so, as they do for the read's coverage. A
-// mapping without them may map the relation's child key as ordinary columns
-// instead. An empty answer means the relation declares neither.
-func headerColumns(world SemanticWorld, ref DetailSetRef, mapping persistence.Mapping) ([]headerColumn, error) {
-	var out []headerColumn
-	for _, storage := range mapping.RelationStorage {
-		if storage.Relation != ref.Relation {
-			continue
-		}
-		for _, component := range storage.Components {
-			out = append(out, headerColumn{component.SourceAttribute, component.Column})
-		}
-	}
-	if len(out) > 0 {
-		return out, nil
-	}
-	for _, key := range declaredRelationKeys(world, ref.Parent, ref.Relation) {
-		column, ok := columnForAttribute(mapping, key.TargetAttribute)
-		if !ok {
-			return nil, &ConfigError{
-				Code:    "SAVE_PG_KEY_ATTRIBUTE_UNMAPPED",
-				Message: fmt.Sprintf("%s child key %s does not resolve to a column", ref.Target, key.TargetAttribute),
-			}
-		}
-		out = append(out, headerColumn{key.SourceAttribute, column.Column})
-	}
 	return out, nil
 }
 

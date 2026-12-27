@@ -39,7 +39,7 @@ func versionAsValueError(mapping persistence.Mapping) error {
 
 // statedVersion reads the version the caller read before the update, under the
 // name the operation contract publishes. Without it a stale caller could not be
-// told from a current one, so the save is refused before it runs.
+// told from a current one, so the update is refused before it runs.
 func statedVersion(mapping persistence.Mapping, values map[string]any) (int64, error) {
 	const name = operations.DeclaredUpdateExpectedVersionField
 	raw, ok := values[name]
@@ -57,21 +57,6 @@ func statedVersion(mapping persistence.Mapping, values map[string]any) (int64, e
 		return 0, fmt.Errorf("update of %s: %s %d has no next version", mapping.SemanticData, name, read)
 	}
 	return read, nil
-}
-
-// storedParentVersion reads the version of the parent row the caller has already
-// locked in this transaction.
-func (c *CollectionAdapter) storedParentVersion(ctx context.Context, tx *sql.Tx, parent persistence.Mapping, version string, parentKey any) (int64, error) {
-	key, _ := columnForAttribute(parent, parent.PrimaryKey[0]) // lockParentRow checked it
-	placeholder, err := placeholderAt(c.Dialect, 1)
-	if err != nil {
-		return 0, err
-	}
-	var stored int64
-	if err := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT %s FROM %s WHERE %s = %s`, version, parent.Table, key, placeholder), parentKey).Scan(&stored); err != nil {
-		return 0, fmt.Errorf("read the version of the parent row: %w", err)
-	}
-	return stored, nil
 }
 
 // advanceParentVersion adds one to the version of the parent row the caller has

@@ -123,14 +123,12 @@ func TestThePostgresExecutorRefusesAnImmutableChange(t *testing.T) {
 		t.Fatalf("build the store: %v", err)
 	}
 	executor := command.PostgresDataExecutor{World: world, Store: store}
-	read := "A-1"
 
 	_, err = executor.Execute(ctx, command.Request{
-		Application:   "orders",
-		Pattern:       "orders.order_change_code",
-		Capability:    "orders.order.change_code",
-		Inputs:        map[string]string{"orderId": "1", "code": "B-2"},
-		ExpectedState: map[string]*string{"code": &read},
+		Application: "orders",
+		Pattern:     "orders.order_change_code",
+		Capability:  "orders.order.change_code",
+		Inputs:      map[string]string{"orderId": "1", "code": "B-2"},
 	})
 	if err == nil {
 		t.Fatal("an immutable change was accepted")
@@ -151,11 +149,10 @@ func TestThePostgresExecutorRefusesAnImmutableChange(t *testing.T) {
 
 	// The same value the table already holds is not a change, so it is allowed.
 	if _, err := executor.Execute(ctx, command.Request{
-		Application:   "orders",
-		Pattern:       "orders.order_change_code",
-		Capability:    "orders.order.change_code",
-		Inputs:        map[string]string{"orderId": "1", "code": "A-1"},
-		ExpectedState: map[string]*string{"code": &read},
+		Application: "orders",
+		Pattern:     "orders.order_change_code",
+		Capability:  "orders.order.change_code",
+		Inputs:      map[string]string{"orderId": "1", "code": "A-1"},
 	}); err != nil {
 		t.Fatalf("re-stating the stored value was refused: %v", err)
 	}

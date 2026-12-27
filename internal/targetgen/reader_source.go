@@ -336,11 +336,6 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	if err != nil {
 		return readerRead{}, fmt.Errorf("reader %s could not read the result columns: %w", readerID, err)
 	}
-	columnTypes, err := rows.ColumnTypes()
-	if err != nil {
-		rows.Close()
-		return readerRead{}, fmt.Errorf("reader %s could not read the result column types: %w", readerID, err)
-	}
 	// The query's result must carry every column the declaration maps, exactly
 	// once. A query whose shape no longer matches the declaration would put a
 	// value in the wrong Attribute, so it is refused rather than read; a query
@@ -383,13 +378,7 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 				row[column.Attribute] = nil
 				continue
 			}
-			databaseType := columnTypes[position[column.Column]].DatabaseTypeName()
-			text := formatCell(cell, databaseType)
-			// The driver pads a char(n) value with blanks the database does not
-			// compare or measure. varchar and text keep theirs: they are data.
-			if databaseType == "BPCHAR" {
-				text = strings.TrimRight(text, " ")
-			}
+			text := formatCell(cell)
 			row[column.Attribute] = &text
 		}
 		if len(readerKeyAttributes) != 0 {
@@ -493,16 +482,12 @@ func readerPhysicalReadQualifies(ctx context.Context, tx *sql.Tx) (bool, string)
 // formatCell renders one SQL value as the text a Rule's reader parses. The
 // generated Rules already decide what a value of their type can carry, so
 // this only turns the driver's value into text; it does not round, normalise
-// or reinterpret it. The driver hands a day over as a moment, so the column's
-// type says which of the two the database holds.
-func formatCell(cell any, databaseType string) string {
+// or reinterpret it.
+func formatCell(cell any) string {
 	switch value := cell.(type) {
 	case []byte:
 		return string(value)
 	case time.Time:
-		if databaseType == "DATE" {
-			return value.Format("2006-01-02")
-		}
 		return value.Format(time.RFC3339Nano)
 	case string:
 		return value

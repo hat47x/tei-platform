@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [http, m2new, docs]
+        part: [http, ops, internal, tools, docs, attr]
     services:
       postgres:
         image: postgres:16-alpine
@@ -25,17 +25,15 @@ jobs:
         with: {go-version-file: go.mod}
       - env:
           PART: ${{ matrix.part }}
-          TEI_TEST_POSTGRES_DSN: ${{ (true) && 'postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable' || '' }}
+          TEI_TEST_POSTGRES_DSN: ${{ (matrix.part == 'http' || matrix.part == 'attr') && 'postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable' || '' }}
           TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
         run: |
+          git checkout -q eea2a0aeb2408230d60ec0e80c67fd9f8403ce95
           case "$PART" in
-          m2new) git checkout -q 8f606fa421849abc526402017c0c707d7dddbeb9 ;;
-          *) git checkout -q 4887c4c234b2ca4c35d20b400e9e4b5221e026bb ;;
-          esac
-          case "$PART" in
-          http|m*) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestThePublishedCreateRequestNamesWhatTheHostTakes|TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp|TestTheNormalHostStartServesADeclaredCreatePage|TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart|TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget)$' ;;
+          attr) sed -i '752s/string(field.Attribute)/strings.Replace(string(field.Attribute), ".due", ".memo", 1)/' internal/operations/operation_api.go; git diff | cat; go test ./tools/reference-first-web-target -count=1 -v -run '^TestTheNormalHostStartServesADeclaredCreatePage$' ;;
+          http) export TEI_VIEW_BROWSER_BINARY="$(command -v google-chrome)"; go test ./tools/reference-first-web-target -count=1 -v -run '^(TestThePublishedCreateRequestNamesWhatTheHostTakes|TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp|TestTheNormalHostStartServesADeclaredCreatePage|TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart)$' ;;
           ops) go test ./internal/operations ./internal/studiohost ./internal/applicationview ./cmd/tei ./reference/... -count=1 -v ;;
           internal) go test $(go list ./internal/... | grep -vE '/internal/(applicationview|operations|studiohost)$') -count=1 -v ;;
-          tools) go test ./tools/reference-remote-supply ./tools/repository-ci-selection/... -count=1 -v ;;
+          tools) go run ./tools/repository-ci-selection -catalog-out tools/repository-ci-selection/testdata/ci-selection-catalog.json && git diff --exit-code && go test ./tools/reference-remote-supply ./tools/repository-ci-selection/... -count=1 -v ;;
           docs) go test ./tools/repository-plan-check -count=1 -v ;;
           esac

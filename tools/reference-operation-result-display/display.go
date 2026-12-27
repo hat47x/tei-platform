@@ -155,17 +155,9 @@ type Evidence struct {
 	Error   error
 	Save    *saveunit.SaveResult
 	Reread  ReadOutcome
-	// OperationID is the operation this evidence is about and the identity to
-	// look up when only an Error is available (or the Outcome has no ID). An
-	// Outcome that names a different non-empty operation is not evidence about
-	// this one; it cannot confirm or refuse this operation.
+	// OperationID is the operation identity to look up when only an Error is
+	// available (or the Outcome has no ID). Outcome.OperationID wins when set.
 	OperationID string
-	// FromLookup marks Outcome/Error as the answer of the result inquiry rather
-	// than the original execution. A refusal to run the inquiry (for example
-	// ErrIntentRejected or ErrGrantUnavailable) does not establish whether the
-	// earlier attempt wrote. Callers that have not established that distinction
-	// leave this false; existing execution-refusal display is then unchanged.
-	FromLookup bool
 	// LookupAvailable is set by the caller only when an actually usable,
 	// authorized result-inquiry entry exists for this operation now. It is
 	// never inferred from the presence of a result or an operation ID.
@@ -196,22 +188,12 @@ func Classify(ev Evidence) (View, error) {
 	var view View
 	have := false
 
-	if ev.OperationID != "" && ev.Outcome != nil && ev.Outcome.OperationID != "" && ev.Outcome.OperationID != ev.OperationID {
-		// An answer for another operation cannot confirm or refuse this one.
-		// Keep only an inconclusive result for the requested identity.
-		ev.Outcome = &submit.Outcome{Disposition: submit.Failed, OperationID: ev.OperationID}
-	}
 	if ev.Outcome != nil {
 		view = fromOutcome(ev.Outcome)
 		have = true
 	}
 	if ev.Error != nil {
 		errView := fromError(ev.Error)
-		if ev.FromLookup {
-			// Any error here is about the inquiry. It says nothing about whether
-			// the earlier attempt wrote, so it cannot permit a resend either.
-			errView = failedResult()
-		}
 		if !have {
 			view, have = errView, true
 		} else {
@@ -304,7 +286,9 @@ func fromOutcome(out *submit.Outcome) View {
 func fromError(err error) View {
 	// A pre-execution refusal is not evidence about a write. These sentinels
 	// come from submit.Caller before the Runner is called.
-	if isPreExecutionRefusal(err) {
+	if errors.Is(err, submit.ErrIntentRejected) ||
+		errors.Is(err, submit.ErrInvalidIntent) ||
+		errors.Is(err, submit.ErrGrantUnavailable) {
 		return preExecutionRejection()
 	}
 
@@ -326,30 +310,16 @@ func fromError(err error) View {
 	}
 	var expectedStateConflict *saveunit.ExpectedStateConflict
 	expectedStateConflictSeen := errors.As(err, &expectedStateConflict)
-	// The Invoker's catch-all is not proof that a nested store refusal came
-	// before its Executor may have written. After the producer distinguishes a
-	// proven conflict (COMMAND_RESOURCE_CONFLICT / COMMAND_BUSINESS_DENIED)
-	// from this wrapper, do not promote a wrapped BusinessRejection back to a
-	// no-write rejection here.
-	catchAll := len(nodes) > 1 && nodes[0].FailureCode() == "COMMAND_EXECUTION_FAILED"
-	wrappedRefusal := false
 	conflict := false
 	rejected := false
-	for i, f := range nodes {
+	for _, f := range nodes {
 		if f.Kind() != failure.BusinessRejection {
-			continue
-		}
-		if catchAll && i > 0 {
-			wrappedRefusal = true
 			continue
 		}
 		rejected = true
 		if expectedStateConflictSeen || isConflictCode(f.FailureCode()) {
 			conflict = true
 		}
-	}
-	if wrappedRefusal && !rejected {
-		return failedResult()
 	}
 	if conflict {
 		return knownConflict()
@@ -374,12 +344,6 @@ func fromError(err error) View {
 		}
 	}
 	return failedTyped(retryable)
-}
-
-func isPreExecutionRefusal(err error) bool {
-	return errors.Is(err, submit.ErrIntentRejected) ||
-		errors.Is(err, submit.ErrInvalidIntent) ||
-		errors.Is(err, submit.ErrGrantUnavailable)
 }
 
 // failureNodes returns every failure contract value on the unwrap chain, in

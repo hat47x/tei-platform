@@ -10,12 +10,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"tei/internal/core"
-	"tei/internal/database/blankpadded"
 	"tei/internal/database/persistence"
 	sqlgenpostgres "tei/internal/database/sqlgen/postgres"
 	"tei/internal/detaildigest"
@@ -500,37 +498,6 @@ func postgresValue(column persistence.ColumnMapping, value string) (any, error) 
 	}
 }
 
-// postgresFieldValue is postgresValue plus the calendar-day canonical form for
-// a field value. The connection's DateStyle must not decide which day an
-// ambiguous spelling means. Key conditions and version preconditions keep using
-// postgresValue directly: their accepted spellings are a separate decision.
-func postgresFieldValue(column persistence.ColumnMapping, value string) (any, error) {
-	if column.Storage != persistence.StorageDate {
-		return postgresValue(column, value)
-	}
-	canonical, err := detaildigest.CanonicalValue(
-		detaildigest.Column{Attribute: string(column.Attribute), Storage: column.Storage}, value)
-	if err != nil {
-		return nil, err
-	}
-	if canonical == nil {
-		return nil, nil
-	}
-	return *canonical, nil
-}
-
-// storedDay is a day PostgreSQL reads the same way under every DateStyle.
-var storedDay = regexp.MustCompile(`^(\d{4,}-\d{2}-\d{2}(T00:00:00Z)?|-?infinity)$`)
-
-// postgresExpectedValue is the value a stored column is compared with. A stored
-// day a caller may not write is still compared, so it can be corrected.
-func postgresExpectedValue(column persistence.ColumnMapping, value string) (any, error) {
-	if column.Storage == persistence.StorageDate && storedDay.MatchString(value) {
-		return value, nil
-	}
-	return postgresFieldValue(column, value)
-}
-
 // PostgresTransaction is one database transaction of a save unit.
 type PostgresTransaction struct {
 	tx     *sql.Tx
@@ -626,45 +593,6 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-// storedRow reads the single row of a query as sql.Row does, and removes the
-// padding of a char(n) column. sql.Row does not say what type a column has.
-type storedRow struct {
-	rows *sql.Rows
-	err  error
-	// padded, when set, receives which result columns are char(n), for a caller
-	// that compares its own value with the one read.
-	padded *[]bool
-}
-
-func (r storedRow) Scan(dest ...any) error {
-	if r.err != nil {
-		return r.err
-	}
-	defer r.rows.Close()
-	if !r.rows.Next() {
-		if err := r.rows.Err(); err != nil {
-			return err
-		}
-		return sql.ErrNoRows
-	}
-	padded, err := blankpadded.Columns(r.rows)
-	if err != nil {
-		return err
-	}
-	if r.padded != nil {
-		*r.padded = padded
-	}
-	if err := r.rows.Scan(dest...); err != nil {
-		return err
-	}
-	for i := range dest {
-		if text, ok := dest[i].(*snapshotText); ok && padded[i] && text.Valid {
-			text.String = blankpadded.Text(text.String)
-		}
-	}
-	return r.rows.Close()
-}
-
 // ReadSnapshot reads the current stored values of the requested entities through
 // the pool, so a before-hook of a save sees the stored state and not a value the
 // CheckImmutableChange refuses an update that changes a column whose semantic
@@ -687,15 +615,10 @@ func (s *PostgresStore) CheckImmutableChange(change EntityChange) error {
 	if len(immutable) == 0 {
 		return nil
 	}
-	entry, err := s.mappingFor(change.Data)
-	if err != nil {
+	if _, err := s.mappingFor(change.Data); err != nil {
 		return nil // a mapping that does not exist is reported by the save itself
 	}
-	var padded []bool
-	snapshot, err := s.readSnapshot([]EntityKey{{Data: change.Data, Key: change.Key}}, func(query string, args []any) rowScanner {
-		rows, err := s.db.Query(query, args...)
-		return storedRow{rows: rows, err: err, padded: &padded}
-	})
+	snapshot, err := s.ReadSnapshot([]EntityKey{{Data: change.Data, Key: change.Key}})
 	if err != nil {
 		return err
 	}
@@ -705,7 +628,7 @@ func (s *PostgresStore) CheckImmutableChange(change EntityChange) error {
 	}
 	for attribute := range immutable {
 		patch, named := change.Fields[string(attribute)]
-		if !named || patch.Unchanged || patch.Delete || patch.Value == nil && !patch.SetNull {
+		if !named || patch.Unchanged || patch.Delete || patch.SetNull || patch.Value == nil {
 			continue
 		}
 		// The snapshot is keyed by attribute, not by column: the store projects
@@ -714,44 +637,11 @@ func (s *PostgresStore) CheckImmutableChange(change EntityChange) error {
 		if !held || old == nil {
 			continue
 		}
-		same := false
-		for i, column := range entry.Mapping.Columns {
-			if column.Attribute != attribute || patch.SetNull {
-				continue
-			}
-			value := *patch.Value
-			if padded[i] {
-				// The blanks the caller sends are no change to a char(n) column.
-				value = blankpadded.Text(value)
-			}
-			same = sameStoredValue(column, *old, value)
-		}
-		if !same {
+		if *old != *patch.Value {
 			return &UnchangedField{Data: change.Data, Field: attribute, Key: KeyText(change.Key)}
 		}
 	}
 	return nil
-}
-
-// sameStoredValue reports whether sent is the value a column holds. One day,
-// moment or number has several spellings, and database/sql hands a day or a
-// moment over as RFC3339 text in the Host's zone.
-func sameStoredValue(column persistence.ColumnMapping, stored, sent string) bool {
-	if stored == sent {
-		return true
-	}
-	var held any = stored
-	if column.Storage == persistence.StorageDate || column.Storage == persistence.StorageDateTimeTZ {
-		at, err := time.Parse(time.RFC3339Nano, stored)
-		if err != nil {
-			return false
-		}
-		held = at
-	}
-	form := detaildigest.Column{Attribute: string(column.Attribute), Storage: column.Storage}
-	old, oldErr := detaildigest.CanonicalValue(form, held)
-	now, nowErr := detaildigest.CanonicalValue(form, sent)
-	return oldErr == nil && nowErr == nil && old != nil && now != nil && *old == *now
 }
 
 // immutableAttributes collects the attributes of one Data that the meaning
@@ -776,18 +666,23 @@ func (s *PostgresStore) immutableAttributes(data core.CanonicalID) map[core.Cano
 // unit is about to write.
 func (s *PostgresStore) ReadSnapshot(keys []EntityKey) (StoreSnapshot, error) {
 	return s.readSnapshot(keys, func(query string, args []any) rowScanner {
-		rows, err := s.db.Query(query, args...)
-		return storedRow{rows: rows, err: err}
+		return s.db.QueryRow(query, args...)
 	})
 }
 
 // DetailDigest reads the current digest of one detail set inside the caller's
-// transaction.
+// transaction, so the comparison and the write cannot be separated by a
+// concurrent change.
 //
-// The value is defined by internal/detaildigest, and the statement by
-// DetailDigestQueryFor; both come from the declarations, so no application-side
-// SQL is involved. It is a guard over the read-to-save window, not a row version
-// (a set restored to its original rows reproduces the digest).
+// The digest is this store's own canonicalization: the child table's rows
+// rendered by the database in a fixed order (the child key's columns) and
+// concatenated, then hashed here. It is derived from the declarations — the
+// mapping names the table and the columns, the relation names the parent/child
+// key correspondence — so no application-side SQL is involved.
+//
+// A caller must present a digest this store produced. The value is opaque: it
+// is a guard over the read-to-save window, not a row version (a set restored to
+// its original rows reproduces the digest).
 //
 // The parent row is locked before the set is read, in a statement of its own: a
 // writer that also locks the parent is waited for, and its rows are then seen.
@@ -869,10 +764,6 @@ func (s *PostgresStore) detailDigest(ctx context.Context, ref DetailSetRef, tx T
 		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
 	}
 	defer sqlRows.Close()
-	padded, err := blankpadded.Columns(sqlRows)
-	if err != nil {
-		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
-	}
 
 	var digestRows []detaildigest.Row
 	for sqlRows.Next() {
@@ -884,7 +775,6 @@ func (s *PostgresStore) detailDigest(ctx context.Context, ref DetailSetRef, tx T
 		if err := sqlRows.Scan(pointers...); err != nil {
 			return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
 		}
-		blankpadded.Values(raw, padded)
 		row := make(detaildigest.Row, len(columns))
 		for i, column := range columns {
 			canonical, err := detaildigest.CanonicalValue(column, raw[i])
@@ -967,7 +857,7 @@ func (s *PostgresStore) readSnapshot(keys []EntityKey, row func(string, []any) r
 			return nil, err
 		}
 		query := "select " + strings.Join(projected, ", ") + " from " + table + " where " + condition
-		targets := make([]snapshotText, len(entry.Mapping.Columns))
+		targets := make([]sql.NullString, len(entry.Mapping.Columns))
 		destinations := make([]any, len(entry.Mapping.Columns))
 		for i := range targets {
 			destinations[i] = &targets[i]
@@ -990,22 +880,6 @@ func (s *PostgresStore) readSnapshot(keys []EntityKey, row func(string, []any) r
 		out[key] = valuesByAttribute
 	}
 	return out, nil
-}
-
-// snapshotText is one stored value as text. database/sql would write a moment as
-// RFC3339 in the Host's zone, which loses the instant where that zone's year has
-// five digits (the end of 9999 UTC, read in Japan) or its offset has seconds
-// (local mean time, before 1888 in Japan). Those moments are written in UTC.
-type snapshotText struct{ sql.NullString }
-
-func (s *snapshotText) Scan(raw any) error {
-	if at, ok := raw.(time.Time); ok {
-		if _, offset := at.Zone(); offset%60 != 0 || at.Year() < 1 || at.Year() > 9999 {
-			at = at.UTC()
-		}
-		raw = at.Format(time.RFC3339Nano)
-	}
-	return s.NullString.Scan(raw)
 }
 
 // keyCondition builds "col = $1 and col = $2 ..." for the declared key parts.
@@ -1081,8 +955,7 @@ func (s *PostgresStore) ApplyChanges(ctx context.Context, unit *SaveUnit, tx Tra
 	}
 
 	snapshot, err := s.readSnapshot(entityKeysFromApplied(applied), func(query string, args []any) rowScanner {
-		rows, err := pgTx.tx.Query(query, args...)
-		return storedRow{rows: rows, err: err}
+		return pgTx.tx.QueryRow(query, args...)
 	})
 	if err != nil {
 		return StoreSnapshot{}, nil, err
@@ -1230,9 +1103,6 @@ func (s *PostgresStore) applyChange(ctx context.Context, tx *sql.Tx, change Enti
 	if err != nil {
 		return err
 	}
-	if err := s.lockGuardedHeaders(ctx, tx, entry.Mapping, change, keyValues); err != nil {
-		return err
-	}
 	switch change.Kind {
 	case ChangeKindCreate:
 		return s.insertChange(ctx, tx, entry, change, keyValues)
@@ -1243,66 +1113,6 @@ func (s *PostgresStore) applyChange(ctx context.Context, tx *sql.Tx, change Enti
 	default:
 		return &SaveError{Code: "SAVE_UNKNOWN_KIND", Message: fmt.Sprintf("unsupported change kind: %s", change.Kind)}
 	}
-}
-
-// lockGuardedHeaders locks the headers of one detail row before it is written.
-func (s *PostgresStore) lockGuardedHeaders(ctx context.Context, tx *sql.Tx, mapping persistence.Mapping, change EntityChange, keyValues map[core.CanonicalID]string) error {
-	if len(guardedHeadersOf(s.world, change.Data)) == 0 {
-		return nil
-	}
-	write := DetailRowWrite{
-		World: s.world, Mapping: mapping, Written: map[string]any{},
-		MappingFor: func(data core.CanonicalID) (persistence.Mapping, error) {
-			entry, err := s.mappingFor(data)
-			return entry.Mapping, err
-		},
-		Placeholder: func(n int) (string, error) { return fmt.Sprintf("$%d", n), nil },
-	}
-	if change.Kind == ChangeKindCreate {
-		for _, column := range mapping.Columns {
-			if value, ok := keyValues[column.Attribute]; ok {
-				bound, err := postgresValue(column, value)
-				if err != nil {
-					return err
-				}
-				write.Written[column.Column] = bound
-			}
-		}
-	} else {
-		columns, err := s.keyColumns(change.Data)
-		if err != nil {
-			return err
-		}
-		for _, column := range columns {
-			bound, err := postgresValue(column.mapped, keyValues[column.mapped.Attribute])
-			if err != nil {
-				return err
-			}
-			write.Key = append(write.Key, ColumnValue{column.mapped.Column, bound})
-		}
-	}
-	fields, err := s.fieldColumns(change.Data, change.Fields)
-	if err != nil {
-		return err
-	}
-	for _, field := range fields {
-		if field.change.Value == nil {
-			continue
-		}
-		bound, err := postgresValue(field.mapped, *field.change.Value)
-		if err != nil {
-			return err
-		}
-		write.Written[field.mapped.Column] = bound
-	}
-	if err := LockGuardedHeaders(ctx, tx, write); err != nil {
-		var config *ConfigError
-		if errors.As(err, &config) {
-			return err
-		}
-		return classifyPostgresWriteError(err, change)
-	}
-	return nil
 }
 
 func (s *PostgresStore) insertChange(ctx context.Context, tx *sql.Tx, entry PostgresStoreMapping, change EntityChange, keyValues map[core.CanonicalID]string) error {
@@ -1364,7 +1174,7 @@ func (s *PostgresStore) insertChange(ctx context.Context, tx *sql.Tx, entry Post
 					change.Data, field.mapped.Column),
 			}
 		case field.change.Value != nil:
-			bound, err := postgresFieldValue(field.mapped, *field.change.Value)
+			bound, err := postgresValue(field.mapped, *field.change.Value)
 			if err != nil {
 				return err
 			}
@@ -1501,10 +1311,6 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 	}
 	assignments := make([]string, 0, len(fields)+1)
 	args := make([]any, 0, len(fields)+len(keyValues)+1)
-	// What the assignments write, for the comparison with the stored row.
-	var names []string
-	var columns []persistence.ColumnMapping
-	var sent []any
 	for _, field := range fields {
 		switch {
 		case field.change.Unchanged:
@@ -1533,7 +1339,6 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 			}
 			args = append(args, nil)
 			assignments = append(assignments, fmt.Sprintf("%s = $%d", quoted, len(args)))
-			names, columns, sent = append(names, quoted), append(columns, field.mapped), append(sent, nil)
 		case field.change.Value != nil:
 			if _, isKey := keyValues[field.mapped.Attribute]; isKey {
 				return &SaveError{
@@ -1542,7 +1347,7 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 						change.Data, field.mapped.Column),
 				}
 			}
-			bound, err := postgresFieldValue(field.mapped, *field.change.Value)
+			bound, err := postgresValue(field.mapped, *field.change.Value)
 			if err != nil {
 				return err
 			}
@@ -1552,7 +1357,6 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 			}
 			args = append(args, bound)
 			assignments = append(assignments, fmt.Sprintf("%s = $%d", quoted, len(args)))
-			names, columns, sent = append(names, quoted), append(columns, field.mapped), append(sent, *field.change.Value)
 		}
 	}
 	if len(assignments) == 0 {
@@ -1571,25 +1375,45 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 		// an ordinary field and make the version disagree with this write.
 		assignments = append(assignments, quotedVersion+" = "+quotedVersion+" + 1")
 	}
-	// The key, the expected state and the version are one condition: the row as the
-	// caller read it.
-	where, whereArgs, guarded, err := s.readRowCondition(change, versionColumn, hasVersion, len(args)+1)
+	where, keyArgs, err := s.keyConditionFromKey(change.Data, change.Key, len(args)+1)
 	if err != nil {
 		return err
 	}
+	args = append(args, keyArgs...)
+
+	// The expected-state guard is part of the same WHERE clause, so the comparison
+	// and the write are one statement inside one transaction. A caller that read
+	// the row, then another writer changed it, gets zero affected rows: a business
+	// conflict, not a silent overwrite. Doing the comparison in a second statement
+	// would leave a window between the read and the write.
+	guard, guardArgs, err := s.expectedStateCondition(change, len(args)+1)
+	if err != nil {
+		return err
+	}
+	if guard != "" {
+		where += " and " + guard
+		args = append(args, guardArgs...)
+	}
+	guarded := guard != ""
 	if hasVersion {
-		// An update that changes nothing is not written, so the version stays and
-		// nobody else's read becomes stale. The lock is the one the update would
-		// take: the row the caller read stays as it is until this unit commits.
-		held, err := s.rowHolds(ctx, tx, table, change, versionColumn, names, columns, sent)
+		expected, err := postgresValue(versionColumn, *change.ExpectedVersion)
+		if err != nil {
+			return &SaveError{
+				Code:    "SAVE_PG_VERSION_TYPE",
+				Message: fmt.Sprintf("%s version column %s cannot carry the value %q the caller read", change.Data, versionColumn.Column, *change.ExpectedVersion),
+				Cause:   err,
+			}
+		}
+		quotedVersion, err := quotePostgresIdentifier(versionColumn.Column)
 		if err != nil {
 			return err
 		}
-		if held {
-			return s.requireSingleRow(ctx, tx, change, 1)
-		}
+		// Compare the exact stored counter and write the next one under the same
+		// WHERE. A second writer that read the same old counter matches zero rows.
+		where += fmt.Sprintf(" and %s = $%d", quotedVersion, len(args)+1)
+		args = append(args, expected)
+		guarded = true
 	}
-	args = append(args, whereArgs...)
 
 	statement := "update " + table + " set " + strings.Join(assignments, ", ") + " where " + where
 	result, err := tx.ExecContext(ctx, statement, args...)
@@ -1601,69 +1425,6 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 		return &SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: err.Error(), Cause: err}
 	}
 	return s.updateMatchedRow(ctx, tx, change, guarded, affected)
-}
-
-// readRowCondition is the condition that names the row as the caller read it: its
-// key, the expected state and the version, with placeholders from first. guarded
-// reports whether it carries more than the key.
-func (s *PostgresStore) readRowCondition(change EntityChange, versionColumn persistence.ColumnMapping, hasVersion bool, first int) (string, []any, bool, error) {
-	where, args, err := s.keyConditionFromKey(change.Data, change.Key, first)
-	if err != nil {
-		return "", nil, false, err
-	}
-
-	// The expected-state guard is part of the same WHERE clause, so the comparison
-	// and the write are one statement inside one transaction. A caller that read
-	// the row, then another writer changed it, gets zero affected rows: a business
-	// conflict, not a silent overwrite. Doing the comparison in a second statement
-	// would leave a window between the read and the write.
-	guard, guardArgs, err := s.expectedStateCondition(change, first+len(args))
-	if err != nil {
-		return "", nil, false, err
-	}
-	if guard != "" {
-		where += " and " + guard
-		args = append(args, guardArgs...)
-	}
-	guarded := guard != ""
-	if hasVersion {
-		expected, err := postgresValue(versionColumn, *change.ExpectedVersion)
-		if err != nil {
-			return "", nil, false, &SaveError{
-				Code:    "SAVE_PG_VERSION_TYPE",
-				Message: fmt.Sprintf("%s version column %s cannot carry the value %q the caller read", change.Data, versionColumn.Column, *change.ExpectedVersion),
-				Cause:   err,
-			}
-		}
-		quotedVersion, err := quotePostgresIdentifier(versionColumn.Column)
-		if err != nil {
-			return "", nil, false, err
-		}
-		// Compare the exact stored counter and write the next one under the same
-		// WHERE. A second writer that read the same old counter matches zero rows.
-		where += fmt.Sprintf(" and %s = $%d", quotedVersion, first+len(args))
-		args = append(args, expected)
-		guarded = true
-	}
-	return where, args, guarded, nil
-}
-
-// rowHolds locks the row as the caller read it and reports whether it already
-// stores every value of the update.
-func (s *PostgresStore) rowHolds(ctx context.Context, tx *sql.Tx, table string, change EntityChange, versionColumn persistence.ColumnMapping, names []string, columns []persistence.ColumnMapping, sent []any) (bool, error) {
-	where, args, _, err := s.readRowCondition(change, versionColumn, true, 1)
-	if err != nil {
-		return false, err
-	}
-	forms := make([]detaildigest.Column, len(columns))
-	for i, column := range columns {
-		forms[i] = detaildigest.Column{Attribute: string(column.Attribute), Storage: column.Storage, Precision: column.Precision, Scale: column.Scale}
-	}
-	held, err := detaildigest.RowHolds(ctx, tx, table+" where "+where+" for no key update", names, forms, sent, args...)
-	if err != nil {
-		return false, classifyPostgresWriteError(err, change)
-	}
-	return held, nil
 }
 
 // updateMatchedRow turns how many rows an update changed into the save result.
@@ -1824,7 +1585,7 @@ func (s *PostgresStore) expectedStateCondition(change EntityChange, firstPlaceho
 			parts = append(parts, quoted+" is null")
 			continue
 		}
-		bound, err := postgresExpectedValue(mapped, change.ExpectedState[attribute])
+		bound, err := postgresValue(mapped, change.ExpectedState[attribute])
 		if err != nil {
 			return "", nil, err
 		}
@@ -1839,8 +1600,7 @@ func (s *PostgresStore) expectedStateCondition(change EntityChange, firstPlaceho
 // holds. A read failure is reported as a read failure rather than guessed.
 func (s *PostgresStore) expectedStateConflict(ctx context.Context, tx *sql.Tx, change EntityChange) error {
 	snapshot, err := s.readSnapshot([]EntityKey{{Data: change.Data, Key: change.Key}}, func(query string, args []any) rowScanner {
-		rows, err := tx.Query(query, args...)
-		return storedRow{rows: rows, err: err}
+		return tx.QueryRow(query, args...)
 	})
 	if err != nil {
 		return err
