@@ -107,7 +107,7 @@ func TestDeclaredCreateStoresThePageValuesThroughTheHost(t *testing.T) {
 		{name: "empty required item", body: strings.Replace(full, "O-1", "", 1), status: 422, code: "INVALID_REQUEST", message: "owner"},
 		{name: "a stated offset", body: strings.Replace(full, "T10:00", "T10:00:00+09:00", 1), status: 200, stored: `" a\nb " due=2027-01-31 met=2027-01-31T10:00:00+09:00`},
 		{name: "a time the zone repeats", body: strings.Replace(full, "2027-01-31T10:00", "2026-11-01T01:30", 1), status: 422, code: "INVALID_COMMAND_INPUT", message: "met"},
-		{name: "no such day", body: strings.Replace(full, "01-31", "02-30", 1), status: 400, code: "INVALID_COMMAND_INPUT", message: "2027-02-30"},
+		{name: "no such day", body: strings.Replace(full, "01-31", "02-30", 1), status: 400, code: "INVALID_COMMAND_INPUT", message: "p_due"},
 		{name: "no JSON", body: "contact_id=C-1", status: 400, code: "INVALID_REQUEST"},
 		{name: "the update of the same page", body: full, capability: "crm.contact_update", status: 422, code: "COMMAND_NOT_DECLARED"},
 		{name: "not permitted", body: full, authorizer: refuseCommand{}, status: 403, code: "COMMAND_UNAUTHORIZED"},
@@ -138,7 +138,7 @@ func TestDeclaredCreateStoresThePageValuesThroughTheHost(t *testing.T) {
 			}
 			w := httptest.NewRecorder()
 			host.ServeHTTP(w, httptest.NewRequest("POST", "/contacts", strings.NewReader(tc.body)))
-			if w.Code != tc.status || strings.Contains(w.Body.String(), "rule-17") {
+			if w.Code != tc.status || strings.Contains(w.Body.String(), "rule-17") || strings.Contains(w.Body.String(), "2027-02-30") || strings.Contains(w.Body.String(), "2026-11-01") {
 				t.Fatalf("answer %d %s, want %d", w.Code, w.Body, tc.status)
 			}
 			if tc.code != "" || tc.status == 200 {
