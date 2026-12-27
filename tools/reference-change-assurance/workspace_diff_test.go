@@ -51,6 +51,44 @@ func TestTwoRealWorkspaceSnapshotsDetectSQLChangeOmittedByTypedGraph(t *testing.
 	}
 }
 
+// A changed public route is a changed contract, but the typed graph does not
+// carry it: the review must stay unresolved instead of reading as "no impact".
+func TestAChangedPublicRouteStaysUnresolved(t *testing.T) {
+	roots := map[string]string{"/orders/submit": t.TempDir(), "/orders": t.TempDir()}
+	for route, root := range roots {
+		if err := os.CopyFS(root, os.DirFS(filepath.Join("..", "..", "reference", "workspace"))); err != nil {
+			t.Fatal(err)
+		}
+		pattern := `pattern order_entry.submit_order command {
+    capability sales.order.submit
+    interaction {
+        command sales.order.submit {
+            input order sales.order.order_id
+            bind http-api {
+                route "` + route + `"
+                method post
+                body json
+            }
+        }
+    }
+}
+`
+		file := filepath.Join(root, "applications", "order-entry", "patterns", "submit-order.tei")
+		if err := os.WriteFile(file, []byte(pattern), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	consumer := workspaceKey("application-pattern", "order_entry.submit_order")
+	report, err := reviewWorkspaceDiff(roots["/orders/submit"], roots["/orders"], "order-entry-reference", consumer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.SourceChanges) != 1 || len(report.Impact.Changes) != 0 || report.Decision.Action != "unresolved" ||
+		report.Decision.ReasonCodes[0] != "source-changed-without-typed-graph-diff" {
+		t.Fatalf("changed route: %+v", report)
+	}
+}
+
 func TestSameRealWorkspaceSnapshotIsNotCertifiedForEvidenceReuse(t *testing.T) {
 	root := filepath.Join("..", "..", "reference", "workspace")
 	consumer := workspaceKey("application", "order_entry")
