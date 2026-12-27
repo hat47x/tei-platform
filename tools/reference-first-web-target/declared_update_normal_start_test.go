@@ -471,37 +471,66 @@ func publishedRequest(t *testing.T, root, operation string) (required []string, 
 	}
 }
 
-// The Host takes a value exactly when the published update schema admits it.
+// notWritten is the expectation of a value that must not be written.
+const notWritten = "not written"
+
+// checkPublishedValue holds the document, the Host and the database each to the
+// expectation written by hand from ATTRIBUTE_OPERATION_CONTRACT section 3.2, so
+// that a mistake the document and the Host share does not pass as agreement.
+func checkPublishedValue(t *testing.T, item, value, want string, admitted bool, status int, stored string) {
+	t.Helper()
+	took := status == http.StatusOK
+	if admitted != (want != notWritten) || took != admitted || took && stored != want || !took && stored != notWritten {
+		t.Errorf("%s=%q: want %q; the schema admits it: %v, the Host answers %d, the database holds %q", item, value, want, admitted, status, stored)
+	}
+}
+
 func thePublishedUpdateRequestIsWhatTheHostTakes(t *testing.T) {
 	db := normalStartDB(t)
 	normalStartLineTables(t, db)
 	root := normalStartWorkspace(t)
 	update, handler := normalStartHandler(t, db, root)
 	required, admits := publishedRequest(t, root, normalStartOperationID)
-	for item, values := range map[string][]string{
-		"unit_price":    {"25", ".5", "5.", "+1", "-1", "", "1e3", "1,5", "NaN", "."},
-		"order_line_id": {"3", "", "x"},
+	send := func(change func(map[string]any)) (int, string) {
+		t.Helper()
+		if _, err := db.Exec(`update public.order_lines set unit_price = 7, row_version = 1 where order_line_id = 3`); err != nil {
+			t.Fatal(err)
+		}
+		known := map[string]any{"order_line_id": "3", "expected": map[string]string{"unit_price": "7"}, "expectedVersion": "1"}
+		// The generated application's route adds the Workspace revision.
+		body := map[string]any{"unit_price": "25", "workspaceRevision": "r1"}
+		for _, name := range required {
+			body[name] = known[name]
+		}
+		change(body)
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer := httptest.NewRecorder()
+		handler.ServeHTTP(answer, httptest.NewRequest(http.MethodPost, update.Route, bytes.NewReader(raw)))
+		var stored string
+		if err := db.QueryRow(`select unit_price::text from public.order_lines where order_line_id = 3`).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		if stored == "7" {
+			stored = notWritten
+		}
+		return answer.Code, stored
+	}
+	for item, values := range map[string]map[string]string{
+		"unit_price": {"25": "25", ".5": "0.5", "5.": "5", "+1": "1", "-1": "-1", "0": "0",
+			"": notWritten, "1e3": notWritten, "1,5": notWritten, "NaN": notWritten, ".": notWritten},
+		"order_line_id": {"3": "25", "": notWritten, "x": notWritten},
 	} {
-		for _, value := range values {
-			if _, err := db.Exec(`update public.order_lines set unit_price = 0, row_version = 1 where order_line_id = 3`); err != nil {
-				t.Fatal(err)
-			}
-			known := map[string]any{"order_line_id": "3", "expected": map[string]string{"unit_price": "0"}, "expectedVersion": "1"}
-			// The generated application's route adds the Workspace revision.
-			body := map[string]any{"unit_price": "25", "workspaceRevision": "r1"}
-			for _, name := range required {
-				body[name] = known[name]
-			}
-			body[item] = value
-			raw, err := json.Marshal(body)
-			if err != nil {
-				t.Fatal(err)
-			}
-			answer := httptest.NewRecorder()
-			handler.ServeHTTP(answer, httptest.NewRequest(http.MethodPost, update.Route, bytes.NewReader(raw)))
-			if admits(item, value) != (answer.Code == http.StatusOK) {
-				t.Errorf("%s=%q: the schema admits it: %v, the Host answers %d %s", item, value, admits(item, value), answer.Code, answer.Body)
-			}
+		for value, want := range values {
+			status, stored := send(func(body map[string]any) { body[item] = value })
+			checkPublishedValue(t, item, value, want, admits(item, value), status, stored)
+		}
+	}
+	for _, name := range required {
+		if status, stored := send(func(body map[string]any) { delete(body, name) }); status == http.StatusOK || stored != notWritten {
+			t.Errorf("without the required %s the Host answers %d, the database holds %q", name, status, stored)
 		}
 	}
 }
@@ -1342,25 +1371,42 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 
 	t.Run("the published request is what the Host takes", func(t *testing.T) {
 		required, admits := publishedRequest(t, root, noteOperation)
-		for item, values := range map[string][]string{
-			"note_code": {"S-1", ""},
-			"urgent":    {"true", "false", "", "t", "TRUE"},
-			"due":       {"2027-01-31", "", "2026-02-30", "31/01/2027"},
-			"weight":    {"12.50", ".5", "5.", "+1", "-1", "", "1e3", "1,5", "."},
-			"memo":      {"x", "", strings.Repeat("あ", 20), strings.Repeat("あ", 21)},
-			"seen":      {"2027-01-31T08:15:00+09:00", "", "x"},
+		send := func(column string, change func(map[string]any)) (int, string) {
+			t.Helper()
+			body := map[string]any{}
+			for _, name := range required {
+				body[name] = map[string]string{"note_code": "S-1", "urgent": "true"}[name]
+			}
+			change(body)
+			got := shelfPost(t, route, sessionKey, csrfIssuer, "editor", body)
+			stored := notWritten
+			if err := db.QueryRow(`select coalesce(` + column + `, 'null') from public.shelf_notes where note_code <> 'N-1'`).Scan(&stored); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				t.Fatal(err)
+			}
+			run(`delete from public.shelf_notes where note_code <> 'N-1'`)
+			return got.status, stored
+		}
+		for item, values := range map[string]map[string]string{
+			"note_code": {"S-1": "S-1", "": notWritten},
+			"urgent":    {"true": "true", "false": "false", "": notWritten, "t": notWritten, "TRUE": notWritten},
+			"due":       {"2027-01-31": "2027-01-31", "": "null", "2026-02-30": notWritten, "31/01/2027": notWritten},
+			"weight": {"12.50": "12.50", ".5": "0.50", "5.": "5.00", "+1": "1.00", "-1": "-1.00", "0": "0.00", "": "null",
+				"1e3": notWritten, "1,5": notWritten, ".": notWritten},
+			"memo": {"x": "x", "": "", strings.Repeat("あ", 20): strings.Repeat("あ", 20), strings.Repeat("あ", 21): notWritten},
+			"seen": {"2027-01-31T08:15:00+09:00": "2027-01-30T23:15:00Z", "": "null", "x": notWritten},
 		} {
-			for _, value := range values {
-				body := map[string]any{}
-				for _, name := range required {
-					body[name] = map[string]string{"note_code": "S-1", "urgent": "true"}[name]
-				}
-				body[item] = value
-				got := shelfPost(t, route, sessionKey, csrfIssuer, "editor", body)
-				if admits(item, value) != (got.status == http.StatusOK) {
-					t.Errorf("%s=%q: the schema admits it: %v, the Host answers %d %s", item, value, admits(item, value), got.status, got.raw)
-				}
-				run(`delete from public.shelf_notes where note_code <> 'N-1'`)
+			column := item + "::text"
+			if item == "seen" {
+				column = `to_char(seen at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`
+			}
+			for value, want := range values {
+				status, stored := send(column, func(body map[string]any) { body[item] = value })
+				checkPublishedValue(t, item, value, want, admits(item, value), status, stored)
+			}
+		}
+		for _, name := range required {
+			if status, stored := send("note_code", func(body map[string]any) { delete(body, name) }); status == http.StatusOK || stored != notWritten {
+				t.Errorf("without the required %s the Host answers %d, the database holds %q", name, status, stored)
 			}
 		}
 	})
