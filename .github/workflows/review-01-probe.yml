@@ -1,0 +1,57 @@
+name: Refused at COMMIT (test only)
+on:
+  push:
+    branches: ['review/01-commit-refused2-20261227', 'review/01-commit-refused2-combined-20261227']
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [host, command, migration]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: tei_integration_only
+      TEI_SAVEUNIT_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_saveunit_e2e?sslmode=disable
+      TEI_SAVEUNIT_PG_CONFIRM_ISOLATED: tei_saveunit_e2e
+      TEI_COMMAND_STORE_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_command_pg_e2e?sslmode=disable
+      TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED: tei_command_pg_e2e
+      TEI_TEST_POSTGRES_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable
+      TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false, fetch-depth: 2}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with: {go-version-file: go.mod}
+      - run: createdb -h localhost -U tei tei_saveunit_e2e && createdb -h localhost -U tei tei_command_pg_e2e
+      - if: matrix.part == 'host'
+        run: |
+          set -o pipefail
+          go test ./tools/reference-first-web-target -count=1 -timeout 20m -run 'TestTheNormalHostStartConfirmsThePermissionInsideTheSave|TestTheHostNeverCallsACommittedSaveRefused|TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown|TestTheDetailGuardAndThePermissionCheckShareOneSave' -v 2>&1 | tee /tmp/a.log | grep -E 'RESULT|^ *--- (FAIL|SKIP)|^--- |_test.go:|^ok|^FAIL|^# |panic:' | cut -c1-700
+      - if: matrix.part == 'command'
+        run: |
+          set -o pipefail
+          go test ./internal/command ./internal/saveunit ./internal/database/sqlgen/... ./internal/driver/queryruntime/... ./internal/concern/... ./internal/security/effectcommit/... ./reference/web-composition/go-host ./tools/reference-operation-result-display -p 1 -count=1 -timeout 15m -v 2>&1 | tee /tmp/a.log | grep -E '^ *--- (FAIL|SKIP)|_test.go:|^ok|^FAIL|^# |panic:' | cut -c1-500
+          grep -cE '^ *--- PASS' /tmp/a.log
+      - if: matrix.part == 'migration'
+        env:
+          TEI_MIGRATION_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable
+        run: |
+          grep -hoE 'Getenv\("[A-Z_]+"\)' internal/database/migration/commit_reply_real_db_test.go | sort -u
+          go test ./internal/database/migration ./internal/database/sqlgen/... ./tools/repository-architecture-check/... ./tools/reference-declared-mechanism-wiring/... -count=1 -v 2>&1 | tee /tmp/a.log | grep -E '^ *--- FAIL|Commit|_test.go:.*want|^ok|^FAIL|^# |panic:' | cut -c1-400
+          ! grep -qE '^FAIL' /tmp/a.log
+      - if: matrix.part == 'command' && github.ref_name == 'review/01-commit-refused2-20261227'
+        name: control, the old product code with the new expectations
+        run: |
+          git fetch -q --depth 1 origin cf62f0b660c453b88006e0a7d8541b68629534e8 && git checkout FETCH_HEAD -- internal/saveunit/postgres.go internal/saveunit/saveunit.go
+          if go test ./internal/command -count=1 -run TestCommandVersionAndStatePreconditionsReachRealPostgres > /tmp/b.log 2>&1; then echo "RESULT control did not fail"; exit 1; fi
+          grep -E '_test.go:[0-9]+: [a-z ]*: err=' /tmp/b.log | sed 's/^/RESULT control/' | cut -c1-300
