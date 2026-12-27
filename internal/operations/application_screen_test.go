@@ -132,8 +132,8 @@ func TestApplicationScreenRejectsUnknownApplicationInsteadOfAnEmptySuccess(t *te
 
 func TestApplicationScreenOmitsTargetWhenAllFormsFail(t *testing.T) {
 	world := collectionTestWorld(true)
-	// A second mapping makes the contract ambiguous even though the surface
-	// can still derive operations. No empty screen or transition may result.
+	// Ambiguity stops derivation before a form can be placed. The surface
+	// must explain it and the screen must not link to an absent form.
 	for _, mapping := range world.Persistence {
 		if mapping.SemanticData == "sales.order" {
 			second := mapping
@@ -149,8 +149,9 @@ func TestApplicationScreenOmitsTargetWhenAllFormsFail(t *testing.T) {
 	if len(screen.Screens) != 1 || screen.Screens[0].Target != "sales.order_line" {
 		t.Fatalf("expected only the successfully placed detail screen: %+v", screen.Screens)
 	}
-	if len(screen.Unplaced) == 0 {
-		t.Fatal("failed header forms must be reported")
+	surface := DeriveOperationSurface(world, "order_entry")
+	if gap, ok := findGap(surface, "sales.order", "save_collection"); !ok || gap.Reason != "conflict" {
+		t.Fatalf("ambiguous collection header must be reported: %+v", surface.Gaps)
 	}
 	for _, transition := range screen.Navigation {
 		if transition.Kind == "record-to-collection" {

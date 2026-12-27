@@ -80,6 +80,11 @@ func DetailDigestQueryFor(world SemanticWorld, ref DetailSetRef, mapping persist
 			// however the store reads one elsewhere.
 			expression += "::text"
 		}
+		if column.Storage == persistence.StorageDateTimeTZ {
+			// In UTC, or a session east of it shows the last hours of 9999 as the
+			// year 10000, which a connection that receives text cannot read.
+			expression += " AT TIME ZONE 'UTC'"
+		}
 		selects = append(selects, expression)
 	}
 	order := make([]string, 0, len(mapping.PrimaryKey))
