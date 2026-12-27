@@ -2,6 +2,7 @@ package operations
 
 import (
 	"errors"
+	"tei/internal/projectindex"
 	"tei/internal/semantic/validationeval"
 	"tei/internal/validation"
 	"tei/internal/workspace"
@@ -31,6 +32,14 @@ type WorkspaceValidation struct {
 	// separate from semantic Diagnostics because an unknown or missing root has
 	// no Canonical Subject (#2823).
 	SourceRootFindings []workspace.WorkspaceSourceRootFinding
+	// IndexFindings are the feature-index projection's findings. They are
+	// separate for the same reason SourceRootFindings are: an index names
+	// design units and files, not a Canonical Subject, so a broken entry has
+	// no semantic diagnostic to attach to. An error-level finding means the
+	// index names a file this Workspace does not manage, so the projection
+	// cannot be read as written; `tei validate` reports it instead of saying
+	// "ok" while `tei project-index` refuses the map.
+	IndexFindings []projectindex.Finding
 	// Workspace names the Workspace this validation read (#3181). It is absent
 	// for a Direct syntax finding, which has no loaded Workspace identity.
 	Workspace *workspace.WorkspaceIdentity
@@ -50,6 +59,11 @@ func (r WorkspaceValidation) HasErrors() bool {
 	}
 	for _, finding := range r.SourceRootFindings {
 		if finding.Severity == "error" {
+			return true
+		}
+	}
+	for _, finding := range r.IndexFindings {
+		if string(finding.Severity) == "error" {
 			return true
 		}
 	}
@@ -116,6 +130,15 @@ func ValidateWorkspace(root string) (WorkspaceValidation, error) {
 	if err != nil {
 		return WorkspaceValidation{}, &ValidationFailure{Stage: StageSourceIndex, Err: err}
 	}
+	// A feature index is authoritative source the author wrote, so a broken
+	// entry is reported by the same command an author runs. The projection is
+	// built from the Source Index this validation already made, so the two
+	// answers cannot disagree about which references exist.
+	var indexFindings []projectindex.Finding
+	if len(loaded.FeatureIndexes) > 0 {
+		projected := projectindex.Build(loaded.ManagedFiles, loaded.FeatureIndexes, index)
+		indexFindings = projected.Findings
+	}
 	worldFP, sourceFP, err := workspaceProjectionFingerprints(loaded.World, index)
 	if err != nil {
 		return WorkspaceValidation{}, err
@@ -149,6 +172,7 @@ func ValidateWorkspace(root string) (WorkspaceValidation, error) {
 		SourceIndexFingerprint: sourceFP,
 		Declarations:           CountDeclarations(loaded.World),
 		SourceRootFindings:     loaded.SourceRootFindings,
+		IndexFindings:          indexFindings,
 		Workspace:              &identity,
 	}, nil
 }
