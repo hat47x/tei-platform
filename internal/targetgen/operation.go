@@ -395,7 +395,7 @@ func forwardOperation(w http.ResponseWriter, r *http.Request, host, path, attemp
 	// The caller's credentials travel unchanged; the Host decides who they are.
 	for name, values := range r.Header {
 		switch http.CanonicalHeaderKey(name) {
-		case "Content-Length", "Content-Type", "Host", "Connection", "X-Tei-Writer", "X-Tei-Lookup":
+		case "Content-Length", "Content-Type", "Host", "X-Tei-Lookup", "Connection", "X-Tei-Writer":
 			continue
 		}
 		for _, value := range values {
