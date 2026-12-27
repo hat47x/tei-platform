@@ -80,13 +80,19 @@ var generatedMigrations = []generatedMigration{
 // targetDialect is the dialect this binary's migrate can apply.
 const targetDialect = "sqlite"
 
+// migrationHistoryDeclarations are the columns that say how a version was
+// allowed. They came later than the table, so they take NULL, which means
+// unknown: in the rows an earlier binary wrote.
+var migrationHistoryDeclarations = []string{"exclusive", "consent_omitted"}
+
 // ensureMigrationHistory creates the history table if it is not there yet.
 func ensureMigrationHistory(ctx context.Context, db *sql.DB) error {
 	_, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+migrationHistoryTable+` (
 		version TEXT PRIMARY KEY,
 		checksum TEXT NOT NULL,
 		applied_at TEXT NOT NULL,
-		tool TEXT NOT NULL
+		tool TEXT NOT NULL,
+		`+strings.Join(migrationHistoryDeclarations, " INTEGER,\n\t\t")+` INTEGER
 	)`)
 	if err != nil {
 		return fmt.Errorf("create migration history: %w", err)
@@ -140,8 +146,9 @@ func unappliedMigrations(ctx context.Context, db *sql.DB) ([]string, error) {
 // applyMigrations applies the versions this database has not applied, and only
 // those. It records each one before moving on; a step that fails leaves no
 // history row for it. allowed names the versions that may remove or overwrite
-// data in this run.
-func applyMigrations(ctx context.Context, db *sql.DB, allowed map[string]bool) ([]string, error) {
+// data in this run. exclusive is the caller's word that no other program uses the
+// database: a run that starts from an empty one then needs no names.
+func applyMigrations(ctx context.Context, db *sql.DB, allowed map[string]bool, exclusive bool) ([]string, error) {
 	applied, err := appliedMigrations(ctx, db)
 	if err != nil {
 		return nil, err
@@ -185,15 +192,26 @@ func applyMigrations(ctx context.Context, db *sql.DB, allowed map[string]bool) (
 		}
 	}
 	var unnamed []string
+	omitted := map[string]bool{}
 	for i, m := range pending {
 		// Only the first version of an empty database needs no name. Once it is
-		// committed, another program may have written rows a later one removes.
-		if len(applied)+i > 0 && m.Destructive != "" && !allowed[m.ID] {
-			unnamed = append(unnamed, "-allow-destructive "+m.ID+"\n"+m.Destructive)
+		// committed, another program may have written rows a later one removes,
+		// unless the caller declared that there is none.
+		if len(applied)+i == 0 || m.Destructive == "" || allowed[m.ID] {
+			continue
 		}
+		if exclusive && len(applied) == 0 {
+			omitted[m.ID] = true
+			continue
+		}
+		unnamed = append(unnamed, "-allow-destructive "+m.ID+"\n"+m.Destructive)
 	}
 	if len(unnamed) != 0 {
-		return nil, fmt.Errorf("nothing was applied: a version may remove or overwrite data, or cannot be classified. To run it, name it:\n%s", strings.Join(unnamed, "\n"))
+		note := ""
+		if exclusive {
+			note = " (-exclusive replaces the names only in a run that starts from an empty database)"
+		}
+		return nil, fmt.Errorf("nothing was applied: a version may remove or overwrite data, or cannot be classified. To run it, name it%s:\n%s", note, strings.Join(unnamed, "\n"))
 	}
 	if err := ensureMigrationHistory(ctx, db); err != nil {
 		return nil, err
@@ -201,7 +219,7 @@ func applyMigrations(ctx context.Context, db *sql.DB, allowed map[string]bool) (
 
 	var newlyApplied []string
 	for _, m := range pending {
-		if err := applyOneMigration(ctx, db, m, len(applied)+len(newlyApplied)); err != nil {
+		if err := applyOneMigration(ctx, db, m, len(applied)+len(newlyApplied), exclusive, omitted[m.ID]); err != nil {
 			return newlyApplied, err
 		}
 		newlyApplied = append(newlyApplied, m.ID)
@@ -229,8 +247,10 @@ func refuseObjectsWithoutHistory(ctx context.Context, db interface {
 
 // applyOneMigration runs one version's steps and records it. The history row
 // is written only after every step succeeded, inside one transaction. recorded is
-// how many versions the history held when this run decided to apply m.
-func applyOneMigration(ctx context.Context, db *sql.DB, m generatedMigration, recorded int) error {
+// how many versions the history held when this run decided to apply m. The row
+// also says whether the run was declared exclusive, and whether m ran without a
+// name because of that.
+func applyOneMigration(ctx context.Context, db *sql.DB, m generatedMigration, recorded int, exclusive, omitted bool) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin migration %s: %w", m.ID, err)
@@ -252,6 +272,20 @@ func applyOneMigration(ctx context.Context, db *sql.DB, m generatedMigration, re
 	if recorded == 0 {
 		if err := refuseObjectsWithoutHistory(ctx, tx); err != nil {
 			return err
+		}
+	}
+	// A table an earlier binary made gets the columns here, under the write lock:
+	// two runs cannot both add them, and a version that fails leaves none.
+	columns, err := declaredTableColumns(ctx, tx, migrationHistoryTable)
+	if err != nil {
+		return fmt.Errorf("read the columns of the migration history: %w", err)
+	}
+	for _, column := range migrationHistoryDeclarations {
+		if columns[column] {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE `+migrationHistoryTable+` ADD COLUMN `+column+` INTEGER`); err != nil {
+			return fmt.Errorf("add %s to the migration history: %w", column, err)
 		}
 	}
 
@@ -296,8 +330,8 @@ func applyOneMigration(ctx context.Context, db *sql.DB, m generatedMigration, re
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO `+migrationHistoryTable+` (version, checksum, applied_at, tool) VALUES (?, ?, ?, ?)`,
-		m.ID, m.Checksum, time.Now().UTC().Format(time.RFC3339), "native"); err != nil {
+		`INSERT INTO `+migrationHistoryTable+` (version, checksum, applied_at, tool, `+strings.Join(migrationHistoryDeclarations, ", ")+`) VALUES (?, ?, ?, ?, ?, ?)`,
+		m.ID, m.Checksum, time.Now().UTC().Format(time.RFC3339), "native", exclusive, omitted); err != nil {
 		return fmt.Errorf("record migration %s: %w", m.ID, err)
 	}
 	if err := tx.Commit(); err != nil {
