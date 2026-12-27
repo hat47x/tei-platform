@@ -750,7 +750,7 @@ func TestL5RefusedCommitLeavesTheVersionUnapplied(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			out, err := l5Run(t, binary, dsn+tc.params, "migrate")
+			out, err := l5Run(t, binary, "file:"+filepath.ToSlash(dsn)+tc.params, "migrate")
 			t.Logf("migrate said: %s", out)
 			if err == nil || !strings.Contains(out, "commit migration "+second) || !strings.Contains(out, tc.want) {
 				t.Fatalf("err = %v, want a failed commit of %s that says %q:\n%s", err, second, tc.want, out)
@@ -764,7 +764,7 @@ func TestL5RefusedCommitLeavesTheVersionUnapplied(t *testing.T) {
 			if _, err := db.Exec(`INSERT INTO orders VALUES ('o1')`); err != nil {
 				t.Fatal(err)
 			}
-			if out, err := l5Run(t, binary, dsn+tc.params, "migrate"); err != nil {
+			if out, err := l5Run(t, binary, "file:"+filepath.ToSlash(dsn)+tc.params, "migrate"); err != nil {
 				t.Fatalf("migrate again: %v, %s", err, out)
 			}
 			if got, want := state(), "late,line,orders / "+strings.Join([]string{l5MigrationID, second, third}, ","); got != want {
