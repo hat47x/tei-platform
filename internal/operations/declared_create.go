@@ -37,7 +37,7 @@ func DeriveDeclaredCreate(world ir.World, applicationID, operationID core.Canoni
 	if err != nil {
 		return DeclaredCreate{}, err
 	}
-	pattern, err := recordPatternRunning(world, applicationID, operationID, op)
+	pattern, _, err := recordPatternRunning(world, applicationID, operationID, op)
 	if err != nil {
 		return DeclaredCreate{}, err
 	}
