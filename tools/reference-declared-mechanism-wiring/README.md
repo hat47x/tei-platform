@@ -86,12 +86,16 @@ go run ./tools/reference-declared-mechanism-wiring -write-baseline tools/referen
   ほかはどれも本番で呼ばれるが、呼出し元が Store・`failure.Failure` の interface 経由で、この呼出しグラフが辿れない偽陽性。呼出しを足すためだけの呼出しは作らず、水位を上げた。
 - #9368: `internal/saveunit` 59→62（`CheckDefaultIsolation`・`ReadCommittedUnitOfWork`・`DetailDigestUnsupported`）。どれも偽陽性。
   1つ目は参照Hostの起動時検査（`tools/reference-first-web-target`、測定の起点の外）が呼び、残る2つは `PostgresDataExecutor.Execute` が呼ぶ（`Executor` の interface 経由で、このグラフが辿れない）。
+<<<<<<< 92128131bf3aedb0c16ccad317b29a117bdd06be
 <<<<<<< 93ee3d0d18e539aae2179595bc5120c93eba2688
 - #9397: `internal/saveunit` 62→63（`Scan`）。偽陽性。`char(n)` の末尾の空白を除いて1行を読む `storedRow` のメソッドで、保存と読取りが `rowScanner` の interface 経由で呼ぶ。
 =======
 - #9368: `internal/saveunit` 62→63（`LockGuardedHeaders`）、`internal/standardadapter` 11→12（`Semantics`）。どちらも偽陽性。
   1つ目は `PostgresStore.ApplyChanges` と `Adapter` の1行の書込みが呼び、2つ目は1つ目が `SemanticWorld` として呼ぶ（どれも interface 経由で、このグラフが辿れない）。
 >>>>>>> f569f7839e57f65d0fece8f3324e6e1cbde5aaa7
+=======
+- #8350: `internal/saveunit` 62→63（`IsConcurrentAbort`）。`internal/command` の `saveRefusalCode` が呼ぶので、偽陽性。
+>>>>>>> cf62f0b660c453b88006e0a7d8541b68629534e8
 - #9368: `internal/database/blankpadded` 0→3（`Columns`・`Text`・`Values`）。偽陽性。`CollectionAdapter` の保存と要約値の読取りが呼ぶ（adapterのメソッド経由で、このグラフが辿れない）。
 - #1127: `internal/application` 6→7（`InstantIn`）、`internal/applicationview` 2→3（`MomentZone`）。
   どちらも参照Hostの新規作成の受け口（`reference/web-composition/go-host`、測定の起点の外）が、時差のない日時を宣言した時間帯で読むために呼ぶ。`tei target` の生成物からは、まだ呼ばれない。
