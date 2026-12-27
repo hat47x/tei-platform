@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"debug/buildinfo"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -9,6 +10,19 @@ import (
 )
 
 const reviewSecond, reviewThird = "20261211_002", "20261211_003"
+
+func reviewLogBuild(t *testing.T, binary string) {
+	t.Helper()
+	info, err := buildinfo.ReadFile(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dep := range info.Deps {
+		if dep.Path == "modernc.org/sqlite" {
+			t.Logf("built with %s, %s %s, replaced %v", info.GoVersion, dep.Path, dep.Version, dep.Replace)
+		}
+	}
+}
 
 func reviewState(t *testing.T, dsn string) string {
 	t.Helper()

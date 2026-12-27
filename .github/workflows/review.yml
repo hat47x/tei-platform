@@ -28,7 +28,7 @@ jobs:
           import sys
           f='tools/reference-application-binary/l5_migrate_test.go'; s=open(f).read()
           a='		t.Fatalf("build generated binary: %v", err)\n	}\n'; assert s.count(a)==1
-          s=s.replace(a,a+'	if info, err := exec.Command("go", "version", "-m", binary).CombinedOutput(); err == nil {\n		for _, l := range strings.Split(string(info), "\n") {\n			if strings.Contains(l, "modernc.org/sqlite") || strings.Contains(l, ": go1") {\n				t.Logf("built with %s", strings.TrimSpace(l[strings.LastIndex(l, "/T")+1:]))\n			}\n		}\n	} else {\n		t.Fatal(err)\n	}\n')
+          s=s.replace(a,a+'	reviewLogBuild(t, binary)\n')
           open(f,'w').write(s)
           if sys.argv[1].startswith('mutant'):
               f='tools/reference-application-binary/templates/migrations.go.tmpl'; s=open(f).read()
