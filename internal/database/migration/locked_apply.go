@@ -24,6 +24,8 @@ const (
 // Schema and history checks always run inside the lock.
 type DeclaredApplyPolicy struct {
 	AllowDestructive bool
+	// Recorded, when set, receives the history row once it is committed.
+	Recorded *AppliedMigration
 }
 
 // ApplyDeclaredStepsInLockedTransaction applies a declared migration in one
@@ -160,7 +162,12 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		return fmt.Errorf("declared migration %s: %w", definition.ID, err)
 	}
 	if err := tx.Commit(); err != nil {
-		return committedOrLost(ctx, entry, dsn, expectedDatabase)
+		if err := committedOrLost(ctx, entry, dsn, expectedDatabase); err != nil {
+			return err
+		}
+	}
+	if policy.Recorded != nil {
+		*policy.Recorded = entry
 	}
 	return nil
 }
