@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 
 	"tei/internal/application"
 	apprelease "tei/internal/application/release"
@@ -2009,9 +2011,22 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		diff, kept := migration.KeepUnmappedColumns(diff)
+		diff, kept, err := migration.KeepUnmapped(diff, actual)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 		for _, item := range kept {
 			fmt.Fprintf(os.Stderr, "kept %s: the database has it, no mapping names it, and TEI cannot tell who created it. To remove it, write the DROP in the version yourself\n", item)
+		}
+		for _, item := range diff.Undeclared {
+			reason := item.Reason
+			if slices.ContainsFunc(diff.Changes, func(change schemadiff.Change) bool {
+				return change.Kind == schemadiff.DropForeignKey && change.Table == item.Table && change.ForeignKey.Name == item.ObjectName
+			}) {
+				reason = "matching the mapping means dropping the foreign key, and that action goes with it. A mapping cannot state one"
+			}
+			fmt.Fprintf(os.Stderr, "not compared %s %s on %s (%s): the database has %q: %s\n", item.Kind, item.ObjectName, item.Table, strings.Join(item.Columns, ", "), item.ActualValue, reason)
 		}
 		// The version carries the observation the plan was made against, and
 		// the fingerprint comes from the one function the apply also uses: a
@@ -3061,7 +3076,7 @@ func upsertState(states []release.StateSnapshot, state release.StateSnapshot) []
 // part of a persistence mapping today, so the statements carry no numeric(p,s);
 // the definitions do not declare it and this must not guess it.
 func desiredSchemaSQL(snap physical.SchemaSnapshot, provider environment.DatabaseProvider) ([]string, error) {
-	diff, err := schemadiff.Compare(snap, physical.SchemaSnapshot{Database: snap.Database})
+	diff, err := migration.CompareApplicationSchema(snap, physical.SchemaSnapshot{Database: snap.Database}, provider)
 	if err != nil {
 		return nil, err
 	}
