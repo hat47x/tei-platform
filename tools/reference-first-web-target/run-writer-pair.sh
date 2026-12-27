@@ -22,7 +22,9 @@ sql() {
     docker exec "$cid" psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d "$1" -c "$2"
 }
 sql postgres 'show server_version'
-for scenario in forward reverse legacy; do
+scenarios=(forward reverse legacy)
+if [[ ${TEI_PROMOTION:-} == 1 ]]; then scenarios=(legacy); fi
+for scenario in "${scenarios[@]}"; do
     for side in a b; do
         db="tei_fixture_${scenario}_$side"
         sql postgres "create database $db"
@@ -37,7 +39,7 @@ if grep -E '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
     exit 1
 fi
 [[ $(grep -c '^--- PASS: TestGeneratedWriterPair ' "$log") == 1 ]]
-for scenario in forward reverse legacy; do
+for scenario in "${scenarios[@]}"; do
     for side in a b; do
         db="tei_fixture_${scenario}_$side"
         history=$(sql "$db" "select prior_price,price,version from public.writer_audit order by id")

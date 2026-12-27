@@ -6,10 +6,10 @@ start_authorities() {
         echo "host replication postgres $SUBNET scram-sha-256" >> "$PGDATA/pg_hba.conf"
         psql -U postgres -d identity -c "select pg_reload_conf()" >/dev/null'
     standby=$(PGPASSWORD="$POSTGRES_PASSWORD" docker run --rm -d --network "$network" \
-        --user postgres -e PGPASSWORD -p 127.0.0.1::5432 postgres:17.12-alpine sh -ec '
+        --network-alias identity-next --user postgres -e PGPASSWORD -e NODE_ID="$(openssl rand -hex 16)" -p 127.0.0.1::5432 postgres:17.12-alpine sh -ec '
         pg_basebackup -h identity-db -U postgres -D "$PGDATA" -X stream -R
         chmod 700 "$PGDATA"
-        exec postgres -D "$PGDATA"')
+        exec postgres -D "$PGDATA" -c "cluster_name=$NODE_ID"')
     directory=$(docker run --rm -d --network "$network" -p 127.0.0.1::5432 \
         -e POSTGRES_PASSWORD -e POSTGRES_DB=directory postgres:17.12-alpine)
     for node in "$directory" "$standby"; do
@@ -32,10 +32,14 @@ CREATE VIEW writer_online AS
  WHERE u.enabled AND s.offline_flag='0';
 GRANT SELECT ON writer_online TO writer_reader;
 SQL
+    local origin
+    origin=$(docker exec "$db" psql -XAt -U postgres -d identity -c "select current_setting('cluster_name')||':'||left(pg_walfile_name(pg_current_wal_insert_lsn()),8)")
+    [[ $origin =~ ^[a-f0-9]{32}:[0-9A-F]{8}$ ]]
     docker exec -i "$directory" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d directory <<SQL
 CREATE ROLE writer_reader LOGIN PASSWORD '$reader';
-CREATE TABLE directory_clock (issuer text PRIMARY KEY, generation bigint NOT NULL);
-INSERT INTO directory_clock VALUES ('$TEI_OIDC_ISSUER',0);
+CREATE TABLE directory_clock (issuer text PRIMARY KEY, generation bigint NOT NULL,
+ identity_origin text NOT NULL, admitted_at bigint NOT NULL CHECK (admitted_at BETWEEN 1 AND generation));
+INSERT INTO directory_clock VALUES ('$TEI_OIDC_ISSUER',1,'$origin',1);
 CREATE TABLE directory_account (issuer text REFERENCES directory_clock, subject text, enabled boolean NOT NULL,
  generation bigint NOT NULL, PRIMARY KEY(issuer,subject));
 CREATE FUNCTION stamp_account() RETURNS trigger LANGUAGE plpgsql AS \$\$
@@ -53,5 +57,8 @@ SQL
     export TEI_WRITER_IDENTITY_DSN="postgres://writer_reader:$reader@$(docker port "$db" 5432/tcp)/identity?sslmode=disable"
     export TEI_WRITER_DIRECTORY_DSN="postgres://writer_reader:$reader@$(docker port "$directory" 5432/tcp)/directory?sslmode=disable"
     export TEI_REPLAY_DSN="postgres://writer_reader:$reader@$(docker port "$standby" 5432/tcp)/identity?sslmode=disable"
+    if [[ ${TEI_PROMOTION:-} == 1 ]]; then
+        export TEI_WRITER_IDENTITY_DSN="postgres://writer_reader:$reader@$(docker port "$db" 5432/tcp),$(docker port "$standby" 5432/tcp)/identity?sslmode=disable&connect_timeout=2"
+    fi
     echo "Independent directory and physical identity standby ready"
 }

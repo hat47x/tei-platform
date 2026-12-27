@@ -631,7 +631,7 @@ bash tools/reference-first-web-target/run-oidc-writer.sh --persistent
 
 - 入口のみに `TEI_WRITER_IDENTITY_DSN` と `TEI_WRITER_DIRECTORY_DSN` を設定する。
   前者は設定したissuer専用のKeycloak用PostgreSQL primary、後者は独立したアカウント台帳のprimaryを指す。
-  信頼済みの単一接続先を指定し、各DBの参照用オブジェクトだけを読める専用ロールを用いる。
+  信頼済みの接続候補を明示し、各DBの参照用オブジェクトだけを読める専用ロールを用いる。
   試験用の平文接続は隔離したループバック専用。接続経路と証明書の検証、旧primaryの隔離は配備側が担う。
 - 認証DBの `public.writer_online` は有効な利用者のオンラインセッションを返す。
   設定したissuerの末尾のrealm名、検証済みIDトークンの `sub` と `sid` がすべて一致する行を必須とする。
@@ -657,3 +657,33 @@ bash tools/reference-first-web-target/run-oidc-writer.sh --authority
 再生再開後は追随を待ち、残件ゼロを確認する。次にKeycloakを有効なまま外部台帳だけで無効化し、
 その間に操作した端末と再有効化後まで通信しなかった端末の一覧・照会・確認を検査する。
 台帳は独立したPostgreSQLサービスを用いる。LDAPや個別製品の同期動作は対象外。
+
+### 失効前の物理スタンバイが自動昇格したとき（#9415）
+
+`--require-writer-authority` では、書込可能な認証DBの識別子と復旧承認世代も必須とする。
+以前の台帳には列の追加と初期承認が必要で、欠落時には照会を許可しない。
+
+1. 認証DBの各ノードに、再利用しない固有の `cluster_name` を設定する。
+   参照構成は乱数32桁の16進文字列を使用する。物理コピーで設定を複製しない。
+   オンラインセッションを読むSQLで同じ接続からノード名と現行WALファイル名の先頭8桁（timeline）を取得する。
+2. 独立した台帳の `directory_clock.identity_origin` に、承認したノード名とtimelineを
+   `:` で連結して保存する。照合時に相違すれば拒否する。昇格だけで承認を更新してはならない。
+3. 復旧担当が旧primaryを隔離し、アカウント・認証情報・権限の正しさを独立に確認した上で、
+   旧識別子と世代を条件に、識別子の変更、世代の加算、新世代の `admitted_at` への記録を
+   1回のUPDATEで行う。更新件数は1件を要求する。承認前に開始したログインは使用できない。
+   入口は台帳を読む権限しか持たない。台帳自体の巻き戻りや旧ノードの再利用を許容しない。
+4. 入口は毎回、ログイン開始時の世代が承認世代以上、かつ現在の台帳世代以下であることも確認する。
+   昇格を観測せずに休眠した端末でも、承認後に元のセッションを使い続けることはできない。
+
+```sh
+export TEI_TC_IMAGE=$(bash tools/reference-first-web-target/testdata/build-writer-tc.sh)
+bash tools/reference-first-web-target/run-oidc-writer.sh --promotion
+```
+
+この試験は既存表を持つBを選択するlegacy構成を単独で使う。通常のレプリカ遅延・追随を検査後、
+WAL受信を切断し、管理用Keycloakで強制ログアウトする。隔離用監視プロセスは旧primaryの正常終了を
+検知して `pg_promote` を呼ぶ。Keycloakと参照入口は複数ホスト接続で切り替える。
+失効が届かなかった行を残し、承認前と承認後に別々の旧セッションで拒否を確認する。
+試験内の承認は合成データに対する復旧担当の操作を模擬する。実運用のHA製品の選挙や
+認証情報の復旧そのものは扱わない。保存結果の確定には、承認後の本人の再認証、現行権限、
+元のWriterと保存記録の一致が引き続き必要である。

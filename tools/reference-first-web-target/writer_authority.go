@@ -51,18 +51,27 @@ func (a *writerAuthority) verify(ctx context.Context, s browserSession) int {
 	if s.generation <= 0 || s.loginID == "" || s.principal.Subject == "" {
 		return 401
 	}
-	var ok bool
-	if !authorityRead(ctx, a.identity, `SELECT EXISTS(SELECT FROM public.writer_online
- WHERE realm=$1 AND subject=$2 AND sid=$3) WHERE NOT pg_is_in_recovery()`, &ok,
+	// Read member and timeline in the same statement as the session.
+	// A promoted standby can contain a valid-looking revoked row.
+	var origin string
+	if !authorityRead(ctx, a.identity, `SELECT CASE WHEN EXISTS(SELECT FROM public.writer_online
+ WHERE realm=$1 AND subject=$2 AND sid=$3)
+ THEN current_setting('cluster_name') || ':' || left(pg_walfile_name(pg_current_wal_insert_lsn()),8)
+ ELSE '' END WHERE NOT pg_is_in_recovery()`, &origin,
 		s.principal.Issuer[strings.LastIndex(s.principal.Issuer, "/")+1:], s.principal.Subject, s.loginID) {
 		return 503
 	}
-	if !ok {
+	if origin == "" || strings.HasPrefix(origin, ":") {
 		return 401
 	}
-	if !authorityRead(ctx, a.directory, `SELECT EXISTS(SELECT FROM public.directory_account
- WHERE issuer=$1 AND subject=$2 AND enabled AND generation BETWEEN 1 AND $3)
- WHERE NOT pg_is_in_recovery()`, &ok, s.principal.Issuer, s.principal.Subject, s.generation) {
+	// Admission is external to the replicated identity store. Even after
+	// approval, a login begun on an earlier generation cannot cross the cut.
+	var ok bool
+	if !authorityRead(ctx, a.directory, `SELECT EXISTS(SELECT FROM public.directory_account a
+ JOIN public.directory_clock c USING (issuer)
+ WHERE a.issuer=$1 AND a.subject=$2 AND a.enabled AND a.generation BETWEEN 1 AND $3
+ AND c.identity_origin=$4 AND c.admitted_at>0 AND $3 BETWEEN c.admitted_at AND c.generation)
+ WHERE NOT pg_is_in_recovery()`, &ok, s.principal.Issuer, s.principal.Subject, s.generation, origin) {
 		return 503
 	}
 	if !ok {

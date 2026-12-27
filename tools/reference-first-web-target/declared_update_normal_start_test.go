@@ -1374,6 +1374,9 @@ func TestGeneratedWriterPair(t *testing.T) {
 	}
 	hostBinary, cli := build("./tools/reference-first-web-target"), build("./cmd/tei")
 	for _, scenario := range []string{"forward", "reverse", "legacy"} {
+		if os.Getenv("TEI_PROMOTION") == "1" && scenario != "legacy" {
+			continue
+		}
 		t.Run(scenario, func(t *testing.T) { runWriterPair(t, scenario, hostBinary, cli, changeAccount, authorities) })
 	}
 }
@@ -2897,6 +2900,16 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 			}
 			expect(p.selectedDB, true)
 			expect(p.otherDB, false)
+			if os.Getenv("TEI_PROMOTION") == "1" {
+				switch phase {
+				case "disable":
+					phase = "promoted-unapproved"
+				case "enable":
+					phase = "approved-old"
+				case "dormant":
+					phase = "approved-dormant"
+				}
+			}
 			t.Logf("Keycloak %s: pending, resume and acknowledge each returned 401; no Host lookup, both DBs unchanged", phase)
 		}
 		for _, action := range []string{"logout", "disable", "enable"} {
@@ -2922,7 +2935,11 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 				if action == "logout" {
 					p.delayedReplay(t, rejectSessions)
 				} else if action == "disable" {
-					p.directoryOnly(t, rejectSessions)
+					if os.Getenv("TEI_PROMOTION") == "1" {
+						p.promoteStale(t, rejectSessions)
+					} else {
+						p.directoryOnly(t, rejectSessions)
+					}
 				}
 				continue
 			}
@@ -2977,7 +2994,11 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		if p.authorities == nil {
 			rejectSessions("dormant")
 		}
-		t.Log("Keycloak: three owner contexts made zero requests during disable; first requests after enable sent their original cookies")
+		if os.Getenv("TEI_PROMOTION") == "1" {
+			t.Log("promotion: three dormant contexts first sent their original cookies after admission")
+		} else {
+			t.Log("Keycloak: three owner contexts made zero requests during disable; first requests after enable sent their original cookies")
+		}
 	}
 	refuse("peer", p.selectedHost, "200 pending", "409 LOOKUP_NOT_RECORDED", false)
 	refuse("wrong", p.otherHost, "409 WRITER_MISMATCH", "409 WRITER_MISMATCH", false)
