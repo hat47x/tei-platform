@@ -790,15 +790,11 @@ func hookCode(id string) string {
 	return upper
 }
 
+// A save whose outcome is unknown may be stored, so repeating it could apply it
+// twice.
 func isTransientSaveError(err error) bool {
 	var saveErr *SaveError
-	if errors.As(err, &saveErr) {
-		switch saveErr.Code {
-		case "SAVE_TRANSACTION_COMMIT_FAILED", "SAVE_PROVIDER_TRANSIENT":
-			return true
-		}
-	}
-	return false
+	return errors.As(err, &saveErr) && saveErr.Code == "SAVE_PROVIDER_TRANSIENT" && !saveErr.EffectUnknown
 }
 
 func toPersistenceState(method string) PersistenceState {
@@ -1147,7 +1143,8 @@ func WithUnitOfWork(uow UnitOfWorkTx) SaverOption {
 	return func(s *Saver) { s.UnitOfWork = uow }
 }
 
-// WithMaxAttempts sets retry attempts.
+// WithMaxAttempts sets how often a transient failure is tried. A save whose
+// outcome is unknown is never repeated.
 func WithMaxAttempts(n int) SaverOption {
 	return func(s *Saver) { s.MaxAttempts = n }
 }
