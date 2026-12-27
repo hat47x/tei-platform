@@ -289,6 +289,16 @@ sequenceDiagram
 
 3行目は、`tei validate` も同じ食い違いを `REQUIRED_NOT_CARRIED_BY_STORAGE` で知らせる。そちらは警告で、設計の途中を止めない。
 
+**Studioの作成は、入力の決め方が違う。** 操作の宣言が入力に書いた項目ではなく、保存する列をすべて尋ねる（版の列を除く）。
+
+| | 宣言した作成の画面 | Studioの作成 |
+| --- | --- | --- |
+| 尋ねる項目 | 操作の入力だけ | 保存する列すべて |
+| 入力にない必須の属性 | 列が `optional` なら起動しない | 起きない（尋ねて、空なら断る） |
+| 入力にない任意の列 | 送らない。DBの既定値（なければNULL）が入る | 尋ねる。空ならNULL（文字は空文字）で、DBの既定値は入らない |
+
+3行目は、同じ操作でも入口で結果が変わる。既定値に任せる列があるデータでは、Studioの作成で値を入れる。Studioの側は `TestAStudioCreateAsksForEveryStoredItem` で確かめている。
+
 | 誤った実装 | 起きること | 落とす試験 |
 | --- | --- | --- |
 | 項目名を、そのまま操作の入力名として渡す | 別の列に書くか、保存できない | `TestDeclaredCreateStoresThePageValuesThroughTheHost` |

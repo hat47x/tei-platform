@@ -138,3 +138,38 @@ func TestAStudioCreateStoresOnlyADeclaredChoice(t *testing.T) {
 		}
 	}
 }
+
+// TestAStudioCreateAsksForEveryStoredItem: the operation's own declaration names
+// neither the clock nor the code, yet the entrance asks for both, so a required
+// item cannot be left out without a word.
+func TestAStudioCreateAsksForEveryStoredItem(t *testing.T) {
+	world, operation := sharedCheckWorld(t)
+	const code = "sales.order.code"
+	for _, namespace := range world.Semantics {
+		for _, capability := range namespace.Capabilities {
+			for _, input := range capability.Inputs {
+				if input.Name == "code" {
+					t.Fatalf("%s now declares the code; this test needs an undeclared item", capability.ID)
+				}
+			}
+		}
+		for _, data := range namespace.Data {
+			for i := range data.Attributes {
+				if data.Attributes[i].ID == code {
+					data.Attributes[i].Required = true
+				}
+			}
+		}
+	}
+	unsent := sharedCheckInputs(nil)
+	delete(unsent, code)
+	for name, inputs := range map[string]map[string]any{"unsent": unsent, "empty": sharedCheckInputs(nil)} {
+		if _, failure := validateDerivedCreateInputs(world, "order_entry", operation, inputs); failure == nil || failure.Input != code {
+			t.Errorf("%s: failure %+v, want a refusal that names %s", name, failure, code)
+		}
+	}
+	out, failure := validateDerivedCreateInputs(world, "order_entry", operation, sharedCheckInputs(map[string]any{code: "A"}))
+	if clock, sent := out["sales.order.clock"]; failure != nil || !sent || clock != nil {
+		t.Errorf("an empty undeclared item: %v sent=%t failure=%+v, want an explicit NULL", clock, sent, failure)
+	}
+}
