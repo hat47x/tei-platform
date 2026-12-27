@@ -432,8 +432,8 @@ func normalStartHandler(t *testing.T, db *sql.DB, root string) (operations.Decla
 }
 
 // publishedRequest is what a caller reads to write a request: the items to send
-// and, for each, the values its schema admits.
-func publishedRequest(t *testing.T, root, operation string) (required []string, admits func(item, value string) bool) {
+// and, for each, the values its schema admits and the attribute it writes.
+func publishedRequest(t *testing.T, root, operation string) (required []string, admits func(item, value string) bool, attribute func(item string) string) {
 	t.Helper()
 	api, err := operations.OperationAPIWorkspace(root, "order_entry", operation)
 	if err != nil {
@@ -448,6 +448,7 @@ func publishedRequest(t *testing.T, root, operation string) (required []string, 
 		MinLength             int
 		MaxLength             *int
 		AnyOf                 []values
+		Attribute             string `json:"x-tei-attribute"`
 	}
 	var schema struct {
 		Required   []string
@@ -468,7 +469,7 @@ func publishedRequest(t *testing.T, root, operation string) (required []string, 
 	}
 	return schema.Required, func(item, value string) bool {
 		return schema.Properties[item].Type == "string" && admit(schema.Properties[item], value)
-	}
+	}, func(item string) string { return schema.Properties[item].Attribute }
 }
 
 // notWritten is the expectation of a value that must not be written.
@@ -477,11 +478,11 @@ const notWritten = "not written"
 // checkPublishedValue holds the document, the Host and the database each to the
 // expectation written by hand from ATTRIBUTE_OPERATION_CONTRACT section 3.2, so
 // that a mistake the document and the Host share does not pass as agreement.
-func checkPublishedValue(t *testing.T, item, value, want string, admitted bool, status int, stored string) {
+func checkPublishedValue(t *testing.T, item, attribute, value, want string, admitted bool, status int, stored string) {
 	t.Helper()
 	took := status == http.StatusOK
 	if admitted != (want != notWritten) || took != admitted || took && stored != want || !took && stored != notWritten {
-		t.Errorf("%s=%q: want %q; the schema admits it: %v, the Host answers %d, the database holds %q", item, value, want, admitted, status, stored)
+		t.Errorf("%s=%q (%s): want %q; the schema admits it: %v, the Host answers %d, the database holds %q", item, value, attribute, want, admitted, status, stored)
 	}
 }
 
@@ -490,7 +491,7 @@ func thePublishedUpdateRequestIsWhatTheHostTakes(t *testing.T) {
 	normalStartLineTables(t, db)
 	root := normalStartWorkspace(t)
 	update, handler := normalStartHandler(t, db, root)
-	required, admits := publishedRequest(t, root, normalStartOperationID)
+	required, admits, attribute := publishedRequest(t, root, normalStartOperationID)
 	send := func(change func(map[string]any)) (int, string) {
 		t.Helper()
 		if _, err := db.Exec(`update public.order_lines set unit_price = 7, row_version = 1 where order_line_id = 3`); err != nil {
@@ -525,7 +526,7 @@ func thePublishedUpdateRequestIsWhatTheHostTakes(t *testing.T) {
 	} {
 		for value, want := range values {
 			status, stored := send(func(body map[string]any) { body[item] = value })
-			checkPublishedValue(t, item, value, want, admits(item, value), status, stored)
+			checkPublishedValue(t, item, attribute(item), value, want, admits(item, value), status, stored)
 		}
 	}
 	for _, name := range required {
@@ -1370,7 +1371,7 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 	}
 
 	t.Run("the published request is what the Host takes", func(t *testing.T) {
-		required, admits := publishedRequest(t, root, noteOperation)
+		required, admits, attribute := publishedRequest(t, root, noteOperation)
 		send := func(column string, change func(map[string]any)) (int, string) {
 			t.Helper()
 			body := map[string]any{}
@@ -1401,7 +1402,7 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 			}
 			for value, want := range values {
 				status, stored := send(column, func(body map[string]any) { body[item] = value })
-				checkPublishedValue(t, item, value, want, admits(item, value), status, stored)
+				checkPublishedValue(t, item, attribute(item), value, want, admits(item, value), status, stored)
 			}
 		}
 		for _, name := range required {

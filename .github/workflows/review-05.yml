@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [http, m1old, m1new, m2old, m2new]
+        part: [http, m2new, docs]
     services:
       postgres:
         image: postgres:16-alpine
@@ -29,11 +29,8 @@ jobs:
           TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
         run: |
           case "$PART" in
-          m1old) git checkout -q 8de72a3ff09db822ac2d96620a2ffa4f5837aa83 ;;
-          m1new) git checkout -q 7533322719d8fbb810baaefa5e6dbf87c5b936a8 ;;
-          m2old) git checkout -q 93f20b6c1f9602e1828c8fa8faca33de96f0d642 ;;
-          m2new) git checkout -q 48a3aeac5424dfb4ca0517f3c1489568a04998a3 ;;
-          *) git checkout -q 1a57481c072dd75d9bcd39e1186fc94e608e1ad6 ;;
+          m2new) git checkout -q 8f606fa421849abc526402017c0c707d7dddbeb9 ;;
+          *) git checkout -q 4887c4c234b2ca4c35d20b400e9e4b5221e026bb ;;
           esac
           case "$PART" in
           http|m*) go test ./tools/reference-first-web-target -count=1 -v -run '^(TestThePublishedCreateRequestNamesWhatTheHostTakes|TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp|TestTheNormalHostStartServesADeclaredCreatePage|TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart|TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget)$' ;;
