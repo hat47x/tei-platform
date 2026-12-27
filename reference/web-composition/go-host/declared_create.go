@@ -46,15 +46,17 @@ func (h DeclaredCreateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		reply(http.StatusUnprocessableEntity, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message})
 		return
 	}
-	// The Invoker makes the same check, but names the operation's input, which the page does not show.
-	plan, err := applicationview.BuildCommandPlan(h.Invoker.World, h.Application, h.Pattern, h.Capability, inputs)
-	if err == nil && len(plan.Invalid) > 0 {
-		refused := plan.Invalid[0]
-		i := slices.IndexFunc(plan.Inputs, func(input applicationview.CommandPlanInput) bool { return input.Name == refused.Input })
-		reply(http.StatusBadRequest, DeclaredUpdateAnswer{Status: "rejected", Code: "INVALID_COMMAND_INPUT", Message: itemName(plan.Inputs[i].Attribute) + ": " + refused.Message})
-		return
+	// The Invoker names a refused value by the command's input, which the caller
+	// did not write, so the refusal is stated here with the page's item.
+	if plan, err := applicationview.BuildCommandPlan(h.Invoker.World, h.Application, h.Pattern, h.Capability, inputs); err == nil && len(plan.Invalid) > 0 {
+		for _, input := range plan.Inputs {
+			if input.Name == plan.Invalid[0].Input {
+				reply(http.StatusBadRequest, DeclaredUpdateAnswer{Status: "rejected", Code: "INVALID_COMMAND_INPUT", Message: pageItem(input.Attribute) + ": " + plan.Invalid[0].Message})
+				return
+			}
+		}
 	}
-	_, err = h.Invoker.Invoke(r.Context(), command.Request{
+	_, err := h.Invoker.Invoke(r.Context(), command.Request{
 		Application: h.Application, Pattern: h.Pattern, Capability: h.Capability, Inputs: inputs,
 	})
 	reply(invocationAnswer(err))
@@ -74,7 +76,7 @@ func (h DeclaredCreateHandler) inputs(body map[string]json.RawMessage) (inputs m
 	inputs = map[string]string{}
 	placed := map[string]bool{}
 	for _, input := range view.Commands[i].Inputs {
-		name := itemName(input.Attribute)
+		name := pageItem(input.Attribute)
 		var value *string
 		if json.Unmarshal(body[name], &value) != nil || value == nil {
 			return nil, "INVALID_REQUEST", "the page value of " + name + " is missing or is not a string"
@@ -103,8 +105,8 @@ func (h DeclaredCreateHandler) inputs(body map[string]json.RawMessage) (inputs m
 	return inputs, "", ""
 }
 
-// itemName is the name a page item has in the request.
-func itemName(attribute core.CanonicalID) string {
+// pageItem is the name the request uses for an attribute.
+func pageItem(attribute core.CanonicalID) string {
 	return string(attribute[strings.LastIndexByte(string(attribute), '.')+1:])
 }
 

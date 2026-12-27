@@ -238,7 +238,7 @@ sequenceDiagram
 | 入力にない必須の属性 | 列が `optional` なら起動しない | 起きない。尋ねて、空なら断る |
 | 入力にない任意の列 | 送らない。DBの既定値（なければNULL）が入る | 尋ねる。空ならNULL（文字は空文字）で、DBの既定値は入らない |
 
-[#1127](https://github.com/hat47x/tei-platform/issues/1127) の段1で、パターンが入力を束ねた作成は、Studioのフォームも束ねた項目だけになる。その時から、2行目の抜けがStudioでも起こりうる。そのため、束ねた作成をStudioで実行できるようにする変更は、同じ検査（必須の属性が入力になく、列が `optional` なら断る）を一緒に入れる。今の動きは `TestAStudioCreateAsksForEveryStoredItem` で確かめている。
+[#1127](https://github.com/hat47x/tei-platform/issues/1127) の段1で、パターンが入力を束ねた作成は、フォームも束ねた項目だけになる。ただし、必須の属性で列が `optional` のものは、束ねていなくても尋ねる。黙ってNULLのまま保存しないためである。今の動きは `TestAStudioCreateAsksForEveryStoredItem` で確かめている。
 
 | 誤った実装 | 起きること | 落とす試験 |
 | --- | --- | --- |
