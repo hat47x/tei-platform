@@ -9,6 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"tei/internal/environment"
 )
 
@@ -163,6 +166,12 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		return fmt.Errorf("declared migration %s: %w", definition.ID, err)
 	}
 	if err := tx.Commit(); err != nil {
+		// The database answered that it rolled back, so there is nothing to look up.
+		// A FATAL or PANIC closes the connection and does not say that.
+		var answer *pgconn.PgError
+		if errors.Is(err, pgx.ErrTxCommitRollback) || errors.As(err, &answer) && answer.SeverityUnlocalized == "ERROR" {
+			return fmt.Errorf("declared migration %s was rolled back at commit: %w", definition.ID, err)
+		}
 		if err := committedOrLost(ctx, entry, dsn, expectedDatabase); err != nil {
 			return err
 		}
