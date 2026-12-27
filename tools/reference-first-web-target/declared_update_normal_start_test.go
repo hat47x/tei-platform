@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -406,6 +407,154 @@ func normalStartHostAndServer(t *testing.T, db *sql.DB, root string) (string, op
 	return "http://" + address, update, private, csrfIssuer
 }
 
+// normalStartHandler is the declared update's Host without the session around it.
+func normalStartHandler(t *testing.T, db *sql.DB, root string) (operations.DeclaredUpdate, webcomposition.DeclaredUpdateHandler) {
+	t.Helper()
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mappings, err := command.PostgresMappingsFromWorld(loaded.World)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := saveunit.NewPostgresStore(db, command.WorldSemantics{World: loaded.World}, mappings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return update, webcomposition.DeclaredUpdateHandler{Update: update, Revision: "r1", Invoker: command.Invoker{
+		World: loaded.World, Executor: command.PostgresDataExecutor{World: loaded.World, Store: store},
+		Authorizer: command.ReferenceAuthorizer{}, DurableStore: true,
+	}}
+}
+
+// publishedRequest is what a caller reads to write a request: the items to send
+// and, for each, the values its schema admits and the attribute it writes. That
+// attribute must be the one the persistence declares for the column read back.
+func publishedRequest(t *testing.T, root, table, operation string) (required []string, admits func(item, value string) bool, attribute func(item string) string) {
+	t.Helper()
+	api, err := operations.OperationAPIWorkspace(root, "order_entry", operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(api.Components.Schemas[operation+"Input"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	type values struct {
+		Type, Pattern, Format string
+		MinLength             int
+		MaxLength             *int
+		AnyOf                 []values
+		Attribute             string `json:"x-tei-attribute"`
+	}
+	var schema struct {
+		Required   []string
+		Properties map[string]values
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared := map[string]string{}
+	for _, mapping := range loaded.World.Persistence {
+		if mapping.Table == table {
+			for _, column := range mapping.Columns {
+				declared[column.Column] = string(column.Attribute)
+			}
+		}
+	}
+	for item, property := range schema.Properties {
+		if (declared[item] != "" || property.Attribute != "") && property.Attribute != declared[item] {
+			t.Errorf("%s: the document names the attribute %q, the column of %s holds %q", item, property.Attribute, table, declared[item])
+		}
+	}
+	var admit func(v values, value string) bool
+	admit = func(v values, value string) bool {
+		layout := map[string]string{"date": time.DateOnly, "date-time": time.RFC3339}[v.Format]
+		if _, err := time.Parse(layout, value); layout != "" && err != nil {
+			return false
+		}
+		return regexp.MustCompile(v.Pattern).MatchString(value) && len([]rune(value)) >= v.MinLength &&
+			(v.MaxLength == nil || len([]rune(value)) <= *v.MaxLength) &&
+			(v.AnyOf == nil || slices.ContainsFunc(v.AnyOf, func(one values) bool { return admit(one, value) }))
+	}
+	return schema.Required, func(item, value string) bool {
+		return schema.Properties[item].Type == "string" && admit(schema.Properties[item], value)
+	}, func(item string) string { return schema.Properties[item].Attribute }
+}
+
+// notWritten is the expectation of a value that must not be written.
+const notWritten = "not written"
+
+// checkPublishedValue holds the document, the Host and the database each to the
+// expectation written by hand from ATTRIBUTE_OPERATION_CONTRACT section 3.2, so
+// that a mistake the document and the Host share does not pass as agreement.
+func checkPublishedValue(t *testing.T, item, attribute, value, want string, admitted bool, status int, stored string) {
+	t.Helper()
+	took := status == http.StatusOK
+	if admitted != (want != notWritten) || took != admitted || took && stored != want || !took && stored != notWritten {
+		t.Errorf("%s=%q (%s): want %q; the schema admits it: %v, the Host answers %d, the database holds %q", item, value, attribute, want, admitted, status, stored)
+	}
+}
+
+func thePublishedUpdateRequestIsWhatTheHostTakes(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	root := normalStartWorkspace(t)
+	update, handler := normalStartHandler(t, db, root)
+	required, admits, attribute := publishedRequest(t, root, "public.order_lines", normalStartOperationID)
+	send := func(change func(map[string]any)) (int, string) {
+		t.Helper()
+		if _, err := db.Exec(`update public.order_lines set unit_price = 7, row_version = 1 where order_line_id = 3`); err != nil {
+			t.Fatal(err)
+		}
+		known := map[string]any{"order_line_id": "3", "expected": map[string]string{"unit_price": "7"}, "expectedVersion": "1"}
+		// The generated application's route adds the Workspace revision.
+		body := map[string]any{"unit_price": "25", "workspaceRevision": "r1"}
+		for _, name := range required {
+			body[name] = known[name]
+		}
+		change(body)
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer := httptest.NewRecorder()
+		handler.ServeHTTP(answer, httptest.NewRequest(http.MethodPost, update.Route, bytes.NewReader(raw)))
+		var stored string
+		if err := db.QueryRow(`select unit_price::text from public.order_lines where order_line_id = 3`).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		if stored == "7" {
+			stored = notWritten
+		}
+		return answer.Code, stored
+	}
+	for item, values := range map[string]map[string]string{
+		"unit_price": {"25": "25", ".5": "0.5", "5.": "5", "+1": "1", "-1": "-1", "0": "0",
+			"": notWritten, "1e3": notWritten, "1,5": notWritten, "NaN": notWritten, ".": notWritten},
+		"order_line_id": {"3": "25", "": notWritten, "x": notWritten},
+	} {
+		for value, want := range values {
+			status, stored := send(func(body map[string]any) { body[item] = value })
+			checkPublishedValue(t, item, attribute(item), value, want, admits(item, value), status, stored)
+		}
+	}
+	for _, name := range required {
+		if status, stored := send(func(body map[string]any) { delete(body, name) }); status == http.StatusOK || stored != notWritten {
+			t.Errorf("without the required %s the Host answers %d, the database holds %q", name, status, stored)
+		}
+	}
+}
+
 // A create refuses an empty required text, so an update must not empty one. A
 // row that already holds an empty text can still be saved unchanged.
 func aRequiredTextCannotBeEmptied(t *testing.T) {
@@ -431,26 +580,7 @@ func aRequiredTextCannotBeEmptied(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	loaded, err := workspace.Load(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	mappings, err := command.PostgresMappingsFromWorld(loaded.World)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := saveunit.NewPostgresStore(db, command.WorldSemantics{World: loaded.World}, mappings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	handler := webcomposition.DeclaredUpdateHandler{Update: update, Revision: "r1", Invoker: command.Invoker{
-		World: loaded.World, Executor: command.PostgresDataExecutor{World: loaded.World, Store: store},
-		Authorizer: command.ReferenceAuthorizer{}, DurableStore: true,
-	}}
+	update, handler := normalStartHandler(t, db, root)
 	for _, c := range []struct {
 		stored, sent string
 		applied      bool
@@ -482,6 +612,7 @@ func aRequiredTextCannotBeEmptied(t *testing.T) {
 
 func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp(t *testing.T) {
 	t.Run("a required text cannot be emptied", aRequiredTextCannotBeEmptied)
+	t.Run("the published request is what the Host takes", thePublishedUpdateRequestIsWhatTheHostTakes)
 	db := normalStartDB(t)
 	normalStartLineTables(t, db)
 	before := normalStartSnapshot(t, db)
@@ -923,6 +1054,48 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		}
 		t.Logf("%s: %s=%v -> %d %s", tc.name, tc.item, tc.value, got.status, strings.TrimSpace(got.raw))
 	}
+
+	t.Run("the published request is what the Host takes", func(t *testing.T) {
+		required, admits, attribute := publishedRequest(t, root, "public.shelf_notes", noteOperation)
+		send := func(column string, change func(map[string]any)) (int, string) {
+			t.Helper()
+			body := map[string]any{}
+			for _, name := range required {
+				body[name] = map[string]string{"note_code": "S-1", "urgent": "true"}[name]
+			}
+			change(body)
+			got := shelfPost(t, route, sessionKey, csrfIssuer, "editor", body)
+			stored := notWritten
+			if err := db.QueryRow(`select coalesce(` + column + `, 'null') from public.shelf_notes where note_code <> 'N-1'`).Scan(&stored); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				t.Fatal(err)
+			}
+			run(`delete from public.shelf_notes where note_code <> 'N-1'`)
+			return got.status, stored
+		}
+		for item, values := range map[string]map[string]string{
+			"note_code": {"S-1": "S-1", "": notWritten},
+			"urgent":    {"true": "true", "false": "false", "": notWritten, "t": notWritten, "TRUE": notWritten},
+			"due":       {"2027-01-31": "2027-01-31", "": "null", "2026-02-30": notWritten, "31/01/2027": notWritten},
+			"weight": {"12.50": "12.50", ".5": "0.50", "5.": "5.00", "+1": "1.00", "-1": "-1.00", "0": "0.00", "": "null",
+				"1e3": notWritten, "1,5": notWritten, ".": notWritten},
+			"memo": {"x": "x", "": "", strings.Repeat("あ", 20): strings.Repeat("あ", 20), strings.Repeat("あ", 21): notWritten},
+			"seen": {"2027-01-31T08:15:00+09:00": "2027-01-30T23:15:00Z", "": "null", "x": notWritten},
+		} {
+			column := item + "::text"
+			if item == "seen" {
+				column = `to_char(seen at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`
+			}
+			for value, want := range values {
+				status, stored := send(column, func(body map[string]any) { body[item] = value })
+				checkPublishedValue(t, item, attribute(item), value, want, admits(item, value), status, stored)
+			}
+		}
+		for _, name := range required {
+			if status, stored := send("note_code", func(body map[string]any) { delete(body, name) }); status == http.StatusOK || stored != notWritten {
+				t.Errorf("without the required %s the Host answers %d, the database holds %q", name, status, stored)
+			}
+		}
+	})
 
 	t.Run("no declared time zone", func(t *testing.T) {
 		root := shelfNoteWorkspace(t, "")
@@ -1418,5 +1591,72 @@ func TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput(t *testing.T) 
 	cli := declaredUpdateBuildCLI(t)
 	if out, err := declaredUpdateGenerate(t, cli, root); err != nil {
 		t.Fatalf("CLI refused to generate a partially bound update: %v\n%s", err, out)
+	}
+}
+
+// The published request of a create names exactly the items its Host takes: the
+// attributes the record pattern binds, whatever the inputs are called.
+func TestThePublishedCreateRequestNamesWhatTheHostTakes(t *testing.T) {
+	const record, route, note = "shelf-note-record.tei", "add-shelf-note.tei", "shelf-note.tei"
+	const memo, taken = "            input memo sales.shelf_note.memo\n", "due memo note_code seen urgent weight"
+	bindings := ""
+	for _, name := range []string{"note_code", "urgent", "due", "weight", "memo", "seen"} {
+		bindings += "            input " + name + " sales.shelf_note." + name + "\n"
+	}
+	renamed := strings.Replace(memo, "input memo", "input remark", 1)
+	for _, c := range []struct {
+		name  string
+		edits [][3]string
+		want  string
+	}{
+		{"as declared", nil, taken},
+		{"an input named unlike its attribute", [][3]string{
+			{note, "    input memo std.text\n", "    input remark std.text\n"}, {record, memo, renamed}, {route, memo, renamed},
+		}, taken},
+		{"the route binds more than the Host takes", [][3]string{
+			{route, memo, memo + "            input written_by sales.shelf_note.written_by\n"},
+		}, taken},
+		{"a required item no pattern binds stays, so the Studio can refuse it", [][3]string{
+			{note, "    attribute writtenBy type std.text\n", "    attribute writtenBy type std.text required\n"},
+		}, taken + " written_by"},
+		{"no pattern binds an input", [][3]string{{record, bindings, ""}, {route, bindings, ""}}, taken + " written_by"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := shelfNoteWorkspace(t, "")
+			for _, edit := range c.edits {
+				path := filepath.Join(root, "applications", "order-entry", "patterns", edit[0])
+				if edit[0] == note {
+					path = filepath.Join(root, "semantic", "sales", note)
+				}
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Count(string(raw), edit[1]) != 1 {
+					t.Fatalf("%s does not hold %q once", edit[0], edit[1])
+				}
+				if err := os.WriteFile(path, []byte(strings.Replace(string(raw), edit[1], edit[2], 1)), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			api, err := operations.OperationAPIWorkspace(root, "order_entry", noteOperation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(api.Components.Schemas[noteOperation+"Input"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var schema struct {
+				Properties map[string]any `json:"properties"`
+				Required   []string       `json:"required"`
+			}
+			if err := json.Unmarshal(raw, &schema); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(schema.Required, " "); got != c.want || len(schema.Properties) != len(schema.Required) {
+				t.Fatalf("required %q with %d properties, want %q", got, len(schema.Properties), c.want)
+			}
+		})
 	}
 }
