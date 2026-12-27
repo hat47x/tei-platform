@@ -92,12 +92,18 @@
 
 分かれるのは、READ COMMITTEDのUPDATEだけが、確定後の行で条件を調べ直すからである。2件を同時に出す`TestExpectedStateUpdateUnderOtherIsolationLevels`は、並び方によって、右の列しか観測しない。左の列は、並びを固定した`TestExpectedStateUnderRepeatableReadSurfacesTheConcurrentChange`と、参照HostへのHTTP（[実行](https://github.com/hat47x/tei-platform/actions/runs/51917820096)、PostgreSQL 16）で観測した。同じ結果は、PostgreSQL 17.12でも別の担当が[独立に確かめた](https://github.com/hat47x/tei-platform/pull/9479#issuecomment-8088972704)。
 
-参照HostのHTTPの答えは次のとおり。どちらも書込みは確定しない。`40001`の400は入力の誤りではなく、読み直してやり直せる失敗である。
+参照HostのHTTPの答えは次のとおり。どれも書込みは確定しない。`40P01`（デッドロック）は、分離水準によらず起こる。
 
 | 失敗 | HTTP | 符号 |
 | --- | --- | --- |
 | `conflict` | 409 | `SAVE_EXPECTED_STATE_CONFLICT` |
-| `40001` | 400 | `COMMAND_EXECUTION_FAILED`（文面に`SAVE_PG_WRITE_FAILED`とSQLのエラー） |
+| `40001`、`40P01` | 409（[#9500](https://github.com/hat47x/tei-platform/pull/9500)。統合までは400の`COMMAND_EXECUTION_FAILED`） | `COMMAND_RESOURCE_CONFLICT` |
+
+**決めたこと（2026-12-27、[#9500](https://github.com/hat47x/tei-platform/pull/9500)）。** 確定の前に、DBが並行する別の取引を理由に取り消した保存（`40001`、`40P01`）は、競合として答える。利用者がすることが`conflict`と同じで、読み直してから改めて操作することだからである。TEIは自動でやり直さない。次は競合にしない。
+
+- COMMITで受けた失敗。結果不明として、照会を先にする。
+- 保存より先に別の書込みをしたかもしれない実行部品からの失敗。書込みがないと言えないので、`COMMAND_EXECUTION_FAILED`のままとする。
+- ロック待ちの時間切れ（`55P03`）。行が変わったとは言えないので、技術障害のままとする。
 
 **決めたこと（2026-12-26、[#9368](https://github.com/hat47x/tei-platform/issues/9368#issuecomment-8088203796)）。** TEIの保存は、接続の既定によらず同じ答えを返す。次の二つを必ず一緒に行う。
 
