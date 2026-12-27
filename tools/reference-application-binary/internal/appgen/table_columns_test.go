@@ -36,6 +36,11 @@ func TestTableColumnsCreatedByReadsDeclaredColumns(t *testing.T) {
 			want: []TableColumns{{Table: "orders", Columns: []string{"order_id", "amount"}}},
 		},
 		{
+			name: "both the schema and the table quoted, and a dot inside a name",
+			sql:  `CREATE TABLE "main"."orders" ("id" TEXT); CREATE TABLE IF NOT EXISTS main . lines (id TEXT); CREATE TABLE "a.b" (id TEXT)`,
+			want: []TableColumns{{Table: "orders", Columns: []string{"id"}}, {Table: "lines", Columns: []string{"id"}}, {Table: "a.b", Columns: []string{"id"}}},
+		},
+		{
 			name: "a column type with parentheses keeps its segment",
 			sql:  `CREATE TABLE metrics (id TEXT, value NUMERIC(12, 4), recorded_at TEXT)`,
 			want: []TableColumns{{Table: "metrics", Columns: []string{"id", "value", "recorded_at"}}},
@@ -45,6 +50,13 @@ func TestTableColumnsCreatedByReadsDeclaredColumns(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			if got := tableColumnsCreatedBy(c.sql); !reflect.DeepEqual(got, c.want) {
 				t.Fatalf("columns = %#v, want %#v", got, c.want)
+			}
+			var tables []string
+			for _, want := range c.want {
+				tables = append(tables, want.Table)
+			}
+			if got := tablesCreatedBy(c.sql); !reflect.DeepEqual(got, tables) {
+				t.Fatalf("tables = %#v, want %#v", got, tables)
 			}
 		})
 	}
