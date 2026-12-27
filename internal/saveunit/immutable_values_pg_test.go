@@ -82,6 +82,34 @@ func immutableColumnIsComparedByValue(t *testing.T) {
 		}
 		blankPaddedWant(t, "stored label", blankPaddedRead(t, store, "imm.row", "id=2")[label], "theirs")
 	})
+	// Data with a version needs no stated NULL: the version read is the condition.
+	t.Run("set by another writer after the check, with a version", func(t *testing.T) {
+		blankPaddedExec(t, db, `drop table if exists public.imm_su_versioned`)
+		blankPaddedExec(t, db, `create table public.imm_su_versioned (id bigint primary key, label text, rev bigint not null)`)
+		t.Cleanup(func() { _, _ = db.Exec(`drop table if exists public.imm_su_versioned`) })
+		blankPaddedExec(t, db, `insert into public.imm_su_versioned values (2, null, 3)`)
+		mapping := blankPaddedMapping("imm.row", "public.imm_su_versioned", []string{"id"}, [2]string{"id", string(persistence.StorageInt64)},
+			[2]string{"label", string(persistence.StorageVarchar)}, [2]string{"rev", string(persistence.StorageInt64)})
+		mapping.Mapping.VersionAttribute = "imm.row.rev"
+		mapping.Mapping.Columns[2].Nullability = persistence.Required
+		store, err := saveunit.NewPostgresStore(db, world, []saveunit.PostgresStoreMapping{mapping})
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := "3"
+		change := saveunit.EntityChange{Data: "imm.row", Kind: saveunit.ChangeKindUpdate, Key: blankPaddedKey("imm.row", "id=2"),
+			Fields: saveunit.PatchSet{label: text("mine")}, ExpectedVersion: &read}
+		if err := store.CheckImmutableChange(change); err != nil {
+			t.Fatal(err)
+		}
+		blankPaddedExec(t, db, `update public.imm_su_versioned set label = 'theirs', rev = 4 where id = 2`)
+		_, err = blankPaddedApply(t, store, world, change)
+		var conflict *saveunit.ExpectedStateConflict
+		if !errors.As(err, &conflict) {
+			t.Fatalf("err=%v, want ExpectedStateConflict", err)
+		}
+		blankPaddedWant(t, "stored label", blankPaddedRead(t, store, "imm.row", "id=2")[label], "theirs")
+	})
 }
 
 // The stored moment is compared as an instant whatever zone the Host runs in,
