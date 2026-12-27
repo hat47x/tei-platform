@@ -146,7 +146,8 @@ sequenceDiagram
 
 | 入口 | 判定する所 | 項目名が送られたとき |
 | --- | --- | --- |
-| 宣言した更新、`tei view -postgres-store`、実行計画 | `saveunit` の `CheckImmutableChange` | 上の表 |
+| `tei view -postgres-store`、実行計画 | `saveunit` の `CheckImmutableChange` | 上の表 |
+| 宣言した更新のHost（HTTP） | `operations` の `DeriveDeclaredUpdate` と、Hostの要求の検査 | 値を読まずに断る。Capabilityがその項目を入力に求める宣言では、Hostが起動しない |
 | 明細の一括保存 | `standardadapter` の `CollectionAdapter` | 上の表 |
 | Studioの一行更新 | `standardadapter` の `Adapter` | 値を読まずに断る（契約がその項目を入力に出さないため） |
 | 参照実行（メモリ。業務データを書かない） | `command` の `ReferenceDataExecutor` | 文字が保存済みと同じかだけで比べる。書き方の違う同じ値も断る（上の表との差） |
@@ -154,7 +155,9 @@ sequenceDiagram
 
 `expected:`・版との役割の違いは §3.3 にある。どれか一つが断れば書かない。
 
-`CheckImmutableChange` は、書込みとは別の文で、書く前に読む。NULLの項目に2人が同時に最初の値を入れると、2人ともこの判定を通る。後の人を断るのは、更新の文が比べる版か読んだ値（NULL）である。どちらも述べない更新は、先に入った値を上書きする。述べる義務は[標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)の2.1（版）と5.2のN-1127-03（読んだ値）が決める。上の表の1行目の入口は、版も読んだ値も述べない更新を、この判定より前に断る（版のないデータについては [#9481](https://github.com/hat47x/tei-platform/pull/9481) から）。だから上書きが残るのは、どちらも渡さずに `Save` を直接呼ぶコードだけである。
+**画面で作るときに空のままにした変更不可の項目は、画面の更新では後から入れられない。** 最初の1回の設定ができるのは、上の表を使う入口だけである。必ず要る項目は `required` にして、作るときに入れさせる。
+
+`CheckImmutableChange` は、書込みとは別の文で、書く前に読む。NULLの項目に2人が同時に最初の値を入れると、2人ともこの判定を通る。後の人を断るのは、更新の文が比べる版か読んだ値（NULL）である。どちらも述べない更新は、先に入った値を上書きする。述べる義務は[標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)の2.1（版）と5.2のN-1127-03（読んだ値）が決める。`CheckImmutableChange` を呼ぶ入口は、版も読んだ値も述べない更新を、この判定より前に断る（版のないデータについては [#9481](https://github.com/hat47x/tei-platform/pull/9481) から）。だから上書きが残るのは、どちらも渡さずに `Save` を直接呼ぶコードだけである。
 
 明細の一括保存がロックするのは見出しの行で、明細の行はロックせずに読んで比べる。**だから、見出しを先にロックしない書き手とはすれ違う。** 一括保存は、その書き手の確定を待たされても読み直さず、待つ前に比べた結果のまま行全体を書く。先に入った変更不可の値も、ほかの項目の変更も上書きし、両方の書き手に成功と答える。
 
