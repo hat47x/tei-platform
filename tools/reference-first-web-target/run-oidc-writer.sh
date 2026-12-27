@@ -135,19 +135,29 @@ if [[ -n "$peer" ]]; then
     docker start "$peer" >/dev/null
     admin=$(docker port "$peer" 8080/tcp | cut -d: -f2)
     [[ "$admin" != "$port" ]]
+    membership() {
+        docker logs "$1" 2>&1 | awk '/ISPN00009[34]:/ {
+            sub(/^.*channel ISPN: /, "")
+            sub(/, [0-9]+ subgroups:.*/, "")
+            view=$0
+        } END {print view}'
+    }
     joined() {
-        docker logs "$1" 2>&1 | awk '/ISPN00009[34]:/ {view=$0} END {print view}' |
-            grep -E '[(]2[)].*browser-node.*admin-node' >/dev/null
+        local first second
+        first=$(membership "$cid") || return 1
+        second=$(membership "$peer") || return 1
+        [[ $first == "$second" && $first == *"(2) ["* &&
+            $first == *browser-node-* && $first == *admin-node-* ]]
     }
     for _ in {1..300}; do
-        if joined "$cid" && joined "$peer" &&
+        if joined &&
             curl --noproxy '*' -fs -H "Host: 127.0.0.1:$port" --max-time 3 \
                 "http://127.0.0.1:$admin/realms/writer/.well-known/openid-configuration" >/dev/null; then
             break
         fi
         sleep 1
     done
-    joined "$cid" && joined "$peer" || { echo "missing two-member Keycloak cluster" >&2; exit 1; }
+    joined || { echo "missing two-member Keycloak cluster" >&2; exit 1; }
     curl --noproxy '*' -fs -H "Host: 127.0.0.1:$port" --max-time 3 \
         "http://127.0.0.1:$admin/realms/writer/.well-known/openid-configuration" |
         python3 -c 'import json,os,sys; assert json.load(sys.stdin)["issuer"] == os.environ["TEI_OIDC_ISSUER"]'
@@ -161,6 +171,6 @@ fi
 echo "Disposable Keycloak is ready for authorization code + PKCE (S256), RS256"
 bash run-writer-pair.sh
 if [[ -n "$peer" ]]; then
-    joined "$cid" && joined "$peer" || { echo "Keycloak cluster changed during test" >&2; exit 1; }
+    joined || { echo "Keycloak cluster changed during test" >&2; exit 1; }
     echo "Both nodes still report the same two members"
 fi
