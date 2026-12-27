@@ -217,9 +217,13 @@ flowchart TD
 - **未確認の保存を先に確かめる。** 保存の記録は、そろえる前のキーを持つ。切替えの後は、そろえると文字列が変わるキー（`1.00`）の保存だけが、元のタブからも別のタブからも記録なしになり、「未確認の保存を探す」にも出ない。変わらないキー（`2`、整数、文字）の保存は、確かめられる。前のHostへ戻すと、前の保存は再び確かめられる。逆に、切替えの後にした保存は、戻すと記録なしになる。手順は [COMMAND_BOUNDARY_SAFETY](COMMAND_BOUNDARY_SAFETY_2026-11.md) §14（#9433）の「画面を作り直すとき」と同じである。記録はキーを送られた書き方のまま持つ（MIMO-06 8088761033）が、確認を終えた記録は、書き換えも棚卸しも要らない。照会はキーを文字列で比べるので、書き方が違えば記録なしになるだけで、別の行を確定と答えることはない。
 - **完了条件**：古い書き方の名前を持つ許可と拒否が0件で、切替え前の未確認の保存が残っていない。
 
-**日付をキーにする画面の前提**：読取りが `YYYY-MM-DD` を返すこと（#9466）。返さない版では、画面が送り返したキーを断る。だから、この変更は #9466 の後に入れる。
+**日付をキーにする画面の前提**：読取りが `YYYY-MM-DD` を返すこと（#9466）。返さない版では、画面が `2026-12-01T00:00:00Z` を送り、`400 INVALID_COMMAND_INPUT` で断られる。行は書かれない。だから、この変更は #9466 の後に入れる。
 
-試験は `TestSpellingsOfOneIntegerKeyNameOneRow`（1回の保存の中の重複と資源名。全部の型）、`TestADetailRowKeyHasOneSpelling`（明細の行）、`TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling`（Hostの認可。全部の型と、移し忘れた許可・拒否）、`TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText`（文字のキー）。
+**画面が送るキー**：生成した画面は、小数を列の桁で（`1.00`）、日時をアプリを動かす環境の時間帯で（`2026-12-01T09:00:00+09:00`）送る。どちらも、そろえた名前（`1`、UTC）の許可で保存できる。そろえる前は、同じ許可で403になった。
+
+**画面に出ても保存できないキー**：日付の `infinity` と年が5桁の日付は、一覧に出て選べるが、保存は `400 INVALID_COMMAND_INPUT` で断る。§3.2の受ける範囲の外だからで、そろえる前と同じである。
+
+試験は `TestSpellingsOfOneIntegerKeyNameOneRow`（1回の保存の中の重複と資源名。全部の型）、`TestADetailRowKeyHasOneSpelling`（明細の行）、`TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling`（Hostの認可。全部の型と、移し忘れた許可・拒否。小数・日時・真偽は、生成した画面が送るキーでも確かめる）、`TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText`（文字のキー）。
 
 ## 4. 消費者の適用
 
