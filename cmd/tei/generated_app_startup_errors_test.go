@@ -65,6 +65,10 @@ func TestTheGeneratedApplicationNamesWhyItsPageCannotRead(t *testing.T) {
 			if !strings.Contains(body, scenario.wantText) {
 				t.Fatalf("the page does not name the cause (%q): %s", scenario.wantText, body)
 			}
+			// The driver's text names the connection. It belongs in the log.
+			if strings.Contains(body, "127.0.0.1") || strings.Contains(body, "tei_reference") {
+				t.Fatalf("the page shows the connection: %s", body)
+			}
 			// The page is the only thing a first-time user sees, so it must
 			// carry the reason as text rather than an empty body.
 			if strings.TrimSpace(body) == "" {

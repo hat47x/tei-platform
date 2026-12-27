@@ -60,6 +60,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader 
 		// error.
 		b.WriteString("\t\"context\"\n")
 		b.WriteString("\t\"encoding/json\"\n")
+		b.WriteString("\t\"errors\"\n")
 		b.WriteString("\t\"fmt\"\n")
 		b.WriteString("\t\"html/template\"\n")
 		b.WriteString("\t\"io\"\n")
@@ -71,7 +72,8 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader 
 		b.WriteString("\t\"sort\"\n")
 		b.WriteString("\t\"strconv\"\n")
 		b.WriteString("\t\"strings\"\n")
-		b.WriteString("\t\"time\"\n")
+		b.WriteString("\t\"time\"\n\n")
+		b.WriteString("\t\"github.com/jackc/pgx/v5/pgconn\"\n")
 		b.WriteString(")\n\n")
 	} else {
 		b.WriteString("\t\"encoding/json\"\n")
@@ -255,6 +257,32 @@ func readRecord(input io.Reader) (record, error) {
 		writeRelationEmitter(&b, relationEntries)
 	}
 	if reader != nil {
+		b.WriteString(`// readFailure is what the caller of a page or a JSON route is told about a
+// failed read: this program's own sentence. The driver's text can hold a stored
+// value, a submitted one or the connection, so it is not sent, and the log gets
+// it only for a failed connection.
+func readFailure(err error) string {
+	cause := errors.Unwrap(err)
+	if cause == nil {
+		fmt.Fprintln(os.Stderr, err)
+		return err.Error()
+	}
+	told := strings.TrimSuffix(err.Error(), ": "+cause.Error())
+	var connect *pgconn.ConnectError
+	var config *pgconn.ParseConfigError
+	var refused *pgconn.PgError
+	switch {
+	case errors.As(cause, &connect), errors.As(cause, &config):
+		fmt.Fprintln(os.Stderr, err)
+	case errors.As(cause, &refused):
+		fmt.Fprintf(os.Stderr, "%s: SQLSTATE %s\n", told, refused.Code)
+	default:
+		fmt.Fprintf(os.Stderr, "%s: %T\n", told, cause)
+	}
+	return told
+}
+
+`)
 		// serve() calls serveRoutes, and the routes it adds differ by whether
 		// this application carries a reader. The variable is emitted here so
 		// serve() stays one template and a program without a reader never
@@ -288,13 +316,13 @@ func readRecord(input io.Reader) (record, error) {
 		b.WriteString("\t\tdefer cancel()\n")
 		b.WriteString("\t\tdb, err := openReader(ctx)\n")
 		b.WriteString("\t\tif err != nil {\n")
-		b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusServiceUnavailable)\n")
+		b.WriteString("\t\t\thttp.Error(w, readFailure(err), http.StatusServiceUnavailable)\n")
 		b.WriteString("\t\t\treturn\n")
 		b.WriteString("\t\t}\n")
 		b.WriteString("\t\tdefer db.Close()\n")
 		b.WriteString("\t\treading, err := readRows(ctx, db, values, nullable)\n")
 		b.WriteString("\t\tif err != nil {\n")
-		b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusBadGateway)\n")
+		b.WriteString("\t\t\thttp.Error(w, readFailure(err), http.StatusBadGateway)\n")
 		b.WriteString("\t\t\treturn\n")
 		b.WriteString("\t\t}\n")
 		b.WriteString("\t\tw.Header().Set(\"TEI-Coverage\", reading.Coverage)\n")
@@ -332,13 +360,13 @@ func readRecord(input io.Reader) (record, error) {
 			b.WriteString("\t\tdefer cancel()\n")
 			b.WriteString("\t\tdb, err := openReader(ctx)\n")
 			b.WriteString("\t\tif err != nil {\n")
-			b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusServiceUnavailable)\n")
+			b.WriteString("\t\t\thttp.Error(w, readFailure(err), http.StatusServiceUnavailable)\n")
 			b.WriteString("\t\t\treturn\n")
 			b.WriteString("\t\t}\n")
 			b.WriteString("\t\tdefer db.Close()\n")
 			b.WriteString("\t\treading, err := readRows(ctx, db, values, nullable)\n")
 			b.WriteString("\t\tif err != nil {\n")
-			b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusBadGateway)\n")
+			b.WriteString("\t\t\thttp.Error(w, readFailure(err), http.StatusBadGateway)\n")
 			b.WriteString("\t\t\treturn\n")
 			b.WriteString("\t\t}\n")
 			b.WriteString("\t\tanswers, reasons, abouts := evaluateRelations(reading.Rows, reading.Coverage)\n")

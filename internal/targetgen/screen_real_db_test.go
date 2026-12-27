@@ -621,15 +621,15 @@ func TestTheGeneratedScreenShowsRealRowsAndAnswers(t *testing.T) {
 		t.Fatalf("cannot remove order_lines for the failure control: %v", err)
 	}
 	failedDetail, status := getScreen(t, "http://"+datedAddr+"/?order_id=R-701&ordered_on=2031-03-15")
-	if status != http.StatusBadGateway || strings.Contains(failedDetail, "No rows.") {
-		t.Fatalf("the failed detail read answered %d as if it were an empty page: %s", status, failedDetail)
+	if status != http.StatusBadGateway || strings.Contains(failedDetail, "No rows.") || strings.Contains(failedDetail, "SQLSTATE") {
+		t.Fatalf("the failed detail read answered %d as an empty page or with the database's text: %s", status, failedDetail)
 	}
 	if _, err := db.Exec(`drop table public.orders`); err != nil {
 		t.Fatalf("cannot remove orders for the failure control: %v", err)
 	}
 	failedList, status := getScreen(t, "http://"+listAddr+"/?from=2031-03-15")
-	if status != http.StatusBadGateway || strings.Contains(failedList, "No rows.") {
-		t.Fatalf("the failed list read answered %d as if it were an empty page: %s", status, failedList)
+	if status != http.StatusBadGateway || strings.Contains(failedList, "No rows.") || strings.Contains(failedList, "SQLSTATE") {
+		t.Fatalf("the failed list read answered %d as an empty page or with the database's text: %s", status, failedList)
 	}
 }
 
