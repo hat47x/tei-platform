@@ -2340,6 +2340,7 @@
       "TestTheNormalHostStartConfirmsThePermissionInsideTheSave",
       "TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates",
       "TestTheNormalHostStartServesADeclaredCreatePage",
+      "TestTheNormalHostStartServesADeclaredCreatePage/in_a_browser",
       "TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow",
       "TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched",
       "TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp",
