@@ -2,8 +2,6 @@ package driver_test
 
 import (
 	"context"
-	"path/filepath"
-	"runtime"
 	"testing"
 
 	"tei/internal/core"
@@ -20,12 +18,7 @@ import (
 // result. It does not add a generic write executor; the capability still does
 // the comparison.
 func TestDerivedUpdateConcurrencyDrivesTheBoundConflictOutcome(t *testing.T) {
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot locate the test file")
-	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(filename), "..", ".."))
-	workspaceRoot := filepath.Join(root, "reference", "standard-crud", "workspace")
+	workspaceRoot := singleWriterWorkspace(t)
 	loaded, err := workspace.Load(workspaceRoot)
 	if err != nil {
 		t.Fatalf("load standard-crud: %v", err)

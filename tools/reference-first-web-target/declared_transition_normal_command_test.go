@@ -4,8 +4,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -18,6 +20,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +28,7 @@ import (
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 	webcomposition "tei/reference/web-composition/go-host"
+	"tei/tools/internal/postgresdb"
 	operationresultdisplay "tei/tools/reference-operation-result-display"
 )
 
@@ -1023,7 +1027,8 @@ func TestTheDeclaredDetailGuardComparesFixedLengthText(t *testing.T) {
 }
 
 // Lines holding a day and a moment are guarded too (#9009). The application's
-// session runs in another time zone than the Host's.
+// session runs in another time zone than the Host's, and the database is set to a
+// DateStyle other than ISO for both.
 func TestTheDeclaredDetailGuardComparesDaysAndMoments(t *testing.T) {
 	db := normalStartDB(t)
 	normalStartLineTables(t, db)
@@ -1051,14 +1056,26 @@ func TestTheDeclaredDetailGuardComparesDaysAndMoments(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	host := build.hostCommand(t, root, os.Getenv("TEI_TEST_POSTGRES_DSN"))
-	startDetailGuardProcess(t, host.cmd, host.address, host.stderr)
 	parsed, err := url.Parse(os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	if err != nil {
 		t.Fatal("TEI_TEST_POSTGRES_DSN is not a URL")
 	}
 	query := parsed.Query()
+	query.Set("datestyle", "SQL, DMY")
 	query.Set("timezone", "Asia/Tokyo")
+	parsed.RawQuery = query.Encode()
+	hostDB, err := postgresdb.OpenSQL(parsed.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hostDB.Close()
+	var dateStyle string
+	if err := hostDB.QueryRow("show datestyle").Scan(&dateStyle); err != nil || dateStyle != "ISO, DMY" {
+		t.Errorf("the Host's DateStyle is %q (%v), want ISO output with the configured field order", dateStyle, err)
+	}
+	host := build.hostCommand(t, root, parsed.String())
+	startDetailGuardProcess(t, host.cmd, host.address, host.stderr)
+	query.Set("timezone", "America/New_York")
 	parsed.RawQuery = query.Encode()
 	address := freeLoopbackAddress(t)
 	cmd := exec.Command(build.generate(t, root), "-serve")
@@ -1077,10 +1094,17 @@ func TestTheDeclaredDetailGuardComparesDaysAndMoments(t *testing.T) {
 		{"day changed", `update public.order_lines set shipped_on='2026-12-02' where order_line_id=1`, true},
 		{"moment changed by one microsecond", `update public.order_lines set received_at='2026-12-01 00:00:00.123457+00' where order_line_id=1`, true},
 		{"moment cleared", `update public.order_lines set received_at=null where order_line_id=1`, true},
+		{"moment before the year 1 in UTC changed", `update public.order_lines set received_at='0001-01-01 00:00:00.000001+09' where order_line_id=2`, true},
+		{"moment at the end of 9999 changed", `update public.order_lines set received_at='9999-12-31 23:59:59.000001+00' where order_line_id=3`, true},
 	} {
 		t.Run(scene.name, func(t *testing.T) {
 			detailGuardReset(t, db)
-			detailGuardExec(t, db, `update public.order_lines set shipped_on='2026-12-01', received_at='2026-12-01 00:00:00.123456+00' where order_line_id=1`)
+			// Line 2 holds a moment a caller could not write (year 0 in UTC); the set
+			// is still compared, so it stops neither the page nor a save. Line 3 holds
+			// the last second of 9999 in UTC, the year 10000 in the Host's zone.
+			detailGuardExec(t, db, `update public.order_lines set shipped_on='2026-12-01', received_at='2026-12-01 00:00:00.123456+00' where order_line_id=1`,
+				`update public.order_lines set received_at='0001-01-01 00:00:00+09' where order_line_id=2`,
+				`update public.order_lines set received_at='9999-12-31 23:59:59+00' where order_line_id=3`)
 			body := chain.guardedBody(t)
 			if scene.change != "" {
 				detailGuardExec(t, db, scene.change)
@@ -1095,4 +1119,177 @@ func TestTheDeclaredDetailGuardComparesDaysAndMoments(t *testing.T) {
 			detailGuardApplied(t, independent, before, code, answer)
 		})
 	}
+}
+
+// The detail comparison and the permission check inside the save, in one request.
+func TestTheDetailGuardAndThePermissionCheckShareOneSave(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	independent := guardIndependentDB(t)
+	build := buildDetailGuardBinaries(t)
+	root := detailGuardWorkspace(t, true, false)
+	app := build.generate(t, root)
+
+	dsn, err := url.Parse(os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal("TEI_TEST_POSTGRES_DSN is not a URL")
+	}
+	query := dsn.Query()
+	query.Set("application_name", "guard-confirm-host")
+	dsn.RawQuery = query.Encode()
+	host := build.hostCommand(t, root, dsn.String())
+	t.Setenv("TEI_WEB_READ_PG_DSN", dsn.String())
+
+	var asked atomic.Int64
+	var level atomic.Value
+	answer := func() error { return nil }
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- runCombinedWebTargetWithHost(ctx, webHostWiring{
+			hostEffect: func(context.Context, string, string) error { return nil },
+			confirmEffect: func(ctx context.Context, tx *sql.Tx, _, _ string) error {
+				asked.Add(1)
+				var got string
+				if err := tx.QueryRowContext(ctx, `show transaction_isolation`).Scan(&got); err != nil {
+					return err
+				}
+				level.Store(got)
+				return answer()
+			},
+		}, host.cmd.Args[1:])
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("the Host did not stop")
+		}
+	})
+	waitHTTPWithStderr(t, "http://"+host.address+"/healthz", 25*time.Second, &bytes.Buffer{})
+
+	address := freeLoopbackAddress(t)
+	cmd := exec.Command(app, "-serve")
+	cmd.Env = append(os.Environ(), "TEI_TARGET_ADDR="+address,
+		"TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"), "TEI_TARGET_HOST_URL=http://"+host.address)
+	stderr := &bytes.Buffer{}
+	cmd.Stderr = stderr
+	startDetailGuardProcess(t, cmd, address, stderr)
+	chain := detailGuardChain{appURL: "http://" + address, hostURL: "http://" + host.address, host: host}
+
+	shown := func(t *testing.T) []byte {
+		t.Helper()
+		var body map[string]any
+		if err := json.Unmarshal(chain.guardedBody(t), &body); err != nil {
+			t.Fatal(err)
+		}
+		body["workspaceRevision"] = host.wiring.revision
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	const drop = `delete from public.order_lines where order_line_id=1`
+	allow := func() error { return nil }
+	revoke := func() error { return errHostEffectDenied }
+	broken := func() error { return errors.New("driver text") }
+	for _, c := range []struct {
+		name    string
+		answer  func() error
+		changed bool
+		status  int
+		code    string
+	}{
+		{"allowed and unchanged", allow, false, http.StatusOK, ""},
+		{"allowed and a line changed", allow, true, http.StatusConflict, "SAVE_DETAIL_DIGEST_CONFLICT"},
+		{"revoked", revoke, false, http.StatusForbidden, "COMMAND_UNAUTHORIZED"},
+		{"revoked and a line changed", revoke, true, http.StatusForbidden, "COMMAND_UNAUTHORIZED"},
+		{"unreadable permission", broken, false, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			detailGuardReset(t, db)
+			body := shown(t)
+			if c.changed {
+				detailGuardExec(t, db, drop)
+			}
+			before := guardRows(t, independent)
+			answer = c.answer
+			asked.Store(0)
+			code, got := chain.submit(t, chain.hostURL, body)
+			if code != c.status || got.Code != c.code || strings.Contains(got.Message, "driver") {
+				t.Fatalf("status=%d answer=%+v, want %d %s", code, got, c.status, c.code)
+			}
+			if asked.Load() != 1 || level.Load() != "read committed" {
+				t.Fatalf("asked %d times at %v, want once at read committed", asked.Load(), level.Load())
+			}
+			if c.status == http.StatusOK {
+				detailGuardApplied(t, independent, before, code, got)
+				return
+			}
+			detailGuardUnchanged(t, independent, before)
+		})
+	}
+
+	t.Run("allowed while a writer holds the header", func(t *testing.T) {
+		detailGuardReset(t, db)
+		body := shown(t)
+		answer = allow
+		before := guardRows(t, independent)
+		writer, err := independent.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = writer.Rollback() }()
+		var pid int
+		if err := writer.QueryRow(`select pg_backend_pid() from public.orders where order_id=1001 for update`).Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Exec(drop); err != nil {
+			t.Fatal(err)
+		}
+		var code int
+		var got webcomposition.DeclaredUpdateAnswer
+		var sent error
+		finished := make(chan struct{})
+		go func() { defer close(finished); code, got, sent = chain.post(t, chain.hostURL, body) }()
+		waitBlockedBy(t, db, pid, finished)
+		if err := writer.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		<-finished
+		if sent != nil {
+			t.Fatal(sent)
+		}
+		detailGuardConflicted(t, code, got)
+		want := guardCopyRows(before)
+		delete(want, "line|1")
+		detailGuardUnchanged(t, independent, want)
+	})
+
+	t.Run("isolation raised while the Host runs", func(t *testing.T) {
+		detailGuardReset(t, db)
+		body := shown(t)
+		answer = allow
+		var database string
+		if err := db.QueryRow(`select quote_ident(current_database())`).Scan(&database); err != nil {
+			t.Fatal(err)
+		}
+		const reconnect = `select pg_terminate_backend(pid) from pg_stat_activity where application_name='guard-confirm-host'`
+		t.Cleanup(func() { _, _ = db.Exec(`alter database ` + database + ` reset default_transaction_isolation`) })
+		detailGuardExec(t, db, `alter database `+database+` set default_transaction_isolation='repeatable read'`, reconnect)
+		before := guardRows(t, independent)
+		asked.Store(0)
+		last := ""
+		for attempt := 0; attempt < 5 && last != "ENVIRONMENT_PREREQUISITE_MISMATCH"; attempt++ {
+			code, got := chain.submit(t, chain.hostURL, body)
+			t.Logf("attempt %d: %d %+v", attempt, code, got)
+			last = got.Code
+			detailGuardUnchanged(t, independent, before)
+		}
+		if last != "ENVIRONMENT_PREREQUISITE_MISMATCH" || asked.Load() != 0 {
+			t.Fatalf("last code %q, asked %d times; want the isolation named before the permission is asked", last, asked.Load())
+		}
+	})
 }

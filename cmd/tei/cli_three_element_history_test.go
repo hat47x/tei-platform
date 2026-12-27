@@ -25,7 +25,7 @@ import (
 // selfModelHistoryRevision is the commit whose parent's self-model is compared with
 // the current one. It is the commit where the boolean-key defect was fixed, so the
 // change between its parent and now includes that fix.
-const selfModelHistoryRevision = "a87a3c2c7b"
+const selfModelHistoryRevision = "4b4546fdab"
 
 // extractRevisionFile writes one path at one revision to a temp file.
 func extractRevisionFile(t *testing.T, revision, path string) string {

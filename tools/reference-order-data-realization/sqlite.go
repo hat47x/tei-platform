@@ -106,7 +106,8 @@ func runSQLite(ctx context.Context, req sqliteRequest) (sqliteResponse, error) {
 	if err != nil {
 		return sqliteResponse{}, err
 	}
-	cmd := exec.CommandContext(ctx, py, "-I", "-c", sqliteRunner)
+	// -X utf8: the request is UTF-8 JSON, but Python on Windows reads stdin in the ANSI code page.
+	cmd := exec.CommandContext(ctx, py, "-I", "-X", "utf8", "-c", sqliteRunner)
 	cmd.Stdin = bytes.NewReader(raw)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

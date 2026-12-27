@@ -405,6 +405,21 @@ func TestSQLiteIncrementalChangesAreRefusedByName(t *testing.T) {
 	}
 }
 
+// A SQLite unique index accepts any number of NULLs. Rendering the declaration
+// without its null treatment would let through the duplicates it forbids.
+func TestSQLiteRefusesAUniqueIndexThatForbidsRepeatedNulls(t *testing.T) {
+	for treatment, refused := range map[physical.UniqueNullTreatment]bool{
+		physical.UniqueNullTreatmentDistinct:    false,
+		physical.UniqueNullTreatmentNotDistinct: true,
+	} {
+		index := &physical.Index{Name: "u", Unique: true, UniqueNullTreatment: treatment, Keys: []physical.IndexKey{physical.ColumnIndexKey("code")}}
+		statements, err := migration.Render(environment.ProviderSQLite, schemadiff.Diff{Database: "d", Changes: []schemadiff.Change{{Kind: schemadiff.AddIndex, Table: "main.t", Index: index}}})
+		if (err != nil) != refused || refused && !strings.Contains(err.Error(), "not-distinct for index u") {
+			t.Fatalf("%s: statements=%v err=%v", treatment, statements, err)
+		}
+	}
+}
+
 // TestSQLiteNotNullColumnWithoutDefaultIsRefusedOnExistingTable checks the one
 // ADD COLUMN shape SQLite rejects at apply time.
 //
