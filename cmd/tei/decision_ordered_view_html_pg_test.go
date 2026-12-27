@@ -91,8 +91,10 @@ func TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied(t *t
 	// (quantity 5) is outside the earlier decision, so the later one has no band.
 	const rate10 = `<td>sales.final_rate</td><td>matched</td><td>10</td><td>rows 1</td>`
 	const noBand = `<td>sales.final_rate</td><td>undecided</td><td></td><td>not read: band</td>`
-	if strings.Count(page, rate10) != 2 || strings.Count(page, noBand) != 1 {
-		t.Fatalf("order 1001: want two rows answered 10 and one without a band:\n%s", page)
+	for line, want := range map[string]string{"1": rate10, "2": rate10, "3": noBand} {
+		if section := pageRowForTest(t, page, line); strings.Count(section, "<td>sales.final_rate</td>") != 1 || !strings.Contains(section, want) {
+			t.Errorf("order 1001, line %s: want %s in:\n%s", line, want, section)
+		}
 	}
 
 	// Order 1002: its line has quantity 7, which the earlier decision does not
@@ -118,9 +120,24 @@ func TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied(t *t
 		t.Fatalf("the page claims a decision went unapplied for a null quantity, but the undecided row is the decision being applied:\n%s",
 			excerptForTest(nullPage, "当てなかった決定"))
 	}
-	if !strings.Contains(nullPage, `<td>sales.quantity_band</td><td>undecided</td><td></td><td>no value: quantity</td>`) {
-		t.Fatalf("the page does not say line 3 has no quantity:\n%s", nullPage)
+	const noQuantity = `<td>sales.quantity_band</td><td>undecided</td><td></td><td>no value: quantity</td>`
+	for _, line := range []string{"1", "2", "3"} {
+		if section := pageRowForTest(t, nullPage, line); strings.Contains(section, noQuantity) != (line == "3") {
+			t.Errorf("only line 3 has no quantity, but line %s says:\n%s", line, section)
+		}
 	}
+}
+
+// pageRowForTest returns what the page says about one row: from its heading to
+// the next heading.
+func pageRowForTest(t *testing.T, page, key string) string {
+	t.Helper()
+	_, section, found := strings.Cut(page, "<h3>"+key+"</h3>")
+	if !found {
+		t.Fatalf("the page has no row %s:\n%s", key, page)
+	}
+	section, _, _ = strings.Cut(section, "<h")
+	return section
 }
 
 // readOrderLinesHTMLWithDecisions runs the same read the JSON test runs, and

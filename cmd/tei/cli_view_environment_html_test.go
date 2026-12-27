@@ -144,6 +144,7 @@ func TestDestinationReadHTMLShowsWhatEachDecisionMadeOfTheRow(t *testing.T) {
 			"sales.a_rate":      {Outcome: "matched", Row: 2, Answer: "<10>", Rows: []int{2}},
 			"sales.c_conflict":  {Outcome: "conflict", Rows: []int{1, 3}},
 			"sales.d_undecided": {Outcome: "undecided", Unread: []string{"band"}, Missing: []string{"quantity", "price"}},
+			"sales.e_text":      {Outcome: "matched", Row: 1, Answer: `"undecided"`, Rows: []int{1}},
 		},
 	}
 	var out bytes.Buffer
@@ -158,6 +159,7 @@ func TestDestinationReadHTMLShowsWhatEachDecisionMadeOfTheRow(t *testing.T) {
 <tr><td>sales.b_none</td><td>no-match</td><td></td><td></td></tr>
 <tr><td>sales.c_conflict</td><td>conflict</td><td></td><td>rows 1, 3</td></tr>
 <tr><td>sales.d_undecided</td><td>undecided</td><td></td><td>not read: band; no value: quantity, price</td></tr>
+<tr><td>sales.e_text</td><td>matched</td><td>&#34;undecided&#34;</td><td>rows 1</td></tr>
 `
 	if !strings.Contains(first, want) {
 		t.Errorf("row 1001 does not show its decisions in order:\n%s", first)
