@@ -279,7 +279,78 @@ func TestTheMigrationRoleFromObservationToAppliedDeclaration(t *testing.T) {
 			t.Fatalf("next version with %q: ran %v, recorded %v: %v", line, ran, recorded, err)
 		}
 	}
+	checkTheModelIsComparedAfterTheLastVersion(t)
+}
 
+// Once every declared version has run, the database must be what the model
+// states. What the model does not state is kept and is not a difference.
+func checkTheModelIsComparedAfterTheLastVersion(t *testing.T) {
+	db := newMigrationGuardDB(t)
+	version := func(id, statement string) string {
+		return "migration " + id + " {\n    database sales_core\n    recovery forward-fix\n    schema sql postgres {\n        " + statement + ";\n    }\n}\n"
+	}
+	root := writeDeclarationProbeWorkspace(t, version("20261227_001", "CREATE TABLE public.orders (order_id bigint PRIMARY KEY, legacy text)"))
+	writeWorkspaceFile(t, root, "tei.workspace.yaml",
+		"workspace: declared_apply_probe\nformatVersion: 1\nsources:\n  - plugins\n  - bundles\n  - semantic\n  - databases\n  - environments\n")
+	writeWorkspaceFile(t, root, "databases/sales-core/database.tei", "database sales_core {\n    kind relational\n    ownership managed-here\n    uses semantic sales\n}\n")
+	model := func(optional ...string) {
+		attributes, columns := "", ""
+		for _, name := range optional {
+			attributes += "    attribute " + name + " type std.text\n"
+			columns += "    column sales.orders." + name + " -> " + name + " storage text optional\n"
+		}
+		writeWorkspaceFile(t, root, "semantic/sales/orders.tei", "namespace sales\n\ndata Orders {\n    candidate-key OrderKey {\n        field sales.orders.order_id\n    }\n    attribute orderId type std.integer\n"+attributes+"}\n")
+		writeWorkspaceFile(t, root, "databases/sales-core/persistence/orders.tei", "persist sales_core.orders {\n    database sales_core\n    semantic sales.orders\n    table public.orders\n\n    column sales.orders.order_id -> order_id storage int64 required\n"+columns+"\n    primary-key sales.orders.order_id\n}\n")
+	}
+	declare := func(id, statement string) {
+		writeWorkspaceFile(t, root, "databases/sales-core/migrations/"+id+"/migration.tei", version(id, statement))
+	}
+	apply := func(id, code, pending, kept, statement string) {
+		t.Helper()
+		exit, envelope := runMigrationApply(t, "-workspace", root, "-version", id, "-apply")
+		raw, err := json.Marshal(envelope["result"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result migrationApplyResult
+		if err := json.Unmarshal(raw, &result); err != nil || result.Model == nil {
+			t.Fatalf("version %s reports no comparison: %v %v", id, err, envelope)
+		}
+		if (exit == 0) != (code == "") || migrationErrorCode(envelope) != code || !result.Applied ||
+			strings.Join(result.Model.Pending, ",") != pending || !strings.Contains(strings.Join(result.Model.Kept, ","), kept) ||
+			(len(result.Model.Statements) == 0) != (statement == "") || !strings.Contains(migrationErrorMessage(envelope), statement) {
+			t.Fatalf("version %s: exit %d, %v", id, exit, envelope)
+		}
+		var recorded bool
+		if err := db.QueryRow("SELECT EXISTS (SELECT 1 FROM public.tei_migration_history WHERE id = $1 AND state = 'applied')", id).Scan(&recorded); err != nil || !recorded {
+			t.Fatalf("version %s is not recorded: %v", id, err)
+		}
+	}
+	model("carrier")
+	declare("20261227_002", "ALTER TABLE public.orders ADD COLUMN carrier text")
+	apply("20261227_001", "", "20261227_002", "", "")
+	apply("20261227_002", "", "", "legacy", "")
+	model("carrier", "note")
+	declare("20261227_003", "CREATE TABLE public.side (id bigint)")
+	apply("20261227_003", resultCodeMigrationModelDiffers, "", "side", `ADD COLUMN "note"`)
+	declare("20261227_004", "ALTER TABLE public.orders ADD COLUMN note text")
+	apply("20261227_004", "", "", "legacy", "")
+
+	// Two mappings of one table are a valid declaration, but no model can be built
+	// from them, as in a plan. That is not a match and not a difference.
+	semantic, err := os.ReadFile(filepath.Join(root, "semantic", "sales", "orders.tei"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	model("carrier")
+	writeWorkspaceFile(t, root, "semantic/sales/orders.tei", string(semantic))
+	writeWorkspaceFile(t, root, "databases/sales-core/persistence/notes.tei", "persist sales_core.notes {\n    database sales_core\n    semantic sales.orders\n    table public.orders\n\n    column sales.orders.note -> note storage text optional\n}\n")
+	declare("20261227_005", "CREATE TABLE public.other (id bigint)")
+	exit, envelope := runMigrationApply(t, "-workspace", root, "-version", "20261227_005", "-apply")
+	result, _ := envelope["result"].(map[string]any)
+	if _, compared := result["model"]; exit == 0 || migrationErrorCode(envelope) != resultCodeMigrationModelNotCompared || result["applied"] != true || compared {
+		t.Fatalf("two mappings of one table: exit %d, %v", exit, envelope)
+	}
 }
 
 // buildProductCLI builds the command under test, because the loop this test
