@@ -1,6 +1,7 @@
 package applicationview
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -259,6 +260,8 @@ func periodForEffect(world ir.World, data core.CanonicalID) *CommandPeriodRef {
 	return nil
 }
 
+// The message never repeats the value: an entrance returns it to the caller, and
+// nothing in the model says which values are secret.
 func checkCommandValue(typeRef core.CanonicalID, value string, types map[core.CanonicalID]semantic.Type) error {
 	primitive := typeRef
 	for depth := 0; depth < 16; depth++ {
@@ -271,27 +274,27 @@ func checkCommandValue(typeRef core.CanonicalID, value string, types map[core.Ca
 	switch primitive {
 	case "std.integer":
 		if _, err := strconv.ParseInt(value, 10, 64); err != nil {
-			return fmt.Errorf("%sは整数ではありません", value)
+			return errors.New("整数ではありません")
 		}
 	case "std.decimal", "std.money":
 		if _, err := strconv.ParseFloat(value, 64); err != nil {
-			return fmt.Errorf("%sは数値ではありません", value)
+			return errors.New("数値ではありません")
 		}
 	case "std.boolean":
 		if value != "true" && value != "false" {
-			return fmt.Errorf("%sはtrue/falseではありません", value)
+			return errors.New("true/falseではありません")
 		}
 	case "std.date":
 		if _, err := time.Parse("2006-01-02", value); err != nil {
-			return fmt.Errorf("%sはYYYY-MM-DDではありません", value)
+			return errors.New("YYYY-MM-DDではありません")
 		}
 	case "std.datetime":
 		if _, err := time.Parse(time.RFC3339, value); err != nil {
-			return fmt.Errorf("%sはオフセット付きの日時（RFC3339）ではありません", value)
+			return errors.New("オフセット付きの日時（RFC3339）ではありません")
 		}
 	case "std.time":
 		if _, err := time.Parse("15:04", value); err != nil {
-			return fmt.Errorf("%sはHH:MMではありません", value)
+			return errors.New("HH:MMではありません")
 		}
 	}
 	return nil

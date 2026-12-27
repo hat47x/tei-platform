@@ -257,7 +257,7 @@ func validateDeclaredUpdateRequest(
 		}
 		if _, err := strconv.ParseInt(version, 10, 64); err != nil {
 			return refuse(http.StatusBadRequest, DeclaredUpdateAnswer{
-				Code: "INVALID_COMMAND_INPUT", Message: "business version " + strconv.Quote(version) + " is not an int64 counter",
+				Code: "INVALID_COMMAND_INPUT", Message: "the business version is not an int64 counter",
 			})
 		}
 		expectedVersion = version
