@@ -1,0 +1,81 @@
+name: 'Review: selected writer on real PostgreSQL (#2611)'
+on:
+  push:
+    branches: ['review/04-9431-writer-real-pg-20261227']
+permissions:
+  contents: read
+env:
+  GOFLAGS: ''
+  GOTOOLCHAIN: local
+jobs:
+  # A real pair of servers. "before" must fail on the log only: it is the merge
+  # without the FailureCode.
+  switch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [fixed, before]
+    services:
+      a:
+        image: postgres:16
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 3s --health-timeout 5s --health-retries 20
+      b:
+        image: postgres:16
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
+        ports: ['5433:5432']
+        options: --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 3s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {fetch-depth: 3, persist-credentials: false}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with: {go-version-file: go.mod, cache: false}
+      - if: matrix.code == 'before'
+        run: git show df3e3d82cb9f07429a1a2f656898a7281a6d2db0:tools/reference-first-web-target/declared_writer.go > tools/reference-first-web-target/declared_writer.go
+      - env:
+          REVIEW_PG_A: postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable
+          REVIEW_PG_B: postgres://tei:tei_integration_only@localhost:5433/tei_fixture?sslmode=disable
+        run: go test -count=1 -v -timeout 5m -run '^TestReviewWriterSwitch$' ./tools/reference-first-web-target
+  # The suites that skip without a database, on this branch and on main, so a
+  # failure main already has is not taken for one of this change.
+  suites:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ['705c7b343a6678b8272e3d892f97c35d9361f72b', 'ac699f6fca41165e1c3f7cdd92e5591ada57cfed']
+        package: [./tools/reference-first-web-target, ./internal/targetgen]
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 3s --health-timeout 5s --health-retries 20
+    env:
+      TEI_TEST_POSTGRES_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable
+      TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
+      TEI_VIEW_BROWSER_BINARY: google-chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {ref: '${{ matrix.ref }}', persist-credentials: false}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with: {go-version-file: go.mod, cache: false}
+      - run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/playwright"
+          npm install --prefix "$root" --no-audit --no-fund --ignore-scripts --no-save --no-package-lock playwright-core@1.56.1
+          { echo "TEI_PLAYWRIGHT_ROOT=$root"; echo "TEI_GUIDE_PLAYWRIGHT_ROOT=$root"; } >> "$GITHUB_ENV"
+      - env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          code=0
+          go test -count=1 -v -timeout 25m "$PACKAGE" > "$RUNNER_TEMP/log" 2>&1 || code=$?
+          for r in PASS SKIP FAIL; do echo "$r $(grep -c "^--- $r" "$RUNNER_TEMP/log")"; done
+          grep -B3 '^--- SKIP' "$RUNNER_TEMP/log" | cut -c1-240 || true
+          grep -B40 '^ *--- FAIL' "$RUNNER_TEMP/log" | cut -c1-600 | tail -n 300 || true
+          tail -n 5 "$RUNNER_TEMP/log"
+          exit "$code"
