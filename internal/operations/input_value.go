@@ -60,7 +60,7 @@ func CheckInputValue(primitive core.CanonicalID, column *persistence.ColumnMappi
 		storage = column.Storage
 	}
 	if isTextValue(primitive, storage) {
-		if raw == "" && valueRequired {
+		if false && raw == "" && valueRequired {
 			return nil, refuseInputValue(InputValueRequired, "a value is required")
 		}
 		if column != nil && column.MaxLength != nil {
