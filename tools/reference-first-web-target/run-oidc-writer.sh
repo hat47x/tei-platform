@@ -35,20 +35,27 @@ PY
 export TEI_OIDC_EDITOR_PASSWORD TEI_OIDC_VIEWER_PASSWORD TEI_OIDC_REDIRECT_URI
 image=$(docker build --quiet ./keycloak)
 unset TEI_OIDC_ADMIN_PORT TEI_WRITER_NODE TEI_PARTITION_NODE TEI_PARTITION_PEER TEI_PARTITION_TC TEI_LIVE_MERGE TEI_AUTHORITY_PORT TEI_PERSISTENT TEI_IDENTITY_FIXTURE
+unset TEI_STANDBY TEI_DIRECTORY TEI_WRITER_IDENTITY_DSN TEI_WRITER_DIRECTORY_DSN TEI_REPLAY_DSN
+standby= directory= publish=()
 network= db= cid= peer= authority=
 cleanup() {
     if [[ -n "${TEI_WRITER_NODE:-}${TEI_PARTITION_NODE:-}" ]]; then docker unpause "$cid" >/dev/null 2>&1 || true; fi
-    for id in "$authority" "$peer" "$cid" "$db"; do
+    for id in "$directory" "$standby" "$authority" "$peer" "$cid" "$db"; do
         if [[ -n "$id" ]]; then docker rm -fv "$id" >/dev/null 2>&1 || true; fi
     done
     if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null; fi
 }
 trap cleanup EXIT
-if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent]" >&2; exit 2; fi
+if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority]" >&2; exit 2; fi
 case "${1:-}" in
     "") cid=$(docker create --rm -p 127.0.0.1::8080 "$image" \
             start-dev --cache=local --import-realm) ;;
-    --two-nodes|--in-flight|--partition|--live-merge|--persistent)
+    --two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority)
+        if [[ "$1" == --authority ]]; then
+            source testdata/writer-authority.sh
+            publish=(-p 127.0.0.1::5432)
+            set -- --persistent
+        fi
         if [[ "$1" == --persistent ]]; then
             export TEI_PERSISTENT=1
             set -- --live-merge
@@ -58,12 +65,13 @@ case "${1:-}" in
         POSTGRES_PASSWORD=$(openssl rand -hex 24)
         export POSTGRES_PASSWORD
         db=$(docker run -d --rm --network "$network" --label tei.writer-db=identity-fixture --network-alias identity-db \
-            -e POSTGRES_PASSWORD -e POSTGRES_DB=identity postgres:17.12-alpine)
+            "${publish[@]}" -e POSTGRES_PASSWORD -e POSTGRES_DB=identity postgres:17.12-alpine)
         for _ in {1..60}; do
             docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d identity >/dev/null && break
             sleep 1
         done
         docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d identity >/dev/null
+        if (( ${#publish[@]} )); then start_authorities; fi
         labels=()
         browser_port=''
         if [[ "$1" == --partition || "$1" == --live-merge ]]; then
@@ -138,7 +146,7 @@ PY
             authority=$(create_node management-fixture)
         fi
         unset POSTGRES_PASSWORD ;;
-    *) echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority]" >&2; exit 2 ;;
 esac
 # Stream a per-run realm into the disposable container. Never write credentials
 # to the checkout or pass them on the Docker command line.
@@ -259,6 +267,7 @@ if [[ -n "$peer" ]]; then
     echo "Keycloak cluster verified: browser-node and admin-node joined; shared issuer"
 fi
 echo "Disposable Keycloak is ready for authorization code + PKCE (S256), RS256"
+if [[ -n "$standby" ]]; then configure_authorities; fi
 bash run-writer-pair.sh
 if [[ -n "$peer" ]]; then
     joined || { echo "Keycloak cluster changed during test" >&2; exit 1; }

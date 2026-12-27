@@ -31,6 +31,7 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 	path := fs.String("declared-update-config", "", "same verifier configuration as the Host")
 	origin := fs.String("origin", "", "public browser origin")
 	app := fs.String("app", "", "private generated application origin")
+	strict := fs.Bool("require-writer-authority", false, "require primary session and external directory on every request")
 	live := fs.Bool("require-cluster-view", false, "require the signed two-node Keycloak view to remain current")
 	var peer string
 	fs.Func("userinfo-peer-port", "second required Keycloak node on loopback (same issuer)", func(port string) error {
@@ -52,7 +53,14 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	handler, err := newPairedOIDCBrowser(cfg, *origin, *app, peer, *live, nil)
+	var auth *writerAuthority
+	if *strict {
+		auth, err = configuredAuthority(*live)
+		if err != nil {
+			return err
+		}
+	}
+	handler, err := newAuthorityBrowser(cfg, *origin, *app, peer, *live, nil, auth)
 	if err != nil {
 		return err
 	}
@@ -63,10 +71,13 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 }
 
 type browserLogin struct {
+	generation                          int64
 	expires                             time.Time
 	state, verifier, nonce, destination string
 }
 type browserSession struct {
+	generation          int64
+	loginID             string
 	expires, deadline   time.Time
 	token, access, view string
 	principal           webcomposition.Principal
@@ -113,12 +124,13 @@ func exchangeLogin(ctx context.Context, client *http.Client, cfg oidclogin.Confi
 	raw, err := base64.RawURLEncoding.DecodeString(strings.Split(tokens.ID, ".")[1])
 	var claims struct {
 		Nonce, Azp string
+		SID        string `json:"sid"`
 		View       string `json:"tei_writer_view"`
 	}
 	if err != nil || json.Unmarshal(raw, &claims) != nil || claims.Nonce != tx.nonce || claims.Azp != cfg.ClientID || !verified.ExpiresAt.After(now) {
 		return empty, invalid
 	}
-	return browserSession{view: claims.View, expires: verified.ExpiresAt, deadline: now.Add(verified.ExpiresAt.Sub(now)), token: tokens.ID, access: tokens.Access, principal: webcomposition.Principal{ProviderID: cfg.ProviderID, Issuer: cfg.ExpectedIssuer, Subject: verified.Identity.Subject}}, nil
+	return browserSession{generation: tx.generation, loginID: claims.SID, view: claims.View, expires: verified.ExpiresAt, deadline: now.Add(verified.ExpiresAt.Sub(now)), token: tokens.ID, access: tokens.Access, principal: webcomposition.Principal{ProviderID: cfg.ProviderID, Issuer: cfg.ExpectedIssuer, Subject: verified.Identity.Subject}}, nil
 }
 
 // Check the access token from the same code exchange against the configured
@@ -219,11 +231,16 @@ func (pair *identityPair) verify(ctx context.Context, client *http.Client, sessi
 }
 
 type identityObserver struct {
-	checked func(int, int)
-	retired func(bool)
+	authority func(int, int)
+	checked   func(int, int)
+	retired   func(bool)
 }
 
 func newPairedOIDCBrowser(config declaredUpdateStartupConfig, origin, app, peer string, live bool, observe *identityObserver) (http.Handler, error) {
+	return newAuthorityBrowser(config, origin, app, peer, live, observe, nil)
+}
+
+func newAuthorityBrowser(config declaredUpdateStartupConfig, origin, app, peer string, live bool, observe *identityObserver, auth *writerAuthority) (http.Handler, error) {
 	cfg, err := declaredSessionConfig(config)
 	if err != nil {
 		return nil, err
@@ -267,6 +284,15 @@ func newPairedOIDCBrowser(config declaredUpdateStartupConfig, origin, app, peer 
 	// may have retired the same session while UserInfo was in flight.
 	check := func(ctx context.Context, sid string, session browserSession) int {
 		status := pair.verify(ctx, client, session)
+		if auth != nil {
+			decision := auth.verify(ctx, session)
+			if observe != nil && observe.authority != nil {
+				observe.authority(status, decision)
+			}
+			if status == 200 {
+				status = decision
+			}
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		if _, ok := sessions[sid]; !ok || !session.expires.After(time.Now()) || !session.deadline.After(time.Now()) || status == http.StatusUnauthorized {
@@ -390,8 +416,24 @@ func newPairedOIDCBrowser(config declaredUpdateStartupConfig, origin, app, peer 
 				reject(503)
 				return
 			}
+			var generation int64
+			if auth != nil {
+				mu.Unlock()
+				var valid bool
+				generation, valid = auth.begin(r.Context(), cfg.ExpectedIssuer)
+				if !valid {
+					reject(503)
+					return
+				}
+				mu.Lock()
+				if len(logins) >= limit {
+					mu.Unlock()
+					reject(503)
+					return
+				}
+			}
 			id := browserRandom()
-			tx := browserLogin{expires: now.Add(5 * time.Minute), nonce: browserRandom(), state: browserRandom(), verifier: browserRandom(), destination: "/"}
+			tx := browserLogin{generation: generation, expires: now.Add(5 * time.Minute), nonce: browserRandom(), state: browserRandom(), verifier: browserRandom(), destination: "/"}
 			if r.URL.RawQuery != "" {
 				tx.destination += "?" + r.URL.RawQuery
 			}

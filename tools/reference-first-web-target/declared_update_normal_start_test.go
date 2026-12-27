@@ -1321,9 +1321,11 @@ type writerReplyBarrier struct {
 	release chan struct{}
 }
 type writerProbe struct {
-	barrier                    atomic.Pointer[writerReplyBarrier]
-	failedOver, stale, revoked atomic.Int32
-	retiredA, retiredB         atomic.Int32
+	authorities                     *authorityFixture
+	directRefusal, directoryRefusal atomic.Int32
+	barrier                         atomic.Pointer[writerReplyBarrier]
+	failedOver, stale, revoked      atomic.Int32
+	retiredA, retiredB              atomic.Int32
 
 	oidc          map[string]string
 	changeAccount func(*testing.T, string)
@@ -1356,6 +1358,7 @@ func TestGeneratedWriterPair(t *testing.T) {
 		t.Fatal("requires disposable pair")
 	}
 	// Only the test coordinator may administer the disposable realm.
+	authorities := takeAuthorityFixture(t)
 	secret := os.Getenv("TEI_OIDC_FIXTURE_SECRET")
 	t.Setenv("TEI_OIDC_FIXTURE_SECRET", "")
 	changeAccount := func(t *testing.T, action string) { t.Helper(); changeKeycloakAccount(t, action, secret) }
@@ -1371,7 +1374,7 @@ func TestGeneratedWriterPair(t *testing.T) {
 	}
 	hostBinary, cli := build("./tools/reference-first-web-target"), build("./cmd/tei")
 	for _, scenario := range []string{"forward", "reverse", "legacy"} {
-		t.Run(scenario, func(t *testing.T) { runWriterPair(t, scenario, hostBinary, cli, changeAccount) })
+		t.Run(scenario, func(t *testing.T) { runWriterPair(t, scenario, hostBinary, cli, changeAccount, authorities) })
 	}
 }
 func dualWriterWorkspace(t *testing.T, legacy bool) string {
@@ -1547,7 +1550,7 @@ func openWriterDB(t *testing.T, name string, legacy bool) *sql.DB {
 	return db
 }
 
-func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount func(*testing.T, string)) {
+func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount func(*testing.T, string), authorities *authorityFixture) {
 	legacy := scenario == "legacy"
 	selectedName, otherName := "tei_fixture_"+scenario+"_a", "tei_fixture_"+scenario+"_b"
 	selectedWriter, otherWriter := "development/sales/sales_core.order_line", "development/other/other_core.order_line"
@@ -1558,7 +1561,7 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount
 		reader = "other_core/other_core.order_line/find_by_order/sql/postgres"
 	}
 	selectedDB, otherDB := openWriterDB(t, selectedName, legacy), openWriterDB(t, otherName, false)
-	p := &writerProbe{changeAccount: changeAccount, selectedDB: selectedDB, otherDB: otherDB, selectedWriter: selectedWriter, otherWriter: otherWriter, lookupResults: make(chan string, 8), held: make(chan *http.Request, 1), legacy: legacy}
+	p := &writerProbe{authorities: authorities, changeAccount: changeAccount, selectedDB: selectedDB, otherDB: otherDB, selectedWriter: selectedWriter, otherWriter: otherWriter, lookupResults: make(chan string, 8), held: make(chan *http.Request, 1), legacy: legacy}
 	p.refuseAt.Store("")
 	base := []string{
 		"1|1001|1|A-100|2.00|100.00||v1", "2|1001|2|B-200|0.00|250.00||v1", "3|1001|2|C-300|5.00|0.00||v1",
@@ -2915,6 +2918,14 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 				expect(p.otherDB, false)
 				t.Logf("Keycloak %s: %d independent owner sessions listed the same attempt", phase, count)
 			}
+			if p.authorities != nil {
+				if action == "logout" {
+					p.delayedReplay(t, rejectSessions)
+				} else if action == "disable" {
+					p.directoryOnly(t, rejectSessions)
+				}
+				continue
+			}
 			if persistent && action != "enable" {
 				func() {
 					beforeA, beforeB := p.retiredA.Load(), p.retiredB.Load()
@@ -2963,7 +2974,9 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 			p.changeAccount(t, action)
 			rejectSessions(action)
 		}
-		rejectSessions("dormant")
+		if p.authorities == nil {
+			rejectSessions("dormant")
+		}
 		t.Log("Keycloak: three owner contexts made zero requests during disable; first requests after enable sent their original cookies")
 	}
 	refuse("peer", p.selectedHost, "200 pending", "409 LOOKUP_NOT_RECORDED", false)
@@ -3065,7 +3078,20 @@ func (p *writerProbe) startOIDC(t *testing.T, configPath string) []byte {
 	if os.Getenv("TEI_PARTITION_NODE") != "" {
 		peer = required("ADMIN_PORT")
 	}
-	handler, err := newPairedOIDCBrowser(cfg, origin, p.appURL, peer, os.Getenv("TEI_LIVE_MERGE") == "1", &identityObserver{
+	live := os.Getenv("TEI_LIVE_MERGE") == "1"
+	var auth *writerAuthority
+	if p.authorities != nil {
+		auth = p.authorities.primary
+	}
+	handler, err := newAuthorityBrowser(cfg, origin, p.appURL, peer, live, &identityObserver{
+		authority: func(pair, direct int) {
+			if direct == 401 {
+				p.directRefusal.Add(1)
+				if pair == 200 {
+					p.directoryRefusal.Add(1)
+				}
+			}
+		},
 		retired: func(peer bool) {
 			if peer {
 				p.retiredB.Add(1)
@@ -3086,7 +3112,7 @@ func (p *writerProbe) startOIDC(t *testing.T, configPath string) []byte {
 					p.stale.Add(1)
 				}
 			}
-		}})
+		}}, auth)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3283,8 +3309,8 @@ func changeKeycloakAccount(t *testing.T, action, secret string) {
 	}
 }
 
-// Independent observation only. The application never queries the identity
-// schema or receives a connection to it.
+// Independent observer. The generated app and Host never receive the
+// identity connection used by the optional browser authority check.
 func assertIdentityFixture(t *testing.T, phase string, enabled bool, count int) {
 	t.Helper()
 	id := os.Getenv("TEI_IDENTITY_FIXTURE")
