@@ -235,8 +235,8 @@ fixtureスキーマで、製品の `command.Invoker` と effect-commit 境界
 `tei-regulation-governance-postgres-ci.yml` が **`postgres:16` サービス**で実行し
 （Run `48285293302`）、SKIPを拒否します。
 
-**正直な限界**: 製品の `Invoker` は実行器の失敗を `COMMAND_EXECUTION_FAILED` に
-包むため、認可拒否と業務拒否の区別は現状、参照実行が原因鎖をたどって読んでいます。
+**正直な限界**: 製品の `Invoker` は、境界のAuthorizerの拒否を `COMMAND_UNAUTHORIZED`、
+effect-commitの拒否を `COMMAND_BUSINESS_DENIED` と答えます。参照実行はその原因を読みます。
 製品全体の拒否分類は #8018 の残作業です。また effect-commit の `StatusDenied` は
 Authority失効とOwnerの業務拒否を区別しない既存契約のため、この受入は認可拒否を
 command境界のAuthorizerで観測しています。
