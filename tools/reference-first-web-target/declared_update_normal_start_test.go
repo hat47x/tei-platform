@@ -617,6 +617,13 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 	normalStartLineTables(t, db)
 	before := normalStartSnapshot(t, db)
 	root := normalStartWorkspace(t)
+	// A second item, held as an integer, may change as well.
+	guardedShelfEdit(t, root, "databases/sales-core/contracts/order-line.tei", "    write sales.order_line.unit_price\n", "    write sales.order_line.unit_price\n    write sales.order_line.line_number\n")
+	guardedShelfEdit(t, root, "semantic/sales/line-actions.tei", "    input unit_price std.money\n", "    input unit_price std.money\n    input line_number std.integer\n")
+	guardedShelfEdit(t, root, "applications/order-entry/patterns/line-update.tei", "        item sales.order_line.unit_price\n", "        item sales.order_line.unit_price\n        item sales.order_line.line_number\n")
+	for _, pattern := range []string{"line-update.tei", "line-update-http.tei"} {
+		guardedShelfEdit(t, root, "applications/order-entry/patterns/"+pattern, "            input unit_price sales.order_line.unit_price\n", "            input unit_price sales.order_line.unit_price\n            input line_number sales.order_line.line_number\n")
+	}
 	hostURL, update, sessionKey, csrfIssuer := normalStartHostAndServer(t, db, root)
 
 	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
@@ -680,54 +687,117 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 	})
 	normalStartWaitHTTP(t, "http://"+appAddress+"/healthz", 20*time.Second)
 
-	// The body carries the reading from the generated /identity route (key 3,
-	// displayed unit price 0, displayed version 1). The caller does not state
-	// a Workspace revision; the generated operation.go adds the revision it was
-	// generated from.
-	body := map[string]any{
-		"order_line_id": "3", "unit_price": "25",
-		"expected":        map[string]string{"unit_price": "0"},
-		"expectedVersion": "1",
+	required, _, _ := publishedRequest(t, root, "public.order_lines", normalStartOperationID)
+	type object = map[string]any
+	// send posts what the document asks for, with the reading of the generated
+	// /identity route (key 3, unit price 0, version 1). The caller does not state a
+	// Workspace revision; the generated operation.go adds its own.
+	send := func(subject string, csrf bool, change object) (int, webcomposition.DeclaredUpdateAnswer, string) {
+		t.Helper()
+		known := object{"order_line_id": "3", "expected": object{"unit_price": "0"}, "expectedVersion": "1"}
+		body := object{"unit_price": "25"}
+		for _, name := range required {
+			body[name] = known[name]
+		}
+		for name, value := range change {
+			if body[name] = value; value == omitted {
+				delete(body, name)
+			}
+		}
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := http.NewRequest(http.MethodPost, "http://"+appAddress+update.Route, bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		if subject != "" {
+			request.Header.Set(normalStartHostHeader, normalStartToken(t, sessionKey, subject))
+		}
+		if csrf {
+			issued, err := csrfIssuer.Issue(webcomposition.Principal{
+				ProviderID: normalStartHostProvider, Issuer: normalStartHostIssuer,
+				Subject: subject, PrincipalID: "principal-" + subject,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.AddCookie(issued.Cookie)
+			request.Header.Set("X-CSRF-Token", issued.Token)
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		rawResponse, _ := io.ReadAll(response.Body)
+		var answer webcomposition.DeclaredUpdateAnswer
+		_ = json.Unmarshal(rawResponse, &answer)
+		return response.StatusCode, answer, string(rawResponse)
 	}
-	raw, err := json.Marshal(body)
-	if err != nil {
-		t.Fatal(err)
+	const conflict = "SAVE_EXPECTED_STATE_CONFLICT"
+	number := func(value, read string) object {
+		return object{"unit_price": omitted, "line_number": value, "expected": object{"line_number": read}}
 	}
-	request, err := http.NewRequest(http.MethodPost, "http://"+appAddress+update.Route, bytes.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set(normalStartHostHeader, normalStartToken(t, sessionKey, "editor"))
-	issued, err := csrfIssuer.Issue(webcomposition.Principal{
-		ProviderID: normalStartHostProvider, Issuer: normalStartHostIssuer,
-		Subject: "editor", PrincipalID: "principal-editor",
+	// The answers are written by hand from DERIVED_CRUD_OPERATION_DESIGN section 2.1.
+	t.Run("a refusal says why and writes nothing", func(t *testing.T) {
+		for _, c := range []struct {
+			name, subject  string
+			csrf           bool
+			change         object
+			status         int
+			code, conflict string
+		}{
+			{"no session", "", false, nil, http.StatusUnauthorized, "HOST_REFUSED", ""},
+			{"no proof of the page", "editor", false, nil, http.StatusForbidden, "HOST_REFUSED", ""},
+			{"no permission", "viewer", true, nil, http.StatusForbidden, "HOST_REFUSED", ""},
+			{"no permission and an old version", "viewer", true, object{"expectedVersion": "0"}, http.StatusForbidden, "HOST_REFUSED", ""},
+			{"no version", "editor", true, object{"expectedVersion": ""}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", ""},
+			{"a version that is no counter", "editor", true, object{"expectedVersion": "x"}, http.StatusBadRequest, "INVALID_COMMAND_INPUT", ""},
+			{"no value that was read", "editor", true, object{"expected": object{}}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", ""},
+			{"a price that cannot be read", "editor", true, object{"expected": object{"unit_price": "x"}}, http.StatusBadRequest, "INVALID_COMMAND_INPUT", ""},
+			{"an integer that cannot be read", "editor", true, number("7", "x"), http.StatusBadRequest, "INVALID_COMMAND_INPUT", ""},
+			{"an old version", "editor", true, object{"expectedVersion": "0"}, http.StatusConflict, conflict, "row-version"},
+			{"a version not reached yet", "editor", true, object{"expectedVersion": "2"}, http.StatusConflict, conflict, "row-version"},
+			{"an old version and a false price", "editor", true, object{"expectedVersion": "0", "expected": object{"unit_price": "8"}}, http.StatusConflict, conflict, "row-version"},
+			{"a false price", "editor", true, object{"expected": object{"unit_price": "8"}}, http.StatusConflict, conflict, "expected-state"},
+			{"a false integer", "editor", true, number("7", "9"), http.StatusConflict, conflict, "expected-state"},
+			{"one of two is false", "editor", true, object{"line_number": "7", "expected": object{"unit_price": "0", "line_number": "9"}}, http.StatusConflict, conflict, "expected-state"},
+			{"no such row", "editor", true, object{"order_line_id": "999"}, http.StatusConflict, conflict, "missing"},
+		} {
+			status, answer, raw := send(c.subject, c.csrf, c.change)
+			if status != c.status || answer.Status != "rejected" || answer.Code != c.code || answer.Conflict != c.conflict {
+				t.Errorf("%s: %d %s, want %d %s %s", c.name, status, raw, c.status, c.code, c.conflict)
+			}
+			if now := normalStartSnapshot(t, db); !slices.Equal(now, before) {
+				t.Fatalf("%s changed the rows:\n got %v\nwant %v", c.name, now, before)
+			}
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.AddCookie(issued.Cookie)
-	request.Header.Set("X-CSRF-Token", issued.Token)
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	rawResponse, _ := io.ReadAll(response.Body)
-	var answer webcomposition.DeclaredUpdateAnswer
-	_ = json.Unmarshal(rawResponse, &answer)
-	if response.StatusCode != http.StatusOK || answer.Status != "applied" {
-		t.Fatalf("normal-start declared update: status=%d answer=%+v body=%s", response.StatusCode, answer, rawResponse)
-	}
-	after := normalStartSnapshot(t, db)
-	want := append([]string(nil), before...)
-	if len(want) < 3 {
+	if len(before) < 3 {
 		t.Fatalf("before snapshot too short: %v", before)
 	}
-	want[2] = "3|1001|2|C-300|5.00|25.00||v2"
-	if strings.Join(after, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("normal-start declared update changed the wrong rows:\n got %v\nwant %v", after, want)
+	want := slices.Clone(before)
+	applied := func(change object, row string) {
+		t.Helper()
+		if status, answer, raw := send("editor", true, change); status != http.StatusOK || answer.Status != "applied" {
+			t.Fatalf("normal-start declared update: status=%d body=%s", status, raw)
+		}
+		want[2] = row
+		if after := normalStartSnapshot(t, db); !slices.Equal(after, want) {
+			t.Fatalf("normal-start declared update changed the wrong rows:\n got %v\nwant %v", after, want)
+		}
 	}
+	applied(nil, "3|1001|2|C-300|5.00|25.00||v2")
+	// The same request again carries the version before its own change.
+	if status, answer, raw := send("editor", true, nil); status != http.StatusConflict || answer.Conflict != "row-version" {
+		t.Fatalf("the same request again: %d %s", status, raw)
+	}
+	integer := number("7", "2")
+	integer["expectedVersion"] = "2"
+	applied(integer, "3|1001|7|C-300|5.00|25.00||v3")
 	_ = stderr
 }
 
