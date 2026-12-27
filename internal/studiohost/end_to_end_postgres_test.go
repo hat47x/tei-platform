@@ -263,12 +263,10 @@ func testDerivedWriteAgainstRealPostgres(t *testing.T, dsn, root string, wantWri
 	})
 	if !wantWrite {
 		// The original fixture has no unambiguous writable scope (#8872).
-		// Preserve the conservative failure envelope from #8874, but also
-		// observe the row independently instead of skipping this negative case.
+		// Reject before invocation. The row must also be unchanged.
 		f := response.Failure
 		if response.OK || response.Value != nil || f == nil ||
-			f.Code != "DERIVED_OPERATION_EXECUTION_FAILED" ||
-			f.Stage != "derived-operation" || !f.EffectUnknown || f.Retryable != "lookup_first" {
+			f.Code != "OPERATION_NOT_DERIVED" || f.EffectUnknown || f.Retryable != "not_retryable" {
 			t.Fatalf("ambiguous storage must refuse the update: %+v", response)
 		}
 		var status string

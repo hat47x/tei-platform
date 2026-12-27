@@ -21,11 +21,12 @@ database sales_core {
 | `ownership` | 選ぶ場面 | 写像に書いていない列・表の扱い |
 | --- | --- | --- |
 | `external-observed` | 旧システムなど、TEIの外でDBの構造を管理している。**既存DBはここから始める** | 事実として報告するだけ。`plan-migration`・`database-reconcile` は拒否され、移行の版を置くと `validate` がエラーにする |
-| `managed-here` | このDBの構造をTEIの宣言で管理する | `plan-migration` は写像に無い列と、その列に付いた一意制約・外部キー・索引を消さず、残したものを標準エラーに出す。式や条件が読む列は観測に出ないので、写像に無い列がある表では、式索引と条件つき索引もすべて残す。写像では書けない列の既定値も残す。消すときは、版に `DROP` を自分で書く。`database-reconcile` は差分として `drop-column` を返す |
+| `managed-here` | このDBの構造をTEIの宣言で管理する | `plan-migration` は写像に無い表・ビュー・列と、その列に付いた一意制約・外部キー・索引、写像に無い表・列への外部キー、残す外部キーが参照する一意制約・一意索引を消さず、残したものを標準エラーに出す。写像がその一意制約・一意索引を同じ名前の別のものに置き換えるときは、対象の名前を出して計画を断る。写像から表を外しても、その表を消す文は出ない。式や条件が読む列は観測に出ないので、写像に無い列がある表では、式索引と条件つき索引もすべて残す。写像では書けない列の既定値も残す。消すときは、版に `DROP` を自分で書く。`database-reconcile` は差分として `drop-table`・`drop-column` を返す |
 
 - この手順の `db-introspect`・`adoption-plan`・`validate` は、どちらでも同じように使えます。ただし `-aspect overview` は、`external-observed` のDBを `unmanaged` として合計から除きます。
 - `managed-here` へ切り替えるのは、残す列と制約をすべて写像に書き、`adoption-plan` の `unmappedInMapping` が空になってからです。写像に無い外部キー・一意制約・索引と、列の既定値は `unmappedInMapping` に出ません。切り替えた直後に `database-reconcile` の差分を読み、意図しない `drop-*` と `alter-column` が無いことを確かめます。
-- 破壊的な文は `-allow-destructive <版ID>` で名指したときだけ実行されます。名指しは「消してよい」という指示です。写像の書き漏らしかどうかは検査しません。
+- 差分が無くても、DBが宣言と同じとは限りません。`CHECK` 制約とトリガーは観測せず、差分にも通知にも出ません。書き込みのときには働くので、DBの定義を別に確かめます。計画の規則は[データモデルと物理DBの往復](../plan/design/DATA_MODEL_PHYSICAL_DB_ROUNDTRIP_2026-12.md)の3.1に、扱わない項目は同じ文書の§8に、SQLiteで観測しない項目は[SQLiteの制限](../plan/design/SQLITE_INTROSPECTION_LIMITATIONS_2026-11.md)の2章にあります。
+- 破壊的な文は `-allow-destructive <版ID>` で名指したときだけ実行されます（履歴も表も無いDBに最初に適用する版だけは、名指しは要りません）。名指しは「消してよい」という指示です。写像の書き漏らしかどうかは検査しません。
 
 ## 1. 既存DBを観測する
 

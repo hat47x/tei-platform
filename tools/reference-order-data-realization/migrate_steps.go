@@ -115,7 +115,7 @@ func (c *Chain) Step5BuildPlan(ctx context.Context, dsn string) error {
 	for _, s := range seed {
 		q, args, err := insertFor(st.wR0.order, map[string]any{
 			"sales.order.order_id": s.id, "sales.order.customer_id": int64(1), "sales.order.ordered_at": baseTime.Add(time.Duration(s.minutes) * time.Minute),
-			"sales.order.status": "received", "sales.order.total": s.total, "sales.order.external_id": s.ext,
+			"sales.order.status": "received", "sales.order.total": s.total, "sales.order.external_id": s.ext, "sales.order.ordered_on": nil,
 		}, nil)
 		if err != nil {
 			return err
@@ -127,7 +127,7 @@ func (c *Chain) Step5BuildPlan(ctx context.Context, dsn string) error {
 			lineID++
 			q, args, err := insertFor(st.wR0.line, map[string]any{
 				"sales.order_line.order_line_id": lineID, "sales.order_line.line_number": int64(l), "sales.order_line.item_code": fmt.Sprintf("SKU-%03d", l),
-				"sales.order_line.quantity": "2", "sales.order_line.unit_price": "800.00",
+				"sales.order_line.quantity": "2", "sales.order_line.unit_price": "800.00", "sales.order_line.shipped_on": nil,
 			}, map[string]any{"sales.order.order_id": s.id})
 			if err != nil {
 				return err
@@ -244,7 +244,7 @@ func (c *Chain) variantDuplicateProbe(ctx context.Context, diff schemadiff.Diff)
 	for i, id := range []int64{8801, 8802} {
 		q, args, err := insertFor(wv.order, map[string]any{
 			"sales.order.order_id": id, "sales.order.customer_id": int64(1), "sales.order.ordered_at": baseTime,
-			"sales.order.status": "received", "sales.order.total": "1.00", "sales.order.external_id": "0079999",
+			"sales.order.status": "received", "sales.order.total": "1.00", "sales.order.external_id": "0079999", "sales.order.ordered_on": nil,
 			c.Decl.Attribute.Attribute: fmt.Sprintf("variant %d", i),
 		}, nil)
 		if err != nil {
@@ -308,7 +308,7 @@ func (o *oldWriter) loop(ctx context.Context) {
 		}
 		q, args, err := insertFor(o.w.order, map[string]any{
 			"sales.order.order_id": id, "sales.order.customer_id": int64(2), "sales.order.ordered_at": baseTime.Add(time.Duration(id-9000) * time.Second),
-			"sales.order.status": "legacy-entry", "sales.order.total": "1000.00", "sales.order.external_id": ext,
+			"sales.order.status": "legacy-entry", "sales.order.total": "1000.00", "sales.order.external_id": ext, "sales.order.ordered_on": nil,
 		}, nil)
 		if err == nil {
 			err = func() error {

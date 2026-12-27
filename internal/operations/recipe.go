@@ -18,19 +18,22 @@ const StandardRecipeSchemaVersion = "tei.operations.standard-recipes/v0"
 
 const (
 	standardRecipeRuleID      = "tei.operations.standard-recipes"
-	standardRecipeRuleVersion = "v8"
+	standardRecipeRuleVersion = "v10"
 )
 
 // standardRecipeRulePolicy is covered by the rule fingerprint. Changing how a
 // composition is read without changing this text or the version must fail
 // review: the fingerprint is what lets a consumer tell that two reports were
 // produced by the same rules.
-const standardRecipeRulePolicy = `standard-recipes/v8
+const standardRecipeRulePolicy = `standard-recipes/v10
+basis: show all read and write candidates when several paths reach a Data
 one composition per Data an Application reaches through a database alias and a persistence mapping
 operations: the kinds the operation surface reports with origin derived or overridden for
             that Data, in kind order. A declared-only operation is NOT counted here: it is
             design intent, reported in declarations and gaps, and counting it would make a
-            Data look carried by the standard derivation when only a declaration carries it
+            Data look carried by the standard derivation when only a declaration carries it.
+            A Data whose identity key cannot address a row carries no row operation there
+            (standard-crud/v7), so it is partial at most and nextStep names that key
 replacements: the declaration that replaced a derived operation of this Data
               (origin=overridden), copied from the operation surface. The derived
               operation stays listed: a replacement does not remove it
@@ -814,61 +817,51 @@ func deriveDataCompositions(
 		conflictsByData[conflict.Target] = append(conflictsByData[conflict.Target], conflict)
 	}
 
-	seen := map[string]struct{}{}
 	known := semanticDataIndex(world)
 	var out []DataComposition
-	aliases := append([]application.DatabaseRequirement(nil), app.Databases...)
-	sort.Slice(aliases, func(i, j int) bool { return aliases[i].Alias < aliases[j].Alias })
-	for _, alias := range aliases {
-		mappings := persistenceForDatabase(world.Persistence, alias.TargetDatabase)
-		for _, mapping := range mappings {
-			data := mapping.SemanticData
-			if _, exists := seen[string(data)]; exists {
-				continue
-			}
-			seen[string(data)] = struct{}{}
-			if _, ok := known[data]; !ok {
-				// A mapping without semantic data is reported by workspace
-				// validation; the composition does not duplicate that finding.
-				continue
-			}
-			operations := carriedOperations(operationsByData[string(data)])
-			composition := DataComposition{
-				Application:  string(app.ID),
-				Data:         string(data),
-				Operations:   make([]string, 0, len(operations)),
-				OperationIDs: make([]string, 0, len(operations)),
-				Declarations: append([]PatternDeclaration{}, declarations[data]...),
-				Replacements: []CompositionReplacement{},
-				Conflicts:    []CompositionConflict{},
-				Gaps:         append([]SurfaceGap{}, gapsByData[string(data)]...),
-				Basis:        "derived by the operation surface from alias " + string(alias.Alias) + " and mapping " + string(mapping.ID),
-			}
-			for _, operation := range operations {
-				composition.Operations = append(composition.Operations, operation.Kind)
-				composition.OperationIDs = append(composition.OperationIDs, operation.ID)
-				if operation.Origin == "overridden" {
-					composition.Replacements = append(composition.Replacements, CompositionReplacement{
-						Kind: operation.Kind, Pattern: operation.OverriddenBy,
-					})
-				}
-			}
-			sortReplacementKinds(composition.Replacements)
-			for _, conflict := range conflictsByData[string(data)] {
-				composition.Conflicts = append(composition.Conflicts, CompositionConflict{
-					Kind: conflict.Kind, Detail: conflict.Detail,
+	for _, g := range applicationRoutes(world, app) {
+		data := g.data
+		if _, ok := known[data]; !ok {
+			// A mapping without semantic data is reported by workspace
+			// validation; the composition does not duplicate that finding.
+			continue
+		}
+		operations := carriedOperations(operationsByData[string(data)])
+		composition := DataComposition{
+			Application:  string(app.ID),
+			Data:         string(data),
+			Operations:   make([]string, 0, len(operations)),
+			OperationIDs: make([]string, 0, len(operations)),
+			Declarations: append([]PatternDeclaration{}, declarations[data]...),
+			Replacements: []CompositionReplacement{},
+			Conflicts:    []CompositionConflict{},
+			Gaps:         append([]SurfaceGap{}, gapsByData[string(data)]...),
+			Basis:        g.basis(),
+		}
+		for _, operation := range operations {
+			composition.Operations = append(composition.Operations, operation.Kind)
+			composition.OperationIDs = append(composition.OperationIDs, operation.ID)
+			if operation.Origin == "overridden" {
+				composition.Replacements = append(composition.Replacements, CompositionReplacement{
+					Kind: operation.Kind, Pattern: operation.OverriddenBy,
 				})
 			}
-			sort.Slice(composition.Conflicts, func(i, j int) bool {
-				if composition.Conflicts[i].Kind != composition.Conflicts[j].Kind {
-					return composition.Conflicts[i].Kind < composition.Conflicts[j].Kind
-				}
-				return composition.Conflicts[i].Detail < composition.Conflicts[j].Detail
-			})
-			composition.State = compositionState(composition.Operations)
-			composition.NextStep = firstGap(composition.Gaps)
-			out = append(out, composition)
 		}
+		sortReplacementKinds(composition.Replacements)
+		for _, conflict := range conflictsByData[string(data)] {
+			composition.Conflicts = append(composition.Conflicts, CompositionConflict{
+				Kind: conflict.Kind, Detail: conflict.Detail,
+			})
+		}
+		sort.Slice(composition.Conflicts, func(i, j int) bool {
+			if composition.Conflicts[i].Kind != composition.Conflicts[j].Kind {
+				return composition.Conflicts[i].Kind < composition.Conflicts[j].Kind
+			}
+			return composition.Conflicts[i].Detail < composition.Conflicts[j].Detail
+		})
+		composition.State = compositionState(composition.Operations)
+		composition.NextStep = firstGap(composition.Gaps)
+		out = append(out, composition)
 	}
 	return out
 }
@@ -883,8 +876,7 @@ func deriveDataCompositions(
 func carriedOperations(operations []Operation) []Operation {
 	carried := make([]Operation, 0, len(operations))
 	for _, operation := range operations {
-		switch operation.Origin {
-		case "derived", "overridden":
+		if operation.Carried() {
 			carried = append(carried, operation)
 		}
 	}
