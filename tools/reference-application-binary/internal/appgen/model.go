@@ -188,6 +188,9 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	ctx.Queries = extractQueries(world, app)
 	ctx.Commands, ctx.CommandTypes = extractCommands(app)
 	ctx.Validations = extractValidations(app)
+	if err := checkMigrationIDs(world.Migrations); err != nil {
+		return nil, err
+	}
 	ctx.Databases = world.Databases
 	ctx.Migrations = world.Migrations
 	ctx.MigrationViews = migrationViews(world.Migrations)
@@ -207,6 +210,30 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	ctx.ProvenanceJSON = strconv.Quote(string(b))
 
 	return ctx, nil
+}
+
+// checkMigrationIDs refuses a version id declared twice when the generated
+// binary would apply one of them: it merges every database's migrations and
+// keys its history by the id alone, so such a database could never match.
+func checkMigrationIDs(migrations []*teiparse.Migration) error {
+	applicable := map[string]bool{}
+	databases := map[string][]string{}
+	for _, m := range migrations {
+		if m == nil {
+			continue
+		}
+		databases[m.ID] = append(databases[m.ID], m.Database)
+		if effectiveDialect(m) == "sqlite" || mixedDialects(m) {
+			applicable[m.ID] = true
+		}
+	}
+	for _, m := range migrations {
+		if m != nil && applicable[m.ID] && len(databases[m.ID]) > 1 {
+			return fmt.Errorf("migration id %s is declared %d times (databases: %s); the generated binary records versions by id alone, so give each a distinct id",
+				m.ID, len(databases[m.ID]), strings.Join(databases[m.ID], ", "))
+		}
+	}
+	return nil
 }
 
 // migrationViews turns parsed migrations into the template view: effective

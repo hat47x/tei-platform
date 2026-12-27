@@ -131,7 +131,7 @@ func TestP0AStageGenerate(t *testing.T) {
 	if !strings.Contains(src, "func applyMigrations(") {
 		t.Errorf("migrations.go missing applyMigrations entrypoint")
 	}
-	if !strings.Contains(src, "func migrateHint(") {
+	if !strings.Contains(src, "func checkSchemaVersion(") {
 		t.Errorf("migrations.go missing the migrate hint that keeps normal operations from migrating implicitly")
 	}
 	if !strings.Contains(src, "migrationHistoryTable") {
