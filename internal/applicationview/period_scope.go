@@ -43,7 +43,7 @@ func ScopeFor(period CommandPeriodRef, businessDate string) (PeriodScope, error)
 	}
 	date, err := time.Parse("2006-01-02", businessDate)
 	if err != nil {
-		return PeriodScope{}, fmt.Errorf("period %s business date %q is not a date", period.ID, businessDate)
+		return PeriodScope{}, fmt.Errorf("period %s: the business date is not a date", period.ID)
 	}
 	if date.Day() <= period.ClosingDay {
 		scope.Segment = 1
