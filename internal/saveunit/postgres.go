@@ -42,8 +42,9 @@ import (
 //   - constraints (NOT NULL, unique, check, foreign key) are enforced by the
 //     database. The adapter does not pre-check them and does not soften their
 //     failures: a unique violation is the business refusal RECORD_EXISTS, and an
-//     update or delete that matched no row is RECORD_MISSING. Every other
-//     database refusal is a technical failure and rolls the unit back.
+//     update or delete that matched no row is RECORD_MISSING. Any other integrity
+//     constraint is a business refusal too, under SAVE_PG_WRITE_FAILED. The rest
+//     is a technical failure. Each of them rolls the unit back.
 //
 // Scope: one whole-number database instance. Rows of one unit are applied in the
 // order the Planner derives from the semantic relations (parents before
