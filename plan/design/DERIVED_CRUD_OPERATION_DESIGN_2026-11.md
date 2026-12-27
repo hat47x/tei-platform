@@ -271,7 +271,7 @@ sequenceDiagram
 ログの見出しは更新と共通の `declared update` で、作成かどうかは見出しでは分からない。
 
 - **値の規則**は[属性操作契約](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)の §3.2、時差のない日時の読み方と起動の設定は[第一Web実行先のREADME](../../tools/reference-first-web-target/README.md)を正本とする。ここでは繰り返さない。
-- **画面の項目名は、属性名の最後の部分である。** 操作の入力名と違ってもよい。どの列に書くかは、`record` のパターンの結び付けだけで決める。入力名で送られた値は、知らない項目として断る。
+- **画面の項目名は、属性名の最後の部分である。** 操作の入力名と違ってもよい。どの列に書くかは、`record` のパターンの結び付けだけで決める。入力名で送られた値は、知らない項目として断る。値を断る時も、この項目名で答える。操作の入力名では、画面のどの欄か分からないためである。
 - **キーは人が入れる。** 採番はしない（§2のとおり #1129）。同じキーの行があればDBが断る。
 - **空にした任意の項目**は、列の既定値ではなくNULL（文字は空文字）で保存する。人が見た空と、保存した値を変えないためである。作成の入力にない列は送らず、DBの既定値に任せる。
 - **選ぶ項目は、何も選んでいない状態から始める。** 先頭の値が選ばれた状態で出すと、人が選んでいない値を保存するためである。`immutable` の項目も、作成では入力できる。
@@ -290,19 +290,20 @@ sequenceDiagram
 
 3行目は、`tei validate` も同じ食い違いを `REQUIRED_NOT_CARRIED_BY_STORAGE` で知らせる。そちらは警告で、設計の途中を止めない。
 
-**Studioの作成は、入力の決め方が違う。** 操作の宣言が入力に書いた項目ではなく、保存する列をすべて尋ねる（版の列を除く）。
+**Studioは、この節の作成を実行しない。** 宣言が標準の作成を置き換えた操作だからである。フォームは見せるが、実行は断る。Studioが実行するのは、標準の導出のままの作成だけで、入力の決め方も違う。
 
-| | 宣言した作成の画面 | Studioの作成 |
+| | この節の作成 | Studioのフォーム（今） |
 | --- | --- | --- |
-| 尋ねる項目 | 操作の入力だけ | 保存する列すべて |
-| 入力にない必須の属性 | 列が `optional` なら起動しない | 起きない（尋ねて、空なら断る） |
+| 尋ねる項目 | 作成の入力だけ | 保存する列すべて（版の列を除く） |
+| 入力にない必須の属性 | 列が `optional` なら起動しない | 起きない。尋ねて、空なら断る |
 | 入力にない任意の列 | 送らない。DBの既定値（なければNULL）が入る | 尋ねる。空ならNULL（文字は空文字）で、DBの既定値は入らない |
 
-3行目は、同じ操作でも入口で結果が変わる。既定値に任せる列があるデータでは、Studioの作成で値を入れる。Studioの側は `TestAStudioCreateAsksForEveryStoredItem` で確かめている。
+[#1127](https://github.com/hat47x/tei-platform/issues/1127) の段1で、パターンが入力を束ねた作成は、Studioのフォームも束ねた項目だけになる。その時から、2行目の抜けがStudioでも起こりうる。そのため、束ねた作成をStudioで実行できるようにする変更は、同じ検査（必須の属性が入力になく、列が `optional` なら断る）を一緒に入れる。今の動きは `TestAStudioCreateAsksForEveryStoredItem` で確かめている。
 
 | 誤った実装 | 起きること | 落とす試験 |
 | --- | --- | --- |
 | 項目名を、そのまま操作の入力名として渡す | 別の列に書くか、保存できない | `TestDeclaredCreateStoresThePageValuesThroughTheHost` |
+| 断った項目を、操作の入力名で答える | 画面のどの欄か分からない | `TestDeclaredCreateStoresThePageValuesThroughTheHost`（存在しない日付の場面） |
 | 選ぶ項目を、先頭の値で始める | 選んでいない値を保存する | `TestTheNormalHostStartServesADeclaredCreatePage` |
 | 必須の選ぶ項目が空でも、保存へ進む | 空のまま保存する | `TestDeclaredCreateStoresThePageValuesThroughTheHost`（必須の項目が空の場面） |
 | `immutable` の項目を、作成でも読取り専用にする | 必須なら1件も作れない | `TestTheNormalHostStartServesADeclaredCreatePage` |
