@@ -2,51 +2,29 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  outcome:
+  commit:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - {name: fixed-suite, ref: "80969891f46d779a652d5615511b38bd62961f0e"}
-          - {name: fixed-outcome, ref: "80969891f46d779a652d5615511b38bd62961f0e"}
-          - {name: before-outcome, ref: "9bd8d99515a0e22faee65549f33eed0deea7973e"}
-    services:
-      postgres:
-        image: postgres:16
-        env: {POSTGRES_PASSWORD: local_fixture_only}
-        ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
-      second:
-        image: postgres:16
-        env: {POSTGRES_PASSWORD: local_fixture_only}
-        ports: ["5433:5432"]
-        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
-    env: {PGPASSWORD: local_fixture_only}
+      matrix: {name: [fixed, ignores-commit-error, all-l5]}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "${{ matrix.ref }}", path: new}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {path: review}
+        with: {ref: "eb0821c271e173f87ac96d0158f137661a919075"}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: new/go.mod, cache-dependency-path: new/go.sum}
+        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          createdb -h localhost -U postgres tei_stock_ledger_e2e
-          export TEI_VIEW_PG_DSN="postgres://postgres:local_fixture_only@localhost:5432/tei_stock_ledger_e2e?sslmode=disable" TEI_VIEW_PG_CONFIRM_ISOLATED=tei_stock_ledger_e2e; export TEI_DATABASE_CREDENTIAL="$TEI_VIEW_PG_DSN"
-          createdb -h localhost -U postgres tei_fixture; export TEI_TEST_POSTGRES_DSN="postgres://postgres:local_fixture_only@localhost:5432/tei_fixture?sslmode=disable" TEI_TEST_POSTGRES_CONFIRM_ISOLATED=tei_fixture
-          export TEI_REVIEW_SECOND_DSN="postgres://postgres:local_fixture_only@localhost:5433/postgres?sslmode=disable"
-          cd new; X=0; if go list -deps ./internal/database/migration | grep jackc; then echo "count DRIVER imported"; X=1; else echo "count DRIVER none"; fi
-          if [ "${{ matrix.name }}" = fixed-suite ]; then
-            go vet ./internal/database/migration ./cmd/tei || X=1
-            if go run ./tools/repository-ci-selection -check -catalog-out tools/repository-ci-selection/testdata/ci-selection-catalog.json && go test -count=1 ./tools/repository-ci-selection; then echo "count CATALOG ok"; else echo "count CATALOG stale"; X=1; fi
-            go test -count=1 -v -timeout 18m ./internal/database/migration ./cmd/tei -run 'Migration|Migrate|Ancestor|Version|ServerIdentity|DeclaredVerify|AccountFor|Commit|Instruction|Violation|DatabaseReconcile|StatesNoOrder|ModelStates|Recipes|ResultCode|StockLedgerSixStage' > /tmp/t 2>&1 || X=1
-          else
-            cp ../review/outcome/*_test.go internal/database/migration/
-            go test -count=1 -v -timeout 10m ./internal/database/migration -run 'TestReviewTwoServers|TestDeclaredCommitReplyLost|TestDeclaredCommitRefusedByDatabase|TestCommitRefusal' > /tmp/t 2>&1 || X=1
-            grep -vE '^=== ' /tmp/t | cut -c1-400 | head -80
+          R=TestL5RefusedCommit; [ "${{ matrix.name }}" = all-l5 ] && R=TestL5
+          if [ "${{ matrix.name }}" = ignores-commit-error ]; then
+            python3 - <<'E'
+          f='tools/reference-application-binary/templates/migrations.go.tmpl'; s=open(f).read()
+          a='return fmt.Errorf("commit migration %s: %w", m.ID, err)'; assert s.count(a)==1
+          open(f,'w').write(s.replace(a,'return nil'))
+          E
           fi
-          for k in PASS FAIL SKIP; do echo "count $k $(grep -c "^--- $k" /tmp/t)"; done; grep -E '^(ok |FAIL|--- (FAIL|SKIP))' /tmp/t | cut -c1-200 || true
-          grep -B25 -E '^--- FAIL' /tmp/t | cut -c1-900 | head -90 || true
+          X=0; go vet ./tools/reference-application-binary || X=1
+          go test -count=1 -v -timeout 12m -run "$R" ./tools/reference-application-binary > /tmp/t 2>&1 || X=1
+          grep -vE '^=== ' /tmp/t | cut -c1-500 | tail -60
+          for k in PASS FAIL SKIP; do echo "count $k $(grep -c "^--- $k" /tmp/t)"; done
           exit $X
