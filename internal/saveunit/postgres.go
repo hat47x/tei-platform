@@ -504,18 +504,13 @@ type PostgresTransaction struct {
 	closed bool
 }
 
-// Commit commits the transaction. A SaveError says the database refused and
-// rolled back; any other error leaves the outcome unknown.
+// Commit commits the transaction.
 func (t *PostgresTransaction) Commit(_ context.Context) error {
 	if t == nil || t.tx == nil || t.closed {
 		return errors.New("saveunit: postgres transaction is already finished")
 	}
 	t.closed = true
-	err := t.tx.Commit()
-	if refusedAtCommit(err) {
-		return classifyPostgresRefusal(err)
-	}
-	return err
+	return t.tx.Commit()
 }
 
 // Rollback discards the transaction.
@@ -1847,17 +1842,6 @@ func classifyPostgresRefusal(err error) error {
 		}
 	}
 	return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
-}
-
-// refusedAtCommit reports that PostgreSQL answered COMMIT with an error it only
-// gives when it rolls back: a constraint (23), a deferred trigger's exception
-// (P0), a serialization failure or a deadlock. Any other error may come with a
-// lost connection, and 40003 says the completion is unknown. The declared
-// migration uses the same list (internal/database/migration/locked_apply.go).
-func refusedAtCommit(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) &&
-		(strings.HasPrefix(pgErr.Code, "23") || strings.HasPrefix(pgErr.Code, "P0") || IsConcurrentAbort(err))
 }
 
 // IsConcurrentAbort reports whether PostgreSQL ended the transaction because of
