@@ -2375,6 +2375,7 @@
       "TestThePlanFileRoundTripsThroughJSON",
       "TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText",
       "TestThePostgresExecutorAddressesASingleKeyHoldingASlash",
+      "TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues",
       "TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths",
       "TestTheReceiptIdentityNamesTheWholeTarget",
       "TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm",
