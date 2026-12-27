@@ -2120,17 +2120,17 @@ func TestOIDCBrowserBindsLoginAndOrigin(t *testing.T) {
 	cfg.CSRFKey = browserRandom()
 	const origin = "https://app.example"
 	const app = "http://127.0.0.1:8082"
-	if _, err := newPairedOIDCBrowser(cfg, origin, app, "8083", nil); err == nil {
+	if _, err := newPairedOIDCBrowser(cfg, origin, app, "8083", false, nil); err == nil {
 		t.Fatal("accepted a loopback peer for a remote issuer")
 	}
 	local := cfg
 	local.Session.Issuer = "http://127.0.0.1:8080/realms/test"
 	for _, port := range []string{"0", "8080", "08080", "8082", "65536", "other", "8081/path"} {
-		if _, err := newPairedOIDCBrowser(local, origin, app, port, nil); err == nil {
+		if _, err := newPairedOIDCBrowser(local, origin, app, port, false, nil); err == nil {
 			t.Fatal("accepted peer", port)
 		}
 	}
-	if _, err := newPairedOIDCBrowser(local, origin, app, "8083", nil); err != nil {
+	if _, err := newPairedOIDCBrowser(local, origin, app, "8083", false, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{"http://app.example", "https://someone@app.example", "https://app.example/path", app} {
@@ -2514,6 +2514,38 @@ func TestWriterUserInfoFailoverRequiresBothNodes(t *testing.T) {
 		mu.Unlock()
 		if got != row.want || actual != row.order {
 			t.Fatalf("%d/%d: got %d %s, want %d %s", row.a, row.b, got, actual, row.want, row.order)
+		}
+	}
+}
+
+// Both providers may still return 200 for the old subject after cache merge.
+// A session created under that earlier view must not follow the cluster.
+func TestWriterLoginRequiresItsOriginalClusterView(t *testing.T) {
+	old, merged := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for _, test := range []struct {
+		a, b string
+		want int
+	}{
+		{old, old, 200}, {old, merged, 401}, {merged, old, 401}, {merged, merged, 401}, {"", old, 401}, {old, "", 401},
+	} {
+		node := func(view string) *httptest.Server {
+			return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reply := map[string]string{"sub": "owner"}
+				if view != "" {
+					reply["tei_writer_view"] = view
+				}
+				json.NewEncoder(w).Encode(reply)
+			}))
+		}
+		a, b := node(test.a), node(test.b)
+		u, _ := url.Parse(b.URL)
+		pair := identityPair{port: u.Port()}
+		session := browserSession{view: old, access: "fixture", principal: webcomposition.Principal{Issuer: a.URL, Subject: "owner"}}
+		got := pair.verify(t.Context(), a.Client(), session)
+		a.Close()
+		b.Close()
+		if got != test.want {
+			t.Fatalf("original view: got %d, want %d", got, test.want)
 		}
 	}
 }

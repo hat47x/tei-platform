@@ -31,6 +31,7 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 	path := fs.String("declared-update-config", "", "same verifier configuration as the Host")
 	origin := fs.String("origin", "", "public browser origin")
 	app := fs.String("app", "", "private generated application origin")
+	live := fs.Bool("require-cluster-view", false, "require the signed two-node Keycloak view to remain current")
 	var peer string
 	fs.Func("userinfo-peer-port", "second required Keycloak node on loopback (same issuer)", func(port string) error {
 		if port == "" || peer != "" {
@@ -51,7 +52,7 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	handler, err := newPairedOIDCBrowser(cfg, *origin, *app, peer, nil)
+	handler, err := newPairedOIDCBrowser(cfg, *origin, *app, peer, *live, nil)
 	if err != nil {
 		return err
 	}
@@ -66,9 +67,9 @@ type browserLogin struct {
 	state, verifier, nonce, destination string
 }
 type browserSession struct {
-	expires, deadline time.Time
-	token, access     string
-	principal         webcomposition.Principal
+	expires, deadline   time.Time
+	token, access, view string
+	principal           webcomposition.Principal
 }
 
 func browserRandom() string {
@@ -109,11 +110,14 @@ func exchangeLogin(ctx context.Context, client *http.Client, cfg oidclogin.Confi
 		return empty, invalid
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(strings.Split(tokens.ID, ".")[1])
-	var claims struct{ Nonce, Azp string }
+	var claims struct {
+		Nonce, Azp string
+		View       string `json:"tei_writer_view"`
+	}
 	if err != nil || json.Unmarshal(raw, &claims) != nil || claims.Nonce != tx.nonce || claims.Azp != cfg.ClientID || !verified.ExpiresAt.After(now) {
 		return empty, invalid
 	}
-	return browserSession{expires: verified.ExpiresAt, deadline: now.Add(verified.ExpiresAt.Sub(now)), token: tokens.ID, access: tokens.Access, principal: webcomposition.Principal{ProviderID: cfg.ProviderID, Issuer: cfg.ExpectedIssuer, Subject: verified.Identity.Subject}}, nil
+	return browserSession{view: claims.View, expires: verified.ExpiresAt, deadline: now.Add(verified.ExpiresAt.Sub(now)), token: tokens.ID, access: tokens.Access, principal: webcomposition.Principal{ProviderID: cfg.ProviderID, Issuer: cfg.ExpectedIssuer, Subject: verified.Identity.Subject}}, nil
 }
 
 // Check the access token from the same code exchange against the configured
@@ -148,18 +152,19 @@ func (s browserSession) checkIdentity(ctx context.Context, client *http.Client, 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
 	var info struct {
 		Subject string `json:"sub"`
+		View    string `json:"tei_writer_view"`
 	}
 	if err != nil || len(raw) > max || json.Unmarshal(raw, &info) != nil || info.Subject == "" {
 		return http.StatusServiceUnavailable
 	}
-	if info.Subject != s.principal.Subject {
+	if info.Subject != s.principal.Subject || (s.view != "" && info.View != s.view) {
 		return http.StatusUnauthorized
 	}
 	return http.StatusOK
 }
 
 func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (http.Handler, error) {
-	return newPairedOIDCBrowser(config, origin, app, "", nil)
+	return newPairedOIDCBrowser(config, origin, app, "", false, nil)
 }
 
 // The preferred node can change, but a successful check requires every
@@ -199,7 +204,7 @@ func (pair *identityPair) verify(ctx context.Context, client *http.Client, sessi
 	return http.StatusOK
 }
 
-func newPairedOIDCBrowser(config declaredUpdateStartupConfig, origin, app, peer string, observe func(int, int)) (http.Handler, error) {
+func newPairedOIDCBrowser(config declaredUpdateStartupConfig, origin, app, peer string, live bool, observe func(int, int)) (http.Handler, error) {
 	cfg, err := declaredSessionConfig(config)
 	if err != nil {
 		return nil, err
@@ -228,6 +233,9 @@ func newPairedOIDCBrowser(config declaredUpdateStartupConfig, origin, app, peer 
 			app == "http://127.0.0.1:"+peer || origin == "http://127.0.0.1:"+peer {
 			return nil, errors.New("expected a distinct loopback Keycloak port")
 		}
+	}
+	if live && peer == "" {
+		return nil, errors.New("cluster view requires both Keycloak nodes")
 	}
 	pair := identityPair{port: peer, observe: observe}
 	var mu sync.Mutex
@@ -312,6 +320,14 @@ func newPairedOIDCBrowser(config declaredUpdateStartupConfig, origin, app, peer 
 			if e != nil {
 				reject(401)
 				return
+			}
+			if live {
+				if len(value.view) != 64 || strings.Trim(value.view, "0123456789abcdef") != "" {
+					reject(401)
+					return
+				}
+			} else {
+				value.view = ""
 			}
 			value.principal.PrincipalID = config.Session.PrincipalPrefix + value.principal.Subject
 			sid := browserRandom()

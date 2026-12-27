@@ -44,7 +44,7 @@ for node in "$a" "$b"; do
         *) exit 2 ;;
     esac
 done
-if [[ $1 == heal ]]; then
+if [[ $1 == heal && ${TEI_LIVE_MERGE:-} != 1 ]]; then
     # Cache merge after a partition is not deterministic. Rejoin the former
     # browser node cold, without replacing the realm, the peer, or the edge.
     echo "restarting browser-node after restoring both links"
@@ -54,8 +54,18 @@ fi
 view() {
     docker logs "$1" 2>&1 | awk '/ISPN00009[34]:/ {sub(/, [0-9]+ subgroups:.*/, "");v=$0} END {print v}'
 }
+same_view() {
+    local first second
+    first=$(view "$a")
+    second=$(view "$b")
+    [[ $first == *"($size) ["* && $second == *"($size) ["* ]] || return 1
+    if [[ ${TEI_LIVE_MERGE:-} == 1 && $1 == heal ]]; then
+        [[ $first == *"MERGED cluster view"* && $second == *"MERGED cluster view"* &&
+           ${first##*channel ISPN: } == "${second##*channel ISPN: }" ]] || return 1
+    fi
+}
 for _ in {1..160}; do
-    if [[ $(view "$a") == *"($size) ["* && $(view "$b") == *"($size) ["* ]]; then
+    if same_view "$1"; then
         if [[ $1 == heal ]] && ! curl --noproxy '*' --max-time 3 -fs "$TEI_OIDC_ISSUER/.well-known/openid-configuration" >/dev/null; then
             sleep 1
             continue

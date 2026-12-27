@@ -3047,7 +3047,7 @@ func (p *writerProbe) startOIDC(t *testing.T, configPath string) []byte {
 	if os.Getenv("TEI_PARTITION_NODE") != "" {
 		peer = required("ADMIN_PORT")
 	}
-	handler, err := newPairedOIDCBrowser(cfg, origin, p.appURL, peer, func(a, b int) {
+	handler, err := newPairedOIDCBrowser(cfg, origin, p.appURL, peer, os.Getenv("TEI_LIVE_MERGE") == "1", func(a, b int) {
 		if a != 200 || b != 200 {
 			t.Logf("UserInfo primary=%d peer=%d", a, b)
 		}
