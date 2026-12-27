@@ -24,7 +24,7 @@ const within = (step, work) => {
     timer = setTimeout(() => { console.error("browser step did not finish: " + step); reject(Error(step + " did not finish")); }, 20000);
   })]).finally(() => clearTimeout(timer));
 };
-const navigate = async (page, destination, user) => {
+const navigate = async (page, destination, user, renewed = false) => {
   if (input.oidc) assert.equal((await page.context().cookies()).length, 0);
   await page.goto(destination.href);
   if (!input.oidc) return;
@@ -36,7 +36,30 @@ const navigate = async (page, destination, user) => {
   assert.ok(new URL(await form.getAttribute("action")).origin === issuer.origin);
   await form.locator("#username").fill(user);
   await form.locator("#password").fill(input.oidc[user]);
-  await form.locator("#kc-login").click();
+  // Only a *completed* code exchange followed by an immediate refusal of
+  // the initial document GET may lead to another real sign-in. Never retry
+  // the login submission, the callback, or any application POST.
+  const [document] = await Promise.all([
+    page.waitForResponse(r => r.request().isNavigationRequest() &&
+      r.request().method() === "GET" && r.url() === destination.href, {timeout:45000}),
+    form.locator("#kc-login").click(),
+  ]);
+  const from = document.request().redirectedFrom();
+  assert.ok(from && new URL(from.url()).origin === destination.origin &&
+    new URL(from.url()).pathname === "/callback");
+  assert.equal((await from.response()).status(), 303);
+  if (document.status() === 302 || document.status() === 503) {
+    assert.equal(renewed, false, "another refusal immediately after fresh login");
+    if (document.status() === 302) {
+      const target = new URL(document.headers().location);
+      assert.ok(target.origin === issuer.origin && target.pathname === login.pathname);
+      await page.waitForURL(target.href);
+    }
+    console.error("Fresh sign-in required after initial document GET HTTP %d", document.status());
+    await page.context().clearCookies();
+    return navigate(page, destination, user, true);
+  }
+  assert.equal(document.status(), 200);
   await page.waitForURL(destination.href);
   const session = (await page.context().cookies(destination.origin)).find(c => c.name === "tei_session");
   assert.ok(session?.httpOnly && session.sameSite === "Lax" && /^[A-Za-z0-9_-]{43}$/.test(session.value));
