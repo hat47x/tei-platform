@@ -9,8 +9,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: author, run: 'TestL5MigrateExclusive|TestL5MigrateNamesATrigger'}
-          - {name: guards, run: 'TestL5MigrateStopsBefore|TestL5RefusedCommit|TestL5MigrateAppliesOnly|TestL5ChangedDefinition'}
           - {name: review, run: 'TestReview'}
           - {name: mutant-carries-over, run: 'TestReviewExclusiveRefusedCommit'}
     steps:

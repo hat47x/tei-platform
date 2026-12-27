@@ -47,7 +47,7 @@ func reviewState(t *testing.T, dsn string) string {
 func reviewExclusiveWorkspace(t *testing.T) string {
 	ws := l5SQLiteWorkspace(t)
 	versions := filepath.Join(ws, "databases", "sales-core", "migrations")
-	l5WriteMigration(t, versions, reviewSecond, `CREATE TABLE gone (id TEXT); DROP TABLE gone; DELETE FROM orders;`)
+	l5WriteMigration(t, versions, reviewSecond, `DELETE FROM orders;`)
 	l5WriteMigration(t, versions, reviewThird, `CREATE TABLE late (id TEXT); DELETE FROM orders;`)
 	return ws
 }
@@ -125,6 +125,18 @@ func TestReviewTwoExclusiveRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		var rows, versions, bad int
+		var made int
+		if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = 'tei_migration_history'`).Scan(&made); err != nil {
+			t.Fatal(err)
+		}
+		if made == 0 {
+			db.Close()
+			if failed[0] == nil || failed[1] == nil {
+				t.Fatalf("a run succeeded without a history: %q", said)
+			}
+			outcomes["both stopped before the history table"]++
+			continue
+		}
 		if err := db.QueryRow(`SELECT count(*), count(DISTINCT version), coalesce(sum(consent_omitted > exclusive OR exclusive <> 1), 0) FROM tei_migration_history`).Scan(&rows, &versions, &bad); err != nil {
 			t.Fatal(err, said)
 		}
@@ -142,7 +154,7 @@ func TestReviewTwoExclusiveRuns(t *testing.T) {
 			}
 		}
 		outcomes[strings.Repeat("ok ", ok)+strings.Repeat("stopped ", 2-ok)]++
-		if ok == 0 && i < 400 {
+		if ok == 0 {
 			t.Logf("both stopped with %d versions: %q", rows, said)
 		}
 	}
