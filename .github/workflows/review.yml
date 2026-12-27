@@ -9,8 +9,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: fixed-suite, ref: "@N@"}
-          - {name: fixed-outcome, ref: "@N@"}
+          - {name: fixed-suite, ref: "c4a25deaa223f7ba0f687f807489c4cb4d38fa05"}
+          - {name: fixed-outcome, ref: "c4a25deaa223f7ba0f687f807489c4cb4d38fa05"}
           - {name: before-outcome, ref: "9bd8d99515a0e22faee65549f33eed0deea7973e"}
     services:
       postgres:
