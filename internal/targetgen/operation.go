@@ -222,7 +222,6 @@ func operationSource(op Operation) []byte {
 	}
 	if op.Writer != "" {
 		handler = mustReplaceOnce(handler,
-			`"Host", "Connection":`, `"Host", "Connection", "X-Tei-Writer":`,
 			"\tforward.Header.Set(\"Content-Type\", \"application/json\")\n",
 			"\tforward.Header.Set(\"Content-Type\", \"application/json\")\n\tforward.Header.Set(\"X-Tei-Writer\", opWriter)\n")
 	}
@@ -352,7 +351,7 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 	// The caller's credentials travel unchanged; the Host decides who they are.
 	for name, values := range r.Header {
 		switch http.CanonicalHeaderKey(name) {
-		case "Content-Length", "Content-Type", "Host", "Connection":
+		case "Content-Length", "Content-Type", "Host", "Connection", "X-Tei-Writer":
 			continue
 		}
 		for _, value := range values {

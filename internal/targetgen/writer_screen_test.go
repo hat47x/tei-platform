@@ -10,8 +10,7 @@ import (
 	"tei/internal/targetgen"
 )
 
-// Cases T1 to T5 of plan/design/WEB_READ_WRITE_API_ADAPTER_DESIGN.md §3.1. They
-// check the generation only: which screen offers the update for a given pair of
+// These cases check the generation only: which screen offers the update for a given pair of
 // readers and an explicit writer. A is sales_core, B is a copy of it.
 func TestAnExplicitWriterIsOfferedOnlyFromItsOwnDatabase(t *testing.T) {
 	const (
@@ -82,8 +81,9 @@ func TestAnExplicitWriterIsOfferedOnlyFromItsOwnDatabase(t *testing.T) {
 	}
 }
 
-// T5: without a selection nothing about a writer reaches the generated Source.
-func TestWithoutAWriterTheOperationSourceDoesNotMentionOne(t *testing.T) {
+// T5: without a selection the generated Source names no writer. A caller must
+// never be able to name one either, so the header is dropped in both cases.
+func TestWithoutAWriterTheOperationSourceNamesNone(t *testing.T) {
 	root := screenOperationMaterialWorkspace(t)
 	for _, writer := range []string{"", "development/sales/sales_core.order_line"} {
 		app, err := targetgen.Generate(targetgen.Options{
@@ -96,6 +96,9 @@ func TestWithoutAWriterTheOperationSourceDoesNotMentionOne(t *testing.T) {
 		for _, file := range app.Files {
 			if file.Path == "operation.go" && strings.Contains(string(file.Content), "opWriter") != (writer != "") {
 				t.Errorf("writer %q: operation.go mentions a writer = %t", writer, writer == "")
+			}
+			if file.Path == "operation.go" && !strings.Contains(string(file.Content), `"Connection", "X-Tei-Writer":`) {
+				t.Errorf("writer %q: operation.go forwards the caller's X-Tei-Writer", writer)
 			}
 		}
 	}
