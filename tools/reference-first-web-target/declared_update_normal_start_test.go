@@ -1323,6 +1323,7 @@ type writerReplyBarrier struct {
 type writerProbe struct {
 	barrier                    atomic.Pointer[writerReplyBarrier]
 	failedOver, stale, revoked atomic.Int32
+	retiredA, retiredB         atomic.Int32
 
 	oidc          map[string]string
 	changeAccount func(*testing.T, string)
@@ -2525,7 +2526,8 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 			t.Fatal(err)
 		}
 	}
-	partition := p.oidc != nil && os.Getenv("TEI_PARTITION_NODE") != ""
+	persistent := p.oidc != nil && os.Getenv("TEI_PERSISTENT") == "1"
+	partition := !persistent && p.oidc != nil && os.Getenv("TEI_PARTITION_NODE") != ""
 	initial := map[string]any{"partition": partition, "inFlight": inFlight, "url": p.appURL, "route": p.route, "rebound": p.reboundHost != ""}
 	if p.oidc != nil {
 		initial["oidc"], initial["initial"], initial["peer"] = p.oidc, "editor", "viewer"
@@ -2913,6 +2915,22 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 				expect(p.otherDB, false)
 				t.Logf("Keycloak %s: %d independent owner sessions listed the same attempt", phase, count)
 			}
+			if persistent && action != "enable" {
+				func() {
+					beforeA, beforeB := p.retiredA.Load(), p.retiredB.Load()
+					if action == "disable" {
+						restore := writerNetworkFault(t, "split", "heal")
+						defer restore()
+					}
+					p.changeAccount(t, action)
+					rejectSessions(action)
+					if p.retiredA.Load()-beforeA != 3 || p.retiredB.Load()-beforeB != 3 {
+						t.Fatalf("%s: stale A/B decisions %d/%d, want 3/3", action, p.retiredA.Load()-beforeA, p.retiredB.Load()-beforeB)
+					}
+					t.Logf("%s: both UserInfo nodes returned 200 for the original subject and view on all three requests; persisted online session absent", action)
+				}()
+				continue
+			}
 			if partition && action == "logout" {
 				func() {
 					resume := writerNetworkFault(t, "outage", "restore")
@@ -3047,20 +3065,28 @@ func (p *writerProbe) startOIDC(t *testing.T, configPath string) []byte {
 	if os.Getenv("TEI_PARTITION_NODE") != "" {
 		peer = required("ADMIN_PORT")
 	}
-	handler, err := newPairedOIDCBrowser(cfg, origin, p.appURL, peer, os.Getenv("TEI_LIVE_MERGE") == "1", func(a, b int) {
-		if a != 200 || b != 200 {
-			t.Logf("UserInfo primary=%d peer=%d", a, b)
-		}
-		if a == 503 && b == 200 {
-			p.failedOver.Add(1)
-		}
-		if b == 401 {
-			p.revoked.Add(1)
-			if a == 200 {
-				p.stale.Add(1)
+	handler, err := newPairedOIDCBrowser(cfg, origin, p.appURL, peer, os.Getenv("TEI_LIVE_MERGE") == "1", &identityObserver{
+		retired: func(peer bool) {
+			if peer {
+				p.retiredB.Add(1)
+			} else {
+				p.retiredA.Add(1)
 			}
-		}
-	})
+		},
+		checked: func(a, b int) {
+			if a != 200 || b != 200 {
+				t.Logf("edge identity decision primary=%d peer=%d", a, b)
+			}
+			if a == 503 && b == 200 {
+				p.failedOver.Add(1)
+			}
+			if b == 401 {
+				p.revoked.Add(1)
+				if a == 200 {
+					p.stale.Add(1)
+				}
+			}
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3126,6 +3152,13 @@ func changeKeycloakAccount(t *testing.T, action, secret string) {
 	// In the cluster lane use A for login, grants, UserInfo and observations.
 	// Only administrative changes go to B. Both serve the same public issuer.
 	adminPort := os.Getenv("TEI_OIDC_ADMIN_PORT")
+	if os.Getenv("TEI_PERSISTENT") == "1" {
+		port := os.Getenv("TEI_AUTHORITY_PORT")
+		if port == "" || port == adminPort {
+			t.Fatal("requires isolated management fixture")
+		}
+		adminPort = port
+	}
 	if adminPort != "" {
 		n, err := strconv.Atoi(adminPort)
 		if err != nil || n < 1024 || n > 65535 || strconv.Itoa(n) != adminPort || adminPort == issuer.Port() {
@@ -3209,6 +3242,9 @@ func changeKeycloakAccount(t *testing.T, action, secret string) {
 		return *user.Enabled, len(sessions)
 	}
 	enabled, count := observe()
+	if os.Getenv("TEI_PERSISTENT") == "1" {
+		assertIdentityFixture(t, action+" before", enabled, count)
+	}
 	switch action {
 	case "logout":
 		if count == 0 {
@@ -3234,6 +3270,9 @@ func changeKeycloakAccount(t *testing.T, action, secret string) {
 		t.Fatalf("unknown editor action %q", action)
 	}
 	after, remaining := observe()
+	if os.Getenv("TEI_PERSISTENT") == "1" {
+		assertIdentityFixture(t, action+" after", after, remaining)
+	}
 	t.Logf("Keycloak editor %s: enabled %t -> %t, sessions %d -> %d", action, enabled, after, count, remaining)
 	if action == "logout" {
 		if after != enabled || remaining != 0 {
@@ -3242,6 +3281,31 @@ func changeKeycloakAccount(t *testing.T, action, secret string) {
 	} else if after == enabled || remaining != 0 {
 		t.Fatalf("%s did not change account state or retained old sessions", action)
 	}
+}
+
+// Independent observation only. The application never queries the identity
+// schema or receives a connection to it.
+func assertIdentityFixture(t *testing.T, phase string, enabled bool, count int) {
+	t.Helper()
+	id := os.Getenv("TEI_IDENTITY_FIXTURE")
+	if !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(id) {
+		t.Fatal("expected disposable identity database")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	label, err := exec.CommandContext(ctx, "docker", "inspect", "-f", `{{index .Config.Labels "tei.writer-db"}}`, id).Output()
+	if err != nil || strings.TrimSpace(string(label)) != "identity-fixture" {
+		t.Fatal("unexpected identity database")
+	}
+	const query = `select u.enabled::text, count(s.user_session_id)
+ from user_entity u join realm r on u.realm_id=r.id
+ left join offline_user_session s on s.realm_id=r.id and s.user_id=u.id and s.offline_flag='0'
+ where r.name='writer' and u.id='00000000-0000-4000-8000-000000000101' group by u.enabled`
+	raw, err := exec.CommandContext(ctx, "docker", "exec", id, "psql", "-XAt", "-U", "postgres", "-d", "identity", "-c", query).Output()
+	if err != nil || strings.TrimSpace(string(raw)) != fmt.Sprintf("%t|%d", enabled, count) {
+		t.Fatalf("identity SQL disagreed with %s: expected enabled=%t online=%d", phase, enabled, count)
+	}
+	t.Logf("identity SQL %s enabled=%t online=%d", phase, enabled, count)
 }
 
 func writerNetworkFault(t *testing.T, start, end string) func() {

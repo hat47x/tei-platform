@@ -17,6 +17,9 @@ import org.keycloak.protocol.oidc.mappers.AbstractOIDCProtocolMapper;
 import org.keycloak.protocol.oidc.mappers.OIDCIDTokenMapper;
 import org.keycloak.protocol.oidc.mappers.UserInfoTokenMapper;
 import org.keycloak.provider.ProviderConfigProperty;
+import org.keycloak.models.session.UserSessionPersisterProvider;
+import org.keycloak.representations.AccessToken;
+import org.keycloak.storage.UserStoragePrivateUtil;
 import org.keycloak.representations.IDToken;
 
 // Opt-in for the embedded two-node writer realm. Never cache the view in
@@ -28,6 +31,32 @@ public final class WriterClusterView extends AbstractOIDCProtocolMapper
     @Override public String getDisplayCategory() { return "Token mapper"; }
     @Override public String getHelpText() { return "Bind writer login to a two-member Keycloak cluster view."; }
     @Override public List<ProviderConfigProperty> getConfigProperties() { return List.of(); }
+
+    // Only UserInfo runs this check. A fresh code exchange may not yet
+    // have committed the session which the next request must observe.
+    @Override
+    public AccessToken transformUserInfoToken(AccessToken token, ProtocolMapperModel model,
+                                             KeycloakSession session, UserSessionModel user,
+                                             ClientSessionContext client) {
+        AccessToken result = super.transformUserInfoToken(token, model, session, user, client);
+        var realm = session.getContext().getRealm();
+        var store = session.getProvider(UserSessionPersisterProvider.class);
+        // The pinned JPA persister queries the online row on this request.
+        // Neither a cached user nor a current cluster view proves it exists.
+        UserSessionModel stored = store.loadUserSession(realm, user.getId(), false);
+        boolean current = stored != null && user.getId().equals(stored.getId())
+                && realm.getId().equals(stored.getRealm().getId())
+                && stored.getUser() != null && user.getUser().getId().equals(stored.getUser().getId());
+        // A stale login node may even create a new session while the account
+        // is disabled. Check the local account through the backing provider.
+        if (current) {
+            var account = UserStoragePrivateUtil.userLocalStorage(session)
+                    .getUserById(realm, user.getUser().getId());
+            current = account != null && account.isEnabled();
+        }
+        result.getOtherClaims().put("tei_writer_online", current);
+        return result;
+    }
 
     @Override
     protected void setClaim(IDToken token, ProtocolMapperModel model, UserSessionModel user,

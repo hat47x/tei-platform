@@ -70,6 +70,7 @@ type browserSession struct {
 	expires, deadline   time.Time
 	token, access, view string
 	principal           webcomposition.Principal
+	onRetired           func(bool)
 }
 
 func browserRandom() string {
@@ -153,12 +154,25 @@ func (s browserSession) checkIdentity(ctx context.Context, client *http.Client, 
 	var info struct {
 		Subject string `json:"sub"`
 		View    string `json:"tei_writer_view"`
+		Online  *bool  `json:"tei_writer_online"`
 	}
 	if err != nil || len(raw) > max || json.Unmarshal(raw, &info) != nil || info.Subject == "" {
 		return http.StatusServiceUnavailable
 	}
 	if info.Subject != s.principal.Subject || (s.view != "" && info.View != s.view) {
 		return http.StatusUnauthorized
+	}
+	if s.view != "" {
+		// A current view and matching subject cannot prove the session still exists.
+		if info.Online == nil {
+			return http.StatusServiceUnavailable
+		}
+		if !*info.Online {
+			if s.onRetired != nil {
+				s.onRetired(peer != "")
+			}
+			return http.StatusUnauthorized
+		}
 	}
 	return http.StatusOK
 }
@@ -204,7 +218,12 @@ func (pair *identityPair) verify(ctx context.Context, client *http.Client, sessi
 	return http.StatusOK
 }
 
-func newPairedOIDCBrowser(config declaredUpdateStartupConfig, origin, app, peer string, live bool, observe func(int, int)) (http.Handler, error) {
+type identityObserver struct {
+	checked func(int, int)
+	retired func(bool)
+}
+
+func newPairedOIDCBrowser(config declaredUpdateStartupConfig, origin, app, peer string, live bool, observe *identityObserver) (http.Handler, error) {
 	cfg, err := declaredSessionConfig(config)
 	if err != nil {
 		return nil, err
@@ -237,7 +256,10 @@ func newPairedOIDCBrowser(config declaredUpdateStartupConfig, origin, app, peer 
 	if live && peer == "" {
 		return nil, errors.New("cluster view requires both Keycloak nodes")
 	}
-	pair := identityPair{port: peer, observe: observe}
+	pair := identityPair{port: peer}
+	if observe != nil {
+		pair.observe = observe.checked
+	}
 	var mu sync.Mutex
 	logins := map[string]browserLogin{}
 	sessions := map[string]browserSession{}
@@ -322,6 +344,9 @@ func newPairedOIDCBrowser(config declaredUpdateStartupConfig, origin, app, peer 
 				return
 			}
 			if live {
+				if observe != nil {
+					value.onRetired = observe.retired
+				}
 				if len(value.view) != 64 || strings.Trim(value.view, "0123456789abcdef") != "" {
 					reject(401)
 					return

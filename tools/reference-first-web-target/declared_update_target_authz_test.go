@@ -2530,7 +2530,7 @@ func TestWriterLoginRequiresItsOriginalClusterView(t *testing.T) {
 	} {
 		node := func(view string) *httptest.Server {
 			return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				reply := map[string]string{"sub": "owner"}
+				reply := map[string]any{"sub": "owner", "tei_writer_online": true}
 				if view != "" {
 					reply["tei_writer_view"] = view
 				}
@@ -2546,6 +2546,38 @@ func TestWriterLoginRequiresItsOriginalClusterView(t *testing.T) {
 		b.Close()
 		if got != test.want {
 			t.Fatalf("original view: got %d, want %d", got, test.want)
+		}
+	}
+}
+
+// Keep the subject and view unchanged. Neither peer can substitute for
+// missing durable evidence, even when both HTTP transports return 200.
+func TestWriterLoginRequiresPersistentSession(t *testing.T) {
+	for _, tt := range []struct {
+		a, b any
+		want int
+	}{
+		{true, true, 200}, {true, false, 401}, {false, true, 401}, {false, false, 401},
+		{nil, true, 503}, {true, nil, 503}, {"true", true, 503}, {false, nil, 401},
+	} {
+		node := func(online any) *httptest.Server {
+			return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reply := map[string]any{"sub": "owner", "tei_writer_view": "original"}
+				if online != nil {
+					reply["tei_writer_online"] = online
+				}
+				json.NewEncoder(w).Encode(reply)
+			}))
+		}
+		a, b := node(tt.a), node(tt.b)
+		u, _ := url.Parse(b.URL)
+		pair := identityPair{port: u.Port()}
+		session := browserSession{view: "original", access: "fixture", principal: webcomposition.Principal{Issuer: a.URL, Subject: "owner"}}
+		got := pair.verify(t.Context(), a.Client(), session)
+		a.Close()
+		b.Close()
+		if got != tt.want {
+			t.Fatalf("online %v/%v: got %d, want %d", tt.a, tt.b, got, tt.want)
 		}
 	}
 }

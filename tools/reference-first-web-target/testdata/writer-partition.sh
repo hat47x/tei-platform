@@ -28,6 +28,7 @@ if [[ $1 == outage || $1 == restore ]]; then
     fi
     exit 0
 fi
+if [[ ${TEI_PERSISTENT:-} == 1 && $1 == heal ]]; then sleep 3; fi
 for node in "$a" "$b"; do
     other=$ia
     if [[ $node == "$a" ]]; then other=$ib; fi
@@ -44,6 +45,15 @@ for node in "$a" "$b"; do
         *) exit 2 ;;
     esac
 done
+if [[ ${TEI_PERSISTENT:-} == 1 ]]; then
+    # Do not wait for failure detection. The edge must reject before either
+    # coordinator starts a new view. Packet loss is checked on restoration.
+    for node in "$a" "$b"; do
+        docker logs "$node" 2>&1 | awk '/ISPN00009[34]:/ {v=$0} END {print v}' |
+            grep -F '(2) ['
+    done
+    exit 0
+fi
 if [[ $1 == heal && ${TEI_LIVE_MERGE:-} != 1 ]]; then
     # Cache merge after a partition is not deterministic. Rejoin the former
     # browser node cold, without replacing the realm, the peer, or the edge.

@@ -34,26 +34,30 @@ PY
 )
 export TEI_OIDC_EDITOR_PASSWORD TEI_OIDC_VIEWER_PASSWORD TEI_OIDC_REDIRECT_URI
 image=$(docker build --quiet ./keycloak)
-unset TEI_OIDC_ADMIN_PORT TEI_WRITER_NODE TEI_PARTITION_NODE TEI_PARTITION_PEER TEI_PARTITION_TC TEI_LIVE_MERGE
-network= db= cid= peer=
+unset TEI_OIDC_ADMIN_PORT TEI_WRITER_NODE TEI_PARTITION_NODE TEI_PARTITION_PEER TEI_PARTITION_TC TEI_LIVE_MERGE TEI_AUTHORITY_PORT TEI_PERSISTENT TEI_IDENTITY_FIXTURE
+network= db= cid= peer= authority=
 cleanup() {
     if [[ -n "${TEI_WRITER_NODE:-}${TEI_PARTITION_NODE:-}" ]]; then docker unpause "$cid" >/dev/null 2>&1 || true; fi
-    for id in "$peer" "$cid" "$db"; do
+    for id in "$authority" "$peer" "$cid" "$db"; do
         if [[ -n "$id" ]]; then docker rm -fv "$id" >/dev/null 2>&1 || true; fi
     done
     if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null; fi
 }
 trap cleanup EXIT
-if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge]" >&2; exit 2; fi
+if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent]" >&2; exit 2; fi
 case "${1:-}" in
     "") cid=$(docker create --rm -p 127.0.0.1::8080 "$image" \
             start-dev --cache=local --import-realm) ;;
-    --two-nodes|--in-flight|--partition|--live-merge)
+    --two-nodes|--in-flight|--partition|--live-merge|--persistent)
+        if [[ "$1" == --persistent ]]; then
+            export TEI_PERSISTENT=1
+            set -- --live-merge
+        fi
         network=$(docker network create "tei-idp-$(openssl rand -hex 8)")
         # Separate from the two application databases. No published SQL port.
         POSTGRES_PASSWORD=$(openssl rand -hex 24)
         export POSTGRES_PASSWORD
-        db=$(docker run -d --rm --network "$network" --network-alias identity-db \
+        db=$(docker run -d --rm --network "$network" --label tei.writer-db=identity-fixture --network-alias identity-db \
             -e POSTGRES_PASSWORD -e POSTGRES_DB=identity postgres:17.12-alpine)
         for _ in {1..60}; do
             docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d identity >/dev/null && break
@@ -72,11 +76,11 @@ case "${1:-}" in
             [[ "$TEI_OIDC_REDIRECT_URI" != "http://127.0.0.1:$browser_port/callback" ]]
         fi
         if [[ "$1" == --in-flight || "$1" == --partition || "$1" == --live-merge ]]; then labels=(--label tei.writer-test=in-flight); fi
-        discovery=(--cache-stack=jdbc-ping)
+        discovery=(--cache=ispn --cache-stack=jdbc-ping)
         if [[ "$1" == --live-merge ]]; then
             export TEI_LIVE_MERGE=1
             labels+=(--network-alias writer-members)
-            discovery=(--cache-config-file=writer-cache.xml)
+            discovery=(--cache=ispn --cache-config-file=writer-cache.xml)
         fi
         create_node() {
             local port=
@@ -87,7 +91,7 @@ case "${1:-}" in
                 -e KC_DB_URL=jdbc:postgresql://identity-db:5432/identity \
                 -e JAVA_OPTS_APPEND=-XX:ActiveProcessorCount=2 \
                 "$image" start --http-enabled=true --hostname-strict=false \
-                --cache=ispn "${discovery[@]}" "${@:2}"
+                "${discovery[@]}" "${@:2}"
         }
         cid=$(create_node browser-node --import-realm)
         peer=$(create_node admin-node)
@@ -98,9 +102,18 @@ case "${1:-}" in
             docker cp "$cid:/opt/keycloak/conf/cache-ispn.xml" "$dir/stock.xml"
             python3 - "$dir" <<'PY'
 from pathlib import Path
-import sys
+import sys, os
 d = Path(sys.argv[1])
 xml = (d/"stock.xml").read_text()
+if os.getenv("TEI_PERSISTENT") == "1":
+    for name in ["sessions", "clientSessions"]:
+        original = f'<distributed-cache name="{name}" owners="1">'
+        assert xml.count(original) == 1
+        # Fault fixture: keep independent copies on the two members. Both
+        # must answer from their warmed session caches while the link is down.
+        xml = xml.replace(original, f'<local-cache name="{name}">', 1)
+        start = xml.index(f'<local-cache name="{name}">')
+        xml = xml[:start] + xml[start:].replace('</distributed-cache>', '</local-cache>', 1)
 start = '<cache-container name="keycloak">'
 assert xml.count(start) == 1 and xml.count('<transport ') == 1
 xml = xml.replace(start, """<jgroups>
@@ -117,8 +130,15 @@ PY
             rm -f "$dir/stock.xml" "$dir/writer-cache.xml"
             rmdir "$dir"
         fi
+        if [[ ${TEI_PERSISTENT:-} == 1 ]]; then
+            # The management fixture shares only the identity database. Neither
+            # writer-facing node gets a cache invalidation from this process.
+            labels=()
+            discovery=(--cache=local)
+            authority=$(create_node management-fixture)
+        fi
         unset POSTGRES_PASSWORD ;;
-    *) echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent]" >&2; exit 2 ;;
 esac
 # Stream a per-run realm into the disposable container. Never write credentials
 # to the checkout or pass them on the Docker command line.
@@ -214,6 +234,18 @@ if [[ -n "$peer" ]]; then
         "http://127.0.0.1:$admin/realms/writer/.well-known/openid-configuration" |
         python3 -c 'import json,os,sys; assert json.load(sys.stdin)["issuer"] == os.environ["TEI_OIDC_ISSUER"]'
     export TEI_OIDC_ADMIN_PORT=$admin
+    if [[ -n $authority ]]; then
+        docker start "$authority" >/dev/null
+        control=$(docker port "$authority" 8080/tcp | cut -d: -f2)
+        fixture_ready() {
+            curl --noproxy '*' -fs -H "Host: 127.0.0.1:$port" --max-time 3 \
+                "http://127.0.0.1:$control/realms/writer/.well-known/openid-configuration" >/dev/null
+        }
+        for _ in {1..300}; do fixture_ready && break; sleep 1; done
+        fixture_ready
+        export TEI_AUTHORITY_PORT=$control TEI_IDENTITY_FIXTURE=$db
+        echo "Isolated management cache ready; writer nodes still share their original view"
+    fi
     if [[ "$1" == --in-flight ]]; then export TEI_WRITER_NODE=$cid; fi
     if [[ "$1" == --partition || "$1" == --live-merge ]]; then
         export TEI_PARTITION_NODE="$cid" TEI_PARTITION_PEER="$peer"
@@ -223,6 +255,7 @@ if [[ -n "$peer" ]]; then
         started=$(uptime_pair)
         echo "$started"
     fi
+    initial_view=$(membership "$cid")
     echo "Keycloak cluster verified: browser-node and admin-node joined; shared issuer"
 fi
 echo "Disposable Keycloak is ready for authorization code + PKCE (S256), RS256"
@@ -232,6 +265,10 @@ if [[ -n "$peer" ]]; then
     if [[ ${TEI_LIVE_MERGE:-} == 1 ]]; then
         [[ $(uptime_pair) == "$started" ]] || { echo "Keycloak restarted" >&2; exit 1; }
         echo "Both original Keycloak processes retained their start times and restart counts"
+    fi
+    if [[ ${TEI_PERSISTENT:-} == 1 ]]; then
+        [[ $(membership "$cid") == "$initial_view" ]] || { echo "changed generation during early refusal" >&2; exit 1; }
+        echo "Same generation before and after all revocations: $initial_view"
     fi
     echo "Both nodes still report the same two members"
 fi
