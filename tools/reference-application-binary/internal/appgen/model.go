@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"text/template"
 	"time"
 
+	"tei/internal/sourceindex"
+	"tei/internal/workspace"
 	"tei/tools/reference-application-binary/internal/teiparse"
 )
 
@@ -162,11 +165,18 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	if app == nil {
 		return nil, fmt.Errorf("application %q not found", applicationID)
 	}
+	revision, err := sourceRevision(workspaceRoot, world.Files)
+	if err != nil {
+		return nil, fmt.Errorf("source revision: %w", err)
+	}
+	if err := refuseUnsupportedMigrations(workspaceRoot, applicationID, world.Migrations); err != nil {
+		return nil, err
+	}
 
 	ctx := &GenerationContext{
 		SchemaVersion:    "tei.application-binary.generation/v0",
 		ApplicationID:    applicationID,
-		SourceRevision:   sourceRevision(workspaceRoot),
+		SourceRevision:   revision,
 		ModelRevision:    modelRevision(world),
 		GeneratorID:      "tei.support.application-binary",
 		GeneratorVersion: "0.1.0",
@@ -295,22 +305,15 @@ func expectedRowsOf(declaration string) (count int64, hasExpect, hasViolations b
 	return value, true, false
 }
 
-// tableNamePattern finds a CREATE TABLE's name.
-var tableNamePattern = regexp.MustCompile(`CREATE TABLE(?: IF NOT EXISTS)?\s+("[^"]+"|[A-Za-z_][A-Za-z0-9_$."]*)`)
+// tableNamePattern finds a CREATE TABLE's name, without the schema in front of
+// it: "main"."orders" is the table orders.
+var tableNamePattern = regexp.MustCompile(`CREATE TABLE(?: IF NOT EXISTS)?\s+(?:(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*)*("[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)`)
 
-// tablesCreatedBy lists the tables a schema step creates, keeping the name as
-// written and also its last segment so a schema-qualified name can be compared
-// with a database that ignores the qualification.
+// tablesCreatedBy lists the tables a schema step creates.
 func tablesCreatedBy(sql string) []string {
 	var tables []string
 	for _, match := range tableNamePattern.FindAllStringSubmatch(sql, -1) {
-		name := unquoteName(match[1])
-		if at := strings.LastIndex(name, "."); at >= 0 {
-			name = unquoteName(name[at+1:])
-		}
-		if name != "" {
-			tables = append(tables, name)
-		}
+		tables = append(tables, unquoteName(match[1]))
 	}
 	return tables
 }
@@ -469,29 +472,45 @@ func extractValidations(app *teiparse.Application) []Validation {
 	return validations
 }
 
-func sourceRevision(root string) string {
-	return "sha256:" + simpleDirFingerprint(root)
+// sourceRevision is the revision of the managed Source that `tei model catalog`
+// reports as its modelRevision. ModelRevision here is another value: what this
+// generator read. A file in read that the revision does not cover is refused: the
+// generated application would change with it while the revision stays the same.
+func sourceRevision(root string, read []string) (string, error) {
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		return "", err
+	}
+	index, err := workspace.BuildSourceIndexFromLoad(root, loaded)
+	if err != nil {
+		return "", err
+	}
+	covered := map[string]bool{}
+	for _, artifact := range index.Artifacts {
+		covered[artifact.Path] = true
+	}
+	var outside []string
+	for _, file := range read {
+		path, err := filepath.Rel(root, file)
+		if err != nil {
+			return "", err
+		}
+		if path = filepath.ToSlash(path); !covered[path] {
+			outside = append(outside, path)
+		}
+	}
+	if len(outside) != 0 {
+		return "", fmt.Errorf("the generator reads %s, but the Source does not include it; list its folder under sources in tei.workspace.yaml, spelled as shown here, or move the file out of the folders the generator reads (semantic, applications, queries, databases)", strings.Join(outside, ", "))
+	}
+	return sourceindex.ModelRevision(index), nil
 }
 
+// modelRevision hashes the world as JSON, which follows pointers; %+v prints the
+// address of a nested one, such as a Migration, instead of what it holds.
 func modelRevision(world *teiparse.World) string {
-	return "sha256:" + simpleStringFingerprint(fmt.Sprintf("%+v", world))
-}
-
-func simpleDirFingerprint(root string) string {
-	entries, _ := os.ReadDir(root)
-	var names []string
-	for _, e := range entries {
-		names = append(names, e.Name())
-	}
-	return simpleStringFingerprint(strings.Join(names, "\n"))
-}
-
-func simpleStringFingerprint(s string) string {
-	var h uint64
-	for i := 0; i < len(s); i++ {
-		h = h*31 + uint64(s[i])
-	}
-	return fmt.Sprintf("%016x", h)
+	content, _ := json.Marshal(world) // strings only, so it cannot fail
+	sum := sha256.Sum256(content)
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 func toGoType(id string) string {

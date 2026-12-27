@@ -191,7 +191,8 @@ func NewPlan(workspaceRoot, applicationID, patternID, target string) (*Plan, err
 	for _, a := range idx.Artifacts {
 		prints[a.Path] = a.Fingerprint
 	}
-	// The SQL file is not a Source Index artifact, so its bytes are bound here.
+	// The digest of the bound SQL is part of the revision on its own, whether or
+	// not the Source Index lists the file.
 	p.SourceRevision = indexRevision(idx, "\nsql:"+p.SourceSQLSHA256)
 	seen := map[string]bool{}
 	for _, r := range idx.References {

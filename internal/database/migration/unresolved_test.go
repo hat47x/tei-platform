@@ -14,7 +14,8 @@ import (
 func TestRenderRejectsUnresolvedSchemaDiff(t *testing.T) {
 	diff := unresolvedDiff()
 	_, err := migration.Render(environment.ProviderPostgres, diff)
-	if err == nil || !strings.Contains(err.Error(), "fully resolved schema diff") {
+	if err == nil || !strings.Contains(err.Error(), "fully resolved schema diff") ||
+		!strings.Contains(err.Error(), `index customers_lower_name_idx on public.customers: index.keys[0].expression: the mapping states "lower(name)", the database has "lower((name)::text)"`) {
 		t.Fatalf("err=%v", err)
 	}
 }
@@ -22,7 +23,8 @@ func TestRenderRejectsUnresolvedSchemaDiff(t *testing.T) {
 func TestPlanRejectsUnresolvedSchemaDiff(t *testing.T) {
 	diff := unresolvedDiff()
 	_, err := migration.Plan("20260901_001", core.MustCanonicalID("sales_core"), "fp-1", diff, environment.ProviderPostgres)
-	if err == nil || !strings.Contains(err.Error(), "fully resolved schema diff") {
+	if err == nil || !strings.Contains(err.Error(), "fully resolved schema diff") ||
+		!strings.Contains(err.Error(), `index customers_lower_name_idx on public.customers: index.keys[0].expression: the mapping states "lower(name)", the database has "lower((name)::text)"`) {
 		t.Fatalf("err=%v", err)
 	}
 }
