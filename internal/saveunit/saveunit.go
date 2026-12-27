@@ -692,6 +692,11 @@ func (s *Saver) attemptSave(ctx context.Context, unit *SaveUnit, plan *PlanResul
 
 	if err := tx.Commit(ctx); err != nil {
 		_ = tx.Rollback(ctx)
+		// The transaction knows that nothing was stored only when it says so.
+		var refused *SaveError
+		if errors.As(err, &refused) {
+			return NewSaveResultBuilder().BuildPtr(), refused
+		}
 		return NewSaveResultBuilder().BuildPtr(), &SaveError{Code: "SAVE_TRANSACTION_COMMIT_FAILED", Message: err.Error(), Cause: err, EffectUnknown: true}
 	}
 
