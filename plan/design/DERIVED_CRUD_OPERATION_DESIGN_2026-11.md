@@ -175,7 +175,9 @@ sequenceDiagram
 | 保存した | 1行の確定まで終わった | 1行増える | なし | 200 `applied` |
 | 保存していない | 必須・キー・値の形が合わない | 変わらない | 項目を直して、もう一度押す | 送る前に画面で止める。または `INVALID_REQUEST`・`KEY_INCOMPLETE`・`INVALID_COMMAND_INPUT` |
 | 受け付けられなかった | 対象の権限がない、対象の権限を確かめられない、同じキーの行がある | この要求では増えない | 保存済みかを確かめてから決める | `COMMAND_UNAUTHORIZED`・`TARGET_PERMISSION_UNAVAILABLE`・`COMMAND_BUSINESS_DENIED` など |
-| 分からない | 応答が届かない、確定の成否が不明、理由を特定できない失敗。入口で断った時（セッション切れ・合言葉の不一致・操作の権限なし）も、今はここに入る | 不明（入口で断った時は変わらない） | 送り直さず、保存済みかを確かめる | `COMMAND_EFFECT_UNKNOWN`・`COMMAND_EXECUTION_FAILED`・`TIMEOUT`、応答なし、JSONでない401・403・503 |
+| 分からない | 応答が届かない、確定の成否が不明、理由を特定できない失敗、**画面が知らない拒否コード**。入口で断った時（セッション切れ・合言葉の不一致・操作の権限なし）も、今はここに入る | 不明（入口で断った時は変わらない） | 送り直さず、保存済みかを確かめる | `COMMAND_EFFECT_UNKNOWN`・`COMMAND_EXECUTION_FAILED`・`TIMEOUT`、応答なし、JSONでない401・403・503 |
+
+「受け付けられなかった」と答えるのは、書く前に断ったと分かっているコードだけである。どのコードがそうかは、[共通の分類](../../tools/reference-operation-result-display/README.md)を正本とし、画面の一覧がそれと食い違わないことを `TestTheEntryPageRefusesOnlyWhatIsAnsweredBeforeAWrite` で確かめる。後からコードが増えても、一覧に足すまでは「分からない」と答える。
 
 「受け付けられなかった」でも保存済みかを確かめてもらうのは、接続が切れた時に、ブラウザーが同じ要求を自分で送り直すことがあるためである。1回目で保存され、2回目が「同じキーがある」と断られた場合、画面に届くのは2回目の答えだけである。
 
@@ -248,6 +250,7 @@ sequenceDiagram
 | 必須の選ぶ項目が空でも、保存へ進む | 空のまま保存する | `TestDeclaredCreateStoresThePageValuesThroughTheHost`（必須の項目が空の場面） |
 | `immutable` の項目を、作成でも読取り専用にする | 必須なら1件も作れない | `TestTheNormalHostStartServesADeclaredCreatePage` |
 | 応答がない時に「保存していない」と答える | 保存済みなのに、もう一度送る | `TestTheNormalHostStartServesADeclaredCreatePage`（実Chromeの場面） |
+| 知らない拒否コードを「受け付けられなかった」と答える | 保存処理の後の失敗を、番号の重複か権限の問題だと案内する | `TestTheNormalHostStartServesADeclaredCreatePage`（実Chromeの場面） |
 | DBのエラーを、そのままログに書く | 人が入れた番号がログに残る | `TestTheNormalHostStartServesADeclaredCreatePage`（同じ番号の場面） |
 | 入力にない必須の属性を見ずに起動する | 必須の項目がNULLの行が増える | `TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart` |
 

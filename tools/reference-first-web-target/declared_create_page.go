@@ -123,13 +123,21 @@ func requiredAttribute(world ir.World, attribute core.CanonicalID) bool {
 // cannot read has an empty value, which would be saved as NULL, so it stops here.
 //
 // The browser may repeat a POST on its own when a connection closes, so only a
-// refusal decided from the request alone says that nothing was saved.
+// refusal decided from the request alone says that nothing was saved. A code that
+// is not listed as answered before a write leaves the result unknown.
 const declaredCreateScript = `
 const form = document.querySelector("form"), button = form.querySelector("button[data-capability]");
 const answer = document.createElement("p");
 answer.id = "create-answer";
 answer.setAttribute("role", "status");
 form.append(answer);
+const refusals = [
+  "COMMAND_NOT_DECLARED", "COMMAND_UNAUTHORIZED", "COMMAND_BUSINESS_DENIED", "COMMAND_RESOURCE_CONFLICT",
+  "COMMAND_EXECUTOR_UNAVAILABLE", "COMMAND_AUTHORIZER_UNAVAILABLE", "COMMAND_TRANSACTION_BEGIN_FAILED",
+  "COMMAND_PERIOD_CLOSED", "COMMAND_PERIOD_SCOPE_UNKNOWN", "COMMAND_PERIOD_SCOPE_UNAVAILABLE",
+  "COMMAND_PERIOD_STATE_UNAVAILABLE", "COMMAND_PERIOD_STATE_FAILED",
+  "SAVE_EXPECTED_STATE_CONFLICT", "TARGET_PERMISSION_UNAVAILABLE", "ENVIRONMENT_PREREQUISITE_MISMATCH"
+];
 const show = (state, text) => { answer.dataset.state = state; answer.textContent = text; };
 form.addEventListener("submit", event => event.preventDefault());
 button.addEventListener("click", async () => {
@@ -154,7 +162,7 @@ button.addEventListener("click", async () => {
       headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken}, body: JSON.stringify(body)
     });
     const read = await response.json();
-    if (read && (read.status !== "applied" || response.ok)) result = read;
+    if (read && response.ok === (read.status === "applied")) result = read;
   } catch (error) {}
   const code = result && result.code || "";
   if (result && result.status === "applied") {
@@ -162,7 +170,7 @@ button.addEventListener("click", async () => {
   } else if (result && result.status === "rejected" && ["INVALID_REQUEST", "KEY_INCOMPLETE", "INVALID_COMMAND_INPUT"].includes(code)) {
     show("not-saved", "保存していません。入力を直してください。" + (result.message || ""));
     button.disabled = false;
-  } else if (result && result.status === "rejected" && !["", "COMMAND_EXECUTION_FAILED", "TIMEOUT"].includes(code)) {
+  } else if (result && result.status === "rejected" && refusals.includes(code)) {
     show("refused", "受け付けられませんでした（" + code + "）。同じ番号がすでにあるか、権限がない場合があります。送り直す前に、保存済みかどうかを確かめてください。");
   } else {
     show("unknown", "保存できたかどうかを確認できません。送り直さずに、保存済みかどうかを確かめてください。");
