@@ -49,8 +49,8 @@ func alignedUpdateInputBindingWorld() ir.World {
 
 // TestDeclaredUpdateRefusesInputNameBoundToDifferentAttribute fixes the
 // measured projection defect: a Capability input named like one request field
-// was bound to another attribute, so the Host wrote that other attribute (and
-// checked its expected value). The names and attributes must be one identity.
+// was bound to another attribute, so the Host wrote that other attribute
+// while it compared the expected value with the stated one. The names and attributes must be one identity.
 func TestDeclaredUpdateRefusesInputNameBoundToDifferentAttribute(t *testing.T) {
 	world := alignedUpdateInputBindingWorld()
 	if _, err := DeriveDeclaredUpdate(world, "order_entry", "order_entry.update.sales.order"); err != nil {
