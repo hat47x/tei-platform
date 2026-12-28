@@ -124,7 +124,27 @@
 
 この決まりは、`saveunit`を使う保存（Commandと参照Host）のものである。Studioの書込み（`standardadapter`）は、DBのどのエラーにも`DERIVED_OPERATION_EXECUTION_FAILED`（結果不明、照会が先）と答える。制約違反（`23514`）でも同じことを、実DBで確かめた（[DSH-08の実測](https://github.com/hat47x/tei-platform/pull/9512#issuecomment-8136691613)）。二重の書込みは促さないが、何も書かれていないのに「結果が分からない」としか伝わらない。
 
-直し方は、[#9512](https://github.com/hat47x/tei-platform/pull/9512)の後の別のPR（[#9523](https://github.com/hat47x/tei-platform/pull/9523)、Draft）とした。書込みの部品が、文の失敗と、DBが番号で断ったCOMMITにだけ分類を付ける。入口は、標準の部品を包まずに組み込んだとHostが示したときだけ、その分類を読む。COMMITの返事を失った場合と、包んだ部品は、「結果不明」のままにする。`40001`と`40P01`も、Studioでは「結果不明」のままである。競合と答えるには、操作が競合の結末を宣言している必要があり、新規登録はそれを持たないからである。
+直し方は、[#9512](https://github.com/hat47x/tei-platform/pull/9512)の後の別のPR（[#9523](https://github.com/hat47x/tei-platform/pull/9523)、Draft）とした。書込みの部品が、文の失敗と、DBが番号で断ったCOMMITにだけ分類を付ける。入口は、標準の部品を包まずに組み込んだとHostが示したときだけ、その分類を読む。COMMITの返事を失った場合と、包んだ部品は、「結果不明」のままにする。`40001`と`40P01`も、#9523では「結果不明」のままである。競合と答えるには、操作が競合の結末を宣言している必要がある。新規登録はそれを持たない。更新と一括保存は持つので、下の決まりで競合にする。
+
+CLIの一括保存（`tei collection-save`）も、Studioと同じ部品で書く。断られたときの答えは、今は次のとおりで、呼び出し側が正しく分けられない（[CLAUDE-12の実測](https://github.com/hat47x/tei-platform/pull/8917#issuecomment-8143377818)、PostgreSQL 17、#9512と#9523を重ねた木。競合の行は、実DBの試験`TestTheCLIRunsACollectionSaveThroughTheStudioComposition`が固定している動き）。
+
+| 起きたこと | 今のCLI | 直した後 |
+| --- | --- | --- |
+| 保存した | 0、`updated` | 同じ |
+| 明細の集合が、読んだ時と違う（書いていない） | **0**、`ok: true`、結末は`conflict` | 1、`COMMAND_RESOURCE_CONFLICT` |
+| `40001`、`40P01`（書いていない） | 1、`COLLECTION_SAVE_FAILED` | 1、`COMMAND_RESOURCE_CONFLICT` |
+| 制約違反など、DBが番号で示した業務の拒否 | 1、`COLLECTION_SAVE_FAILED` | 1、`COMMAND_BUSINESS_DENIED` |
+| `40003`、返事の喪失、`P0001`など、分類の付かない失敗 | **1**、`COLLECTION_SAVE_FAILED` | 2、`COMMAND_EFFECT_UNKNOWN`、`effectUnknown: true` |
+
+害が大きいのは太字の2つである。終了コードだけを見るスクリプトは、競合で書かれなかった保存を「保存した」と読み、成否の分からない保存を「断られた」と読んで送り直す。
+
+**決めたこと（2026-12-28、暫定）。** 直した後の列は、[#8350の採用判断](https://github.com/hat47x/tei-platform/issues/8350#issuecomment-7642396749)（拒否と競合は1、結果不明は2）を、一括保存に当てはめたものである。新しいコードは足さない。
+
+- **分けるのは部品、写すのは入口。** `standardadapter`が、取り消しを確認できた`40001`と`40P01`を、操作の宣言にある競合の結末で返す。StudioもCLIも、その結末と分類を写すだけにする。CLIだけで番号を読むと、同じ保存の答えが入口で変わる。
+- **分類のない失敗は、結果不明と読む。** 「不明の印がなければ拒否」とは読まない。印の付け忘れが、二重の書込みになるからである。取引を始める前に部品が断る入力の誤りは、部品が業務の拒否と分類する。それまでは、書いていないのに結果不明と出る。
+- `ok`と終了コードの対応が変わるので、`tei.cli.collection-save`の版を上げる。
+
+直すのは[#8917](https://github.com/hat47x/tei-platform/pull/8917)の載せ直しで、#9512と#9523の後になる。#8917の今の差分は、COMMITの失敗をすべて結果不明とし、競合の0も直さないので、そのままでは使わない。
 
 **決めたこと（2026-12-26、[#9368](https://github.com/hat47x/tei-platform/issues/9368#issuecomment-8088203796)）。** TEIの保存は、接続の既定によらず同じ答えを返す。次の二つを必ず一緒に行う。
 
@@ -151,6 +171,8 @@ READ COMMITTEDでも、比較が守るのは比べた行だけである。別々
 
 - どの見出しにも属さない明細を変える間に、別の書き手がその明細を見出しへ付けた。`saveunit`を直接呼ぶと[起きる](https://github.com/hat47x/tei-platform/pull/9487#issuecomment-8096967588)。参照HostのHTTPでは、属する先のない明細の更新を、保存の前に`TARGET_OUT_OF_SCOPE`（403）で断る。これは範囲の確認であり、このロックの代わりではない。
 - 一括保存が、保存する見出しとは別の見出しにも属する明細を変えた。別の見出しはロックしない。
+
+見出しが2つある明細では、同時の保存が互いを待ち、片方が`40P01`で断られることがある。起きるのは、同じ見出しの表への関係が2つある場合（移動元と移動先など）と、1つの保存が複数の明細を別々の順で書く場合である。見出しの表が別々なら、宣言の順にロックするので起きない（[CLAUDE-12の実測](https://github.com/hat47x/tei-platform/pull/9487#issuecomment-8143377232)、各12回）。断られた保存は何も書いておらず、答えは上の競合になる。ロックの順をそろえる直しは、その形のデータを使う例が出るまで入れない。
 
 承認の後の変更を断る判定を足すときは、この2つも塞ぐ。明細の行をロックした後に、属する見出しを読み直す必要がある。
 
