@@ -6,7 +6,6 @@ import (
 	"html/template"
 	"io"
 	"sort"
-	"strings"
 )
 
 // destinationReadHTML is the self-contained page `tei view -environment
@@ -86,17 +85,7 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 {{end}}</tbody>
 </table>
 </div>
-{{else if not .Decisions}}<p class="empty">この行に答えはない。</p>{{end}}
-{{if .Decisions}}
-<div class="scroll">
-<table>
-<thead><tr><th>decision</th><th>outcome</th><th>answer</th><th>reason</th></tr></thead>
-<tbody>
-{{range .Decisions}}<tr><td>{{.Operator}}</td><td>{{.Outcome}}</td><td>{{.Answer}}</td><td>{{.Reason}}</td></tr>
-{{end}}</tbody>
-</table>
-</div>
-{{end}}
+{{else}}<p class="empty">この行に答えはない。</p>{{end}}
 {{end}}
 {{else}}<p class="empty">明細の行はない。</p>{{end}}
 {{if .RelationAnswers}}
@@ -146,16 +135,6 @@ type destinationReadRowPage struct {
 	Values       []browseReadPageCell
 	ValueColumns []string
 	Answers      []destinationReadAnswerPage
-	// Decisions are what each applied decision table made of this row, ordered
-	// by operator.
-	Decisions []destinationReadDecisionPage
-}
-
-type destinationReadDecisionPage struct {
-	Operator string
-	Outcome  string
-	Answer   string
-	Reason   string
 }
 
 type destinationReadAnswerPage struct {
@@ -220,7 +199,6 @@ func destinationReadPageOf(read destinationRead) destinationReadPage {
 			Values:       destinationReadValues(rowsByID[key], valueColumns),
 			ValueColumns: valueColumns,
 			Answers:      destinationReadAnswers(read.PerRow[key], read.PerRowUndecided[key]),
-			Decisions:    destinationReadDecisions(read.DecisionPerRow[key]),
 		})
 	}
 	page.RelationAnswers = destinationReadAnswers(read.PerRelation, read.PerRelationUndecided)
@@ -309,33 +287,6 @@ func destinationReadAnswers(answered, undecided map[string]string) []destination
 		})
 	}
 	return answers
-}
-
-// destinationReadDecisions orders one row's decisions by operator. The outcome
-// has its own cell, so an answer that happens to read "undecided" is not taken
-// for a row the decision could not answer.
-func destinationReadDecisions(decided map[string]destinationDecisionAnswer) []destinationReadDecisionPage {
-	decisions := make([]destinationReadDecisionPage, 0, len(decided))
-	for operator, decision := range decided {
-		var reasons []string
-		if len(decision.Rows) != 0 {
-			reasons = append(reasons, "rows "+joinDecisionRows(decision.Rows))
-		}
-		if len(decision.Unread) != 0 {
-			reasons = append(reasons, "not read: "+strings.Join(decision.Unread, ", "))
-		}
-		if len(decision.Missing) != 0 {
-			reasons = append(reasons, "no value: "+strings.Join(decision.Missing, ", "))
-		}
-		decisions = append(decisions, destinationReadDecisionPage{
-			Operator: operator,
-			Outcome:  decision.Outcome,
-			Answer:   decision.Answer,
-			Reason:   strings.Join(reasons, "; "),
-		})
-	}
-	sort.Slice(decisions, func(i, j int) bool { return decisions[i].Operator < decisions[j].Operator })
-	return decisions
 }
 
 func destinationReadAnswerClass(answer string) string {
