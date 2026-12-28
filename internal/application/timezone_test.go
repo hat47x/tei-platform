@@ -1,6 +1,9 @@
 package application
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestInstantInNamesTheOneInstantOrRefuses(t *testing.T) {
 	for _, tc := range []struct{ zone, value, want string }{
@@ -20,6 +23,10 @@ func TestInstantInNamesTheOneInstantOrRefuses(t *testing.T) {
 		got, err := InstantIn(tc.zone, tc.value)
 		if refused := tc.want == "" && tc.value != ""; got != tc.want || (err != nil) != refused {
 			t.Errorf("%s %s = %q, %v; want %q", tc.zone, tc.value, got, err, tc.want)
+		}
+		// The entrance returns the reason to the caller, so it never repeats the value.
+		if err != nil && strings.Contains(err.Error(), tc.value) {
+			t.Errorf("%s %s: %v repeats the value", tc.zone, tc.value, err)
 		}
 	}
 }
