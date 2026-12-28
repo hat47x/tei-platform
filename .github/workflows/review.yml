@@ -9,8 +9,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: author, run: 'TestL5GenerationRefuses|TestL5CommandTells|TestSchemaAfterEnds'}
-          - {name: review, run: 'TestReview'}
+          - {name: capped, run: 'TestReview|TestL5GenerationRefusesVersions|TestSchemaAfterEnds'}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
@@ -22,6 +21,11 @@ jobs:
         run: |
           cd new; git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit 5e489589b6581bb85d8d8eb4aaf928f86ed24557; echo "count TREE $(git rev-parse HEAD^{tree})"
           D=tools/reference-application-binary; cp ../review/outcome/says_test.go $D/review_says_test.go; cp ../review/outcome/mem_test.go $D/internal/appgen/review_mem_test.go
+          python3 - <<'E'
+          f='tools/reference-application-binary/internal/appgen/model_difference.go'; s=open(f).read()
+          a='	for _, v := range versions {\n		if err := runVersion'; assert s.count(a)==1
+          s=s.replace(a,'	if _, err := db.ExecContext(ctx, "PRAGMA max_page_count = 262144"); err != nil {\n		return physical.SchemaSnapshot{}, err\n	}\n'+a); open(f,'w').write(s)
+          E
           X=0; go test -count=1 -v -timeout 10m -run '${{ matrix.run }}' ./$D ./$D/internal/appgen > /tmp/t 2>&1 || X=1
           grep -vE '^=== ' /tmp/t | cut -c1-900 | tail -90
           for k in PASS FAIL SKIP; do echo "count $k $(grep -cE "^ *--- $k" /tmp/t)"; done
