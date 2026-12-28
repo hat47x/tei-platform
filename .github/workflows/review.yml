@@ -25,6 +25,6 @@ jobs:
           go build -o /tmp/cli ./$D/cmd/tei-application-binary
           left(){ echo "count LEFT $1 | dirs=$(ls -A $T | wc -l) MB=$(du -sm $T | cut -f1) | $(ls -A $T | tr '\n' ' ' | cut -c1-150)"; }
           run(){ n=$1; shift; s=$(date +%s); TMPDIR=$T /tmp/cli -workspace $GITHUB_WORKSPACE/reference/workspace -application order_entry "$@" > /tmp/o 2>/tmp/e; x=$?; echo "count RUN $n exit=$x sec=$(($(date +%s)-s)) $(tail -c 300 /tmp/e | tr "\n" " ")"; left "$n"; }
-          T=/tmp/f; mkdir $T; export TEI_APPGEN_SHARED_BUILD_CACHE=/tmp/shared; mkdir /tmp/shared; run "env-absolute-1" -binary /tmp/b5; run "env-absolute-2" -binary /tmp/b6; echo "count SHARED MB=$(du -sm /tmp/shared | cut -f1)"
+          cd $D; T=/tmp/f; mkdir $T; export TEI_APPGEN_SHARED_BUILD_CACHE=/tmp/shared; mkdir /tmp/shared; run "env-absolute-1" -binary /tmp/b5; run "env-absolute-2" -binary /tmp/b6; echo "count SHARED MB=$(du -sm /tmp/shared | cut -f1)"
           export TEI_APPGEN_SHARED_BUILD_CACHE=relcache; run "env-relative" -binary /tmp/b7; echo "count RELDIR $(ls -d relcache 2>/dev/null || echo none)"; rm -rf relcache
           unset TEI_APPGEN_SHARED_BUILD_CACHE
