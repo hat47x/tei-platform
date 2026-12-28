@@ -24,8 +24,8 @@ jobs:
           D=tools/reference-application-binary
           go build -o /tmp/cli ./$D/cmd/tei-application-binary
           left(){ echo "count LEFT $1 | dirs=$(ls -A $T | wc -l) MB=$(du -sm $T | cut -f1) | $(ls -A $T | tr '\n' ' ' | cut -c1-150)"; }
-          run(){ n=$1; shift; s=$(date +%s); TMPDIR=$T /tmp/cli -workspace reference/workspace -application order_entry "$@" > /tmp/o 2>/tmp/e; x=$?; echo "count RUN $n exit=$x sec=$(($(date +%s)-s)) $(tail -c 300 /tmp/e | tr "\n" " ")"; left "$n"; }
-          T=/tmp/a; mkdir $T; run "temp-source-1" -binary /tmp/b1; run "temp-source-2" -binary /tmp/b2
+          run(){ n=$1; shift; s=$(date +%s); TMPDIR=$T /tmp/cli -workspace $GITHUB_WORKSPACE/reference/workspace -application order_entry "$@" > /tmp/o 2>/tmp/e; x=$?; echo "count RUN $n exit=$x sec=$(($(date +%s)-s)) $(tail -c 300 /tmp/e | tr "\n" " ")"; left "$n"; }
+          cd $D; T=/tmp/a; mkdir $T; run "temp-source-1" -binary /tmp/b1; run "temp-source-2" -binary /tmp/b2
           T=/tmp/b; mkdir $T; run "failing-build" -binary /tmp/b3 -platform plan9/nope
           T=/tmp/c; mkdir $T; run "explicit-out" -out $T/out -binary /tmp/b4; rm -rf $T/out; left "after-removing-out"
-          T=/tmp/d; mkdir $T; TMPDIR=$T go test -count=1 -run '^TestBuildCreatesRunnableBinary$' ./$D >/tmp/t 2>&1; echo "count TEST exit=$? $(grep -E '^(ok|FAIL)' /tmp/t | head -1)"; left "after-go-test"
+          cd $GITHUB_WORKSPACE; T=/tmp/d; mkdir $T; TMPDIR=$T go test -count=1 -run '^TestBuildCreatesRunnableBinary$' ./$D >/tmp/t 2>&1; echo "count TEST exit=$? $(grep -E '^(ok|FAIL)' /tmp/t | head -1)"; left "after-go-test"
