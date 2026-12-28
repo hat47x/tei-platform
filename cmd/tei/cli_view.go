@@ -610,6 +610,62 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return fail("VIEW_FAILED", err.Error(), 1)
 		}
+		if kind == application.PatternReference {
+			if *format != "text" && *format != "json" {
+				return fail("INVALID_ARGUMENT",
+					fmt.Sprintf("view -environment on a reference Pattern supports -format text or json, not %q", *format), 2)
+			}
+			read, err := readReferenceRows(
+				loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID),
+				core.CanonicalID(*environmentID), values,
+			)
+			if errors.Is(err, errViewEnvironmentInput) {
+				return fail("INVALID_ARGUMENT", err.Error(), 2)
+			}
+			if err != nil {
+				return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+			}
+			report.OK = true
+			report.Result = read
+			if *format == "json" {
+				return writeViewReport(out, report, 0)
+			}
+			return writeReferenceReadText(out, read)
+		}
+		if order, _ := lookupOutputs(loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID)); len(order) > 0 {
+			if *format != "text" && *format != "json" && *format != "html" {
+				return fail("INVALID_ARGUMENT",
+					fmt.Sprintf("view -environment on a record Pattern supports -format text, json or html, not %q", *format), 2)
+			}
+			var typed map[string]string
+			if *format == "html" {
+				// The page is drawn again with what the user typed; the other formats answer the key only.
+				values, typed = splitTypedItems(loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID), values)
+			}
+			proposal, err := readLookupProposal(
+				loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID),
+				core.CanonicalID(*environmentID), values, *format == "html",
+			)
+			if errors.Is(err, errViewEnvironmentInput) {
+				return fail("INVALID_ARGUMENT", err.Error(), 2)
+			}
+			if err != nil {
+				return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+			}
+			if *format == "html" {
+				code, err := writeLookupProposalHTML(out, loaded.World, proposal, values, typed)
+				if code == 1 {
+					return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+				}
+				return code, err
+			}
+			report.OK = true
+			report.Result = proposal
+			if *format == "json" {
+				return writeViewReport(out, report, 0)
+			}
+			return writeLookupProposalText(out, proposal)
+		}
 		if kind == application.PatternBrowse {
 			browse, err := readBrowseRows(
 				loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID),
@@ -644,7 +700,11 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 				}
 				return writeReadMedium(out, document, *root, *format, layout, *reportIssuedAt, reportmedia.XLSXTemplatePlace(*reportTemplatePlace))
 			}
-			return writeBrowseReadText(out, browse)
+			// The text writer returns a byte count, not an exit status.
+			if _, err := writeBrowseReadText(out, browse); err != nil {
+				return 2, err
+			}
+			return 0, nil
 		}
 		result, err := readEnvironmentRowsWithDecisionTables(
 			loaded, core.CanonicalID(*applicationID), core.CanonicalID(*patternID),
@@ -1099,6 +1159,9 @@ func writeViewText(out io.Writer, view applicationview.View) (int, error) {
 			if item.Lookup != nil {
 				line += fmt.Sprintf(" lookup %s (%s) -> %s : %s",
 					item.Lookup.Pattern, item.Lookup.Kind, item.Lookup.TargetAttribute, item.Lookup.TargetType)
+				for _, output := range item.Lookup.Outputs {
+					line += fmt.Sprintf(" output %s -> %s", output.SourceAttribute, output.Item)
+				}
 			}
 			if _, err := fmt.Fprintln(out, line); err != nil {
 				return 2, err

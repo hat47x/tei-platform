@@ -6,9 +6,10 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/database"
 	"tei/internal/database/migration"
 	"tei/internal/environment"
-	"tei/internal/workspace"
+	"tei/internal/ir"
 	"tei/tools/reference-application-binary/internal/teiparse"
 )
 
@@ -18,19 +19,20 @@ import (
 // runs them in that order, and reads neither parent nor based-on. A version with
 // no SQLite step is left alone: the generated migrate names and refuses it.
 // carried is what goes into the generated migrate. It comes from another reader
-// than the Source checked here, so the two must say the same.
-func refuseUnsupportedMigrations(workspaceRoot, applicationID string, carried []*teiparse.Migration) error {
-	loaded, err := workspace.Load(workspaceRoot)
-	if err != nil {
-		return err
-	}
+// than the Source checked here, so the two must say the same. It returns the
+// database of the SQLite versions, or no ID when there is no such version.
+func refuseUnsupportedMigrations(world ir.World, applicationID string, carried []*teiparse.Migration) (core.CanonicalID, error) {
 	uses := map[core.CanonicalID]bool{}
-	for _, app := range loaded.World.Applications {
+	for _, app := range world.Applications {
 		if strings.EqualFold(string(app.ID), applicationID) {
 			for _, required := range app.Databases {
 				uses[required.TargetDatabase] = true
 			}
 		}
+	}
+	managed := map[core.CanonicalID]bool{}
+	for _, db := range world.Databases {
+		managed[db.ID] = db.Ownership == database.OwnershipManagedHere
 	}
 	order := map[migration.StepKind]int{migration.StepSchema: 1, migration.StepData: 2, migration.StepVerify: 3}
 	carriedByID := map[string]*teiparse.Migration{}
@@ -39,12 +41,12 @@ func refuseUnsupportedMigrations(workspaceRoot, applicationID string, carried []
 			continue
 		}
 		if carriedByID[c.ID] != nil {
-			return fmt.Errorf("migration %s: the generator reads more than one SQLite version with this ID under databases/", c.ID)
+			return "", fmt.Errorf("migration %s: the generator reads more than one SQLite version with this ID under databases/", c.ID)
 		}
 		carriedByID[c.ID] = c
 	}
 	var first *migration.Definition
-	for i, m := range loaded.World.Migrations {
+	for i, m := range world.Migrations {
 		sqlite, ordered, last := false, true, 0
 		for _, step := range m.Steps {
 			if step.SQL == nil {
@@ -57,8 +59,8 @@ func refuseUnsupportedMigrations(workspaceRoot, applicationID string, carried []
 		if !sqlite {
 			continue
 		}
-		refuse := func(reason string) error {
-			return fmt.Errorf("migration %s of database %s: %s", m.ID, m.Database, reason)
+		refuse := func(reason string) (core.CanonicalID, error) {
+			return "", fmt.Errorf("migration %s of database %s: %s", m.ID, m.Database, reason)
 		}
 		switch {
 		case !ordered:
@@ -71,21 +73,26 @@ func refuseUnsupportedMigrations(workspaceRoot, applicationID string, carried []
 			return refuse(fmt.Sprintf("application %s does not use this database", applicationID))
 		case first != nil && first.Database != m.Database:
 			return refuse(fmt.Sprintf("the generated migrate opens one database, and version %s is for database %s", first.ID, first.Database))
+		case !managed[m.Database]:
+			return refuse("this Source only observes the database; its owner changes it")
 		}
 		if c := carriedByID[m.ID]; c == nil || !carriesTheDeclaredSteps(c, m) {
 			return refuse("the generator does not read the same steps as TEI does; write each step header as `data sql sqlite {` on its own line, and no SQL line that starts with a word of the declaration such as database or recovery")
 		}
 		delete(carriedByID, m.ID)
 		if first == nil {
-			first = &loaded.World.Migrations[i]
+			first = &world.Migrations[i]
 		}
 	}
 	for _, c := range carried {
 		if carriedByID[c.ID] != nil {
-			return fmt.Errorf("migration %s: the generator reads this SQLite version, but TEI does not; keep a version in databases/<database>/migrations/<version>/migration.tei and write its dialect as sqlite, in lower case", c.ID)
+			return "", fmt.Errorf("migration %s: the generator reads this SQLite version, but TEI does not; keep a version in databases/<database>/migrations/<version>/migration.tei and write its dialect as sqlite, in lower case", c.ID)
 		}
 	}
-	return nil
+	if first == nil {
+		return "", nil
+	}
+	return first.Database, nil
 }
 
 // carriesTheDeclaredSteps compares a version the generated migrate would run
