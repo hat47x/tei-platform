@@ -1316,6 +1316,40 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 			t.Fatalf("a Host that could not decide: status=%d body=%s rows=%s", got.status, got.raw, stored())
 		}
 		confirmError = nil
+		base := map[string]any{"note_code": "G-1", "urgent": "true", "due": "", "weight": "", "memo": "", "seen": ""}
+		post := func(subject string, change map[string]any) shelfAnswer {
+			t.Helper()
+			sent := map[string]any{}
+			for name, value := range base {
+				sent[name] = value
+			}
+			for name, value := range change {
+				if sent[name] = value; value == omitted {
+					delete(sent, name)
+				}
+			}
+			return shelfPost(t, appRoute, sessionKey, csrfIssuer, subject, sent)
+		}
+		refused("the name of a column the create does not take", post("editor", map[string]any{"written_by": "x"}), http.StatusUnprocessableEntity, "INVALID_REQUEST", "")
+		refused("the attribute name instead of the item", post("editor", map[string]any{"noteCode": "G-1", "note_code": omitted}), http.StatusUnprocessableEntity, "INVALID_REQUEST", "")
+		refused("the full attribute name", post("editor", map[string]any{"sales.shelf_note.memo": "x"}), http.StatusUnprocessableEntity, "INVALID_REQUEST", "")
+		refused("a reserved name", post("editor", map[string]any{"workspaceRevision": "r1"}), http.StatusUnprocessableEntity, "INVALID_REQUEST", "")
+		refused("a required item is missing", post("editor", map[string]any{"urgent": omitted}), http.StatusUnprocessableEntity, "INVALID_REQUEST", "")
+		refused("the key is empty", post("editor", map[string]any{"note_code": ""}), http.StatusUnprocessableEntity, "KEY_INCOMPLETE", "")
+		if err := os.WriteFile(authzPath, withoutRule, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		refused("no rule for this create", post("editor", nil), http.StatusForbidden, "COMMAND_UNAUTHORIZED", "")
+		if err := os.WriteFile(authzPath, granted, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		run(`update public.note_permission set enabled = false`)
+		refused("revoked for this target", post("editor", nil), http.StatusForbidden, "COMMAND_UNAUTHORIZED", "")
+		run(`update public.note_permission set enabled = true`)
+		if got := post("editor", nil); got.status != http.StatusOK || got.answer.Status != "applied" || stored() != "G-1|t|null|null|[]|null|db" {
+			t.Fatalf("the same request with nothing wrong: status=%d body=%s rows=%s", got.status, got.raw, stored())
+		}
+		refused("the same number again", post("editor", nil), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "G-1|t|null|null|[]|null|db")
 		inABrowser(t, app)
 	})
 }
