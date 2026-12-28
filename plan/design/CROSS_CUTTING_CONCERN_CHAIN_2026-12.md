@@ -40,7 +40,7 @@
 3. 保護対象は**ちょうど1回**実行する。貢献には保護対象を実行する手段を渡さない。
 4. Commitする。Commit失敗は効果不明（`LookupFirst`）として返し、Observerは`skipped-unresolved`にする。Commit後のRollback失敗は`rollback-failed`として別事実を残す。Beginが取引を返さない（nil・型付きnil）場合は、宣言した境界を守れないため操作の前に拒否する。
 5. `after-effect`のObserverを宣言順に実行する。Observerは確定済みの効果を書き換えられない。必須Observerの失敗は`CONCERN_OBSERVER_FAILED`/`LookupFirst`で返し、効果は既知として`EffectUnknown=false`。任意Observerも、効果不明なら`CONCERN_OBSERVER_UNRESOLVED`で停止する。
-6. 記録を、最後にまとめてSinkへ渡す。`Engine.Run`を直接呼ぶ側には、記録が必ず`Result.Records`でも返る。Commandへの組込み（`commandwrap`）では返らない（3.1）。必須記録のSink失敗は`CONCERN_RECORD_FAILED`（`LookupFirst`、Commit未観測なら効果不明）で返し、元の失敗は原因鎖に残す。
+6. 記録を、最後にまとめてSinkへ渡す。`Engine.Run`を直接呼ぶ側には、記録が必ず`Result.Records`でも返る。Commandへの組込み（`commandwrap`）では、必須記録のSink失敗のときだけ、エラーに載って返る（3.1）。必須記録のSink失敗は`CONCERN_RECORD_FAILED`（`LookupFirst`、Commit未観測なら効果不明）で返し、元の失敗は原因鎖に残す。
 
 失敗分類は既存[`internal/failure`](../../internal/failure/failure.go)を再利用する。分類済みの失敗はその`Kind`・再試行方針・効果不明マーカーを保つ（**Observer失敗は効果不明の有無にかかわらず「効果確定後の観測失敗」として技術的失敗に寄せる**）。未分類エラーは技術的失敗であり業務拒否ではない。任意貢献が未分類エラーと未宣言のDelivery語を同時に返す場合も、不確実性を消してwarnへ流さない。
 
@@ -50,7 +50,9 @@
 
 保存の結果と、記録が残ったかどうかは、別の事実である。保存の結果は照会で閉じる（[共通の失敗モデル 2.4](UNIFIED_FAILURE_MODEL_2026-11.md#24-書いていないと言えるのは取引の全体を知る層だけ)）。照会で「確定した」と分かっても、記録は欠けたままである。記録を埋めるために、業務操作を送り直さない。
 
-欠けた記録の中身は、後から取り戻せるとは限らない。`commandwrap`は、記録を呼出し側へ返さない。`command.Result`に記録を載せる欄がないためである。Sinkが失敗すると、効果の前の記録も後の記録も一緒に失われる。
+Sinkが失敗すると、効果の前の記録も後の記録も一緒に保存されない。`CONCERN_RECORD_FAILED`のエラー（`*concern.Error`）は、その記録を`Records`に載せて返す。`commandwrap`で組み込んでも、呼出し側は`errors.As`で取り出し、別の場所へ保存できる。エラーの文面には含めない。
+
+ただし、**取り戻せるのは、エラーを受け取った呼出し側が動いている間だけである。** 答えを返す前にプロセスが止まれば失われる。宣言した更新のHTTPの入口は、記録を応答にもログにも出さない。入口まで戻ってからでは取り出せないので、`command.Invoker`か`commandwrap.Executor`を包むHostの部品で取り出して保存する。Sinkが成功したときと、必須でない記録だけが残せなかったときは、`commandwrap`は記録を返さない。
 
 そのため、記録がどこまで要るかで、置き場所を選ぶ。
 
@@ -63,7 +65,9 @@
 | --- | --- |
 | 記録が残らなかったので、同じ操作をもう一度送る | 確定した保存が二重になる |
 | 照会で「確定した」と分かったので、正常に終わったと扱う | 監査の欠けに、誰も気づかない |
-| `before-effect`の監査も、Sinkだけに任せる | Sinkが失敗すると、試みたことも残らない |
+| `before-effect`の監査も、Sinkだけに任せる | Sinkが失敗し、呼出し側も止まると、試みたことも残らない |
+| 残せなかった記録を、エラーに載せずに捨てる | 呼出し側が動いていても、保存し直せない（`TestTheAdapterMapsANewRecordsSinkIntoACommandFailureWhenTheEffectMayExist`） |
+| 残せなかった記録を、HTTPの応答かHostのログに出す | 業務の値が、読む権限のない人に見える（`TestTheHostKeepsAnUnstoredRecordInside`） |
 
 どの操作に「欠けることを許さない」を求めるかは、操作ごとの要求で決める。ここでは決めない。
 
