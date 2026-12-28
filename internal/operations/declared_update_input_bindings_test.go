@@ -598,4 +598,8 @@ func TestWithoutBindingsTheCapabilityStillLimitsTheRequest(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "input extra is not a Key or client-mutable field") {
 		t.Fatalf("an input no request can carry was not refused: %v", err)
 	}
+	_, err = DeriveDeclaredUpdate(updateInputBindingWorld(nil, nil), "order_entry", operation)
+	if err == nil || !strings.Contains(err.Error(), "is not an input of Capability") {
+		t.Fatalf("a Capability without inputs was not refused: %v", err)
+	}
 }
