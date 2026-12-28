@@ -151,7 +151,7 @@ sequenceDiagram
   | 版が違う | 409 | 同上 | `row-version` | 読み直してから、改めて決める |
   | 版は同じで、変える項目の読んだ値が違う | 409 | 同上 | `expected-state` | 同上 |
 
-  要求には、**変えない項目も含めて、変えられる項目をすべて入れる**。Commandは、Capabilityが宣言した入力をすべて求めるためである。公開文書（`operation-api`）も、その項目と、`expected` の中の同じ項目を必須と書く。2項目のうち片方だけ読んだ値が違う時も、両方書かない。成功した要求をもう一度送ると、版が進んでいるので `row-version` で断る。生成したアプリから実PostgreSQLまでを、`TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp` の `a refusal says why and writes nothing` が、この表から手で書いた期待値で確かめる。
+  要求には、**変えない項目も含めて、変えられる項目をすべて入れる**。Commandは、Capabilityが宣言した入力をすべて求めるためである。公開文書（`operation-api`）も、その項目と、`expected` の中の同じ項目を必須と書く。2項目のうち片方だけ読んだ値が違う時も、両方書かない。値を変えた要求をもう一度送ると、版が進んでいるので `row-version` で断る。何も変えなかった要求は、もう一度送っても `applied` になる。生成したアプリから実PostgreSQLまでを、`TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp` の `a refusal says why and writes nothing` が、この表から手で書いた期待値で確かめる。
 
   状態を変える操作が、ほかの項目も変えられる時（承認と同時に受注日を直すなど）も、その項目は同じ決まりに従う。**状態は、新しい値も読んだ値も要求に入れない。** 移る前と後の状態は宣言から決まるためで、入れた要求は400 `INVALID_REQUEST` で断る。移る前の状態でない行は、版が合っていても `expected-state` で断る。`TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp` の `an approval that also changes the day` で確かめる。
 
@@ -159,7 +159,7 @@ sequenceDiagram
 
   | 項目 | 値 |
   | --- | --- |
-  | `status`（必ずある） | `applied`＝書いた、`rejected`＝この要求では何も書いていない、`unknown`＝分からないので、行を読んでから決める |
+  | `status`（必ずある） | `applied`＝行は送った値になっている（すべて保存値と同じだった時は、書かずにこう答え、版は進まない）、`rejected`＝この要求では何も書いていない、`unknown`＝分からないので、行を読んでから決める |
   | `code`・`message` | 断った理由の符号と説明 |
   | `conflict` | 行が違っていた時の種類。上の表の3つと、生成元の版が違う時の `workspace-revision` |
 

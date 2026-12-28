@@ -861,7 +861,7 @@ func hostAnswerSchema() map[string]any {
 	return apiObjectSchema(map[string]any{
 		"status": map[string]any{
 			"type": "string", "enum": []string{"applied", "rejected", "unknown"},
-			"description": "applied: the change is stored; rejected: this request stored nothing; unknown: read the row before deciding, do not resend",
+			"description": "applied: the row holds the values sent; rejected: this request stored nothing; unknown: read the row before deciding, do not resend",
 		},
 		"code":     text,
 		"conflict": map[string]any{"type": "string", "enum": []string{"missing", "row-version", "expected-state", "workspace-revision"}},

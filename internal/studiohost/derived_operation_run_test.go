@@ -5,14 +5,15 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"tei/internal/core"
-	"tei/internal/database/persistence"
-	"tei/internal/ir"
 	"tei/internal/operations"
+	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
+	"tei/internal/workspace"
 )
 
 // These tests fix what the Studio's derived-write entrance answers, using
@@ -467,9 +468,26 @@ func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
 // A save_collection states the version of its header, so a malformed one is
 // refused there as well.
 func TestAMalformedHeaderVersionIsRefusedForACollectionSave(t *testing.T) {
-	world := ir.World{Persistence: []persistence.Mapping{{SemanticData: "sales.order", VersionAttribute: "sales.order.revision"}}}
+	loaded, err := workspace.Load(filepath.Join("..", "..", "reference", "model-driven-pattern", "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := loaded.World
+	world.Persistence = slices.Clone(world.Persistence)
+	for i := range world.Persistence {
+		if world.Persistence[i].SemanticData == "school.course" {
+			world.Persistence[i].VersionAttribute = "school.course.revision"
+		}
+	}
+	// Two capabilities can save this set; the operation is derived for one.
+	for i, namespace := range world.Semantics {
+		world.Semantics[i].Capabilities = slices.DeleteFunc(slices.Clone(namespace.Capabilities), func(c semantic.Capability) bool {
+			return c.ID == "school.enrollment.save_all_direct"
+		})
+	}
+	operation := &operations.Operation{ID: "courses.save_collection.school.course", Kind: "save_collection", Target: "school.course"}
 	for text, refused := range map[string]bool{"abc": true, "": true, "3": false} {
-		failure := refuseMalformedVersion(world, &operations.Operation{Kind: "save_collection", Target: "sales.order"}, map[string]any{"expectedVersion": text})
+		failure := refuseMalformedVersion(world, "courses", operation, map[string]any{"expectedVersion": text})
 		if (failure != nil) != refused {
 			t.Errorf("%q: failure=%+v, want refused=%t", text, failure, refused)
 		}
