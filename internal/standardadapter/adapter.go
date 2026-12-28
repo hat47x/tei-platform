@@ -46,6 +46,7 @@ import (
 	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/operations"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 )
@@ -535,6 +536,12 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("build update for %s: %w", mapping.Table, err)
 	}
 	affected, err := a.exec(ctx, statement)
+	if saveunit.IsConcurrentAbort(err) {
+		return capabilityinvoke.BusinessResult{
+			Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
+			Outcome: conflictWord, Payload: map[string]any{"table": mapping.Table, "reason": concurrentAbortReason},
+		}, nil
+	}
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}

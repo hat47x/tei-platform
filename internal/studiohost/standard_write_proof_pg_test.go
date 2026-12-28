@@ -134,6 +134,28 @@ func TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgr
 			}
 		})
 	}
+	t.Run("a concurrent abort is the declared conflict", func(t *testing.T) {
+		for _, statement := range []string{
+			`drop trigger if exists dsh08_proof_immediate on public.orders`,
+			`drop trigger if exists dsh08_proof_deferred on public.orders`,
+			`create or replace function public.dsh08_proof_raise() returns trigger language plpgsql as $fn$ begin raise exception 'aborted' using errcode = '40001'; end $fn$`,
+			`create constraint trigger dsh08_proof_deferred after update on public.orders deferrable initially deferred for each row execute function public.dsh08_proof_raise()`,
+		} {
+			if _, err := writer.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
+		}
+		response := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order", map[string]any{
+			"sales.order.order_id": "1", "sales.order.status": "cancelled", "expected:sales.order.status": "open",
+		})
+		if !response.OK || response.Value == nil || response.Value.Outcome != "conflict" {
+			t.Fatalf("a serialization failure at COMMIT answered %+v (failure %+v), want the declared conflict", response.Value, response.Failure)
+		}
+		var status string
+		if err := reader.QueryRowContext(ctx, `select status from public.orders where order_id = 1`).Scan(&status); err != nil || status != "open" {
+			t.Fatalf("the row holds %q (%v), want open", status, err)
+		}
+	})
 	t.Run("collection_known_and_unknown_commit", func(t *testing.T) {
 		testProvenCollectionSave(t, dsn)
 	})

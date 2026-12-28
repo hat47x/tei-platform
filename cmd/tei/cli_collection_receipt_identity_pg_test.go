@@ -244,7 +244,7 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	recordB := record("op-a5a-empty", int64(9102), emptyDigestB)
 	code, out := collectionSave(t, recordB)
 	outcome, replayed := outcomeOf(t, out)
-	if code != 0 || outcome != "conflict" || replayed {
+	if code != 1 || outcome != "conflict" || replayed {
 		t.Fatalf("B reused A's operation identity: code=%d outcome=%q replayed=%v out=%s", code, outcome, replayed, out)
 	}
 	if linesOf(9101) != 0 || linesOf(9102) != 0 {
@@ -268,7 +268,7 @@ func TestTheReceiptIdentityNamesTheWholeTarget(t *testing.T) {
 	recordB2 := record("op-a5a-rows", int64(9202), readDigest("9202"), row)
 	code, out = collectionSave(t, recordB2)
 	outcome, replayed = outcomeOf(t, out)
-	if code != 0 || outcome != "conflict" || replayed {
+	if code != 1 || outcome != "conflict" || replayed {
 		t.Fatalf("B reused A's existed identity with different parent: code=%d outcome=%q replayed=%v out=%s", code, outcome, replayed, out)
 	}
 	if linesOf(9201) != 1 || linesOf(9202) != 0 {
