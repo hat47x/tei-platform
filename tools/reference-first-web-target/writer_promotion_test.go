@@ -92,7 +92,7 @@ func (p *writerProbe) promoteStale(t *testing.T, reject func(string)) {
 	t.Log("unapproved primary: Keycloak allowed 3/3, edge denied 3/3")
 	// Simulate trusted recovery approval outside the lost WAL history.
 	// Leave all stale rows in place to isolate the admission generation.
-	q := fmt.Sprintf(`update directory_clock set identity_origin='%s',generation=generation+1,admitted_at=generation+1
+	q := fmt.Sprintf(`update directory_clock set retired=true,identity_origin='%s',generation=generation+1,admitted_at=generation+1
  where identity_origin='%s' and generation=%d returning admitted_at`, next, old, epoch)
 	if fixtureSQL(t, "TEI_DIRECTORY", "directory", q) != fmt.Sprintf("%d\nUPDATE 1", epoch+1) {
 		t.Fatal("unexpected admission transition")

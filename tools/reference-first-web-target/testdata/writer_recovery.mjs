@@ -315,11 +315,11 @@ try {
       (await context.cookies(url.origin)).find(cookie => cookie.name === "tei_session")?.value;
     for (const action of ["logout", "disable"]) {
       assert.equal(await receive(), action + "-ready");
-      const active = [], dormant = [];
+      const active = [], dormant = [], combined = [];
       // Each probe has a separate real login. Only the active group makes
       // requests during disable, so the other cookies cannot be invalidated
       // as a side effect of a failed request during that interval.
-      for (const group of action === "disable" ? [active, dormant] : [active]) {
+      for (const group of action === "disable" ? (input.rollback ? [active, combined, dormant] : [active, dormant]) : [active]) {
         for (const body of [{pending:true}, {resume:true}, {acknowledge:true}]) {
           await fresh(input.relogin);
           await discover([attempt]);
@@ -340,7 +340,7 @@ try {
       const rejectAll = async (phase, group, status = 401) => {
         assert.equal(await receive(), phase);
         for (const session of group) {
-          if (group === dormant) await assertDormant(session);
+          if (group !== active) await assertDormant(session);
           const observed = session.page.waitForRequest(r =>
             r.method() === "POST" && r.url() === url.origin + endpoint);
           const result = await session.page.evaluate(async ({ endpoint, attempt, body }) => {
@@ -354,7 +354,7 @@ try {
           }, {endpoint, attempt, body: session.body});
           assert.deepEqual(result, {status, answer: {status: "rejected", code: "HOST_REFUSED"}});
           const request = await observed;
-          if (group === dormant) {
+          if (group !== active) {
             assert.equal(session.requests, 1);
             assert.deepEqual(request.postDataJSON(), session.body);
             const cookies = (await request.headerValue("cookie") || "").split(/;\s*/);
@@ -371,12 +371,13 @@ try {
       }
       await rejectAll(action, active);
       if (action === "disable") {
+        if (input.rollback) await rejectAll("combined", combined);
         await rejectAll("enable", active);
         await rejectAll("dormant", dormant);
       }
-      for (const session of [...active, ...dormant]) await session.context.close();
+      for (const session of [...active, ...combined, ...dormant]) await session.context.close();
     }
-    assert.equal(revokedPosts, input.partition ? 27 : input.inFlight ? 27 : 21);
+    assert.equal(revokedPosts, input.rollback ? 27 : input.partition ? 27 : input.inFlight ? 27 : 21);
   }
   const refused = ["peer", "wrong", "copied", ...(input.rebound ? ["moved"] : []), "denied"];
   for (const phase of refused) {

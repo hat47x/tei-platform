@@ -36,23 +36,27 @@ export TEI_OIDC_EDITOR_PASSWORD TEI_OIDC_VIEWER_PASSWORD TEI_OIDC_REDIRECT_URI
 image=$(docker build --quiet ./keycloak)
 unset TEI_OIDC_ADMIN_PORT TEI_WRITER_NODE TEI_PARTITION_NODE TEI_PARTITION_PEER TEI_PARTITION_TC TEI_LIVE_MERGE TEI_AUTHORITY_PORT TEI_PERSISTENT TEI_IDENTITY_FIXTURE
 unset TEI_STANDBY TEI_DIRECTORY TEI_WRITER_IDENTITY_DSN TEI_WRITER_DIRECTORY_DSN TEI_REPLAY_DSN
-unset TEI_PROMOTION
+unset TEI_PROMOTION TEI_ROLLBACK TEI_WRITER_WITNESS_DSN TEI_WRITER_PEER_DSN
 jdbc=jdbc:postgresql://identity-db:5432/identity
-standby= directory= publish=()
+witness= standby= directory= publish=()
 network= db= cid= peer= authority=
 cleanup() {
     if [[ -n "${TEI_WRITER_NODE:-}${TEI_PARTITION_NODE:-}" ]]; then docker unpause "$cid" >/dev/null 2>&1 || true; fi
-    for id in "$directory" "$standby" "$authority" "$peer" "$cid" "$db"; do
+    for id in "$directory" "$witness" "$standby" "$authority" "$peer" "$cid" "$db"; do
         if [[ -n "$id" ]]; then docker rm -fv "$id" >/dev/null 2>&1 || true; fi
     done
     if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null; fi
 }
 trap cleanup EXIT
-if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion]" >&2; exit 2; fi
+if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback]" >&2; exit 2; fi
 case "${1:-}" in
     "") cid=$(docker create --rm -p 127.0.0.1::8080 "$image" \
             start-dev --cache=local --import-realm) ;;
-    --two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion)
+    --two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback)
+        if [[ "$1" == --rollback ]]; then
+            export TEI_ROLLBACK=1
+            set -- --promotion
+        fi
         if [[ "$1" == --promotion ]]; then
             export TEI_PROMOTION=1
             jdbc='jdbc:postgresql://identity-db:5432,identity-next:5432/identity?targetServerType=primary&hostRecheckSeconds=0&connectTimeout=2'
@@ -155,7 +159,7 @@ PY
             authority=$(create_node management-fixture)
         fi
         unset POSTGRES_PASSWORD ;;
-    *) echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback]" >&2; exit 2 ;;
 esac
 # Stream a per-run realm into the disposable container. Never write credentials
 # to the checkout or pass them on the Docker command line.

@@ -41,7 +41,7 @@ func takeAuthorityFixture(t *testing.T) *authorityFixture {
 		network = name
 	}
 	f := &authorityFixture{primary, os.Getenv("TEI_REPLAY_DSN")}
-	for _, k := range []string{"TEI_WRITER_IDENTITY_DSN", "TEI_WRITER_DIRECTORY_DSN", "TEI_REPLAY_DSN"} {
+	for _, k := range []string{"TEI_WRITER_IDENTITY_DSN", "TEI_WRITER_DIRECTORY_DSN", "TEI_REPLAY_DSN", "TEI_WRITER_PEER_DSN", "TEI_WRITER_WITNESS_DSN"} {
 		t.Setenv(k, "")
 	}
 	return f
@@ -167,6 +167,8 @@ func (p *writerProbe) directoryOnly(t *testing.T, reject func(string)) {
 }
 
 func TestWriterAuthorityRequired(t *testing.T) {
+	t.Setenv("TEI_WRITER_PEER_DSN", "peer")
+	t.Setenv("TEI_WRITER_WITNESS_DSN", "witness")
 	t.Setenv("TEI_WRITER_IDENTITY_DSN", "identity")
 	t.Setenv("TEI_WRITER_DIRECTORY_DSN", "directory")
 	if _, err := configuredAuthority(false); err == nil {

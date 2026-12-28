@@ -2534,7 +2534,8 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	}
 	persistent := p.oidc != nil && os.Getenv("TEI_PERSISTENT") == "1"
 	partition := !persistent && p.oidc != nil && os.Getenv("TEI_PARTITION_NODE") != ""
-	initial := map[string]any{"partition": partition, "inFlight": inFlight, "url": p.appURL, "route": p.route, "rebound": p.reboundHost != ""}
+	rollback := os.Getenv("TEI_ROLLBACK") == "1"
+	initial := map[string]any{"rollback": rollback, "partition": partition, "inFlight": inFlight, "url": p.appURL, "route": p.route, "rebound": p.reboundHost != ""}
 	if p.oidc != nil {
 		initial["oidc"], initial["initial"], initial["peer"] = p.oidc, "editor", "viewer"
 	} else {
@@ -2900,7 +2901,18 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 			}
 			expect(p.selectedDB, true)
 			expect(p.otherDB, false)
-			if os.Getenv("TEI_PROMOTION") == "1" {
+			if rollback {
+				switch phase {
+				case "logout":
+					phase = "directory-rollback"
+				case "disable":
+					phase = "two-writers"
+				case "enable":
+					phase = "recovered-old"
+				case "dormant":
+					phase = "recovered-dormant"
+				}
+			} else if os.Getenv("TEI_PROMOTION") == "1" {
 				switch phase {
 				case "disable":
 					phase = "promoted-unapproved"
@@ -2919,6 +2931,9 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 				read(phase)
 				count := 3
 				if action == "disable" {
+					if rollback {
+						count += 3
+					}
 					count += 3 // Keep the second group idle until after re-enabling the account.
 				}
 				for i := 0; i < count; i++ {
@@ -2930,6 +2945,14 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 				expect(p.selectedDB, true)
 				expect(p.otherDB, false)
 				t.Logf("Keycloak %s: %d independent owner sessions listed the same attempt", phase, count)
+			}
+			if rollback && p.authorities != nil {
+				if action == "logout" {
+					p.testRollback(t, rejectSessions)
+				} else if action == "disable" {
+					p.testSplit(t, rejectSessions)
+				}
+				continue
 			}
 			if p.authorities != nil {
 				if action == "logout" {

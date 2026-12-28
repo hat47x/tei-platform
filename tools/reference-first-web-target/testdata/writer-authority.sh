@@ -6,13 +6,15 @@ start_authorities() {
         echo "host replication postgres $SUBNET scram-sha-256" >> "$PGDATA/pg_hba.conf"
         psql -U postgres -d identity -c "select pg_reload_conf()" >/dev/null'
     standby=$(PGPASSWORD="$POSTGRES_PASSWORD" docker run --rm -d --network "$network" \
-        --network-alias identity-next --user postgres -e PGPASSWORD -e NODE_ID="$(openssl rand -hex 16)" -p 127.0.0.1::5432 postgres:17.12-alpine sh -ec '
+        --label tei.writer-db=identity-peer --network-alias identity-next --user postgres -e PGPASSWORD -e NODE_ID="$(openssl rand -hex 16)" -p 127.0.0.1::5432 postgres:17.12-alpine sh -ec '
         pg_basebackup -h identity-db -U postgres -D "$PGDATA" -X stream -R
         chmod 700 "$PGDATA"
         exec postgres -D "$PGDATA" -c "cluster_name=$NODE_ID"')
     directory=$(docker run --rm -d --network "$network" -p 127.0.0.1::5432 \
         -e POSTGRES_PASSWORD -e POSTGRES_DB=directory postgres:17.12-alpine)
-    for node in "$directory" "$standby"; do
+    witness=$(docker run --rm -d --network "$network" -p 127.0.0.1::5432 --network-alias writer-marker \
+        -e POSTGRES_PASSWORD -e POSTGRES_DB=witness postgres:17.12-alpine)
+    for node in "$directory" "$standby" "$witness"; do
         for _ in {1..90}; do
             docker exec "$node" pg_isready -h 127.0.0.1 -U postgres >/dev/null && break
             sleep 1
@@ -32,6 +34,16 @@ CREATE VIEW writer_online AS
  WHERE u.enabled AND s.offline_flag='0';
 GRANT SELECT ON writer_online TO writer_reader;
 SQL
+    local stamp
+    stamp=$(openssl rand -hex 24)
+    docker exec -i "$witness" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d witness <<SQL
+CREATE ROLE clock_append LOGIN PASSWORD '$stamp';
+CREATE ROLE writer_reader LOGIN PASSWORD '$reader';
+CREATE TABLE revisions (issuer text, generation bigint, revision uuid NOT NULL,
+ PRIMARY KEY(issuer,generation));
+GRANT INSERT ON revisions TO clock_append;
+GRANT SELECT ON revisions TO writer_reader;
+SQL
     local origin
     origin=$(docker exec "$db" psql -XAt -U postgres -d identity -c "select current_setting('cluster_name')||':'||left(pg_walfile_name(pg_current_wal_insert_lsn()),8)")
     [[ $origin =~ ^[a-f0-9]{32}:[0-9A-F]{8}$ ]]
@@ -39,7 +51,30 @@ SQL
 CREATE ROLE writer_reader LOGIN PASSWORD '$reader';
 CREATE TABLE directory_clock (issuer text PRIMARY KEY, generation bigint NOT NULL,
  identity_origin text NOT NULL, admitted_at bigint NOT NULL CHECK (admitted_at BETWEEN 1 AND generation));
-INSERT INTO directory_clock VALUES ('$TEI_OIDC_ISSUER',1,'$origin',1);
+ALTER TABLE directory_clock ADD COLUMN retired boolean NOT NULL DEFAULT false, ADD COLUMN revision uuid NOT NULL;
+CREATE EXTENSION postgres_fdw;
+CREATE SERVER marker FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'writer-marker', dbname 'witness', connect_timeout '3');
+CREATE USER MAPPING FOR CURRENT_USER SERVER marker OPTIONS (user 'clock_append', password '$stamp');
+CREATE FOREIGN TABLE revision_sink (issuer text, generation bigint, revision uuid)
+ SERVER marker OPTIONS (schema_name 'public', table_name 'revisions');
+CREATE FUNCTION record_revision() RETURNS trigger LANGUAGE plpgsql AS \$\$
+BEGIN
+ IF TG_OP='UPDATE' THEN
+   IF NEW.issuer<>OLD.issuer OR NEW.generation<>OLD.generation+1 THEN
+     RAISE EXCEPTION 'unexpected clock transition';
+   END IF;
+   IF (NEW.identity_origin,NEW.retired,NEW.admitted_at) IS DISTINCT FROM
+      (OLD.identity_origin,OLD.retired,OLD.admitted_at) AND NEW.admitted_at<>NEW.generation THEN
+     RAISE EXCEPTION 'admission must retire old logins';
+   END IF;
+ END IF;
+ NEW.revision=gen_random_uuid();
+ INSERT INTO revision_sink VALUES(NEW.issuer,NEW.generation,NEW.revision);
+ RETURN NEW;
+END
+\$\$;
+CREATE TRIGGER record_clock BEFORE INSERT OR UPDATE ON directory_clock FOR EACH ROW EXECUTE FUNCTION record_revision();
+INSERT INTO directory_clock (issuer,generation,identity_origin,admitted_at) VALUES ('$TEI_OIDC_ISSUER',1,'$origin',1);
 CREATE TABLE directory_account (issuer text REFERENCES directory_clock, subject text, enabled boolean NOT NULL,
  generation bigint NOT NULL, PRIMARY KEY(issuer,subject));
 CREATE FUNCTION stamp_account() RETURNS trigger LANGUAGE plpgsql AS \$\$
@@ -57,8 +92,7 @@ SQL
     export TEI_WRITER_IDENTITY_DSN="postgres://writer_reader:$reader@$(docker port "$db" 5432/tcp)/identity?sslmode=disable"
     export TEI_WRITER_DIRECTORY_DSN="postgres://writer_reader:$reader@$(docker port "$directory" 5432/tcp)/directory?sslmode=disable"
     export TEI_REPLAY_DSN="postgres://writer_reader:$reader@$(docker port "$standby" 5432/tcp)/identity?sslmode=disable"
-    if [[ ${TEI_PROMOTION:-} == 1 ]]; then
-        export TEI_WRITER_IDENTITY_DSN="postgres://writer_reader:$reader@$(docker port "$db" 5432/tcp),$(docker port "$standby" 5432/tcp)/identity?sslmode=disable&connect_timeout=2"
-    fi
-    echo "Independent directory and physical identity standby ready"
+    export TEI_WRITER_PEER_DSN="$TEI_REPLAY_DSN"
+    export TEI_WRITER_WITNESS_DSN="postgres://writer_reader:$reader@$(docker port "$witness" 5432/tcp)/witness?sslmode=disable"
+    echo "Independent revision store, directory and physical identity standby ready"
 }
