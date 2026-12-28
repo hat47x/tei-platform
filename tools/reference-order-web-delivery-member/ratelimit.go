@@ -100,11 +100,19 @@ func (l *Limiter) Admit(principal string) Decision {
 		return Decision{Reason: "tier-rate", RetryAfter: retrySeconds(wait)}
 	}
 	l.mu.Unlock()
+	admitted := Decision{Admitted: true, Reason: "admitted", release: func() { <-l.slots }}
+	// A free slot is taken before the wait starts: once the timer has fired, a
+	// select over both picks at random and would shed a request that had a slot.
+	select {
+	case l.slots <- struct{}{}:
+		return admitted
+	default:
+	}
 	timer := time.NewTimer(l.cfg.AdmitWait)
 	defer timer.Stop()
 	select {
 	case l.slots <- struct{}{}:
-		return Decision{Admitted: true, Reason: "admitted", release: func() { <-l.slots }}
+		return admitted
 	case <-timer.C:
 		// A shed request did not use the quota; give the tokens back so the
 		// admitted rate is bounded by the slots, not eaten by shed requests.
