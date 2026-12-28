@@ -9,8 +9,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: main, ref: "ca7b5d4015d5fbf90b7d3bdfe566bf5412f6835e", merge: ""}
-          - {name: pr, ref: "7d0b035d8fa61d59c4d9c68d82d7e53a6e230149", merge: "ca7b5d4015d5fbf90b7d3bdfe566bf5412f6835e"}
+          - {name: main, ref: "1619583188835f16ba0b129bb9e477aa7d982b10", merge: ""}
+          - {name: pr, ref: "09f383ceffc310b4f95667ef3bf27e1b22fd59f7", merge: "1619583188835f16ba0b129bb9e477aa7d982b10"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {ref: "${{ matrix.ref }}", fetch-depth: 0}
@@ -28,4 +28,7 @@ jobs:
           cd $D; T=/tmp/a; mkdir $T; run "temp-source-1" -binary /tmp/b1; run "temp-source-2" -binary /tmp/b2
           T=/tmp/b; mkdir $T; run "failing-build" -binary /tmp/b3 -platform plan9/nope
           T=/tmp/c; mkdir $T; run "explicit-out" -out $T/out -binary /tmp/b4; rm -rf $T/out; left "after-removing-out"
+          T=/tmp/e; mkdir $T; export TEI_APPGEN_SHARED_BUILD_CACHE=/tmp/shared; mkdir /tmp/shared; run "env-absolute-1" -binary /tmp/b5; run "env-absolute-2" -binary /tmp/b6; echo "count SHARED MB=$(du -sm /tmp/shared | cut -f1)"
+          export TEI_APPGEN_SHARED_BUILD_CACHE=relcache; run "env-relative" -binary /tmp/b7; echo "count RELDIR $(ls -d relcache 2>/dev/null || echo none)"; rm -rf relcache
+          unset TEI_APPGEN_SHARED_BUILD_CACHE
           cd $GITHUB_WORKSPACE; T=/tmp/d; mkdir $T; TMPDIR=$T go test -count=1 -run '^TestBuildCreatesRunnableBinary$' ./$D >/tmp/t 2>&1; echo "count TEST exit=$? $(grep -E '^(ok|FAIL)' /tmp/t | head -1)"; left "after-go-test"
