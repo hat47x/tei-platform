@@ -249,12 +249,20 @@ func startVM(t *testing.T, c vmConfig) *vmProbe {
 			t.Fatal("guest boot timeout")
 		}
 	}
+	// TCG boot time can also diverge from the external issuer.
+	v.state(t, "PUT")
 	target, _ := url.Parse("http://127.0.0.1:" + edge)
 	v.next = &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
 		r.SetURL(target)
 		r.Out.Host = r.In.Host
 		r.Out.Header.Set("Fixture-Channel", v.channel)
 	},
+		ModifyResponse: func(r *http.Response) error {
+			if r.Request.URL.Path == "/callback" && r.StatusCode != 303 {
+				t.Logf("guest login callback status=%d", r.StatusCode)
+			}
+			return nil
+		},
 		Transport: &http.Transport{DisableKeepAlives: true}}
 	v.gate.Admit(v.next)
 	return v

@@ -41,8 +41,8 @@ const navigate = async (page, destination, user, renewed = false) => {
   // the login submission, the callback, or any application POST.
   const [document] = await Promise.all([
     page.waitForResponse(r => r.request().isNavigationRequest() &&
-      r.request().method() === "GET" && r.url() === destination.href, {timeout:45000}),
-    form.locator("#kc-login").click(),
+      r.request().method() === "GET" && r.url() === destination.href, {timeout: input.vm ? 90000 : 45000}),
+    form.locator("#kc-login").click(input.vm ? {timeout: 90000} : {}),
   ]);
   const from = document.request().redirectedFrom();
   assert.ok(from && new URL(from.url()).origin === destination.origin &&

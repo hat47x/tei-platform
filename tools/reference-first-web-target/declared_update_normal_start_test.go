@@ -2500,6 +2500,9 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 			timeout = 7 * time.Minute
 		}
 	}
+	if p.vm != nil {
+		timeout = 10 * time.Minute
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", filepath.Join("testdata", "writer_recovery.mjs"))
