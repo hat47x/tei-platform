@@ -378,6 +378,59 @@ func TestBrowsePatternReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 		}
 	})
 
+	// A status is text: 007 and 7 are two codes, and nothing in the value is
+	// read as SQL or trimmed.
+	t.Run("a text input selects the rows holding exactly that text", func(t *testing.T) {
+		statusWorkspace := filepath.Join(t.TempDir(), "workspace")
+		if err := os.CopyFS(statusWorkspace, os.DirFS(workspace)); err != nil {
+			t.Fatal(err)
+		}
+		queries := filepath.Join(statusWorkspace, "applications", "order-entry", "queries")
+		for file, change := range map[string][2]string{
+			"recent_orders.tei": {"input from std.datetime", "input status std.text"},
+			"recent_orders.sql": {"o.ordered_at >= :from", "o.status = :status"},
+		} {
+			text, err := os.ReadFile(filepath.Join(queries, file))
+			if err != nil || strings.Count(string(text), change[0]) != 1 {
+				t.Fatalf("%s does not hold %q once: %v", file, change[0], err)
+			}
+			if err := os.WriteFile(filepath.Join(queries, file), []byte(strings.Replace(string(text), change[0], change[1], 1)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Cleanup(func() { _, _ = db.Exec("update public.orders set status = 'draft'") })
+		if _, err := db.Exec("update public.orders set status = case order_id when 1001 then '007' when 1002 then '7' else '受付 済' end"); err != nil {
+			t.Fatal(err)
+		}
+		for status, want := range map[string]string{"007": "1001", "7": "1002", "受付 済": "1003", " 7": "", "7' OR '1'='1": ""} {
+			got := runCLIProcessWithStreams(t, binary, "view", "-workspace", statusWorkspace, "-application", "order_entry",
+				"-pattern", "order_entry.recent_orders", "-environment", "development", "-input", "status="+status, "-format", "json")
+			var report struct {
+				Result struct {
+					Rows []struct {
+						Key string `json:"key"`
+					} `json:"rows"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal([]byte(got.stdout), &report); got.code != 0 || err != nil {
+				t.Fatalf("status %q: code=%d err=%v %s", status, got.code, err, got.stdout)
+			}
+			var keys []string
+			for _, row := range report.Result.Rows {
+				keys = append(keys, row.Key)
+			}
+			if strings.Join(keys, ",") != want {
+				t.Errorf("status %q read orders %v, want %q", status, keys, want)
+			}
+			// A completed text read succeeds, with rows and without.
+			text := runCLIProcessWithStreams(t, binary, "view", "-workspace", statusWorkspace, "-application", "order_entry",
+				"-pattern", "order_entry.recent_orders", "-environment", "development", "-input", "status="+status)
+			if text.code != 0 || !strings.Contains(text.stdout, "rows ") {
+				t.Errorf("status %q as text: code=%d %s", status, text.code, text.stdout)
+			}
+		}
+	})
+
 	// Refusals must happen before the database is touched where they can, and
 	// must never be reported as an empty successful list.
 	t.Run("undeclared and missing inputs are refused", func(t *testing.T) {
