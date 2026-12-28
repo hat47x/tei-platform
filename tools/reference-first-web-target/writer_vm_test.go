@@ -427,3 +427,30 @@ func TestWriterGateConfiguration(t *testing.T) {
 		}
 	}
 }
+
+// Exercise only the anonymous login start, before any browser or save.
+// A cold TCG guest may need several seconds to establish its first DB link.
+func (v *vmProbe) checkStartup(t *testing.T, origin string) {
+	t.Helper()
+	v.ready(t, origin)
+	client := http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for i := 0; i < 5; i++ {
+		r, e := client.Get(origin + "/")
+		if e != nil {
+			t.Fatal("no private login response")
+		}
+		r.Body.Close()
+		gate, edge := v.state(t, "GET"), v.edge.state(t, "GET")
+		t.Logf("dual anonymous login start HTTP=%d gate forwarded=%d edge arrivals=%d listener=%d", r.StatusCode, gate.Calls, edge.Arrivals, edge.PID)
+		if r.StatusCode == 302 && len(r.Cookies()) == 1 && r.Cookies()[0].Name == "tei_login" && edge.PID != 0 {
+			v.edge.state(t, "PUT")
+			v.state(t, "PUT")
+			return
+		}
+		if r.StatusCode != 503 {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	t.Fatal("two guests not ready for interactive login")
+}

@@ -3200,6 +3200,9 @@ func (p *writerProbe) startOIDC(t *testing.T, configPath string) []byte {
 	if server.URL != origin {
 		t.Fatal("browser listener does not match registered redirect")
 	}
+	if p.vm != nil && p.vm.edge != nil {
+		p.vm.checkStartup(t, origin)
+	}
 	p.appURL = origin
 	p.oidc = map[string]string{"issuer": cfg.Session.Issuer, "editor": required("EDITOR_PASSWORD"), "viewer": required("VIEWER_PASSWORD")}
 	raw, err := json.Marshal(cfg)
