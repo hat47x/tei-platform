@@ -139,13 +139,13 @@ sequenceDiagram
   | --- | --- | --- | --- | --- |
   | ログインしていない | 401 | `HOST_REFUSED`（生成したアプリの答え） | — | ログインし直す |
   | 操作の権限がない、画面から送られた証拠（CSRF）がない | 403 | 同上 | — | 権限を確かめる。版や値の違いは知らせない |
-  | 版か、読んだ値を述べていない | 422 | `PRECONDITION_REQUIRED` | — | 読み直して、述べる |
-  | 版か、読んだ値が、その型として読めない | 400 | `INVALID_COMMAND_INPUT` | — | 読んだ文字列をそのまま送る |
+  | 版か、読んだ値を述べていない。送った項目と、読んだ値の項目が揃わない | 422 | `PRECONDITION_REQUIRED` | — | 読み直して、述べる |
+  | 変えられる項目が、読んだ値ごと抜けている。版か、読んだ値が、その型として読めない | 400 | `INVALID_COMMAND_INPUT` | — | 変えない項目も、読んだ文字列のまま両方に送る |
   | 行がない | 409 | `SAVE_EXPECTED_STATE_CONFLICT` | `missing` | 一覧から選び直す |
   | 版が違う | 409 | 同上 | `row-version` | 読み直してから、改めて決める |
   | 版は同じで、変える項目の読んだ値が違う | 409 | 同上 | `expected-state` | 同上 |
 
-  2項目を変えて片方だけ読んだ値が違う時も、両方書かない。成功した要求をもう一度送ると、版が進んでいるので `row-version` で断る。生成したアプリから実PostgreSQLまでを、`TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp` の `a refusal says why and writes nothing` が、この表から手で書いた期待値で確かめる。
+  要求には、**変えない項目も含めて、変えられる項目をすべて入れる**。Commandは、Capabilityが宣言した入力をすべて求めるためである。公開文書（`operation-api`）も、その項目と、`expected` の中の同じ項目を必須と書く。2項目のうち片方だけ読んだ値が違う時も、両方書かない。成功した要求をもう一度送ると、版が進んでいるので `row-version` で断る。生成したアプリから実PostgreSQLまでを、`TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp` の `a refusal says why and writes nothing` が、この表から手で書いた期待値で確かめる。
 - 参照実行（メモリ）は版を比べられないので、版を述べた要求を拒否する。
 - 振る舞いは `internal/standardadapter/declared_version_pg_test.go` が実PostgreSQLで固定する。
 

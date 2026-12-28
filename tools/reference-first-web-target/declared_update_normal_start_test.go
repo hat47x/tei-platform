@@ -516,9 +516,9 @@ func thePublishedUpdateRequestIsWhatTheHostTakes(t *testing.T) {
 		if _, err := db.Exec(`update public.order_lines set unit_price = 7, row_version = 1 where order_line_id = 3`); err != nil {
 			t.Fatal(err)
 		}
-		known := map[string]any{"order_line_id": "3", "expected": map[string]string{"unit_price": "7"}, "expectedVersion": "1"}
+		known := map[string]any{"order_line_id": "3", "unit_price": "25", "expected": map[string]string{"unit_price": "7"}, "expectedVersion": "1"}
 		// The generated application's route adds the Workspace revision.
-		body := map[string]any{"unit_price": "25", "workspaceRevision": "r1"}
+		body := map[string]any{"workspaceRevision": "r1"}
 		for _, name := range required {
 			body[name] = known[name]
 		}
@@ -688,14 +688,18 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 	normalStartWaitHTTP(t, "http://"+appAddress+"/healthz", 20*time.Second)
 
 	required, _, _ := publishedRequest(t, root, "public.order_lines", normalStartOperationID)
+	if got := strings.Join(required, " "); got != "expected expectedVersion line_number order_line_id unit_price" {
+		t.Fatalf("the document requires %q; the Host takes a request only with both items, also when one keeps its value", got)
+	}
 	type object = map[string]any
+	read := func(price, number string) object { return object{"unit_price": price, "line_number": number} }
 	// send posts what the document asks for, with the reading of the generated
-	// /identity route (key 3, unit price 0, version 1). The caller does not state a
+	// /identity route (key 3, unit price 0, line number 2, version 1). The caller does not state a
 	// Workspace revision; the generated operation.go adds its own.
 	send := func(subject string, csrf bool, change object) (int, webcomposition.DeclaredUpdateAnswer, string) {
 		t.Helper()
-		known := object{"order_line_id": "3", "expected": object{"unit_price": "0"}, "expectedVersion": "1"}
-		body := object{"unit_price": "25"}
+		known := object{"order_line_id": "3", "unit_price": "25", "line_number": "2", "expected": read("0", "2"), "expectedVersion": "1"}
+		body := object{}
 		for _, name := range required {
 			body[name] = known[name]
 		}
@@ -738,9 +742,6 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 		return response.StatusCode, answer, string(rawResponse)
 	}
 	const conflict = "SAVE_EXPECTED_STATE_CONFLICT"
-	number := func(value, read string) object {
-		return object{"unit_price": omitted, "line_number": value, "expected": object{"line_number": read}}
-	}
 	// The answers are written by hand from DERIVED_CRUD_OPERATION_DESIGN section 2.1.
 	t.Run("a refusal says why and writes nothing", func(t *testing.T) {
 		for _, c := range []struct {
@@ -755,16 +756,17 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 			{"no permission", "viewer", true, nil, http.StatusForbidden, "HOST_REFUSED", ""},
 			{"no permission and an old version", "viewer", true, object{"expectedVersion": "0"}, http.StatusForbidden, "HOST_REFUSED", ""},
 			{"no version", "editor", true, object{"expectedVersion": ""}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", ""},
+			{"an item left out with its value", "editor", true, object{"line_number": omitted, "expected": object{"unit_price": "0"}}, http.StatusBadRequest, "INVALID_COMMAND_INPUT", ""},
+			{"an item left out", "editor", true, object{"line_number": omitted}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", ""},
 			{"a version that is no counter", "editor", true, object{"expectedVersion": "x"}, http.StatusBadRequest, "INVALID_COMMAND_INPUT", ""},
 			{"no value that was read", "editor", true, object{"expected": object{}}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", ""},
-			{"a price that cannot be read", "editor", true, object{"expected": object{"unit_price": "x"}}, http.StatusBadRequest, "INVALID_COMMAND_INPUT", ""},
-			{"an integer that cannot be read", "editor", true, number("7", "x"), http.StatusBadRequest, "INVALID_COMMAND_INPUT", ""},
+			{"a price that cannot be read", "editor", true, object{"expected": read("x", "2")}, http.StatusBadRequest, "INVALID_COMMAND_INPUT", ""},
+			{"an integer that cannot be read", "editor", true, object{"expected": read("0", "x")}, http.StatusBadRequest, "INVALID_COMMAND_INPUT", ""},
 			{"an old version", "editor", true, object{"expectedVersion": "0"}, http.StatusConflict, conflict, "row-version"},
 			{"a version not reached yet", "editor", true, object{"expectedVersion": "2"}, http.StatusConflict, conflict, "row-version"},
-			{"an old version and a false price", "editor", true, object{"expectedVersion": "0", "expected": object{"unit_price": "8"}}, http.StatusConflict, conflict, "row-version"},
-			{"a false price", "editor", true, object{"expected": object{"unit_price": "8"}}, http.StatusConflict, conflict, "expected-state"},
-			{"a false integer", "editor", true, number("7", "9"), http.StatusConflict, conflict, "expected-state"},
-			{"one of two is false", "editor", true, object{"line_number": "7", "expected": object{"unit_price": "0", "line_number": "9"}}, http.StatusConflict, conflict, "expected-state"},
+			{"an old version and a false price", "editor", true, object{"expectedVersion": "0", "expected": read("8", "2")}, http.StatusConflict, conflict, "row-version"},
+			{"a false price", "editor", true, object{"expected": read("8", "2")}, http.StatusConflict, conflict, "expected-state"},
+			{"a false integer beside a true price", "editor", true, object{"line_number": "7", "expected": read("0", "9")}, http.StatusConflict, conflict, "expected-state"},
 			{"no such row", "editor", true, object{"order_line_id": "999"}, http.StatusConflict, conflict, "missing"},
 		} {
 			status, answer, raw := send(c.subject, c.csrf, c.change)
@@ -795,9 +797,7 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 	if status, answer, raw := send("editor", true, nil); status != http.StatusConflict || answer.Conflict != "row-version" {
 		t.Fatalf("the same request again: %d %s", status, raw)
 	}
-	integer := number("7", "2")
-	integer["expectedVersion"] = "2"
-	applied(integer, "3|1001|7|C-300|5.00|25.00||v3")
+	applied(object{"line_number": "7", "expected": read("25", "2"), "expectedVersion": "2"}, "3|1001|7|C-300|5.00|25.00||v3")
 	_ = stderr
 }
 
