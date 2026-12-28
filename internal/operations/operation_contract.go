@@ -91,10 +91,6 @@ type OperationContract struct {
 	// run-plan, not that it cannot be executed.
 	Execution       *OperationExecution `json:"execution,omitempty"`
 	AuthorityLimits []string            `json:"authorityLimits"`
-
-	// versionAttribute is the version the mapping of this operation declares, or
-	// empty. Another Database may map the same Data; its version is not this one's.
-	versionAttribute core.CanonicalID
 }
 
 // DetailSetContract is the multi-level half of a save_collection operation.
@@ -308,7 +304,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		}
 	}
 
-	out.versionAttribute = mapping.VersionAttribute
+	versionAttribute := operationVersionAttribute(world, core.CanonicalID(operation.Target))
 	// A create offers only what the record pattern running it binds, because its
 	// Host takes nothing else; the database fills the other columns. A required item
 	// that would be left NULL stays: no Host starts with it unbound, so the document
@@ -321,7 +317,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		}
 	}
 	for _, attributeID := range operation.Inputs {
-		if operation.Kind == "create" && core.CanonicalID(attributeID) == out.versionAttribute {
+		if operation.Kind == "create" && core.CanonicalID(attributeID) == versionAttribute {
 			// The first business version is owned by the store (it starts at 1).
 			// A create input for it would ask a caller for a value the save can
 			// never accept; update keeps expectedVersion as a read precondition.
