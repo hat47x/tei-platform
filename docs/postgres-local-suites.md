@@ -93,6 +93,7 @@ export TEI_VIEW_PG_CONFIRM_ISOLATED=tei_destination_order_e2e
 export TEI_WEB_READ_PG_DSN="$TEI_VIEW_PG_DSN"
 export TEI_WEB_READ_PG_CONFIRM_ISOLATED=tei_destination_order_e2e
 export TEI_TEST_POSTGRES_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_fixture?sslmode=disable"
+export TEI_TEST_POSTGRES_CONFIRM_ISOLATED=tei_fixture
 ```
 
 `TEI_WEB_READ_PG_DSN` は `TEI_VIEW_PG_DSN` と同じDBを共有します（workflow の `env:` にあるコメント）。`TEI_TEST_POSTGRES_DSN` も `tei_fixture` を共有します（workflow の `env:` にあるコメント）。**別DBを作っても分離は増えません。**
@@ -108,11 +109,15 @@ export TEI_TEST_POSTGRES_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/
 | 期待状態の更新 | `TEI_EXPECTED_STATE_PG_DSN` | `tools/reference-expected-state-update` |
 | Webのスコープ | `TEI_WEB_SCOPED_PG_DSN` | `reference/web-api-contract` |
 | 組織軸の as-of | `TEI_ORG_AXIS_PG_DSN` | `internal/operations/org_axis_*` |
-| 番号ストア | `TEI_TEST_POSTGRES_DSN` | `internal/numberingpostgres`（`TEI_NUMBERING_POSTGRES_DSN` があればそちらを優先） |
+| 番号ストア | `TEI_TEST_POSTGRES_DSN` | `internal/numberingpostgres`（`TEI_TEST_POSTGRES_CONFIRM_ISOLATED=tei_fixture` が必須） |
 | 到達点のCLI・Operator | `TEI_VIEW_PG_DSN` | `cmd/tei/*_pg_test.go`・`*_real_db_test.go` |
 | 規程ガバナンスの実DB受入 | `TEI_VIEW_PG_DSN`（DB名を `tei_regulation_governance_e2e` に切り替える） | `cmd/tei/regulation_governance_pg_test.go` |
 | 運用手順書の期待と実DB挙動の照合 | `TEI_VIEW_PG_DSN`（DB名を `tei_manual_expectation_e2e` に切り替える。**不一致はSKIPでなくFatal**） | `cmd/tei/operations_manual_real_db_test.go` |
 | Web Read | `TEI_WEB_READ_PG_DSN` | `tools/reference-first-web-target/read_scenario_*` |
+
+番号ストアは試験用の表を毎回空にします。使い捨ての `tei_fixture` を URI のパスか `dbname=tei_fixture` で明示してください。`PGDATABASE` などの既定値には頼れません。同名のDBが別のサーバーにもある場合に備え、実際の接続先ホストも確認してください。
+
+この手順では共通の `TEI_TEST_POSTGRES_DSN` を使います。番号ストアだけを単独で実行する場合は旧 `TEI_NUMBERING_POSTGRES_DSN` も使えますが、同じ確認が必要です。両方の接続文字列が異なるときは接続しません。
 
 ## 4. 試験を実行する
 
@@ -128,6 +133,12 @@ for key in \
 do
   test -n "${!key:-}" || { echo "$key is empty; the suites would skip" >&2; exit 1; }
 done
+if test -n "${TEI_NUMBERING_POSTGRES_DSN:-}" && test "$TEI_NUMBERING_POSTGRES_DSN" != "$TEI_TEST_POSTGRES_DSN"; then
+  echo "conflicting numbering DSN; check the intended host and unset the unused DSN" >&2; exit 1
+fi
+test "${TEI_TEST_POSTGRES_CONFIRM_ISOLATED:-}" = tei_fixture || {
+  echo "confirm the disposable tei_fixture before running the numbering suite" >&2; exit 1;
+}
 ```
 
 ### 4.2 基本スイート
@@ -308,7 +319,8 @@ unset TEI_COMMAND_PG_DSN TEI_STANDARD_CRUD_PG_DSN TEI_STANDARD_CRUD_PG_CONFIRM_I
   TEI_WEB_SCOPED_PG_DSN TEI_WEB_SCOPED_PG_CONFIRM_ISOLATED \
   TEI_ORG_AXIS_PG_DSN TEI_ORG_AXIS_PG_CONFIRM_ISOLATED \
   TEI_VIEW_PG_DSN TEI_VIEW_PG_CONFIRM_ISOLATED \
-  TEI_WEB_READ_PG_DSN TEI_WEB_READ_PG_CONFIRM_ISOLATED TEI_TEST_POSTGRES_DSN
+  TEI_WEB_READ_PG_DSN TEI_WEB_READ_PG_CONFIRM_ISOLATED TEI_TEST_POSTGRES_DSN \
+  TEI_TEST_POSTGRES_CONFIRM_ISOLATED TEI_NUMBERING_POSTGRES_DSN
 ```
 
 ## 未確認
