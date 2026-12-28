@@ -90,3 +90,5 @@ go run ./tools/reference-declared-mechanism-wiring -write-baseline tools/referen
 - #9368: `internal/saveunit` 63→64（`LockGuardedHeaders`）、`internal/standardadapter` 11→12（`Semantics`）。どちらも偽陽性。
   1つ目は `PostgresStore.ApplyChanges` と `Adapter` の1行の書込みが呼び、2つ目は1つ目が `SemanticWorld` として呼ぶ（どれも interface 経由で、このグラフが辿れない）。
 - #9368: `internal/database/blankpadded` 0→3（`Columns`・`Text`・`Values`）。偽陽性。`CollectionAdapter` の保存と要約値の読取りが呼ぶ（adapterのメソッド経由で、このグラフが辿れない）。
+- #1127: `internal/application` 6→7（`InstantIn`）、`internal/applicationview` 2→3（`MomentZone`）。
+  どちらも参照Hostの新規作成の受け口（`reference/web-composition/go-host`、測定の起点の外）が、時差のない日時を宣言した時間帯で読むために呼ぶ。`tei target` の生成物からは、まだ呼ばれない。
