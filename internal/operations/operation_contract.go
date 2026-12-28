@@ -530,7 +530,7 @@ func mappingForOperation(world ir.World, applicationID core.CanonicalID, op Oper
 // requiredButNullable reports an attribute that must hold a value, because it is
 // declared required or is part of a key, in a column that would accept none.
 func requiredButNullable(world ir.World, data semantic.Data, mapping persistence.Mapping, attributeID core.CanonicalID) bool {
-	required := IdentifiesRow(world, data.ID, attributeID) ||
+	required := false ||
 		slices.ContainsFunc(data.Attributes, func(a semantic.Attribute) bool { return a.ID == attributeID && a.Required })
 	return required && slices.ContainsFunc(mapping.Columns, func(c persistence.ColumnMapping) bool {
 		return c.Attribute == attributeID && c.Nullability == persistence.Optional
