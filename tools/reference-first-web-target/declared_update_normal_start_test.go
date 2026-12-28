@@ -47,6 +47,7 @@ import (
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 	webcomposition "tei/reference/web-composition/go-host"
+	operationresultdisplay "tei/tools/reference-operation-result-display"
 )
 
 const (
@@ -981,7 +982,7 @@ data ShelfNote {
     attribute urgent type std.boolean required
     attribute due type std.date
     attribute weight type std.decimal
-    attribute memo type std.text max-length 20
+    attribute memo type std.text value "as usual" max-length 20
     attribute seen type sales.seen_at
     attribute writtenBy type std.text
 }
@@ -1283,7 +1284,9 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		}
 		changed := strings.NewReplacer(
 			"type SeenAt from", "type Mark from std.text values { \"red\" \"blue\" }\ntype SeenAt from",
-			"memo type std.text max-length 20", "memo type sales.mark",
+			"memo type std.text value \"as usual\" max-length 20", "memo type sales.mark",
+			"weight type std.decimal", "weight type std.decimal value \"2.50\"",
+			"urgent type std.boolean required", "urgent type std.boolean value \"true\" required",
 			"noteCode type sales.note_code required", "noteCode type sales.note_code required immutable",
 		).Replace(string(note))
 		if err := os.WriteFile(notePath, []byte(changed), 0o644); err != nil {
@@ -1301,8 +1304,11 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		if !strings.Contains(raw, `name="sales.shelf_note.memo"><option value=""></option><option value="red">`) {
 			t.Fatalf("a choice nobody made has a value: %s", raw)
 		}
-		if !strings.Contains(raw, `name="sales.shelf_note.note_code" type="text" required>`) {
+		if !strings.Contains(raw, `name="sales.shelf_note.note_code" type="text" value="" required>`) {
 			t.Fatalf("an item that may not change later cannot be entered: %s", raw)
+		}
+		if !strings.Contains(raw, `name="sales.shelf_note.weight" type="number" value="2.50">`) || !strings.Contains(raw, `name="sales.shelf_note.urgent" type="checkbox" checked>`) || strings.Count(raw, `<span class="lookup">初期値</span>`) != 2 {
+			t.Fatalf("a declared initial value is not shown as one: %s", raw)
 		}
 		send := func(seen string) shelfAnswer {
 			return shelfPost(t, route, sessionKey, csrfIssuer, "editor", map[string]any{"note_code": "Z-1", "urgent": "false", "due": "", "weight": "", "memo": "", "seen": seen})
@@ -1329,12 +1335,17 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 			r.Header.Set(normalStartHostHeader, normalStartToken(t, sessionKey, "editor"))
 			r.Header.Del("Accept-Encoding")
 		}
-		cut := false
+		cut, replaced := false, ""
 		proxy.ModifyResponse = func(r *http.Response) error {
 			hands := r.Request.URL.Query().Get("hands")
 			if r.Request.Method == http.MethodPost {
 				if cut {
 					return fmt.Errorf("the answer is lost")
+				}
+				if replaced != "" {
+					r.StatusCode, r.Status = http.StatusBadRequest, ""
+					r.Body, r.ContentLength = io.NopCloser(strings.NewReader(replaced)), int64(len(replaced))
+					r.Header.Set("Content-Length", strconv.Itoa(len(replaced)))
 				}
 				return nil
 			}
@@ -1356,15 +1367,18 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		for _, tc := range []struct {
 			name, hands, state, says, adds string
 			cut                            bool
+			replaced                       string // what the page hears instead of the Host's answer
 		}{
 			{name: "all values", hands: full + press, state: "saved", says: "保存しました", adds: `B-1|t|2027-01-31|12.50|[ <a> & "b" ]|2027-01-30 23:15|db`},
-			{name: "nothing but the number, pressed twice", hands: `item("note_code").value="B-2";` + press + press, state: "saved", adds: " B-2|f|null|null|[]|null|db"},
+			{name: "nothing but the number, pressed twice", hands: `item("note_code").value="B-2";` + press + press, state: "saved", adds: " B-2|f|null|null|[as usual]|null|db"},
+			{name: "the initial value is emptied", hands: `item("note_code").value="B-3";item("memo").value="";` + press, state: "saved", adds: " B-3|f|null|null|[]|null|db"},
 			{name: "the same number again", hands: `item("note_code").value="B-2";` + press, state: "refused", says: "COMMAND_BUSINESS_DENIED"},
 			{name: "no number", hands: press, state: "not-saved"},
 			{name: "a number the browser cannot read", hands: `item("note_code").value="B-3";item("weight").focus();document.execCommand("insertText",false,"1e");` + press, state: "not-saved"},
-			{name: "the answer is lost", hands: `item("note_code").value="B-4";` + press, state: "unknown", says: "送り直さず", adds: " B-4|f|null|null|[]|null|db", cut: true},
+			{name: "the answer is lost", hands: `item("note_code").value="B-4";` + press, state: "unknown", says: "送り直さず", adds: " B-4|f|null|null|[as usual]|null|db", cut: true},
+			{name: "a failure after the save began", hands: `item("note_code").value="B-5";` + press, state: "unknown", says: "送り直さず", adds: " B-5|f|null|null|[as usual]|null|db", replaced: `{"status":"rejected","code":"UNDECLARED_COMMAND_EFFECT"}`},
 		} {
-			cut = tc.cut
+			cut, replaced = tc.cut, tc.replaced
 			command := exec.Command(browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-sandbox", "--user-data-dir="+t.TempDir(),
 				"--virtual-time-budget=5000", "--dump-dom", gateway.URL+noteRoute+"?hands="+url.QueryEscape(tc.hands))
 			out, err := command.Output()
@@ -1381,6 +1395,23 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 			}
 		}
 	})
+}
+
+// The entry page may say "refused" only for a code the shared classification
+// holds to be answered before anything is written.
+func TestTheEntryPageRefusesOnlyWhatIsAnsweredBeforeAWrite(t *testing.T) {
+	_, list, _ := strings.Cut(declaredCreateScript, "const refusals = [")
+	list, _, found := strings.Cut(list, "]")
+	codes := regexp.MustCompile(`"([A-Z_]+)"`).FindAllStringSubmatch(list, -1)
+	if !found || len(codes) == 0 {
+		t.Fatal("the page lists no refusals")
+	}
+	for _, code := range codes {
+		view, err := operationresultdisplay.Classify(operationresultdisplay.DeclaredUpdateAnswerEvidence("rejected", code[1], "", operationresultdisplay.ReadOutcome{}))
+		if err != nil || view.Category != operationresultdisplay.CategoryKnownRejection && view.Category != operationresultdisplay.CategoryKnownConflict {
+			t.Errorf("%s: %s %v", code[1], view.Category, err)
+		}
+	}
 }
 
 // A page that shows a value the create would lose does not start.
