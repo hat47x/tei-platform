@@ -616,7 +616,7 @@ func TestL5MigrateStopsBeforeItRunsAnything(t *testing.T) {
 		{"destructive and not named", database(t, true, beforeDrop...), nil, "-allow-destructive " + drop},
 		{"another version named", database(t, true, beforeDrop...), []string{"-allow-destructive", first}, "-allow-destructive " + drop},
 		{"a later version is applied", database(t, true, `DELETE FROM tei_migration_history WHERE version = '`+first+`'`), nil, first + " is not applied"},
-		{"history of an unknown version", database(t, true, `INSERT INTO tei_migration_history VALUES ('20991231_001', 'sha256:0', '', 'native')`), nil, "20991231_001"},
+		{"history of an unknown version", database(t, true, `INSERT INTO tei_migration_history (version, checksum, applied_at, tool) VALUES ('20991231_001', 'sha256:0', '', 'native')`), nil, "20991231_001"},
 		{"an argument migrate does not take", database(t, true, beforeDrop...), []string{drop}, "does not take"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -654,7 +654,7 @@ func TestL5MigrateNamesATriggerAndStopsWhenTheHistoryChanged(t *testing.T) {
 	// The first version of an empty database needs no name, even a destructive one.
 	l5WriteMigration(t, versions, l5MigrationID, `CREATE TABLE orders (id TEXT PRIMARY KEY); DELETE FROM orders;`)
 	l5WriteMigration(t, versions, trigger, `CREATE TRIGGER g AFTER INSERT ON orders BEGIN DELETE FROM orders WHERE id <> NEW.id; END; INSERT INTO orders VALUES ('o2');`)
-	l5WriteMigration(t, versions, "20261211_003", `INSERT INTO tei_migration_history VALUES ('another', 'sha256:0', '', 'native');`)
+	l5WriteMigration(t, versions, "20261211_003", `INSERT INTO tei_migration_history (version, checksum, applied_at, tool) VALUES ('another', 'sha256:0', '', 'native');`)
 	l5WriteMigration(t, versions, "20261211_004", `CREATE TABLE late (id TEXT);`)
 	binary := l5Build(t, ws)
 	dsn := filepath.Join(t.TempDir(), "trigger.db")
@@ -695,6 +695,24 @@ func TestL5MigrateNamesATriggerAndStopsWhenTheHistoryChanged(t *testing.T) {
 	}
 	if out, _ := l5Run(t, binary, dsn, "migrate", "-allow-destructive", trigger); !strings.Contains(out, "20261211_004 was not applied") || orders() != "o2" {
 		t.Fatalf("the named trigger version did not run: orders %s, %s", orders(), out)
+	}
+
+	// Declared exclusive, a run still stops when the history changed, and the next
+	// one does not take over what it could omit.
+	dsn = filepath.Join(t.TempDir(), "exclusive.db")
+	if out, err := l5Run(t, binary, dsn, "migrate", "-exclusive"); err == nil || !strings.Contains(out, "20261211_004 was not applied") {
+		t.Fatalf("an exclusive run went on after the history changed: %v, %s", err, out)
+	}
+	exclusive, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer exclusive.Close()
+	if _, err := exclusive.Exec(`DELETE FROM tei_migration_history WHERE version <> '` + l5MigrationID + `'`); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := l5Run(t, binary, dsn, "migrate", "-exclusive"); err == nil || !strings.Contains(out, "-allow-destructive "+trigger) {
+		t.Fatalf("the next exclusive run took over the omission: %v, %s", err, out)
 	}
 }
 
