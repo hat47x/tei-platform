@@ -43,8 +43,9 @@ func withDeclaredCreatePage(
 		}
 		for _, column := range mapping.Columns {
 			// A NOT NULL column is filled or refused by the database; a nullable one would keep NULL without a word.
-			if column.Nullability == persistence.Optional && !taken[column.Attribute] && column.Attribute != mapping.VersionAttribute && semanticAttribute(world, column.Attribute).Required {
-				return nil, fmt.Errorf("the create %s does not take the required %s, and its column may be NULL: take it as an input, or declare the column required", create.Operation, column.Attribute)
+			if column.Nullability == persistence.Optional && !taken[column.Attribute] && column.Attribute != mapping.VersionAttribute &&
+				(semanticAttribute(world, column.Attribute).Required || webcomposition.IdentifiesRow(world, create.Data, column.Attribute)) {
+				return nil, fmt.Errorf("the create %s does not take the required or key attribute %s, and its column may be NULL: take it as an input, or declare the column required", create.Operation, column.Attribute)
 			}
 		}
 	}
