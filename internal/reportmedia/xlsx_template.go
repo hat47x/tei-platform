@@ -353,12 +353,18 @@ func XLSXIntoTemplate(fill XLSXTemplateFill, template []byte) ([]byte, error) {
 		// on every appended row.
 		fmt.Fprintf(&rows, `<row r="%d">`, n)
 		for j, c := range row {
+			if err := validateXLSXText(c.Display()); err != nil {
+				return nil, fmt.Errorf("table cell %s%d: %w", columnName(startCol+j), n, err)
+			}
 			fmt.Fprintf(&rows, `<c r="%s%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>`, columnName(startCol+j), n, xmlEscape(c.Display()))
 		}
 		rows.WriteString(`</row>`)
 	}
 	for i, note := range fill.Notes {
 		n := last + len(fill.Table.Rows) + i + 1
+		if err := validateXLSXText(note); err != nil {
+			return nil, fmt.Errorf("note at row %d: %w", n, err)
+		}
 		fmt.Fprintf(&rows, `<row r="%d"><c r="%s%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c></row>`, n, columnName(startCol), n, xmlEscape(note))
 	}
 	rewritten, err := rewriteTemplateSheet(sheet, rows.String(), writes)
@@ -476,6 +482,9 @@ func templateFieldWrites(fill XLSXTemplateFill, matches [][]templateLabelMatch, 
 				return nil, fail("the value cell %s is the place of two fields", valueRef)
 			}
 			return nil, fail("the value cell %s beside field %q already carries content", valueRef, field.Label)
+		}
+		if err := validateXLSXText(field.Value.Display()); err != nil {
+			return nil, fmt.Errorf("field value at %s: %w", valueRef, err)
 		}
 		claimed[valueRef] = true
 		writes = append(writes, templateValueWrite{
