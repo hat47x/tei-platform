@@ -1,0 +1,8 @@
+contract-query-executor-binding {
+    environment development
+    instance crm_store.dev
+    database crm_store
+    contract crm_store.client
+    query resolve_client
+    executor database.query.postgres
+}

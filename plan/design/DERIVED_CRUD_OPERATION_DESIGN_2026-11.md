@@ -168,7 +168,7 @@ sequenceDiagram
 
 ### 4.1 要求の項目名・操作の入力名・書く属性を、一つに結ぶ
 
-- 状態: **設計候補**。実装は[#9369](https://github.com/hat47x/tei-platform/pull/9369)で`main`に入った。対象は一行の更新だけで、登録と明細の一括保存は含まない。
+- 状態: **設計候補**。実装は[#9369](https://github.com/hat47x/tei-platform/pull/9369)で`main`に入った。対象は一行の更新だけで、明細の一括保存は含まない。新規作成は4.2に書く。作成では、受け口が項目名を操作の入力名に置き換えるので、二つの名前が違ってもよい。
 
 生成した経路とHostは、要求の項目名を、そのまま操作（Capability）の入力名として渡す。項目名は属性の短い名前である。一方、入力名をどの属性に結ぶかは、Patternの`inputs`が別に宣言する。二つがずれると、利用者が変えたつもりの列とは別の列を書く。読んだときの値（`expected`）は、変えたつもりの列と比べて一致する。実際に書く列は比べないので、競合の検査では見つからない。
 
@@ -209,6 +209,99 @@ flowchart LR
 | 経路のPatternだけを確かめる | 経路は正しいのに、`record`の宣言で別の列を書く | `TestDeclaredUpdateRefusesAMisboundRecordPatternBehindACorrectRoute` |
 | 受け取らない項目を、項目の一覧に残す | 送った値が捨てられ、200が返る | `TestWriteScopeFieldOutsideCapabilityIsRemovedFromThisOperation` |
 | 最初に見つかった`record`のPatternを使う | 宣言の順で、書く列が変わる | `TestDerivedUpdateRefusesMultipleRecordPatterns` |
+
+### 4.2 宣言した新規作成の画面（実装あり、[#9399](https://github.com/hat47x/tei-platform/pull/9399)）
+
+`bind http-api` を宣言した作成を、1件の入力画面から保存する。人が知りたいのは「保存できたか」と「次に何をするか」なので、結果は次の4つに分けて画面に出す。分からない時に「保存していない」とは言わない。
+
+| 画面の答え | いつ | 行 | 人が次にすること | Hostの答え |
+| --- | --- | --- | --- | --- |
+| 保存した | 1行の確定まで終わった | 1行増える | なし | 200 `applied` |
+| 保存していない | 必須・キー・値の形が合わない | 変わらない | 項目を直して、もう一度押す | 送る前に画面で止める。または `INVALID_REQUEST`・`KEY_INCOMPLETE`・`INVALID_COMMAND_INPUT` |
+| 受け付けられなかった | 対象の権限がない、対象の権限を確かめられない、同じキーの行がある | この要求では増えない | 保存済みかを確かめてから決める | `COMMAND_UNAUTHORIZED`・`TARGET_PERMISSION_UNAVAILABLE`・`COMMAND_BUSINESS_DENIED` など |
+| 分からない | 応答が届かない、確定の成否が不明、理由を特定できない失敗、**画面が知らない拒否コード**。入口で断った時（セッション切れ・合言葉の不一致・操作の権限なし）も、今はここに入る | 不明（入口で断った時は変わらない） | 送り直さず、保存済みかを確かめる | `COMMAND_EFFECT_UNKNOWN`・`COMMAND_EXECUTION_FAILED`・`TIMEOUT`、応答なし、JSONでない401・403・503 |
+
+「受け付けられなかった」と答えるのは、書く前に断ったと分かっているコードだけである。どのコードがそうかは、[共通の分類](../../tools/reference-operation-result-display/README.md)を正本とし、画面の一覧がそれと食い違わないことを `TestTheEntryPageRefusesOnlyWhatIsAnsweredBeforeAWrite` で確かめる。後からコードが増えても、一覧に足すまでは「分からない」と答える。
+
+「受け付けられなかった」でも保存済みかを確かめてもらうのは、接続が切れた時に、ブラウザーが同じ要求を自分で送り直すことがあるためである。1回目で保存され、2回目が「同じキーがある」と断られた場合、画面に届くのは2回目の答えだけである。
+
+```mermaid
+sequenceDiagram
+  actor 人
+  participant 画面
+  participant 入口 as 入口（Host）
+  participant DB
+  人->>画面: 開く
+  画面->>入口: GET（セッションを確かめる）
+  入口-->>画面: 入力画面と、送信用の合言葉（CSRF）
+  人->>画面: 値を入れて押す（答えが出るまで、もう一度は押せない）
+  画面->>入口: POST（画面に出ている項目をすべて）
+  Note over 入口: セッション・合言葉・権限 → 項目の過不足と必須 → 値（属性操作契約 §3.2）
+  入口->>DB: 取引を開始
+  Note over 入口,DB: 権限を取引の中でもう一度確かめる（Hostが確認を差し込んだ時）
+  入口->>DB: 1行を追加して確定
+  入口-->>画面: 上の表のどれか
+```
+
+**Hostのログから、運用の人が理由を追える。** 画面には理由の分類までしか出さない。ログにも、人が入れた値と、DBのエラー文は残さない。何を残すかの規則は、[第一Web実行先のREADME](../../tools/reference-first-web-target/README.md)を正本とする。
+
+| 起きたこと | 画面の答え | ログに残ること |
+| --- | --- | --- |
+| 保存した、または項目・値の形が合わない | 保存した／保存していない | なし |
+| 権限の規則が断った | 受け付けられなかった | 操作と、対象のデータの種類。誰が送ったかと、入れた番号は残らない |
+| 権限が、保存の前か取引の中で取り消されていた | 受け付けられなかった | Hostの確認が断ったこと |
+| 権限を確かめられない | 受け付けられなかった | エラーの分類 |
+| 同じキーの行がある | 受け付けられなかった | 拒否コードと `SQLSTATE 23505`。どの番号かは残さない |
+| 確定の成否が不明、またはDBがほかの理由で断った | 分からない | 拒否コードと、一覧にあるSQLSTATEかエラーの分類 |
+
+ログの見出しは更新と共通の `declared update` で、作成かどうかは見出しでは分からない。
+
+- **初期値**：属性の `value` は、「初期値」と注記して欄に入れる。人は直すことも、空にすることもできる。保存するのは、押した時に画面に出ている値である。入力画面を通らない `POST` に、初期値は補わない。欄に入れられない初期値は、入れずに注記で示す。描き方は `tei view -environment … -format html` の入力画面と同じ部品（`RenderEntryHTML`）を使う。ほかの消費者との違いは[属性操作契約](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)の §4 を正本とする。
+- **値の規則**は[属性操作契約](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)の §3.2、時差のない日時の読み方と起動の設定は[第一Web実行先のREADME](../../tools/reference-first-web-target/README.md)を正本とする。ここでは繰り返さない。
+- **画面の項目名は、属性名の最後の部分である。** 操作の入力名と違ってもよい。どの列に書くかは、`record` のパターンの結び付けだけで決める。入力名で送られた値は、知らない項目として断る。値を断る時も、この項目名で答える。操作の入力名では、画面のどの欄か分からないためである。
+- **キーは人が入れる。** 採番はしない（§2のとおり #1129）。同じキーの行があればDBが断る。
+- **空にした任意の項目**は、列の既定値ではなくNULL（文字は空文字）で保存する。人が見た空と、保存した値を変えないためである。作成の入力にない列は送らず、DBの既定値に任せる。
+- **選ぶ項目は、何も選んでいない状態から始める。** 先頭の値が選ばれた状態で出すと、人が選んでいない値を保存するためである。`immutable` の項目も、作成では入力できる。
+- **まだできないこと**：入力中にセッションが切れた時に、「保存していない。ログインし直す」と分けて伝えること、参照先を選ぶ項目がある画面（起動を止める）、明細つきの作成、保存済みかを画面から照会すること、`tei target create` で生成したアプリからの作成。
+
+**正しく保存できない定義では、起動しない。** 保存してから気づいても遅く、画面を開いた人には直せないためである。
+
+| 定義 | 起動すると起きること | 直し方 |
+| --- | --- | --- |
+| 画面にある項目が、作成の入力にない | 人が入れた値が失われる | 入力に足すか、画面から外す |
+| 作成の入力が、画面の項目にない | 人が入れられない | 画面に足すか、入力から外す |
+| 必須の属性か、キー（主キー・候補キー）の属性が作成の入力になく、列が `optional` | NULLのまま「保存した」と答える。候補キーがNULLの行は、同じ番号の検査にもかからない | 入力に足す。DBが既定値で埋める列なら `required` と宣言する |
+| 参照先を選ぶ項目が画面にある | 画面で選べない | 今は使えない（上の「まだできないこと」） |
+| この作成を動かす `record` のパターンが1つでない | 宣言の順で、書く列が変わる | 1つにする |
+| `http-api` の経路がちょうど1つでない、または `post` でない | 保存先の経路が決まらない | 経路を1つにする |
+
+3行目のうち必須の属性は、`tei validate` も同じ食い違いを `REQUIRED_NOT_CARRIED_BY_STORAGE` で知らせる。そちらは警告で、設計の途中を止めない。
+
+**Studioは、この節の作成を実行しない。** 宣言が標準の作成を置き換えた操作だからである。フォームは見せるが、実行は断る。Studioが実行するのは、標準の導出のままの作成だけで、入力の決め方も違う。
+
+| | この節の作成 | Studioのフォーム（今） |
+| --- | --- | --- |
+| 尋ねる項目 | 作成の入力だけ | 保存する列すべて（版の列を除く） |
+| 入力にない必須の属性 | 列が `optional` なら起動しない | 起きない。尋ねて、空なら断る |
+| 入力にない任意の列 | 送らない。DBの既定値（なければNULL）が入る | 尋ねる。空ならNULL（文字は空文字）で、DBの既定値は入らない |
+
+[#1127](https://github.com/hat47x/tei-platform/issues/1127) の段1で、パターンが入力を束ねた作成は、フォームも束ねた項目だけになる。ただし、必須の属性で列が `optional` のものは、束ねていなくても尋ねる。黙ってNULLのまま保存しないためである。今の動きは `TestAStudioCreateAsksForEveryStoredItem` で確かめている。
+
+| 誤った実装 | 起きること | 落とす試験 |
+| --- | --- | --- |
+| 項目名を、そのまま操作の入力名として渡す | 別の列に書くか、保存できない | `TestDeclaredCreateStoresThePageValuesThroughTheHost` |
+| 断った項目を、操作の入力名で答える | 画面のどの欄か分からない | `TestDeclaredCreateStoresThePageValuesThroughTheHost`（存在しない日付の場面） |
+| 選ぶ項目を、先頭の値で始める | 選んでいない値を保存する | `TestTheNormalHostStartServesADeclaredCreatePage` |
+| 必須の選ぶ項目が空でも、保存へ進む | 空のまま保存する | `TestDeclaredCreateStoresThePageValuesThroughTheHost`（必須の項目が空の場面） |
+| `immutable` の項目を、作成でも読取り専用にする | 必須なら1件も作れない | `TestTheNormalHostStartServesADeclaredCreatePage` |
+| 応答がない時に「保存していない」と答える | 保存済みなのに、もう一度送る | `TestTheNormalHostStartServesADeclaredCreatePage`（実Chromeの場面） |
+| 宣言した初期値を、画面に出さない | 初期値があることを人が知らないまま、空で保存する | `TestTheNormalHostStartServesADeclaredCreatePage`（初期値のまま押す場面） |
+| 初期値を、送信時やHostで補う | 人が空にした項目に、値が入る。項目が欠けた要求も通る | `TestTheNormalHostStartServesADeclaredCreatePage`（初期値を空にする場面と、項目が欠けた場面） |
+| 知らない拒否コードを「受け付けられなかった」と答える | 保存処理の後の失敗を、番号の重複か権限の問題だと案内する | `TestTheNormalHostStartServesADeclaredCreatePage`（実Chromeの場面） |
+| DBのエラーを、そのままログに書く | 人が入れた番号がログに残る | `TestTheNormalHostStartServesADeclaredCreatePage`（同じ番号の場面） |
+| 入力にない必須の属性やキーを見ずに起動する | 必須かキーの項目がNULLの行が増える | `TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart` |
+
+`TestTheNormalHostStartServesADeclaredCreatePage` は、通常の起動からHTTPと実Chromeで保存し、実PostgreSQLを別に読む。
 
 ## 5. 受入
 
