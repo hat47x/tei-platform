@@ -56,7 +56,8 @@ Dataと属性は [`examples/regulation-governance/semantic/governance/regulation
 
 職務分掌（申請者と承認者が別人）と、承認roleが統制のroleと一致することは、記録の
 形の規則（`governance.exception.requester_differs_from_approver`）と、参照実装が
-読む統制roleの両方で扱います。規則の正本はモデル、roleの値の正本は記録です。
+読む統制roleの両方で扱います。規則の正本はモデル、承認roleの値の正本は例外の記録、要求roleの
+値の正本は統制です（`governance.exception.approver_role_is_the_required_role`）。
 
 ## 3. 実行方式：Readerが事実を読み、モデルが判断する
 
@@ -75,10 +76,21 @@ Reader側にあり、どの行が答えたかは決定表の答えとして残�
 
 **実DBの行では、事実の準備を Workspace の Contract Query が行います。**
 `examples/regulation-governance` の header-detail の Contract Query SQL が、
-評価時点・対象・組織の入力から six 個の真偽値（`exception_granted`・
-`exception_in_period`・`exception_scope_matches`・`subject_kind_matches`・
-`org_unit_matches`・`regulation_in_period`）を導き、Data の項目として返します。
-製品の `tei view -environment` は、その行にモデルの規則と決定表を当てます。
+評価時点・対象・組織の入力から4個の真偽値（`exception_scope_matches`・
+`subject_kind_matches`・`org_unit_matches`・`regulation_in_period`）を導き、Data の項目として返します。
+承認と期間の事実（`exception_granted`・`exception_in_period`）はSQLでは計算しません。
+製品の `tei view -environment` が、行の値（日付・申請者・承認者・承認role・統制の要求role・
+評価時点）に、決定表の `derives` が名指す規則を当てて導きます。`tei decide -record` と同じ規則です。
+
+| 事実 | 値を持つもの | 判定を持つもの | 値が無いとき |
+| --- | --- | --- | --- |
+| 承認の成立 | 例外の行、統制の要求role、入力の評価時点 | モデルの規則10本 | 既知の不成立があれば不成立。無ければ `undecided` |
+| 期間の内外 | 例外の行、入力の評価時点 | モデルの規則2本 | 同上 |
+| 範囲・種別・組織・規程の期間 | 例外・条項・規程の行と入力 | Contract QueryのSQL | `undecided` |
+
+統制の候補が0件なら要求roleは無く `undecided`、複数なら読み取りを拒否します（#8412、2026-12-16の判断）。
+開始日の無い例外は、承認が開始より前かを決められないので、承認の事実は `undecided` です。
+以前のSQLはこれを不成立としていました。
 **SQLは事実を読むだけで、義務が掛かるか・例外が覆うかを決めません。** 読めない
 事実はNULLとして返り、決定表は `undecided` を返します（falseへ丸めない）。
 受入は `cmd/tei/regulation_governance_pg_test.go` が持ち、DDLは
