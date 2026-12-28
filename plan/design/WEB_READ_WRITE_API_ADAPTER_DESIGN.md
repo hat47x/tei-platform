@@ -161,7 +161,9 @@ sequenceDiagram
 
 Hostの答えは、`readDatabase` がないか形が違えば422 `PRECONDITION_REQUIRED`、値が違えば409 `READ_DATABASE_MISMATCH` とする。答えに、識別子とDB名を入れない。
 
-`READ_DATABASE_MISMATCH` は、生成画面の「書き込む前に断った」コードの一覧（`internal/targetgen/screen.go` の `screenOperationPreWriteCodes`）にも足す。画面は知らないコードを「結果不明」と示すので、足さないと、断った保存を書いたかもしれないと伝えてしまう。#9433と組み合わせると、設定を直した後も前の試行を閉じられず、そのタブから同じ行を保存できない。要求だけで決まる拒否の一覧には足さない。配備の設定で決まるので、この答えは、先に届いた同じ保存の確定を否定しない。
+`READ_DATABASE_MISMATCH` は、生成画面の「書き込む前に断った」コードの一覧（`internal/targetgen/screen.go` の `screenOperationPreWriteCodes`）にも足す。同じ答えを分類するGo側の一覧（`tools/reference-operation-result-display/declared_update_answer.go` の `declaredUpdateRefusal`）と、両方を照合する共通の表（同じフォルダーの `testdata/declared_update_answers.json`）にも、一緒に足す。照合の試験は、表に行がないコードの食い違いを見つけない。画面は知らないコードを「結果不明」と示すので、足さないと、断った保存を書いたかもしれないと伝えてしまう。#9433と組み合わせると、設定を直した後も前の試行を閉じられず、そのタブから同じ行を保存できない。要求だけで決まる拒否の一覧には足さない。配備の設定で決まるので、この答えは、先に届いた同じ保存の確定を否定しない。
+
+次の行動は、「入力または権限を確認してください」ではなく、「利用者には直せないので、運用の担当者に知らせる」と示す。接続先の設定の誤りは、入力を直しても通らないからである。理由ごとの案内は、共通の失敗モデルの「構成の不足」の行（[#9480](https://github.com/hat47x/tei-platform/pull/9480)、未統合の設計候補）に合わせる。今の生成画面は、どの拒否にも同じ案内を出すので、この案内は5bと一緒に加える。
 
 生成アプリとHostの片方だけが新しい場合も、更新は断られる。新しいHostは `readDatabase` のない要求を断り、古いHostは知らない項目として断る。両方をそろえて配備する。
 
