@@ -14,6 +14,7 @@ import (
 	"tei/internal/database/persistence"
 	"tei/internal/ir"
 	"tei/internal/operations"
+	"tei/internal/semantic"
 	webcomposition "tei/reference/web-composition/go-host"
 )
 
@@ -42,35 +43,33 @@ func withDeclaredCreatePage(
 		}
 		for _, column := range mapping.Columns {
 			// A NOT NULL column is filled or refused by the database; a nullable one would keep NULL without a word.
-			if column.Nullability == persistence.Optional && !taken[column.Attribute] && column.Attribute != mapping.VersionAttribute && requiredAttribute(world, column.Attribute) {
+			if column.Nullability == persistence.Optional && !taken[column.Attribute] && column.Attribute != mapping.VersionAttribute && semanticAttribute(world, column.Attribute).Required {
 				return nil, fmt.Errorf("the create %s does not take the required %s, and its column may be NULL: take it as an input, or declare the column required", create.Operation, column.Attribute)
 			}
 		}
 	}
+	fills := map[core.CanonicalID]applicationview.Fill{}
 	for i, item := range view.Items {
-		// What may not change later is still entered here.
-		view.Items[i].Immutable = false
-		if len(item.Values) > 0 {
-			// Without an empty choice the browser would show, and save, the first one.
-			view.Items[i].Values = append([]string{""}, item.Values...)
-		}
 		if zone := applicationview.MomentZone(world, create.Application, item.Type); zone != "" {
 			// shortcut: this control cannot tell the two passes of a repeated hour apart, so such a time is refused; offer an offset when a declared zone needs it.
 			view.Items[i].Input, view.Items[i].Label = "datetime-local", item.Label+"（"+zone+"）"
 		}
 		if item.Lookup != nil {
-			// shortcut: the plain entry page cannot pick a referenced row; serve the proposal page of #9397 once it is in.
+			// shortcut: the plain entry page cannot pick a referenced row; read the row as `tei view -environment` does when a create needs one.
 			return nil, fmt.Errorf("the entry page of %s cannot fill its reference item %s yet", create.Operation, item.Attribute)
 		}
 		if !taken[item.Attribute] {
 			return nil, fmt.Errorf("the entry page of %s shows %s, which the create does not take", create.Operation, item.Attribute)
 		}
 		delete(taken, item.Attribute)
+		if initial := semanticAttribute(world, item.Attribute).Value; initial != nil {
+			fills[item.Attribute] = applicationview.InitialFill(view.Items[i], *initial)
+		}
 	}
 	for attribute := range taken {
 		return nil, fmt.Errorf("the entry page of %s has no item for the create's input %s", create.Operation, attribute)
 	}
-	page, err := applicationview.RenderHTML(view)
+	page, err := applicationview.RenderEntryHTML(view, "新しい1件を入力します。", fills)
 	if err != nil {
 		return nil, err
 	}
@@ -105,17 +104,17 @@ func withDeclaredCreatePage(
 	}), nil
 }
 
-func requiredAttribute(world ir.World, attribute core.CanonicalID) bool {
+func semanticAttribute(world ir.World, id core.CanonicalID) semantic.Attribute {
 	for _, namespace := range world.Semantics {
 		for _, data := range namespace.Data {
-			for _, candidate := range data.Attributes {
-				if candidate.ID == attribute {
-					return candidate.Required
+			for _, attribute := range data.Attributes {
+				if attribute.ID == id {
+					return attribute
 				}
 			}
 		}
 	}
-	return false
+	return semantic.Attribute{}
 }
 
 // The script sends what the page shows. A native form submit would turn a line
