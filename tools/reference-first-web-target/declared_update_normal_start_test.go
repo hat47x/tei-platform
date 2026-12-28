@@ -903,6 +903,7 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		{"a required item is missing", "urgent", omitted, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
 		{"the key is missing", "note_code", omitted, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
 		{"an optional item is missing", "due", omitted, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
+		{"an item with an initial value is missing", "memo", omitted, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
 		{"null", "due", nil, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
 		{"a JSON boolean", "urgent", false, http.StatusUnprocessableEntity, "INVALID_REQUEST"},
 		{"an item the create does not take", "written_by", "x", http.StatusUnprocessableEntity, "INVALID_REQUEST"},

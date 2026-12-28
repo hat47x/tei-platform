@@ -251,6 +251,8 @@ sequenceDiagram
 | 必須の選ぶ項目が空でも、保存へ進む | 空のまま保存する | `TestDeclaredCreateStoresThePageValuesThroughTheHost`（必須の項目が空の場面） |
 | `immutable` の項目を、作成でも読取り専用にする | 必須なら1件も作れない | `TestTheNormalHostStartServesADeclaredCreatePage` |
 | 応答がない時に「保存していない」と答える | 保存済みなのに、もう一度送る | `TestTheNormalHostStartServesADeclaredCreatePage`（実Chromeの場面） |
+| 宣言した初期値を、画面に出さない | 初期値があることを人が知らないまま、空で保存する | `TestTheNormalHostStartServesADeclaredCreatePage`（初期値のまま押す場面） |
+| 初期値を、送信時やHostで補う | 人が空にした項目に、値が入る。項目が欠けた要求も通る | `TestTheNormalHostStartServesADeclaredCreatePage`（初期値を空にする場面と、項目が欠けた場面） |
 | 知らない拒否コードを「受け付けられなかった」と答える | 保存処理の後の失敗を、番号の重複か権限の問題だと案内する | `TestTheNormalHostStartServesADeclaredCreatePage`（実Chromeの場面） |
 | DBのエラーを、そのままログに書く | 人が入れた番号がログに残る | `TestTheNormalHostStartServesADeclaredCreatePage`（同じ番号の場面） |
 | 入力にない必須の属性を見ずに起動する | 必須の項目がNULLの行が増える | `TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart` |
