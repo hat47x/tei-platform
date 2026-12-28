@@ -248,9 +248,11 @@ func TestL5MigrateKeepsWhatItAppliedWhenTheComparisonDoesNotPass(t *testing.T) {
 		{"a difference", "DROP INDEX orders_external_idx;", "missing in table orders: index orders_external_idx", true},
 		{"a warning", "CREATE TABLE other (a);", "warning: not in the versions in table other", false},
 		{"an unknown version", "CREATE TRIGGER arrives AFTER INSERT ON tei_migration_history WHEN new.version = '" + second + "' BEGIN INSERT INTO tei_migration_history (version, checksum, applied_at, tool) VALUES ('99999999_999', 'x', 'x', 'x'); END; DROP INDEX orders_external_idx;",
-			"or carries with another definition: 99999999_999", false},
+			"does not match this binary: 99999999_999 is not carried", false},
 		{"another definition", "CREATE TRIGGER rewrites AFTER INSERT ON tei_migration_history WHEN new.version = '" + second + "' BEGIN UPDATE tei_migration_history SET checksum = 'x' WHERE version <> new.version; END; DROP INDEX orders_external_idx;",
-			"not compared with the model: ", false},
+			"does not match this binary: 20261211_001 has another definition", false},
+		{"a row gone", "CREATE TRIGGER removes AFTER INSERT ON tei_migration_history WHEN new.version = '" + second + "' BEGIN DELETE FROM tei_migration_history WHERE version <> new.version; END; DROP INDEX orders_external_idx;",
+			"does not match this binary: 20261211_001 is missing", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "app.db")
@@ -269,8 +271,8 @@ func TestL5MigrateKeepsWhatItAppliedWhenTheComparisonDoesNotPass(t *testing.T) {
 				t.Fatalf("the history lost %s:\n%s", second, after)
 			}
 			for _, line := range before {
-				// The last case changes a history row itself.
-				rewritten := tc.name == "another definition" && strings.HasPrefix(line, "tei_migration_history row")
+				// The last two cases change the history themselves.
+				rewritten := (tc.name == "another definition" || tc.name == "a row gone") && strings.HasPrefix(line, "tei_migration_history row")
 				if !rewritten && !strings.Contains(after, line) {
 					t.Fatalf("lost %s:\n%s", line, after)
 				}

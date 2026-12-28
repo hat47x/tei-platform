@@ -116,12 +116,12 @@ func compareWithModel(ctx context.Context, db *sql.DB) (told []string, err error
 		return nil, fmt.Errorf("read the database to compare it with the model: %w", err)
 	}
 	defer tx.Rollback()
-	other, err := otherVersions(ctx, tx)
+	other, err := historyDiffers(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
 	if len(other) != 0 {
-		return []string{"the database was not compared with the model: it has applied migration(s) this binary does not carry, or carries with another definition: " + strings.Join(other, ", ")}, nil
+		return []string{"the database was not compared with the model: its migration history does not match this binary: " + strings.Join(other, ", ")}, nil
 	}
 	actual, err := readShape(ctx, tx)
 	if err != nil {
@@ -166,32 +166,46 @@ func compareWithModel(ctx context.Context, db *sql.DB) (told []string, err error
 	return told, nil
 }
 
-// otherVersions lists the applied versions this binary does not carry, or
-// carries with another definition.
-func otherVersions(ctx context.Context, tx *sql.Tx) ([]string, error) {
+// historyDiffers lists where the history is not exactly the versions this
+// binary carries. The comparison follows applying them, so all must be there.
+func historyDiffers(ctx context.Context, tx *sql.Tx) ([]string, error) {
 	var present int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, migrationHistoryTable).Scan(&present); err != nil {
 		return nil, fmt.Errorf("read migration history: %w", err)
 	}
-	if present == 0 {
-		return nil, nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT version, checksum FROM `+migrationHistoryTable+` ORDER BY version`)
-	if err != nil {
-		return nil, fmt.Errorf("read migration history: %w", err)
-	}
-	defer rows.Close()
-	var other []string
-	for rows.Next() {
-		var version, checksum string
-		if err := rows.Scan(&version, &checksum); err != nil {
+	applied := map[string]string{}
+	if present != 0 {
+		rows, err := tx.QueryContext(ctx, `SELECT version, checksum FROM `+migrationHistoryTable)
+		if err != nil {
 			return nil, fmt.Errorf("read migration history: %w", err)
 		}
-		if !slices.ContainsFunc(generatedMigrations, func(m generatedMigration) bool { return m.ID == version && m.Checksum == checksum }) {
-			other = append(other, version)
+		defer rows.Close()
+		for rows.Next() {
+			var version, checksum string
+			if err := rows.Scan(&version, &checksum); err != nil {
+				return nil, fmt.Errorf("read migration history: %w", err)
+			}
+			applied[version] = checksum
+		}
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("read migration history: %w", err)
 		}
 	}
-	return other, rows.Err()
+	var differs []string
+	for _, m := range generatedMigrations {
+		checksum, ok := applied[m.ID]
+		delete(applied, m.ID)
+		switch {
+		case !ok:
+			differs = append(differs, m.ID+" is missing")
+		case checksum != m.Checksum:
+			differs = append(differs, m.ID+" has another definition")
+		}
+	}
+	for _, version := range slices.Sorted(maps.Keys(applied)) {
+		differs = append(differs, version+" is not carried")
+	}
+	return differs, nil
 }
 
 func readShape(ctx context.Context, tx *sql.Tx) ([]shapeRow, error) {
