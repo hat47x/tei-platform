@@ -956,3 +956,7 @@ bash tools/reference-first-web-target/run-oidc-writer.sh --physical-vm
 停止状態に保ち、最新のPGDATAを戻した後に再開して追随を検査する。
 VMごとの復元順、拒否、再認証と両業務DBの観測は --dual-vm に従う。
 認証primaryと待機系を含む全ノードの同時物理復元や災害復旧製品の受入は含まない。
+
+ゲストの実行は既定でTCG。KVMが利用できる隔離Linuxホストでは
+`TEI_VM_ACCEL=kvm` も選べる。いずれもQMPで保存・復元し、終了時は専用ソケットから
+quitを送る。認証のタイムアウトや期待するHTTP状態は共通である。

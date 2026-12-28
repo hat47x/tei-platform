@@ -4,7 +4,7 @@ import socket
 import sys
 
 directory, action = sys.argv[1:]
-if action not in ("savevm", "loadvm"):
+if action not in ("savevm", "loadvm", "quit"):
     raise ValueError("unexpected action")
 with socket.socket(socket.AF_UNIX) as sock:
     sock.settimeout(90)
@@ -21,6 +21,9 @@ with socket.socket(socket.AF_UNIX) as sock:
                 return answer["return"]
 
     execute("qmp_capabilities")
+    if action == "quit":
+        execute("quit")
+        sys.exit(0)
     if execute("human-monitor-command", **{"command-line": action + " before"}):
         raise RuntimeError("snapshot command failed")
     if not execute("query-status")["running"]:

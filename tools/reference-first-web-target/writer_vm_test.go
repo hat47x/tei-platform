@@ -322,7 +322,18 @@ func startWriterGuest(t *testing.T, c vmConfig) *vmProbe {
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	t.Cleanup(func() { cmd.Process.Kill(); <-done })
+	t.Cleanup(func() {
+		// Stop via the private monitor first, including when QEMU has a launcher.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = exec.CommandContext(ctx, "python3", "testdata/vm-monitor.py", v.dir, "quit").Run()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			cmd.Process.Kill()
+			<-done
+		}
+	})
 	for i := 0; ; i++ {
 		if _, ok := v.read("GET"); ok {
 			break

@@ -25,7 +25,12 @@ BOOT
 chmod +x root/init
 (cd root && find . | cpio -o -H newc --quiet)>initrd
 qemu-img create -q -f qcow2 disk 8M
-exec qemu-system-x86_64 -L "$VM_FIRMWARE" -bios "$VM_BIOS" -accel tcg -cpu max -m 512 -smp 2 \
+case "${TEI_VM_ACCEL:-tcg}" in
+    tcg) accel=(-accel tcg -cpu max) ;;
+    kvm) accel=(-accel kvm -cpu host) ;;
+    *) exit 2 ;;
+esac
+exec qemu-system-x86_64 -L "$VM_FIRMWARE" -bios "$VM_BIOS" "${accel[@]}" -m 512 -smp 2 \
  -nodefaults -display none -no-reboot -monitor none -qmp unix:qmp,server=on,wait=off \
  -serial file:console -kernel "$VM_KERNEL" -initrd initrd -append 'console=ttyS0 quiet panic=-1 nokaslr' \
  -drive file=disk,format=qcow2,if=ide \
