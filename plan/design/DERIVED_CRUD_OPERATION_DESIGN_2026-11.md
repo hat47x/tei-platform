@@ -147,6 +147,8 @@ sequenceDiagram
   | 版は同じで、変える項目の読んだ値が違う | 409 | 同上 | `expected-state` | 同上 |
 
   要求には、**変えない項目も含めて、変えられる項目をすべて入れる**。Commandは、Capabilityが宣言した入力をすべて求めるためである。公開文書（`operation-api`）も、その項目と、`expected` の中の同じ項目を必須と書く。2項目のうち片方だけ読んだ値が違う時も、両方書かない。成功した要求をもう一度送ると、版が進んでいるので `row-version` で断る。生成したアプリから実PostgreSQLまでを、`TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp` の `a refusal says why and writes nothing` が、この表から手で書いた期待値で確かめる。
+
+  状態を変える操作が、ほかの項目も変えられる時（承認と同時に受注日を直すなど）も、その項目は同じ決まりに従う。**状態は、新しい値も読んだ値も要求に入れない。** 移る前と後の状態は宣言から決まるためで、入れた要求は400 `INVALID_REQUEST` で断る。移る前の状態でない行は、版が合っていても `expected-state` で断る。`TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp` の `an approval that also changes the day` で確かめる。
 - 参照実行（メモリ）は版を比べられないので、版を述べた要求を拒否する。
 - 振る舞いは `internal/standardadapter/declared_version_pg_test.go` が実PostgreSQLで固定する。
 
@@ -255,7 +257,7 @@ sequenceDiagram
 | 入力にない、必須かキーの属性 | 列が `optional` なら起動しない | 起きない。束ねていなくても尋ねる |
 | 入力にない任意の列 | 送らない。DBの既定値（なければNULL）が入る | 束ねた項目があれば尋ねない。なければ尋ね、空ならNULL（文字は空文字）で、DBの既定値は入らない |
 
-2行目は、必須の項目がフォームと公開文書から黙って消えないためである。**キーと列の宣言は、その作成が書くDBの割り当てだけから取る。** 同じデータを別のDBにも割り当て、そちらの主キーが違っていても、公開文書とフォームの項目は変わらない。なお通常のHostは、同じデータの割り当てが2つある定義では、今は起動しない（`SAVE_PG_DUPLICATE_MAPPING`）。束ねた時は `TestThePublishedCreateRequestNamesWhatTheHostTakes`、束ねていない時は `TestAStudioCreateAsksForEveryStoredItem` で確かめている。
+2行目は、必須の項目がフォームと公開文書から黙って消えないためである。**キーと列の宣言は、その作成が書くDBの割り当てだけから取る。** 同じデータを別のDBにも割り当て、そちらの主キーが違っていても、公開文書とフォームの項目は変わらない。なお通常のHostは、同じデータの割り当てが2つある定義では、作成を起動しない（`SAVE_PG_DUPLICATE_MAPPING`）。書込先を選んで起動できるのは更新だけで、作成に書込先を指定しても断る。束ねた時は `TestThePublishedCreateRequestNamesWhatTheHostTakes`、束ねていない時は `TestAStudioCreateAsksForEveryStoredItem` で確かめている。
 
 | 誤った実装 | 起きること | 落とす試験 |
 | --- | --- | --- |
