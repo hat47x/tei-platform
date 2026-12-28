@@ -170,7 +170,7 @@ flowchart TD
 | 一つのキーが、保存済みの二行以上に一致する | `COMMAND_BUSINESS_DENIED` | 要求では直らない。保存済みの行を直す |
 | 実行部品の構成が足りない | `UNDECLARED_COMMAND_EFFECT` | 要求では直らない。構成を直す |
 | 取引の最初に確かめ直した権限が、取り消されていた | `COMMAND_UNAUTHORIZED` | 権限を得る |
-| その権限を確かめられなかった | `COMMAND_TRANSACTION_BEGIN_FAILED` | 後で送り直せる |
+| その権限を確かめられなかった。DBの既定が`REPEATABLE READ`で、取消しの確定を待った場合も入る | `COMMAND_TRANSACTION_BEGIN_FAILED` | 後で送り直せる。取り消されていた場合は、送り直すと「権限なし」になる。何も書かれていない |
 | 接続の既定の分離レベルが、明細の照合に合わない | `COMMAND_TRANSACTION_BEGIN_FAILED` | 分類は再送可だが、DBの設定を直すまで通らない |
 | 直列化の失敗、デッドロック、ロック待ち、切断、分類の一覧にない番号 | `COMMAND_EXECUTION_FAILED` | 送り直せる。段階を記録する入口では、下の制限がある |
 
