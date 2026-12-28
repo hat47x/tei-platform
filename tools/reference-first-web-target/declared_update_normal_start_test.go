@@ -1079,7 +1079,8 @@ func TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart(t *testing.T) {
 	t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	for _, tc := range []struct{ name, extraItem, writtenBy, want string }{
 		{"an item the create does not take", "        item sales.shelf_note.written_by\n", "", "sales.shelf_note.written_by, which the create does not take"},
-		{"a required attribute nobody fills", "", " required", "does not take the required sales.shelf_note.written_by"},
+		{"a required attribute nobody fills", "", " required", "does not take the required or key attribute sales.shelf_note.written_by"},
+		{"a key nobody fills", "", "\n    candidate-key Writer {\n        field sales.shelf_note.written_by\n    }", "does not take the required or key attribute sales.shelf_note.written_by"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := shelfNoteWorkspace(t, tc.extraItem)
@@ -1108,6 +1109,36 @@ func TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart(t *testing.T) {
 				t.Fatalf("err=%v", err)
 			}
 		})
+	}
+}
+
+// Only a standard update can name its writer. A create that names one must stop
+// the start, not serve a page that saves without the check it asked for.
+func TestADeclaredCreateThatNamesAWriterStopsTheStart(t *testing.T) {
+	root := shelfNoteWorkspace(t, "")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+	rewriteDeclaredOperation(t, configPath, noteOperation, normalStartHostAction)
+	setShelfScope(t, configPath, "")
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ writer, want string }{
+		{`"writer":"development/sales/sales_core.shelf_note","writerDatabase":"orders","writerSystemId":"1",`, "does not select the standard update " + noteOperation},
+		{"", "needs the Host's PostgreSQL connection"}, // without a writer the same create gets past the check
+	} {
+		if err := os.WriteFile(configPath, []byte("{"+tc.writer+strings.TrimPrefix(string(raw), "{")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := buildDeclaredUpdateWiring(configPath, "order_entry", loaded, root,
+			legacyFixturePath(t, "users.json"), authzPath, nil, nil, nil, nil)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("writer %q: err=%v, want %q", tc.writer, err, tc.want)
+		}
 	}
 }
 
