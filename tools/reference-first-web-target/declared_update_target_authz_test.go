@@ -688,6 +688,8 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				between()
 				return nil
 			},
+			// FOR SHARE will do here: one row per subject, one save at a time. The
+			// default is FOR UPDATE (COMMAND_BOUNDARY_SAFETY_2026-11.md, section 14).
 			confirmEffect: func(ctx context.Context, tx *sql.Tx, subjectID, resourceID string) error {
 				if !confirming {
 					return nil
