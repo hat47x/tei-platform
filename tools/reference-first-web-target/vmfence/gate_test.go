@@ -1,6 +1,7 @@
 package vmfence
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -82,5 +83,58 @@ func TestDrain(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("drain never completed")
+	}
+}
+
+func TestUnannouncedRestore(t *testing.T) {
+	for _, coRestore := range []bool{false, true} {
+		generation := "before"
+		calls := 0
+		edge := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			if r.URL.Path == "/change" {
+				generation = "after"
+			}
+			for _, key := range []string{"tei_login", "tei_session"} {
+				http.SetCookie(w, &http.Cookie{Name: key, Value: "guest", Expires: time.Now().Add(time.Hour)})
+			}
+			w.Write([]byte("private result"))
+		})
+		// Keep the complete old gate reachable while the authority advances.
+		newGate := func() http.Handler { return Guarded(edge, func(context.Context) string { return generation }) }
+		g := newGate()
+		request := func(method, path string, status int, cookies ...*http.Cookie) []*http.Cookie {
+			t.Helper()
+			r := httptest.NewRequest(method, path, nil)
+			for _, c := range cookies {
+				r.AddCookie(c)
+			}
+			w := httptest.NewRecorder()
+			g.ServeHTTP(w, r)
+			if w.Code != status {
+				t.Fatalf("got %d want %d", w.Code, status)
+			}
+			if status != 200 && (w.Body.String() == "private result" || len(w.Result().Cookies()) > 0) {
+				t.Fatal("released response after cut")
+			}
+			return w.Result().Cookies()
+		}
+		old := request("GET", "/", 200)
+		request("POST", "/change", 502, old...)
+		if !coRestore {
+			g = newGate()
+		}
+		request("POST", "/", 401, old...)
+		request("GET", "/callback", 401, old...)
+		generation = ""
+		request("GET", "/", 503)
+		request("POST", "/", 503, old...)
+		if calls != 2 {
+			t.Fatal("old request forwarded")
+		}
+		generation = "new"
+		fresh := request("GET", "/", 200, old...)
+		request("POST", "/", 200, fresh...)
+		request("POST", "/", 401, old...)
 	}
 }

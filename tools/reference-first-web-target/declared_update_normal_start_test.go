@@ -3184,6 +3184,9 @@ func (p *writerProbe) startOIDC(t *testing.T, configPath string) []byte {
 	if os.Getenv("TEI_VM") == "1" {
 		p.vm = startVM(t, vmConfig{Config: cfg, Origin: origin, App: p.appURL, Peer: peer, Identity: auth.identity, Directory: auth.directory, Standby: auth.peer, Witness: auth.witness})
 		handler = &p.vm.gate
+		if p.vm.silent {
+			handler = p.vm.next
+		}
 	}
 	listener, err := net.Listen("tcp", parsed.Host)
 	if err != nil {

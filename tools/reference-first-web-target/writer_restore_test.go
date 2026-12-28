@@ -43,6 +43,14 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	const clock = "select generation,revision from directory_clock"
 	const last = "select generation,revision from revisions order by generation desc limit 1"
 	witness := func() string { return fixtureSQL(t, "TEI_WITNESS_FIXTURE", "witness", last) }
+	silent := p.vm != nil && p.vm.silent
+	anchor := func() string {
+		return fixtureSQL(t, "TEI_IDENTITY_FIXTURE", "identity", "select generation,incarnation from writer_incarnation")
+	}
+	var original, cut string
+	if silent {
+		original = anchor()
+	}
 	old := directorySQL(t, clock)
 	prior := directorySQL(t, row)
 	count := onlineCount(t, "TEI_IDENTITY_FIXTURE")
@@ -66,6 +74,12 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	disabled := directorySQL(t, row)
 	if current == old || current != witness() || !strings.HasSuffix(disabled, "|f") {
 		t.Fatal("uncommitted disable")
+	}
+	if silent {
+		cut = anchor()
+		if original == cut || !strings.HasPrefix(cut, strings.Split(current, "|")[0]+"|") {
+			t.Fatal("no external revocation generation")
+		}
 	}
 	snapshotDirectory(t, false, "afterBoth")
 	restoreFixtureImage(t, false, "witness", "latest")
@@ -98,8 +112,17 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 			if fmt.Sprint(p.vm.before.Generation) != strings.Split(old, "|")[0] {
 				t.Fatal("wrong restored generation")
 			}
-			reject("disable")
-			reject("combined")
+			if silent {
+				if anchor() != cut {
+					t.Fatal("external cut lost")
+				}
+				t.Log("silent: guest gate and OIDC restored together, revocation generation survived three logical restores")
+				p.rejectStale(t, "disable", reject)
+				p.rejectStale(t, "combined", reject)
+			} else {
+				reject("disable")
+				reject("combined")
+			}
 		} else {
 			w := p.authorities.primary.continuity
 			observed := func() string { w.mu.Lock(); defer w.mu.Unlock(); return fmt.Sprint(w.generation) }
@@ -154,12 +177,18 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		t.Fatal("missing new activation")
 	}
 	if p.vm != nil {
+		if silent && (anchor() == original || anchor() == cut) {
+			t.Fatal("activation did not advance external generation")
+		}
 		p.vm.reopen(t)
 		p.rejectStale(t, "enable", reject)
 	} else {
 		reject("enable")
 	}
 	p.rejectStale(t, "dormant", reject)
+	if silent {
+		p.vm.refreshTransport(t)
+	}
 	if onlineCount(t, "TEI_IDENTITY_FIXTURE") != count {
 		t.Fatal("old login rows disappeared")
 	}

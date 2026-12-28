@@ -31,6 +31,7 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 	path := fs.String("declared-update-config", "", "same verifier configuration as the Host")
 	origin := fs.String("origin", "", "public browser origin")
 	app := fs.String("app", "", "private generated application origin")
+	durable := fs.Bool("require-vm-generation", false, "bind login and session to the external writer generation")
 	strict := fs.Bool("require-writer-authority", false, "require primary session and external directory on every request")
 	live := fs.Bool("require-cluster-view", false, "require the signed two-node Keycloak view to remain current")
 	var peer string
@@ -53,6 +54,9 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if *durable && !*strict {
+		return errors.New("VM generation requires writer authority")
+	}
 	var auth *writerAuthority
 	if *strict {
 		auth, err = configuredAuthority(*live)
@@ -66,6 +70,9 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 	handler, err := newAuthorityBrowser(cfg, *origin, *app, peer, *live, nil, auth)
 	if err != nil {
 		return err
+	}
+	if *durable {
+		handler = guardWriterVM(handler, auth, cfg.Session.Issuer)
 	}
 	srv := &http.Server{Addr: *addr, Handler: handler, ReadTimeout: 15 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: time.Minute}
 	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })

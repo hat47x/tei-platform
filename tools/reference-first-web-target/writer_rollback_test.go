@@ -68,7 +68,9 @@ func (p *writerProbe) rejectStale(t *testing.T, phase string, reject func(string
 		before := p.vm.state(t, "GET")
 		reject(phase)
 		after := p.vm.state(t, "GET")
-		if phase == "logout" {
+		if p.vm.silent {
+			p.vm.assertBlocked(t, phase, before, after)
+		} else if phase == "logout" {
 			if after.Refused-before.Refused != 3 {
 				t.Fatal("expected guest authority refusals")
 			}

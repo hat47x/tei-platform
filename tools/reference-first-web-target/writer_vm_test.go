@@ -24,12 +24,15 @@ import (
 var syncGuestClock func(int64) error
 
 type vmConfig struct {
+	Silent                                bool
 	Channel                               string
 	Config                                declaredUpdateStartupConfig
 	Origin, App, Peer                     string
 	Identity, Directory, Standby, Witness string
 }
 type vmState struct {
+	Arrivals     int
+	Sample       uint64
 	Boot         string
 	PID          uint32
 	Generation   int64
@@ -94,6 +97,16 @@ func TestWriterVMGuest(t *testing.T) {
 	if e != nil {
 		t.Fatal("guest browser")
 	}
+	inner := handler
+	handler = http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		w.mu.Lock()
+		state.Calls++
+		w.mu.Unlock()
+		inner.ServeHTTP(rw, r)
+	})
+	if c.Silent {
+		handler = guardWriterVM(handler, a, c.Config.Session.Issuer)
+	}
 	go http.ListenAndServe(":8091", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if c.Channel == "" || r.Header.Get("Fixture-Channel") != c.Channel {
 			rw.WriteHeader(403)
@@ -118,6 +131,9 @@ func TestWriterVMGuest(t *testing.T) {
 		}
 		state.Generation, state.Ticket, state.Lost = w.generation, w.serial, w.lost
 		json.NewEncoder(rw).Encode(state)
+		if c.Silent {
+			state.Sample++
+		}
 	}))
 	t.Fatal(http.ListenAndServe(":8090", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if c.Channel == "" || r.Header.Get("Fixture-Channel") != c.Channel {
@@ -126,13 +142,14 @@ func TestWriterVMGuest(t *testing.T) {
 		}
 		r.Header.Del("Fixture-Channel")
 		w.mu.Lock()
-		state.Calls++
+		state.Arrivals++
 		w.mu.Unlock()
 		handler.ServeHTTP(rw, r)
 	})))
 }
 
 type vmProbe struct {
+	silent                bool
 	gate                  vmfence.Gate
 	next                  http.Handler
 	control, dir, channel string
@@ -170,15 +187,27 @@ func (v *vmProbe) monitor(t *testing.T, action string) {
 	}
 }
 func (v *vmProbe) save(t *testing.T) {
-	v.gate.Fence()
+	if !v.silent {
+		v.gate.Fence()
+	}
 	v.before = v.state(t, "GET")
 	if v.before.PID == 0 || v.before.Ticket < 9 {
 		t.Fatal("missing live listener")
 	}
 	v.monitor(t, "savevm")
+	if v.silent {
+		v.before.Sample++
+		if v.state(t, "GET") != v.before {
+			t.Fatal("snapshot sample did not advance")
+		}
+	}
 }
 func (v *vmProbe) restore(t *testing.T) {
-	if changed := v.state(t, "POST"); changed.PID != 0 || changed.Lost <= v.before.Lost {
+	if v.silent {
+		if v.state(t, "GET").Sample <= v.before.Sample {
+			t.Fatal("guest sample did not advance")
+		}
+	} else if changed := v.state(t, "POST"); changed.PID != 0 || changed.Lost <= v.before.Lost {
 		t.Fatal("expected changed guest memory")
 	}
 	v.monitor(t, "loadvm")
@@ -189,6 +218,12 @@ func (v *vmProbe) restore(t *testing.T) {
 	t.Logf("QEMU loadvm: same boot, restored listener PID=%d generation=%d ticket=%d lost=%d calls=%d", got.PID, got.Generation, got.Ticket, got.Lost, got.Calls)
 }
 func (v *vmProbe) reopen(t *testing.T) {
+	if v.silent {
+		// No admission event. Repeat the same unannounced rollback, now with
+		// healthy external records, before even the dormant clients are tested.
+		v.restore(t)
+		return
+	}
 	if v.state(t, "GET") != v.before {
 		t.Fatal("closed gate forwarded traffic")
 	}
@@ -216,6 +251,8 @@ func startVM(t *testing.T, c vmConfig) *vmProbe {
 	}
 	edge, control := port(), port()
 	v := &vmProbe{dir: t.TempDir(), control: "http://127.0.0.1:" + control}
+	v.silent = os.Getenv("TEI_SILENT_VM") == "1"
+	c.Silent = v.silent
 	c.Channel = browserRandom()
 	v.channel = c.Channel
 	raw, e := json.Marshal(c)
@@ -264,6 +301,30 @@ func startVM(t *testing.T, c vmConfig) *vmProbe {
 			return nil
 		},
 		Transport: &http.Transport{DisableKeepAlives: true}}
-	v.gate.Admit(v.next)
+	if !v.silent {
+		v.gate.Admit(v.next)
+	}
 	return v
+}
+
+func (v *vmProbe) assertBlocked(t *testing.T, phase string, before, after vmState) {
+	t.Helper()
+	if after.Arrivals-before.Arrivals != 3 || after.Sample-before.Sample != 1 {
+		t.Fatalf("%s: missing live gate probes", phase)
+	}
+	before.Sample = after.Sample
+	before.Arrivals = after.Arrivals
+	if before != after {
+		t.Fatalf("%s: request crossed restored gate", phase)
+	}
+	t.Logf("silent %s: 3 requests reached guest gate, 0 forwarded to OIDC edge", phase)
+}
+
+// Test-only maintenance after all old-client assertions. No admission,
+// cookie purge, or session replacement. A real interactive login follows.
+func (v *vmProbe) refreshTransport(t *testing.T) {
+	if v.state(t, "POST").PID != 0 || v.state(t, "PUT").Boot != v.before.Boot {
+		t.Fatal("transport refresh failed")
+	}
+	t.Log("silent: only after dormant refusals, refreshed idle connections and guest wall time")
 }

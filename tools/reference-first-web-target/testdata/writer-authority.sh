@@ -63,6 +63,9 @@ CREATE VIEW writer_online AS
  WHERE u.enabled AND s.offline_flag='0';
 GRANT SELECT ON writer_online TO writer_reader;
 SQL
+    if [[ ${TEI_SILENT_VM:-} == 1 ]]; then
+        docker exec -i "$db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d identity < testdata/writer-incarnation.sql
+    fi
     local stamp
     stamp=$(openssl rand -hex 24)
     docker exec -i "$witness" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d witness <<SQL
