@@ -115,6 +115,8 @@
   {"name": "rejected COMMAND_PERIOD_CLOSED with workspace-revision conflict", "answer": {"status": "rejected", "code": "COMMAND_PERIOD_CLOSED", "conflict": "workspace-revision"}, "category": "outcome-unknown", "write": "unknown"},
   {"name": "rejected COMMAND_DATASOURCE_READ_ONLY", "answer": {"status": "rejected", "code": "COMMAND_DATASOURCE_READ_ONLY"}, "category": "known-rejection", "write": "not-applied-confirmed", "screenWrite": "not-established"},
   {"name": "rejected COMMAND_DATASOURCE_READ_ONLY with row-version conflict", "answer": {"status": "rejected", "code": "COMMAND_DATASOURCE_READ_ONLY", "conflict": "row-version"}, "category": "outcome-unknown", "write": "unknown"},
+  {"name": "rejected WRITER_MISMATCH", "answer": {"status": "rejected", "code": "WRITER_MISMATCH"}, "category": "known-rejection", "write": "not-applied-confirmed", "screenWrite": "not-established"},
+  {"name": "rejected WRITER_MISMATCH with row-version conflict", "answer": {"status": "rejected", "code": "WRITER_MISMATCH", "conflict": "row-version"}, "category": "outcome-unknown", "write": "unknown"},
   {"name": "rejected INVALID_REQUEST with row-version conflict (explicit)", "answer": {"status": "rejected", "code": "INVALID_REQUEST", "conflict": "row-version"}, "category": "outcome-unknown", "write": "unknown"},
   {"name": "rejected COMMAND_UNAUTHORIZED with missing conflict (explicit)", "answer": {"status": "rejected", "code": "COMMAND_UNAUTHORIZED", "conflict": "missing"}, "category": "outcome-unknown", "write": "unknown"},
   {"name": "rejected COMMAND_EFFECT_UNKNOWN with no conflict", "answer": {"status": "rejected", "code": "COMMAND_EFFECT_UNKNOWN", "conflict": ""}, "category": "outcome-unknown", "write": "unknown"},
