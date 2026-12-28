@@ -15,8 +15,13 @@ import (
 // Pin the original primary. Do not follow automatic promotion here.
 func guardWriterVM(next http.Handler, auth *writerAuthority, issuer string) http.Handler {
 	return vmfence.Guarded(next, func(ctx context.Context) string {
-		var id string
-		if !authorityRead(ctx, auth.identity, `SELECT a.incarnation::text
+		return auth.incarnation(ctx, issuer)
+	})
+}
+
+func (auth *writerAuthority) incarnation(ctx context.Context, issuer string) string {
+	var id string
+	if !authorityRead(ctx, auth.identity, `SELECT a.incarnation::text
  FROM public.writer_incarnation a
  JOIN LATERAL (SELECT generation,seal FROM public.writer_seal
     WHERE issuer=a.issuer AND subject='' ORDER BY generation DESC LIMIT 1) c
@@ -29,8 +34,7 @@ func guardWriterVM(next http.Handler, auth *writerAuthority, issuer string) http
  ('public.writer_seal'::regclass,'incarnation_clock'),
  ('public.offline_user_session'::regclass,'incarnation_end'),
  ('public.user_entity'::regclass,'incarnation_disable')))=3`, &id, issuer) {
-			return ""
-		}
-		return id
-	})
+		return ""
+	}
+	return id
 }

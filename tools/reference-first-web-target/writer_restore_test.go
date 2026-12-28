@@ -113,7 +113,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 				t.Fatal("wrong restored generation")
 			}
 			if silent {
-				if anchor() != cut {
+				if anchor() != cut || p.authorities.primary.incarnation(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) != "" {
 					t.Fatal("external cut lost")
 				}
 				t.Log("silent: guest gate and OIDC restored together, revocation generation survived three logical restores")
@@ -180,7 +180,13 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		if silent && (anchor() == original || anchor() == cut) {
 			t.Fatal("activation did not advance external generation")
 		}
+		if silent && p.authorities.primary.incarnation(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) == "" {
+			t.Fatal("recovered primary still unavailable to reader")
+		}
 		p.vm.reopen(t)
+		if silent {
+			p.vm.ready(t, p.appURL)
+		}
 		p.rejectStale(t, "enable", reject)
 	} else {
 		reject("enable")

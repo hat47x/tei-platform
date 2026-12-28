@@ -352,6 +352,7 @@ try {
             });
             return {status: response.status, answer: await response.json()};
           }, {endpoint, attempt, body: session.body});
+          if (input.vm) console.error("VM browser %s HTTP %d", phase, result.status);
           assert.deepEqual(result, {status, answer: {status: "rejected", code: "HOST_REFUSED"}});
           const request = await observed;
           if (group !== active) {

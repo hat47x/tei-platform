@@ -328,3 +328,36 @@ func (v *vmProbe) refreshTransport(t *testing.T) {
 	}
 	t.Log("silent: only after dormant refusals, refreshed idle connections and guest wall time")
 }
+
+// A restored network can still be unavailable after the database has recovered.
+// Use a separate, cookie-free public GET. Never retry a browser submission.
+// No callback transaction exists, so 401 proves the generation read succeeded.
+// No private maintenance command, epoch notification or session is involved.
+func (v *vmProbe) ready(t *testing.T, origin string) {
+	t.Helper()
+	before := v.state(t, "GET")
+	client := &http.Client{Timeout: 6 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	stable, unavailable := 0, 0
+	for i := 0; i < 24 && stable < 3; i++ {
+		r, e := client.Get(origin + "/callback")
+		if e != nil {
+			t.Fatal("guest public listener not reachable")
+		}
+		r.Body.Close()
+		switch r.StatusCode {
+		case 401:
+			stable++
+		case 503:
+			stable = 0
+			unavailable++
+			time.Sleep(500 * time.Millisecond)
+		default:
+			t.Fatalf("guest readiness HTTP %d", r.StatusCode)
+		}
+	}
+	after := v.state(t, "GET")
+	if stable < 3 || after.Calls != before.Calls || after.PID != before.PID || after.Ticket != before.Ticket {
+		t.Fatal("guest generation reader not ready")
+	}
+	t.Logf("silent: primary current, guest public checks without cookies: %d unavailable, then 3 stable; no admission or refresh", unavailable)
+}
