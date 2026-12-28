@@ -90,10 +90,28 @@ func MigrationStatements(block string) ([]MigrationStatement, error) {
 	return out, nil
 }
 
+// createsOnly reports a CREATE that is known to add. Others, such as a trigger,
+// a rule or a function, can remove rows later.
+func createsOnly(kind []string) bool {
+	for len(kind) > 0 && slices.Contains([]string{"GLOBAL", "LOCAL", "TEMP", "TEMPORARY", "UNLOGGED", "UNIQUE", "MATERIALIZED", "RECURSIVE"}, kind[0]) {
+		kind = kind[1:]
+	}
+	if len(kind) == 0 {
+		return false
+	}
+	switch kind[0] {
+	case "TABLE", "INDEX", "VIEW", "SEQUENCE", "TYPE", "DOMAIN":
+		return true
+	case "SCHEMA": // can hold a CREATE TRIGGER
+		return !slices.Contains(kind, "TRIGGER")
+	}
+	return false
+}
+
 func migrationRisk(words []string) string {
 	switch words[0] {
 	case "CREATE":
-		if !slices.Contains(words, "REPLACE") {
+		if createsOnly(words[1:]) && !slices.Contains(words, "REPLACE") {
 			return ""
 		}
 	case "INSERT":

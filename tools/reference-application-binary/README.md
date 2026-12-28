@@ -24,12 +24,51 @@ go run ./tools/reference-application-binary/cmd/tei-application-binary \
 既知の限界:
 
 - `recent_orders` は `input from std.datetime` を宣言しています。宣言のない引数は `text-undeclared` として文字列のまま渡し、`manifest.json` の `inputDeclaration` に `undeclared` と残ります。
-- `.sql` はSource Indexの対象外です。`SourceRevision` には `.sql` のSHA-256を別に加えています。
+- `sourceRevision` は、どのモードでも管理対象のSource（`.tei` と、そこから参照する `.sql` など）のパスとバイトから作ります。コメントや改行だけの変更でも変わります。`tei.workspace.yaml` は含みません。
+- `-function` モードの `sourceRevision` には、使ったSQLのSHA-256も別に加えています。
+- `-function` なしの旧モードの `sourceRevision` は、`tei model catalog` の `modelRevision` と同じ値です。旧モードの `modelRevision` は別の値で、この生成器が読み取った内容だけを表します。
+- 旧モードは `tei.workspace.yaml` の `sources` を見ず、一番上の `semantic`・`applications`・`queries`・`databases` を固定で読みます。その中に `sources` に含まれないファイルがあると、生成物が変わっても `sourceRevision` に出ないので、生成前にファイル名を示して止まります。フォルダー名を、大文字小文字もエラーに出たとおりに `sources` へ足すか、ファイルをこの4つのフォルダーの外へ移してください。生成器が読まないファイル（メモなど）では止まりません。
+- 外部のWorkspaceを `imports` で取り込む構成は、取り込んだ中身をSourceの版に含められないので、どのモードも生成前に `WORKSPACE_IMPORTS_NOT_BOUND` で止まります。
+- どの版の値も、生成器・テンプレート・Goの版を含みません。値が同じでも、再生成を省いてよいことや、配備してよいことにはなりません。
 - 実PostgreSQL試験は `TEI_TASK9_PG_DSN`（データベース名 `tei_task9_probe`）を指定した場合だけ動きます。Seedは `examples/data-source-workbench/recent_orders_product_seed.sql`、独立Expectedは `testdata/browse_recent_orders_expected.json` です。
 
 ## `-function` なしの旧モード
 
 `databases/` のMigrationを抽出して `migrations.go` を生成します。Query・Command・Validationは生成器内の固定内容で、Sourceに依存しません（Migration以外はSourceを変えても出力が変わらないことを2026-11-12に確認）。P0-Aの試験はこの旧モードを対象とします。
+
+生成した `migrate` が宣言どおりに扱えないSQLiteの版があれば、ファイルを書く前にエラーで止まります。
+
+- `schema`・`data`・`verify` のどれかが2つ以上ある版、またはこの順に並んでいない版
+- `parent` か `based-on` のある版
+- 生成器の読み方がTEI本体と食い違う版（SQLの行が `database` や `recovery` で始まる、手順の見出しの空白が2つ、`migrations/<版>/migration.tei` 以外の場所にある、など）
+- Applicationが使わない `database` の版、または版の `database` が2つ以上あるWorkspace
+- `BEGIN` や `COMMIT` など、トランザクションを自分で区切る文がある版
+- `ATTACH` で別のDBファイルを開く版
+- `ownership` が `external-observed` の `database` の版
+
+`tei plan-migration -provider sqlite -write-version` が書く版には `based-on`（計画したときのDBの状態）が付くので、この入口では使えません。`based-on` を確かめてSQLiteの版を適用するコマンドは、まだTEIにありません（`tei migration-apply` はPostgreSQL用です）。行を消しても安全にはならず、DBが計画時と違うことに気づけなくなるだけです。空のDBを新しく作るときは、`tei desired-schema -provider sqlite -format sql` が出すSQLを見て版を書きます。既存のDBを、計画時の状態と照合して変える手段は、SQLiteにはまだありません。
+
+SQLiteの手順がない版は生成を止めません。生成した `migrate` が、その版を示して断ります。版はフォルダー名の順に適用します。
+
+`migrate` は、DBが次の状態なら、1つも実行せずに止まります。
+
+| DBの状態 | 直し方 |
+| --- | --- |
+| 適用済みの版の内容が、アプリの持つ版と違う | 適用済みの版を元に戻し、変更は新しい版に書く |
+| 履歴に、アプリが持たない版がある | その版を含むSourceから作ったアプリを使う |
+| 適用済みの版より前に、未適用の版がある | どのDBにも適用していない版なら、名前を適用済みの版より後のものに変える |
+| 表やビューがあるのに、履歴が空 | 空のDBから始める。既存のDBを引き継ぐ手段はまだない |
+| 未適用の版に、データや表を消すか上書きする文、または分類できない文がある | 内容を確かめ、`migrate -allow-destructive <版>` で名指しする。版が複数あれば繰り返す |
+
+最後の行の名指しは、その実行だけに効きます。空のDBから始めるときも、省けるのは最初の版だけです。2つ目からの版には要ります。足りない版が1つでもあれば、最初の版も適用しません。トリガーを作る文にも名指しが要ります。判定は版に書かれた文だけを見るので、DBにすでにあるトリガーや `ON CONFLICT REPLACE` が、普通の `INSERT` で行を消すことまでは分かりません。
+
+開発やCIで作った、ほかに誰も使わない空のDBなら、`migrate -exclusive` で全部の版の名指しを省けます。省いたことは、履歴の `exclusive` と `consent_omitted` の列に残ります。
+
+- 専有しているかは確かめません。ほかのプログラムが使うDBで付けると、途中で書かれた行を後の版が消すことがあります。
+- 版が1つでも適用済みか、履歴の無い表があるDBでは、付けても名指しを省けません。途中で失敗した後の再実行も同じです。最初の版が失敗したときだけは、もう一度 `-exclusive` で流せます。
+- 前の生成アプリが作った履歴の表には、`-exclusive` を付けなくても、次に版を適用するときに2列が足されます。前からある行は変わらず、2列は空（不明）です。
+
+`migrate` が適用後に確かめるのは、版に書いた表と列ができたことだけです。モデルにある列を版に書き忘れても、警告なしに適用済みになります。適用した後のDBを `tei db-introspect -provider sqlite` で観測し、`tei plan-migration -provider sqlite` で比べると見つかります。出たSQLは確認に使うだけで、そのまま流さないでください。
 
 ## `-validations` モード（Validationの規則の門）
 
