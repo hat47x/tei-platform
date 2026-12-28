@@ -1,0 +1,8 @@
+contract-query-executor-binding {
+    environment development
+    instance lib_core.dev
+    database lib_core
+    contract lib_core.copy
+    query find_copy
+    executor database.query.postgres
+}

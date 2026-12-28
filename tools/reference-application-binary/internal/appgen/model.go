@@ -13,6 +13,8 @@ import (
 	"text/template"
 	"time"
 
+	"tei/internal/database/migration"
+	"tei/internal/environment"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 	"tei/tools/reference-application-binary/internal/teiparse"
@@ -75,6 +77,10 @@ type MigrationView struct {
 	// MixedDialects reports that the steps declare more than one dialect, so
 	// no single database can apply them.
 	MixedDialects bool
+	// Destructive describes the statements that need -allow-destructive, or is
+	// empty. TEI classifies them here, so the generated migrate carries no reader
+	// of SQL.
+	Destructive string
 }
 
 // CommandType represents an input/output struct for a command.
@@ -190,7 +196,10 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	ctx.Validations = extractValidations(app)
 	ctx.Databases = world.Databases
 	ctx.Migrations = world.Migrations
-	ctx.MigrationViews = migrationViews(world.Migrations)
+	ctx.MigrationViews, err = migrationViews(world.Migrations)
+	if err != nil {
+		return nil, err
+	}
 
 	prov := map[string]any{
 		"schemaVersion":       ctx.SchemaVersion,
@@ -212,7 +221,7 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 // migrationViews turns parsed migrations into the template view: effective
 // dialect, per-step presence, a checksum over the steps, and the tables the
 // schema step creates.
-func migrationViews(migrations []*teiparse.Migration) []MigrationView {
+func migrationViews(migrations []*teiparse.Migration) ([]MigrationView, error) {
 	views := make([]MigrationView, 0, len(migrations))
 	for _, m := range migrations {
 		if m == nil {
@@ -238,9 +247,17 @@ func migrationViews(migrations []*teiparse.Migration) []MigrationView {
 
 			MixedDialects: mixedDialects(m),
 		}
+		// The generated migrate refuses every other dialect before it runs any.
+		if v.Dialect == string(environment.ProviderSQLite) && !v.MixedDialects {
+			offending, err := migration.DestructiveStatements(environment.ProviderSQLite, v.ID, []string{v.SchemaSQL, v.DataSQL, v.VerifySQL})
+			if err != nil {
+				return nil, err
+			}
+			v.Destructive = migration.DescribeDestructive(offending)
+		}
 		views = append(views, v)
 	}
-	return views
+	return views, nil
 }
 
 // effectiveDialect is the dialect the steps agree on. A migration whose steps
