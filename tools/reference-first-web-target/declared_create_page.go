@@ -14,6 +14,7 @@ import (
 	"tei/internal/database/persistence"
 	"tei/internal/ir"
 	"tei/internal/operations"
+	"tei/internal/semantic"
 	webcomposition "tei/reference/web-composition/go-host"
 )
 
@@ -42,35 +43,34 @@ func withDeclaredCreatePage(
 		}
 		for _, column := range mapping.Columns {
 			// A NOT NULL column is filled or refused by the database; a nullable one would keep NULL without a word.
-			if column.Nullability == persistence.Optional && !taken[column.Attribute] && column.Attribute != mapping.VersionAttribute && requiredAttribute(world, column.Attribute) {
-				return nil, fmt.Errorf("the create %s does not take the required %s, and its column may be NULL: take it as an input, or declare the column required", create.Operation, column.Attribute)
+			if column.Nullability == persistence.Optional && !taken[column.Attribute] && column.Attribute != mapping.VersionAttribute &&
+				(semanticAttribute(world, column.Attribute).Required || webcomposition.IdentifiesRow(world, create.Data, column.Attribute)) {
+				return nil, fmt.Errorf("the create %s does not take the required or key attribute %s, and its column may be NULL: take it as an input, or declare the column required", create.Operation, column.Attribute)
 			}
 		}
 	}
+	fills := map[core.CanonicalID]applicationview.Fill{}
 	for i, item := range view.Items {
-		// What may not change later is still entered here.
-		view.Items[i].Immutable = false
-		if len(item.Values) > 0 {
-			// Without an empty choice the browser would show, and save, the first one.
-			view.Items[i].Values = append([]string{""}, item.Values...)
-		}
 		if zone := applicationview.MomentZone(world, create.Application, item.Type); zone != "" {
 			// shortcut: this control cannot tell the two passes of a repeated hour apart, so such a time is refused; offer an offset when a declared zone needs it.
 			view.Items[i].Input, view.Items[i].Label = "datetime-local", item.Label+"（"+zone+"）"
 		}
 		if item.Lookup != nil {
-			// shortcut: the plain entry page cannot pick a referenced row; serve the proposal page of #9397 once it is in.
+			// shortcut: the plain entry page cannot pick a referenced row; read the row as `tei view -environment` does when a create needs one.
 			return nil, fmt.Errorf("the entry page of %s cannot fill its reference item %s yet", create.Operation, item.Attribute)
 		}
 		if !taken[item.Attribute] {
 			return nil, fmt.Errorf("the entry page of %s shows %s, which the create does not take", create.Operation, item.Attribute)
 		}
 		delete(taken, item.Attribute)
+		if initial := semanticAttribute(world, item.Attribute).Value; initial != nil {
+			fills[item.Attribute] = applicationview.InitialFill(view.Items[i], *initial)
+		}
 	}
 	for attribute := range taken {
 		return nil, fmt.Errorf("the entry page of %s has no item for the create's input %s", create.Operation, attribute)
 	}
-	page, err := applicationview.RenderHTML(view)
+	page, err := applicationview.RenderEntryHTML(view, "新しい1件を入力します。", fills)
 	if err != nil {
 		return nil, err
 	}
@@ -105,17 +105,17 @@ func withDeclaredCreatePage(
 	}), nil
 }
 
-func requiredAttribute(world ir.World, attribute core.CanonicalID) bool {
+func semanticAttribute(world ir.World, id core.CanonicalID) semantic.Attribute {
 	for _, namespace := range world.Semantics {
 		for _, data := range namespace.Data {
-			for _, candidate := range data.Attributes {
-				if candidate.ID == attribute {
-					return candidate.Required
+			for _, attribute := range data.Attributes {
+				if attribute.ID == id {
+					return attribute
 				}
 			}
 		}
 	}
-	return false
+	return semantic.Attribute{}
 }
 
 // The script sends what the page shows. A native form submit would turn a line
@@ -123,13 +123,21 @@ func requiredAttribute(world ir.World, attribute core.CanonicalID) bool {
 // cannot read has an empty value, which would be saved as NULL, so it stops here.
 //
 // The browser may repeat a POST on its own when a connection closes, so only a
-// refusal decided from the request alone says that nothing was saved.
+// refusal decided from the request alone says that nothing was saved. A code that
+// is not listed as answered before a write leaves the result unknown.
 const declaredCreateScript = `
 const form = document.querySelector("form"), button = form.querySelector("button[data-capability]");
 const answer = document.createElement("p");
 answer.id = "create-answer";
 answer.setAttribute("role", "status");
 form.append(answer);
+const refusals = [
+  "COMMAND_NOT_DECLARED", "COMMAND_UNAUTHORIZED", "COMMAND_BUSINESS_DENIED", "COMMAND_RESOURCE_CONFLICT",
+  "COMMAND_EXECUTOR_UNAVAILABLE", "COMMAND_AUTHORIZER_UNAVAILABLE", "COMMAND_TRANSACTION_BEGIN_FAILED",
+  "COMMAND_PERIOD_CLOSED", "COMMAND_PERIOD_SCOPE_UNKNOWN", "COMMAND_PERIOD_SCOPE_UNAVAILABLE",
+  "COMMAND_PERIOD_STATE_UNAVAILABLE", "COMMAND_PERIOD_STATE_FAILED",
+  "SAVE_EXPECTED_STATE_CONFLICT", "TARGET_PERMISSION_UNAVAILABLE", "ENVIRONMENT_PREREQUISITE_MISMATCH"
+];
 const show = (state, text) => { answer.dataset.state = state; answer.textContent = text; };
 form.addEventListener("submit", event => event.preventDefault());
 button.addEventListener("click", async () => {
@@ -137,8 +145,7 @@ button.addEventListener("click", async () => {
   const body = {};
   for (const item of form.elements) {
     if (!item.name) continue;
-    // A required checkbox means "must be ticked" to a browser, but "no" is an answer here.
-    if (item.validity.badInput || item.validity.valueMissing && item.type !== "checkbox") {
+    if (item.validity.badInput || item.validity.valueMissing) {
       show("not-saved", "保存していません。入力を確かめてください。");
       item.reportValidity();
       return;
@@ -154,7 +161,7 @@ button.addEventListener("click", async () => {
       headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken}, body: JSON.stringify(body)
     });
     const read = await response.json();
-    if (read && (read.status !== "applied" || response.ok)) result = read;
+    if (read && response.ok === (read.status === "applied")) result = read;
   } catch (error) {}
   const code = result && result.code || "";
   if (result && result.status === "applied") {
@@ -162,7 +169,7 @@ button.addEventListener("click", async () => {
   } else if (result && result.status === "rejected" && ["INVALID_REQUEST", "KEY_INCOMPLETE", "INVALID_COMMAND_INPUT"].includes(code)) {
     show("not-saved", "保存していません。入力を直してください。" + (result.message || ""));
     button.disabled = false;
-  } else if (result && result.status === "rejected" && !["", "COMMAND_EXECUTION_FAILED", "TIMEOUT"].includes(code)) {
+  } else if (result && result.status === "rejected" && refusals.includes(code)) {
     show("refused", "受け付けられませんでした（" + code + "）。同じ番号がすでにあるか、権限がない場合があります。送り直す前に、保存済みかどうかを確かめてください。");
   } else {
     show("unknown", "保存できたかどうかを確認できません。送り直さずに、保存済みかどうかを確かめてください。");

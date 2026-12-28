@@ -146,6 +146,9 @@ func TestDeclaredCreateStoresThePageValuesThroughTheHost(t *testing.T) {
 				if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil {
 					t.Fatal(err)
 				}
+				if strings.Contains(answer.Message, "p_") {
+					t.Errorf("answer %+v names an input the page does not show", answer)
+				}
 				if answer.Code != tc.code || !strings.Contains(answer.Message, tc.message) || (answer.Status == "applied") != (tc.status == 200) {
 					t.Fatalf("answer %+v, want code %q naming %q", answer, tc.code, tc.message)
 				}
