@@ -835,8 +835,8 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 			code, answer      string
 		}{
 			{"disconnected in the update", "update", disconnect, http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
-			{"serialization failure in the update", "update", raise("40001"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
-			{"deadlock in the update", "update", raise("40P01"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"serialization failure in the update", "update", raise("40001"), http.StatusConflict, "COMMAND_RESOURCE_CONFLICT", "rejected"},
+			{"deadlock in the update", "update", raise("40P01"), http.StatusConflict, "COMMAND_RESOURCE_CONFLICT", "rejected"},
 			{"lock timeout in the update", "update", raise("55P03"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"statement timeout in the update", "update", raise("57014"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"constraint in the update", "update", raise("23505"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},

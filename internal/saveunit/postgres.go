@@ -1909,6 +1909,15 @@ func refusalOf(err error) error {
 	return err
 }
 
+// IsConcurrentAbort reports whether PostgreSQL ended the transaction because of
+// another one that ran at the same time: a serialization failure or a deadlock.
+// A lock that was not free in time (55P03) is not one: nothing says the row
+// changed.
+func IsConcurrentAbort(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01")
+}
+
 // isPostgresUniqueViolation reports whether err is SQLSTATE 23505.
 //
 // A message fallback keeps the previous behaviour for errors that carry no
