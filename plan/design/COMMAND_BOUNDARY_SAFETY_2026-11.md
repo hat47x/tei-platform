@@ -473,6 +473,7 @@ erDiagram
 | 一覧の候補を、検査せずに返す | 権限を失った対象の試行IDが見える | `TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone` |
 | 作り直した画面で、前の版の試行を「記録なし」として閉じさせる | 確定した保存を、確かめないまま手放す | `TestGeneratedWriterPair` |
 | 利用者が送った書込先の名前（`X-Tei-Writer`）を、生成物がそのまま渡す | 書込先を選んでいない生成物からの保存が、Hostの照合を通る | `TestTheGeneratedLookupRouteRefusesWhatItCannotTieToOneAttempt` |
+| 書く前に断るコードを、画面の一覧だけに足す | 同じ答えを、画面は拒否、結果表示の共通の判定は結果不明と読む | `TestEveryPreWriteCodeOfTheScreenHasARowInTheSharedTable` |
 
 ### 仮決めと、まだ決めていないこと
 
