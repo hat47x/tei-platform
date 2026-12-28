@@ -41,7 +41,7 @@ const (
 	// more than once, so a change cannot be attributed to one declaration.
 	MergeConflictDuplicateIdentity = "duplicate-identity"
 	// MergeConflictHeader: the model's own header field (modelId, name,
-	// description) differs between the two sides.
+	// description, effect) differs between the two sides.
 	MergeConflictHeader = "header"
 )
 
@@ -152,8 +152,9 @@ type MergeConflict struct {
 
 // MergeResult is the full outcome of a three-way merge.
 //
-// Merged is a proposal built from the resolutions: conflicted identities are
-// absent from it, and Status says so. Merged carries no Owner acceptance, and
+// Merged is a proposal built from the resolutions: conflicted elements are
+// absent from it, and conflicted header fields retain their base values.
+// Status reports the conflicts. Merged carries no Owner acceptance, and
 // writing it to a source is a separate, governed path.
 type MergeResult struct {
 	SchemaVersion string `json:"schemaVersion"`
@@ -269,7 +270,6 @@ func MergeModels(base, ours, theirs ThreeElementModel) MergeResult {
 
 	merged := NewThreeElementModel("", "")
 	merged.SchemaVersion = ours.SchemaVersion
-	merged.Effect = ours.Effect
 
 	mergeHeader(&res, &merged, base, ours, theirs)
 
@@ -320,6 +320,7 @@ func mergeHeader(res *MergeResult, merged *ThreeElementModel, base, ours, theirs
 		{"modelId", base.ModelID, ours.ModelID, theirs.ModelID, func(v string) { merged.ModelID = v }},
 		{"name", base.Name, ours.Name, theirs.Name, func(v string) { merged.Name = v }},
 		{"description", base.Description, ours.Description, theirs.Description, func(v string) { merged.Description = v }},
+		{"effect", base.Effect, ours.Effect, theirs.Effect, func(v string) { merged.Effect = v }},
 	} {
 		switch {
 		case field.ours == field.theirs:
@@ -347,11 +348,11 @@ func mergeHeader(res *MergeResult, merged *ThreeElementModel, base, ours, theirs
 				Base:   summarize(field.base),
 				Ours:   summarize(field.ours),
 				Theirs: summarize(field.theirs),
-				Detail: "the merged model keeps the ours value for this field only because a value must be present; it is not an agreement",
+				Detail: "the merged model retains the base value until the conflict is resolved; it is not an agreement",
 			})
-			// A header field has no "absent" state: the merged document must
-			// carry something. Keep ours and say so in the conflict detail.
-			field.apply(field.ours)
+			// A conflicted header field retains its base value; neither
+			// side wins until the conflict is resolved.
+			field.apply(field.base)
 			res.Resolutions = append(res.Resolutions, MergeResolution{
 				Category: DiffCategoryModel, ID: field.name, Status: MergeResolutionConflict,
 			})
