@@ -67,7 +67,7 @@
 | 構成の不足 | `HOST_NOT_CONFIGURED`、`COMMAND_EXECUTOR_UNAVAILABLE`、`COMMAND_AUTHORIZER_UNAVAILABLE`、`COMMAND_PERIOD_STATE_UNAVAILABLE`、`COMMAND_NOT_DECLARED`、`COMMAND_DATASOURCE_READ_ONLY`、`WRITER_MISMATCH`、`ENVIRONMENT_PREREQUISITE_MISMATCH`、`RECEIPT_UNAVAILABLE` | 利用者には直せない。運用の担当者に知らせる | なし |
 | 上のどれでもない | 一覧にある残りのコード。`HOST_REFUSED`は、ログイン切れと権限の拒否の両方で出る | 理由を決めつけず、運用の担当者に知らせる | なし |
 
-- **結果を照会できる画面では、照会が先である。** 通信の再送で、先に届いた同じ保存が書いたかもしれない。要求の誤りだけで決まる拒否を除き、まず保存の結果を照会し、記録がないと分かってから、この表の行動を示す。
+- **結果を照会できる画面では、照会が先である。** 通信の再送で、先に届いた同じ保存が書いたかもしれない。要求の誤りだけで決まる拒否を除き、まず保存の結果を照会し、記録がないと分かってから、この表の行動を示す。照会の手段がない画面（[#9399](https://github.com/hat47x/tei-platform/pull/9399)の新規入力の画面など）では、保存済みかを読み直して確かめることを、この表の行動より先に案内する。
 - `COMMAND_PERIOD_STATE_UNAVAILABLE`は、名前は「いまは確かめられない」と似ているが、締めの状態を読む先が構成されていないという意味である。時間をおいても直らない。
 - 値の長さ・桁・文字の誤りは、宣言から分かるものを、書く前の検査で断るのが先である。その場合は「入力の誤り」になり、項目も示せる。保存先まで届いたものは、制約の違反と同じコードになる（[#9501](https://github.com/hat47x/tei-platform/pull/9501)）ので、行を分けない。
 
@@ -172,7 +172,7 @@ flowchart TD
 | `effectcommit`の`Denied`（権限か業務の条件を満たさない） | `COMMAND_BUSINESS_DENIED` | 権限か要求を直す |
 | 実行部品の構成が足りない | `UNDECLARED_COMMAND_EFFECT` | 要求では直らない。構成を直す |
 | 取引の最初に確かめ直した権限が、取り消されていた | `COMMAND_UNAUTHORIZED` | 権限を得る |
-| その権限を確かめられなかった | `COMMAND_TRANSACTION_BEGIN_FAILED` | 後で送り直せる |
+| その権限を確かめられなかった。DBの既定が`REPEATABLE READ`で、取消しの確定を待った場合も入る | `COMMAND_TRANSACTION_BEGIN_FAILED` | 後で送り直せる。取り消されていた場合は、送り直すと「権限なし」になる。何も書かれていない |
 | 接続の既定の分離レベルが、明細の照合に合わない | `COMMAND_TRANSACTION_BEGIN_FAILED` | 分類は再送可だが、DBの設定を直すまで通らない |
 | 直列化の失敗、デッドロック、ロック待ち、切断、分類の一覧にない番号 | `COMMAND_EXECUTION_FAILED` | 送り直せる。段階を記録する入口では、下の制限がある |
 
