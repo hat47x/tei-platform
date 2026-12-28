@@ -9,6 +9,7 @@ import (
 
 	"tei/internal/application"
 	"tei/internal/core"
+	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/saveunit"
 	"tei/internal/semantic"
@@ -138,6 +139,8 @@ func TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve(t *testing.T) {
 		{&saveunit.ExpectedStateConflict{}, "COMMAND_EXECUTION_FAILED"},
 		{&saveunit.SaveError{Code: "SAVE_PG_KEY_NOT_UNIQUE"}, "COMMAND_EXECUTION_FAILED"},
 		{&ExecutionError{Code: "COMMAND_BUSINESS_DENIED"}, "COMMAND_EXECUTION_FAILED"},
+		{&expectedInputError{}, "COMMAND_EXECUTION_FAILED"},
+		{errors.New("write failed"), "COMMAND_EXECUTION_FAILED"},
 		// A setting that is missing is a fault, not a refusal, and resending cannot help.
 		{&saveunit.ConfigError{Code: "SAVE_PG_NO_MAPPING"}, "UNDECLARED_COMMAND_EFFECT"},
 		{errors.Join(&saveunit.ConfigError{Code: "SAVE_PG_NO_MAPPING"}, unknown), "COMMAND_EXECUTION_FAILED"},
@@ -150,6 +153,10 @@ func TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve(t *testing.T) {
 		_, err := invoker.Invoke(context.Background(), request())
 		if code := executionCode(t, err); code != c.code {
 			t.Fatalf("code=%s want %s for %v", code, c.code, c.err)
+		}
+		var got *ExecutionError
+		if !EffectMayBeUnknown(err) || !errors.As(err, &got) || got.Retryable() != failure.LookupFirst {
+			t.Errorf("%v: want an unknown effect to look up first", err)
 		}
 	}
 }
