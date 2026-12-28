@@ -309,7 +309,7 @@ CLIの `referenceCommandRun` とStudioの `CommandRunValue` に `authorizationMo
 
 ## 14. 宣言した更新の保存と、結果の照会（2026-12-26）
 
-- 状態: **設計候補**。対応する実装は`main`に入っているが、設計としての採否は決めていない。この節にいまあるのは、保存の途中の権限確認（[#9390](https://github.com/hat47x/tei-platform/pull/9390)）と、保存先の拒否の答え方（[#9391](https://github.com/hat47x/tei-platform/pull/9391)）だけである。結果の照会、業務の流れ、記録のデータは、[#9433](https://github.com/hat47x/tei-platform/pull/9433)の実装と同じ変更で足す。
+- 状態: **設計候補**。対応する実装は`main`に入っているが、設計としての採否は決めていない。この節にいまあるのは、保存の途中の権限確認（[#9390](https://github.com/hat47x/tei-platform/pull/9390)）と、保存先の拒否の答え方（[#9391](https://github.com/hat47x/tei-platform/pull/9391)）だけである。結果の照会、業務の流れ、記録のデータは、まだ`main`にない。[#9433](https://github.com/hat47x/tei-platform/pull/9433)は統合せずに閉じた。後継の[#9525](https://github.com/hat47x/tei-platform/pull/9525)（Draft、未検証）の実装と同じ変更で足す。そのうち`main`にあるのは、書込先の不一致で断った保存を「拒否」と示す修正（[#9528](https://github.com/hat47x/tei-platform/pull/9528)）だけである。
 
 ### 機能：何をいつ確かめ、どう答えるか
 
