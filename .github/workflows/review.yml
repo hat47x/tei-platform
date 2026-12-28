@@ -2,27 +2,29 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  difference:
+  cache:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {name: author, run: 'TestL5Migrate|TestModelShape|TestL5Generation|TestSchemaAfter'}
-          - {name: review, run: 'TestReview'}
+          - {name: main, ref: "ca7b5d4015d5fbf90b7d3bdfe566bf5412f6835e", merge: ""}
+          - {name: pr, ref: "7d0b035d8fa61d59c4d9c68d82d7e53a6e230149", merge: "ca7b5d4015d5fbf90b7d3bdfe566bf5412f6835e"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {path: review}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "30053463f8531402c3188e3cc8995e5c57c86f87", path: new, fetch-depth: 0}
+        with: {ref: "${{ matrix.ref }}", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: new/go.mod, cache-dependency-path: new/go.sum}
+        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          cd new; git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit 9cdc94cf283b7f9ec595384bad942abe5141221e; echo "count TREE $(git rev-parse HEAD^{tree})"
-          D=tools/reference-application-binary; cp ../review/outcome/hist_test.go $D/review_hist_test.go
-          X=0; go test -count=1 -v -timeout 12m -run '${{ matrix.run }}' ./$D ./$D/internal/appgen > /tmp/t 2>&1 || X=1
-          grep -E 'SAYS|ROWS|CHANGED|^ *--- |^(ok|FAIL)|build:|error' /tmp/t | cut -c1-700 | head -150
-          for k in PASS FAIL SKIP; do echo "count $k $(grep -cE "^ *--- $k" /tmp/t)"; done
-          exit $X
+          if [ -n "${{ matrix.merge }}" ]; then git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit ${{ matrix.merge }}; fi
+          echo "count TREE $(git rev-parse HEAD^{tree})"
+          D=tools/reference-application-binary
+          go build -o /tmp/cli ./$D/cmd/tei-application-binary
+          left(){ echo "count LEFT $1 | dirs=$(ls -A $T | wc -l) MB=$(du -sm $T | cut -f1) | $(ls -A $T | tr '\n' ' ' | cut -c1-150)"; }
+          run(){ n=$1; shift; s=$(date +%s); TMPDIR=$T /tmp/cli -workspace reference/workspace -application order_entry "$@" > /tmp/o 2>/tmp/e; echo "count RUN $n exit=$? sec=$(($(date +%s)-s)) $(tail -c 200 /tmp/e | tr '\n' ' ')"; left "$n"; }
+          T=/tmp/a; mkdir $T; run "temp-source-1" -binary /tmp/b1; run "temp-source-2" -binary /tmp/b2
+          T=/tmp/b; mkdir $T; run "failing-build" -binary /tmp/b3 -platform plan9/nope
+          T=/tmp/c; mkdir $T; run "explicit-out" -out $T/out -binary /tmp/b4; rm -rf $T/out; left "after-removing-out"
+          T=/tmp/d; mkdir $T; TMPDIR=$T go test -count=1 -run '^TestBuildCreatesRunnableBinary$' ./$D >/tmp/t 2>&1; echo "count TEST exit=$? $(grep -E '^(ok|FAIL)' /tmp/t | head -1)"; left "after-go-test"
