@@ -48,6 +48,9 @@ func run() error {
 	if ctx.ModelNotCompared != "" {
 		fmt.Fprintf(os.Stderr, "warning: whether the versions make the tables the model states was not checked: %s\n", ctx.ModelNotCompared)
 	}
+	for _, item := range ctx.ModelUnstated {
+		fmt.Fprintf(os.Stderr, "warning: the versions make what the model does not state: %s\n", item)
+	}
 
 	generatedAt := time.Now().UTC().Format(time.RFC3339)
 	if ctx.BuildArtifactDigest == "" || ctx.BuildArtifactDigest == "sha256:PLACEHOLDER" {

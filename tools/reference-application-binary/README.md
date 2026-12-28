@@ -48,7 +48,12 @@ go run ./tools/reference-application-binary/cmd/tei-application-binary \
 
 `tei plan-migration -provider sqlite -write-version` が書く版には `based-on`（計画したときのDBの状態）が付くので、この入口では使えません。`based-on` を確かめてSQLiteの版を適用するコマンドは、まだTEIにありません（`tei migration-apply` はPostgreSQL用です）。行を消しても安全にはならず、DBが計画時と違うことに気づけなくなるだけです。空のDBを新しく作るときは、`tei desired-schema -provider sqlite -format sql` が出すSQLを見て版を書きます。既存のDBを、計画時の状態と照合して変える手段は、SQLiteにはまだありません。
 
-生成器は、SQLiteの版をメモリ上の空のDBに順に流し、できた表をモデル（`persist` の宣言）と比べます。列・型・NULLの可否・主キー・索引・外部キーのどれかが違えば、足りない変更を挙げて止まります。版を足すか、モデルを直してください。モデルが名前を挙げていない表と列は、違いに数えません。比べられないとき（版が流れない、1分で終わらない、など）は止まらず、標準エラーの `warning:` と、標準出力のJSONの `modelNotCompared` で理由を知らせます。この項目があるアプリは、モデルとの一致を確かめていません。
+生成器は、SQLiteの版をメモリ上の空のDBに順に流し、できた表をモデル（`persist` の宣言）と比べます。列・型・NULLの可否・主キー・索引・外部キーのどれかが違えば、足りない変更を挙げて止まります。版を足すか、モデルを直してください。モデルに無い表と列、モデルに書けない既定値と `ON UPDATE` は、違いに数えず、標準エラーの `warning:` で1つずつ知らせます。比べられないとき（版が流れない、1分で終わらない、作るデータが256 MBを超える、など）は止まらず、標準エラーの `warning:` と、標準出力のJSONの `modelNotCompared` で理由を知らせます。この項目があるアプリは、モデルとの一致を確かめていません。
+
+`modelNotCompared` が無くても、次のことは確かめていません。
+
+- `CHECK`、トリガー、生成列であること、外部キーの `DEFERRABLE`、`STRICT`、`WITHOUT ROWID`、`AUTOINCREMENT`、列の `COLLATE` の違い（索引の照合順序の違いは、比べられなかったと知らせます）。どれも、違っていても知らせません。
+- 生成したアプリの登録と照会が動くこと。このモードの登録と照会は、モデルではなく固定のSQL（`orders` の `id`・`amount` などの列）を使います。モデルどおりの表でも、列の名前が合わなければ失敗します。固定のSQLに合わせた版は、`persist` の宣言が別の列を求めているWorkspaceでは、違いとして断られます。
 
 SQLiteの手順がない版は生成を止めません。生成した `migrate` が、その版を示して断ります。版はフォルダー名の順に適用します。
 

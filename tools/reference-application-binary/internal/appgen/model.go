@@ -49,6 +49,9 @@ type GenerationContext struct {
 	// ModelNotCompared says why the SQLite versions could not be compared with
 	// the model. It is empty when they match, and when there is none.
 	ModelNotCompared string
+	// ModelUnstated lists what the SQLite versions make and the model does not
+	// state. It stops nothing.
+	ModelUnstated []string
 }
 
 // MigrationView is one migration as the generated code sees it.
@@ -213,7 +216,7 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	if database != "" && !slices.ContainsFunc(ctx.MigrationViews, func(v MigrationView) bool {
 		return v.Dialect != string(environment.ProviderSQLite) || v.MixedDialects
 	}) {
-		ctx.ModelNotCompared, err = refuseVersionsThatMissTheModel(loaded.World, database, ctx.MigrationViews, versionsRunLimit)
+		ctx.ModelUnstated, ctx.ModelNotCompared, err = refuseVersionsThatMissTheModel(loaded.World, database, ctx.MigrationViews, versionsRunLimit)
 		if err != nil {
 			return nil, err
 		}

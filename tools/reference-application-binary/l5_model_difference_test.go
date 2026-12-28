@@ -60,10 +60,16 @@ func TestL5GenerationRefusesVersionsThatMissTheModel(t *testing.T) {
 		name, first, second string
 		want                []string // in the error; none means the generation goes on
 		notCompared         string
+		unstated            string // everything the generation tells, one item a line
 	}{
 		{name: "the versions make the model", first: orders, second: index + lines},
 		{name: "a later version corrects an earlier one", first: `CREATE TABLE orders (order_id INTEGER NOT NULL PRIMARY KEY);`, second: `ALTER TABLE orders ADD COLUMN external_id TEXT;` + index + lines},
-		{name: "a table the model does not name", first: orders + index + lines, second: `CREATE TABLE note (body TEXT);`},
+		{name: "a table the model does not name", first: orders + index + lines, second: `CREATE TABLE note (body TEXT);`, unstated: "main.note"},
+		{name: "a required column the model does not name", first: strings.Replace(orders, "external_id TEXT", "external_id TEXT, must TEXT NOT NULL", 1), second: index + lines, unstated: "main.orders.must (NOT NULL without a default: an INSERT that leaves it out fails, unless the column is generated)"},
+		{name: "a required column with a default", first: strings.Replace(orders, "external_id TEXT", "external_id TEXT, must TEXT NOT NULL DEFAULT 'a'", 1), second: index + lines, unstated: "main.orders.must"},
+		{name: "what the model cannot state", first: strings.Replace(orders, "external_id TEXT", "external_id TEXT DEFAULT 'a'", 1), second: index + strings.Replace(lines, "(order_id)", "(order_id) ON UPDATE CASCADE", 1), unstated: "default of main.orders.external_id\nonUpdate cascade of the foreign key on main.order_lines (line_number)"},
+		{name: "another delete action", first: orders, second: index + strings.Replace(lines, "(order_id)", "(order_id) ON DELETE CASCADE", 1), want: []string{"drop-foreign-key main.order_lines (line_number) to orders (order_id), on delete cascade", "add-foreign-key main.order_lines (line_number) to orders (order_id), on delete no-action"}},
+		{name: "another index", first: orders, second: `CREATE UNIQUE INDEX orders_external_idx ON orders (external_id DESC);` + lines, want: []string{"drop-index main.orders orders_external_idx unique (external_id desc)", "add-index main.orders orders_external_idx (external_id)"}},
 		{name: "a table no version makes", first: orders, second: index, want: []string{"create-table main.order_lines"}},
 		{name: "a column no version makes", first: `CREATE TABLE orders (order_id INTEGER NOT NULL PRIMARY KEY);`, second: lines, want: []string{"add-column main.orders.external_id: TEXT", "add-index main.orders orders_external_idx"}},
 		{name: "another type", first: strings.Replace(orders, "external_id TEXT", "external_id INTEGER", 1), second: index + lines, want: []string{"alter-column main.orders.external_id: INTEGER, the model states TEXT"}},
@@ -93,6 +99,9 @@ func TestL5GenerationRefusesVersionsThatMissTheModel(t *testing.T) {
 				}
 				if (tc.notCompared == "") != (ctx.ModelNotCompared == "") || !strings.Contains(ctx.ModelNotCompared, tc.notCompared) {
 					t.Fatalf("not compared: %q, want %q", ctx.ModelNotCompared, tc.notCompared)
+				}
+				if got := strings.Join(ctx.ModelUnstated, "\n"); got != tc.unstated {
+					t.Fatalf("told %q, want %q", got, tc.unstated)
 				}
 				return
 			}

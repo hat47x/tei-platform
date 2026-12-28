@@ -21,9 +21,14 @@ func TestSchemaAfterEndsAndOpensNoFile(t *testing.T) {
 		{"a file that exists", "ATTACH '" + kept + "' AS o; CREATE TABLE o.t (a)", "too many attached databases"},
 		{"a copy", "VACUUM INTO '" + filepath.Join(dir, "copy.db") + "'", "VACUUM"},
 		{"no end", "CREATE TABLE t AS WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r) SELECT count(*) AS n FROM r", "deadline exceeded"},
+		{"rows without end", "CREATE TABLE t (a); INSERT INTO t WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r) SELECT zeroblob(1000000) FROM r", "database or disk is full"},
 	} {
+		limit := 2 * time.Second
+		if tc.name == "rows without end" { // the size ends it, not the time
+			limit = versionsRunLimit
+		}
 		started := time.Now()
-		_, err := schemaAfter("sales_core", []MigrationView{{ID: "v1", SchemaSQL: tc.sql}}, 2*time.Second)
+		_, err := schemaAfter("sales_core", []MigrationView{{ID: "v1", SchemaSQL: tc.sql}}, limit)
 		if err == nil || !strings.Contains(err.Error(), "v1") || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: want %q, got %v", tc.name, tc.want, err)
 		}

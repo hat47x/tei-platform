@@ -24,40 +24,60 @@ import (
 // wrong one, so reaching the limit leaves the comparison undone.
 const versionsRunLimit = time.Minute
 
+// versionsPageLimit holds what the versions store to 256 MiB, at 4 KiB a page.
+// The database is in memory, so a version that inserts without end would use up
+// the memory of the machine long before the time limit.
+const versionsPageLimit = 65536
+
 // refuseVersionsThatMissTheModel stops the generation when the versions, run in
 // order from an empty database as the generated migrate runs them, do not make
 // the tables the model states. A comparison that cannot be made is not a
-// difference: the generation goes on, and notCompared says why.
-func refuseVersionsThatMissTheModel(world ir.World, database core.CanonicalID, versions []MigrationView, limit time.Duration) (notCompared string, err error) {
+// difference: the generation goes on, and notCompared says why. What the versions
+// make and the model does not state is no difference either; unstated lists it.
+func refuseVersionsThatMissTheModel(world ir.World, database core.CanonicalID, versions []MigrationView, limit time.Duration) (unstated []string, notCompared string, err error) {
 	desired, err := realization.RealizeDesired(
 		realization.WithSemanticVarcharWidths(world.Persistence, realization.SemanticAttributeIndex(world)),
 		string(database), environment.ProviderSQLite)
 	if err != nil {
-		return fmt.Sprintf("the model cannot be stated for SQLite: %v", err), nil
+		return nil, fmt.Sprintf("the model cannot be stated for SQLite: %v", err), nil
 	}
 	actual, err := schemaAfter(database, versions, limit)
 	if err != nil {
-		return err.Error(), nil
+		return nil, err.Error(), nil
 	}
 	diff, err := migration.CompareApplicationSchema(desired, actual, environment.ProviderSQLite)
 	if err != nil {
-		return err.Error(), nil
+		return nil, err.Error(), nil
 	}
 	if err := schemadiff.RequireResolved(diff); err != nil {
-		return err.Error(), nil
+		return nil, err.Error(), nil
 	}
-	diff, _, err = migration.KeepUnmapped(diff, actual)
+	required := map[string]bool{}
+	for _, change := range diff.Changes {
+		if c := change.BeforeColumn; change.Kind == schemadiff.DropColumn && c != nil && !c.Nullable && c.Default == "" {
+			required[change.Table+"."+c.Name] = true
+		}
+	}
+	diff, unstated, err = migration.KeepUnmapped(diff, actual)
 	if err != nil {
-		return err.Error(), nil
+		return nil, err.Error(), nil
+	}
+	for i, item := range unstated {
+		if required[item] {
+			unstated[i] += " (NOT NULL without a default: an INSERT that leaves it out fails, unless the column is generated)"
+		}
+	}
+	for _, action := range diff.Undeclared {
+		unstated = append(unstated, fmt.Sprintf("%s %s of the foreign key on %s (%s)", action.FieldPath, action.ActualValue, action.Table, strings.Join(action.Columns, ", ")))
 	}
 	if len(diff.Changes) == 0 {
-		return "", nil
+		return unstated, "", nil
 	}
 	lines := make([]string, len(diff.Changes))
 	for i, change := range diff.Changes {
 		lines[i] = describeChange(change)
 	}
-	return "", fmt.Errorf("the versions of database %s do not make the tables the model states. After every version has run, these changes are still missing:\n%s\nAdd a version with them, or correct the model",
+	return nil, "", fmt.Errorf("the versions of database %s do not make the tables the model states. After every version has run, these changes are still missing:\n%s\nAdd a version with them, or correct the model",
 		database, strings.Join(lines, "\n"))
 }
 
@@ -85,6 +105,9 @@ func schemaAfter(database core.CanonicalID, versions []MigrationView, limit time
 	}
 	if err != nil {
 		return physical.SchemaSnapshot{}, fmt.Errorf("keep the versions from opening files: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA max_page_count = %d", versionsPageLimit)); err != nil {
+		return physical.SchemaSnapshot{}, fmt.Errorf("limit what the versions store: %w", err)
 	}
 	for _, v := range versions {
 		if err := runVersion(ctx, db, v); err != nil {
@@ -134,9 +157,21 @@ func describeChange(change schemadiff.Change) string {
 	case change.UniqueConstraint != nil:
 		return fmt.Sprintf("%s (%s)", text, strings.Join(change.UniqueConstraint.Columns, ", "))
 	case change.ForeignKey != nil:
-		return fmt.Sprintf("%s (%s) to %s (%s)", text, strings.Join(change.ForeignKey.Columns, ", "), change.ForeignKey.ReferencedTable, strings.Join(change.ForeignKey.ReferencedColumns, ", "))
+		return fmt.Sprintf("%s (%s) to %s (%s)", text, strings.Join(change.ForeignKey.Columns, ", "), change.ForeignKey.ReferencedTable, strings.Join(change.ForeignKey.ReferencedColumns, ", ")) +
+			", on delete " + physical.EffectiveForeignKeyAction(change.ForeignKey.OnDelete)
 	case change.Index != nil:
-		return text + " " + change.Index.Name
+		keys := make([]string, len(change.Index.Keys))
+		for i, key := range change.Index.Keys {
+			keys[i] = key.Column
+			if key.Order == physical.IndexOrderDesc {
+				keys[i] += " desc"
+			}
+		}
+		unique := ""
+		if change.Index.Unique {
+			unique = " unique"
+		}
+		return fmt.Sprintf("%s %s%s (%s)", text, change.Index.Name, unique, strings.Join(keys, ", "))
 	case change.Kind == schemadiff.ChangePrimaryKey:
 		return fmt.Sprintf("%s: (%s), the model states (%s)", text, strings.Join(change.BeforePrimaryKey, ", "), strings.Join(change.PrimaryKey, ", "))
 	}
