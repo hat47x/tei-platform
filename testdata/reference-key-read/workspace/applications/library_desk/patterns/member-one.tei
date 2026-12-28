@@ -1,0 +1,9 @@
+pattern library_desk.member_one reference {
+    relation lib.loan.member
+    datasource main
+    contract-query {
+        contract lib_core.member
+        query find_one
+        input lib.member.member_id -> member_id
+    }
+}

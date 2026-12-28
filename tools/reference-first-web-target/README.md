@@ -38,7 +38,27 @@
 
 状態を変える直前の確認は `command.hostEffect` が受け持ちます。Host はここへ本番の IAM を差し込みます（埋め込みでは `webHostWiring.hostEffect`）。認可の判断（最初の確認、セッション経路の確認、標準の `hostEffect`）は、そのたびに `-legacy-users` と `-legacy-authorization` のファイルを読み直します。そのため、送信の合間にファイルで足した権限も取り消した権限も、再起動なしで次の送信から効きます。起動時の読込みは、ファイルが読めることの確認だけに使います。効果の直前で権限が無いと分かったときは、最初の確認と同じく業務の結果として拒否し（Stage `authorization-denied`）、状態は変えません。ファイルが読めない、または壊れているときは、状態を変える前に `HOST_EFFECT_GRANT_UNAVAILABLE`（Stage `host-effect-grant-denied`）の実行エラーになります。Host が差し込む `hostEffect` は、拒否を `errHostEffectDenied` で返すと同じ扱いになります。効果の直前の `hostEffect` が拒否したときは、結果の `authorization` は最初の確認の判断（allowed）のまま残ります。拒否は Stage で判断してください。ログイン（認証）とセッションの紐付けは起動時に読んだ利用者を使うため、後から足した利用者がログインするには再起動が要ります。対象は今は `order/<id>` で渡しており、Source ID で渡すことは後続の課題です。この開発用サーバーの Evidence は G2 に数えません。実DBへの書込みフラグ（判断2の4点目。環境変数名は #7160 判断3 を待ちます）と、Evidenceの既存欄で開発サーバーの実行と見分ける仕組みはまだありません。出荷CLIの受注確定は合成状態にだけ書きます。この経路を実Chromeで確かめることは、まだしていません。
 
-宣言した更新とメッセージ文言の保守が失敗したとき、Hostのログには拒否コード、一覧にあるSQLSTATE（ないものは `not listed`）、エラーの種類、文面が決まっている通信などのエラーだけを残します。DBのエラー文と、エラーに付く表・列・制約の名前は、業務の値を含むことがあるので、ログにも応答にも出しません。値や制約の名前を調べるときは、DB側のログを使ってください。認可の規則が断ったときは、操作と対象のキーを、改行などをエスケープした1行で残します。
+宣言した更新・新規作成とメッセージ文言の保守が失敗したとき、Hostのログには拒否コード、一覧にあるSQLSTATE（ないものは `not listed`）、エラーの種類、文面が決まっている通信などのエラーだけを残します。DBのエラー文と、エラーに付く表・列・制約の名前は、業務の値を含むことがあるので、ログにも応答にも出しません。値や制約の名前を調べるときは、DB側のログを使ってください。認可の規則が断ったときは、操作と対象（更新ではそのキー、新規作成ではデータの種類だけ）を、改行などをエスケープした1行で残します。
+
+## 新規作成の画面と日時の時間帯
+
+`-declared-update-config` に `bind http-api` を宣言した作成の操作を書くと、その経路の `GET` が入力画面を返し、`POST` が保存します。`POST` の本文は、画面の項目名（属性名の最後の部分）から文字列の値への対応です。真偽も `"true"` か `"false"` の文字列で送ります。
+
+日時の入力欄には時差がありません。どこの時刻として読むかは、`application.tei` に IANA の名前で宣言します。
+
+```tei
+application order_entry {
+    uses semantic sales
+    time-zone Asia/Tokyo
+}
+```
+
+- 画面は日時の項目名に時間帯を添え、受け口が保存の前に時差を付けます。時差つきで届いた日時は、そのまま使います。
+- 宣言がなければ、日時の欄は文字の入力になり、時差のない日時は断ります。
+- 夏時間の切替えで存在しない時刻と、2回ある時刻は、推測せずに断ります。
+- `tei target` の `-operation` にこの作成の操作を渡すと、生成したアプリの一覧に入力画面へのリンクが出ます。画面と保存は、`TEI_TARGET_HOST_URL` のHostへ中継します。
+- 正しく保存できない定義では起動しません。条件と直し方は[標準CRUDの設計](../../plan/design/DERIVED_CRUD_OPERATION_DESIGN_2026-11.md) §4.2 にあります。
+- 時間帯の宣言が使われるのは、この新規作成だけです。更新、一覧の表示、`-time-zone`（`tei run-plan`）には影響しません。
 
 ## 実行
 
@@ -318,3 +338,28 @@ go test -count=1 ./tools/reference-first-web-target
 ```
 
 合成された認証、要求元確認、業務Fixtureによる検証であり、実際の認証事業者や本番の権限ストアによる保証を示すものではありません。また、実装を別プロセスへ移すときはGoコンテキストの印をそのまま送信せず、ホストが所有する委譲契約を別途設計する必要があります。
+
+## 複数の保存先から標準更新の対象を固定する（#9413・#9414）
+
+同じDataの書込経路が複数あると、標準操作の導出は曖昧として止まる。Goの生成で一つの標準更新を明示する場合は、既存の `-reader` と `-operation` に `-writer <環境>/<Application内のAlias>/<Mapping ID>` を併記する。例は版付きの明細更新を宣言したWorkspaceでの引数。
+
+```text
+-reader sales_core/sales_core.order_line/find_by_order/sql/postgres
+-operation order_entry.update.sales.order_line
+-writer development/sales/sales_core.order_line
+```
+
+Hostの既存の `-declared-update-config` に次の3項目を一緒に指定する。数値は合成例。実際には配備時に承認したPostgreSQLのクラスタ識別子とDB名を記録する。起動時のDSNから期待値を作ると取り違えを検出できない。
+
+```json
+{
+  "writer": "development/sales/sales_core.order_line",
+  "writerDatabase": "orders_east",
+  "writerSystemId": "7331234567890123456"
+}
+```
+
+- 書込可能なAlias、Environmentのbind、Instanceの定義とProvider、Mappingが示すDataを照合する。キー・版・変更列・親の条件・CommandとStoreには選んだ経路を渡す。生成時のWorkspace版は原本全体から作り、明示指定を生成入力の指紋に含める。
+- 生成物は受信した `X-Tei-Writer` を、書込先の指定の有無によらず取り除く。指定した生成物だけが、自身の固定値をHostへ渡す。Hostは認証・認可を行い、設定との不一致や重複を409 `WRITER_MISMATCH` で拒否する。この照合値は権限を与えない。中継とHostの通信は信頼できる経路に限定し、通常の認証・CSRF・対象認可を維持する。
+- 接続はHostの `TEI_WEB_READ_PG_DSN` を使用する。明示した更新用のプールで、物理接続の新設時と再貸出時にDB名、`pg_catalog.pg_control_system()` の識別子、リカバリ中でないこと、書込可否を確認する。照合権限がなければ拒否する。スーパーユーザー権限は要求しない。起動時に確認できなければ `WRITER_TARGET_MISMATCH` で停止する。稼働中に確認できなければ、更新前に断る。応答では接続先の違いと知らせず、Hostのログに `WRITER_TARGET_MISMATCH` を残す。
+- この実装範囲は同じDB定義のReaderと一つの標準update、直接接続したPostgreSQL。明細の注文範囲はスキーマ修飾した表、業務キー、親を表すRelation Storageが必要。生成Readerの実接続、Tenant分離、複製元と同じ識別子を持つ物理コピー、接続の途中で宛先を変えるプロキシは別の照合を要する。結果不明時は再送せず、元の対象での照会に進む（#9415）。
