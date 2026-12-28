@@ -925,8 +925,11 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 		defer cancel()
 		reproduced, err := buildCandidateTwice(buildCtx, buildDir, binaryPath)
 		if err != nil {
-			receipt.BuildEvidence.Reproducibility = "mismatch"
-			return reject("build is not reproducible: " + err.Error())
+			if errors.Is(err, errGoBuildDigestMismatch) {
+				receipt.BuildEvidence.Reproducibility = "mismatch"
+				return reject("build is not reproducible: " + err.Error())
+			}
+			return reject("build reproducibility check incomplete: " + err.Error())
 		}
 		receipt.BuildEvidence.ReproducedDigest = reproduced
 		receipt.BuildEvidence.Reproducibility = "path-independent-twice"
@@ -1064,23 +1067,30 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 		wasmPath = filepath.Join(wasmDir, "candidate.wasm")
 		buildCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
+		toolchain := goRuntimeVersion()
+		receipt.BuildEvidence = &BuildEvidence{
+			Language: LanguageWasm, Command: "GOOS=js GOARCH=wasm go build -trimpath -buildvcs=false",
+			Toolchain: toolchain, GOOS: "js", GOARCH: "wasm", CGOEnabled: "0",
+			SourceDigest:     manifest.SourceDigest,
+			BuildInputDigest: withGoBuildSources(wasmBuildInputDigest(source, toolchain), goInputs),
+			GoSourceFiles:    goInputs,
+			Reproducibility:  "not-tested",
+		}
 		reproduced, err := buildWasmTwice(buildCtx, buildDir, wasmPath)
 		if err != nil {
-			return reject("wasm build is not reproducible: " + err.Error())
+			if errors.Is(err, errGoBuildDigestMismatch) {
+				receipt.BuildEvidence.Reproducibility = "mismatch"
+				return reject("wasm build is not reproducible: " + err.Error())
+			}
+			return reject("wasm build reproducibility check incomplete: " + err.Error())
 		}
 		binary, err := os.ReadFile(wasmPath)
 		if err != nil {
 			return CandidateReceipt{}, err
 		}
-		toolchain := goRuntimeVersion()
-		receipt.BuildEvidence = &BuildEvidence{
-			Language: LanguageWasm, Command: "GOOS=js GOARCH=wasm go build -trimpath -buildvcs=false",
-			Toolchain: toolchain, GOOS: "js", GOARCH: "wasm", CGOEnabled: "0",
-			SourceDigest: manifest.SourceDigest, BinaryDigest: digest(binary),
-			ReproducedDigest: reproduced, BuildInputDigest: withGoBuildSources(wasmBuildInputDigest(source, toolchain), goInputs),
-			GoSourceFiles:   goInputs,
-			Reproducibility: "path-independent-twice",
-		}
+		receipt.BuildEvidence.BinaryDigest = digest(binary)
+		receipt.BuildEvidence.ReproducedDigest = reproduced
+		receipt.BuildEvidence.Reproducibility = "path-independent-twice"
 		receipt.BinaryDigest = receipt.BuildEvidence.BinaryDigest
 	case LanguageWasi:
 		var version string
@@ -1104,23 +1114,30 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 		wasmPath = filepath.Join(wasiDir, "candidate.wasm")
 		buildCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
+		toolchain := goRuntimeVersion()
+		receipt.BuildEvidence = &BuildEvidence{
+			Language: LanguageWasi, Command: "GOOS=wasip1 GOARCH=wasm go build -trimpath -buildvcs=false",
+			Toolchain: toolchain, GOOS: "wasip1", GOARCH: "wasm", CGOEnabled: "0",
+			SourceDigest:     manifest.SourceDigest,
+			BuildInputDigest: withGoBuildSources(wasiBuildInputDigest(source, toolchain), goInputs),
+			GoSourceFiles:    goInputs,
+			Reproducibility:  "not-tested",
+		}
 		reproduced, err := buildWasiTwice(buildCtx, buildDir, wasmPath)
 		if err != nil {
-			return reject("wasi build is not reproducible: " + err.Error())
+			if errors.Is(err, errGoBuildDigestMismatch) {
+				receipt.BuildEvidence.Reproducibility = "mismatch"
+				return reject("wasi build is not reproducible: " + err.Error())
+			}
+			return reject("wasi build reproducibility check incomplete: " + err.Error())
 		}
 		binary, err := os.ReadFile(wasmPath)
 		if err != nil {
 			return CandidateReceipt{}, err
 		}
-		toolchain := goRuntimeVersion()
-		receipt.BuildEvidence = &BuildEvidence{
-			Language: LanguageWasi, Command: "GOOS=wasip1 GOARCH=wasm go build -trimpath -buildvcs=false",
-			Toolchain: toolchain, GOOS: "wasip1", GOARCH: "wasm", CGOEnabled: "0",
-			SourceDigest: manifest.SourceDigest, BinaryDigest: digest(binary),
-			ReproducedDigest: reproduced, BuildInputDigest: withGoBuildSources(wasiBuildInputDigest(source, toolchain), goInputs),
-			GoSourceFiles:   goInputs,
-			Reproducibility: "path-independent-twice",
-		}
+		receipt.BuildEvidence.BinaryDigest = digest(binary)
+		receipt.BuildEvidence.ReproducedDigest = reproduced
+		receipt.BuildEvidence.Reproducibility = "path-independent-twice"
 		receipt.BinaryDigest = receipt.BuildEvidence.BinaryDigest
 	}
 
@@ -1222,7 +1239,10 @@ func buildGoFiles(ctx context.Context, goCommand string, env []string, dir, bina
 	build.Env = env
 	out, err := build.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%v: %s", err, out)
+		if cause := ctx.Err(); cause != nil {
+			return fmt.Errorf("%w: %w: %s", cause, err, out)
+		}
+		return fmt.Errorf("%w: %s", err, out)
 	}
 	return nil
 }
@@ -1251,10 +1271,26 @@ func goSourceFiles(dir string) ([]string, error) {
 	return files, nil
 }
 
+var errGoBuildDigestMismatch = errors.New("Go build digest mismatch")
+
 // buildCandidateTwice builds the same source twice with path-independent flags
 // and returns the second digest. The second build uses a copy of the Go sources
-// in a different directory, so a path-dependent build is rejected.
+// in a different directory. Differing outputs are rejected without attributing
+// the difference to a particular cause.
 func buildCandidateTwice(ctx context.Context, dir, binaryPath string) (string, error) {
+	return buildGoCandidateTwice(ctx, dir, binaryPath, buildCandidate)
+}
+
+// buildGoCandidateTwice requires fresh output paths in a caller-owned directory.
+func buildGoCandidateTwice(ctx context.Context, dir, binaryPath string, build func(context.Context, string, string) error) (string, error) {
+	secondPath := binaryPath + ".second"
+	for _, output := range []string{binaryPath, secondPath} {
+		if _, err := os.Lstat(output); err == nil {
+			return "", fmt.Errorf("build output already exists: %w", os.ErrExist)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+	}
 	firstDir, err := os.MkdirTemp("", "tei-generator-repro-a-*")
 	if err != nil {
 		return "", err
@@ -1271,15 +1307,14 @@ func buildCandidateTwice(ctx context.Context, dir, binaryPath string) (string, e
 	if err := copyGoSources(dir, secondDir); err != nil {
 		return "", err
 	}
-	if err := buildCandidate(ctx, firstDir, binaryPath); err != nil {
+	if err := build(ctx, firstDir, binaryPath); err != nil {
 		return "", err
 	}
 	first, err := os.ReadFile(binaryPath)
 	if err != nil {
 		return "", err
 	}
-	secondPath := binaryPath + ".second"
-	if err := buildCandidate(ctx, secondDir, secondPath); err != nil {
+	if err := build(ctx, secondDir, secondPath); err != nil {
 		return "", err
 	}
 	second, err := os.ReadFile(secondPath)
@@ -1288,7 +1323,7 @@ func buildCandidateTwice(ctx context.Context, dir, binaryPath string) (string, e
 	}
 	firstDigest, secondDigest := digest(first), digest(second)
 	if firstDigest != secondDigest {
-		return secondDigest, fmt.Errorf("path-dependent build: first %s, second %s", firstDigest, secondDigest)
+		return secondDigest, fmt.Errorf("%w: first %s, second %s", errGoBuildDigestMismatch, firstDigest, secondDigest)
 	}
 	return secondDigest, nil
 }
@@ -1758,42 +1793,7 @@ func wasmBuildInputDigest(source []byte, toolchain string) string {
 }
 
 func buildWasmTwice(ctx context.Context, dir, wasmPath string) (string, error) {
-	firstDir, err := os.MkdirTemp("", "tei-wasm-repro-a-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(firstDir)
-	secondDir, err := os.MkdirTemp("", "tei-wasm-repro-b-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(secondDir)
-	if err := copyGoSources(dir, firstDir); err != nil {
-		return "", err
-	}
-	if err := copyGoSources(dir, secondDir); err != nil {
-		return "", err
-	}
-	if err := buildWasmCandidate(ctx, firstDir, wasmPath); err != nil {
-		return "", err
-	}
-	first, err := os.ReadFile(wasmPath)
-	if err != nil {
-		return "", err
-	}
-	secondPath := wasmPath + ".second"
-	if err := buildWasmCandidate(ctx, secondDir, secondPath); err != nil {
-		return "", err
-	}
-	second, err := os.ReadFile(secondPath)
-	if err != nil {
-		return "", err
-	}
-	firstDigest, secondDigest := digest(first), digest(second)
-	if firstDigest != secondDigest {
-		return secondDigest, fmt.Errorf("first %s, second %s", firstDigest, secondDigest)
-	}
-	return secondDigest, nil
+	return buildGoCandidateTwice(ctx, dir, wasmPath, buildWasmCandidate)
 }
 
 func buildWasmCandidate(ctx context.Context, dir, outputPath string) error {
@@ -1828,42 +1828,7 @@ func wasiBuildInputDigest(source []byte, toolchain string) string {
 }
 
 func buildWasiTwice(ctx context.Context, dir, wasmPath string) (string, error) {
-	firstDir, err := os.MkdirTemp("", "tei-wasi-repro-a-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(firstDir)
-	secondDir, err := os.MkdirTemp("", "tei-wasi-repro-b-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(secondDir)
-	if err := copyGoSources(dir, firstDir); err != nil {
-		return "", err
-	}
-	if err := copyGoSources(dir, secondDir); err != nil {
-		return "", err
-	}
-	if err := buildWasiCandidate(ctx, firstDir, wasmPath); err != nil {
-		return "", err
-	}
-	first, err := os.ReadFile(wasmPath)
-	if err != nil {
-		return "", err
-	}
-	secondPath := wasmPath + ".second"
-	if err := buildWasiCandidate(ctx, secondDir, secondPath); err != nil {
-		return "", err
-	}
-	second, err := os.ReadFile(secondPath)
-	if err != nil {
-		return "", err
-	}
-	firstDigest, secondDigest := digest(first), digest(second)
-	if firstDigest != secondDigest {
-		return secondDigest, fmt.Errorf("first %s, second %s", firstDigest, secondDigest)
-	}
-	return secondDigest, nil
+	return buildGoCandidateTwice(ctx, dir, wasmPath, buildWasiCandidate)
 }
 
 func buildWasiCandidate(ctx context.Context, dir, outputPath string) error {
