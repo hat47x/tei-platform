@@ -103,6 +103,8 @@ func (l *Limiter) Admit(principal string) Decision {
 	admitted := Decision{Admitted: true, Reason: "admitted", release: func() { <-l.slots }}
 	// A free slot is taken before the wait starts: once the timer has fired, a
 	// select over both picks at random and would shed a request that had a slot.
+	// A slot that is freed only during the wait keeps that race: AdmitWait bounds
+	// the wait, it does not promise the slot that frees as the wait ends.
 	select {
 	case l.slots <- struct{}{}:
 		return admitted
