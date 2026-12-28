@@ -86,9 +86,10 @@ func Compose(ctx context.Context, dsn string, world ir.World, options ...Option)
 		world:      world,
 		collection: collection,
 		service: studiohost.DriverExecutionService{
-			Resolver:         driver.NewResolver(world),
-			Adapters:         resolver,
-			WorldFingerprint: worldFingerprint,
+			Resolver:                driver.NewResolver(world),
+			Adapters:                resolver,
+			WorldFingerprint:        worldFingerprint,
+			StandardWriteProvenance: studiohost.StandardWriteProof,
 		},
 		digests: resolver,
 		closeDB: writer.Close,
