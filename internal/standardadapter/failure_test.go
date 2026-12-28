@@ -37,6 +37,32 @@ func TestFailureAtCommitClassifiesOnlyARollbackProof(t *testing.T) {
 	}
 }
 
+func TestUnnumberedRaiseMessagesDoNotBecomeBusinessRejections(t *testing.T) {
+	for _, message := range []string{
+		"limit exceeded",
+		"item must be unique per order",
+		"foreign key",
+		"not null",
+	} {
+		for _, call := range []struct {
+			name string
+			fn   func(error) error
+		}{
+			{"statement", failureAtStatement},
+			{"commit", failureAtCommit},
+		} {
+			got := call.fn(&pgconn.PgError{Code: "P0001", Message: message})
+			if failure.IsBusinessRejection(got) {
+				t.Errorf("%s P0001 %q became a business rejection", call.name, message)
+			}
+			if unified, ok := failure.AsFailure(got); ok &&
+				(unified.Kind() != failure.TechnicalFailure || !unified.HasEffectUnknown()) {
+				t.Errorf("%s P0001 %q classified as %q/%v, want technical with unknown effect or unclassified", call.name, message, unified.Kind(), unified.HasEffectUnknown())
+			}
+		}
+	}
+}
+
 func TestCommitFailureKeepsTheLostReplyUnclassified(t *testing.T) {
 	got := &commitFailure{err: failureAtCommit(&pgconn.PgError{Code: "40003", Message: "completion unknown"})}
 	if unified, ok := failure.AsFailure(got); ok {

@@ -1121,10 +1121,10 @@ jobs:
           log="$RUNNER_TEMP/go-test.log"
           # The Studio entrance writes a derived row against a real PostgreSQL
           # and reads it back through an independent pool.
-          # BEGIN generated: ci-selection run "^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$"
-          go test -count=1 -v -timeout 10m -run '^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$' \
+          # BEGIN generated: ci-selection run "^TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgres$|^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$"
+          go test -count=1 -v -timeout 10m -run '^TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgres$|^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$' \
             ./internal/studiohost | tee -a "$log"
-          # END generated: ci-selection run "^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$"
+          # END generated: ci-selection run "^TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgres$|^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$"
 
       - name: 参照アプリと業務パターンの実PostgreSQL試験を実行
         if: ${{ !cancelled() && steps.postgres_setup.outcome == 'success' }}
@@ -1274,6 +1274,7 @@ jobs:
             'TestAPresenceRuleIsAnsweredPerRowFromPostgres'
             'TestAPresenceRuleIsAnsweredPerRowFromPostgres/row_1'
             'TestAPresenceRuleIsAnsweredPerRowFromPostgres/row_2'
+            'TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgres'
             'TestAQueryReadingAnotherTableIsAPartialRead'
             'TestAQueryReadingAnotherTableIsAPartialRead/an_overlap_is_read'
             'TestAQueryReadingAnotherTableIsAPartialRead/no_rows_are_read'
