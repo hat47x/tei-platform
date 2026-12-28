@@ -261,10 +261,11 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 			{"division by zero", fmt.Sprintf(statement, "22012"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "300"},
 			{"serialization", fmt.Sprintf(statement, "40001"), "5", direct, "COMMAND_RESOURCE_CONFLICT", failure.BusinessRejection, failure.NotRetryable, "300"},
 			{"deadlock", fmt.Sprintf(statement, "40P01"), "5", direct, "COMMAND_RESOURCE_CONFLICT", failure.BusinessRejection, failure.NotRetryable, "300"},
-			{"serialization at commit", fmt.Sprintf(commit, "40001"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst, "300"},
+			{"serialization at commit", fmt.Sprintf(commit, "40001"), "5", direct, "COMMAND_RESOURCE_CONFLICT", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"foreign key at commit", fmt.Sprintf(commit, "23503"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"completion unknown at commit", fmt.Sprintf(commit, "40003"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst, "300"},
 			{"written before the deadlock", fmt.Sprintf(statement, "40P01"), "5", writesFirst{writeDB, direct}, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst, "301"},
 			{"lock not available", fmt.Sprintf(statement, "55P03"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "300"},
-			{"foreign key at commit", fmt.Sprintf(commit, "23503"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst, "300"},
 			{"replaced saver", "", "4", replaced, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst, "300"},
 			{"written before the conflict", "", "4", writesFirst{writeDB, direct}, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst, "301"},
 			{"written before the denial", "", "5", writesFirst{writeDB, denied}, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst, "301"},
@@ -696,7 +697,7 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 			{"serialization", "40001", "9016", "4", direct, "COMMAND_RESOURCE_CONFLICT", failure.BusinessRejection, failure.NotRetryable},
 			{"deadlock", "40P01", "9016", "4", direct, "COMMAND_RESOURCE_CONFLICT", failure.BusinessRejection, failure.NotRetryable},
 			{"an error nobody classified", "XX000", "9016", "4", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable},
-			{"reference checked at commit", "commit 23503", "9016", "4", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst},
+			{"reference checked at commit", "commit 23503", "9016", "4", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable},
 			{"written before the conflict", "", "9016", "3", writesFirst{writeDB, direct}, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst},
 		} {
 			statement := ""

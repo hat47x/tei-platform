@@ -1888,6 +1888,10 @@ func classifyPostgresWriteError(err error, change EntityChange) error {
 			Message: err.Error(),
 		}
 	}
+	return classifyPostgresRefusal(err)
+}
+
+func classifyPostgresRefusal(err error) error {
 	return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: refusalOf(err)}
 }
 

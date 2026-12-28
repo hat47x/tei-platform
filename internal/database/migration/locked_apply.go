@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"tei/internal/database/sqlgen"
 	"tei/internal/environment"
 )
 
@@ -163,7 +164,7 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		return fmt.Errorf("declared migration %s: %w", definition.ID, err)
 	}
 	if err := tx.Commit(); err != nil {
-		if refusedAtCommit(err) {
+		if sqlgen.RefusedAtCommit(err) {
 			return fmt.Errorf("declared migration %s was rolled back at commit: %w", definition.ID, err)
 		}
 		if err := committedOrLost(ctx, entry, dsn, expectedDatabase); err != nil {
@@ -174,20 +175,6 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		*policy.Recorded = entry
 	}
 	return nil
-}
-
-// refusedAtCommit reports that the database answered COMMIT with an error it only
-// gives when it rolls back: a constraint (23), a serialization failure, a deadlock,
-// or a deferred trigger's exception (P0). Any other error may come with a closed
-// connection, and 40003 says the completion is unknown, so the history decides.
-// The SQLSTATE is read without the driver's type: this package imports no driver.
-func refusedAtCommit(err error) bool {
-	var answer interface{ SQLState() string }
-	if !errors.As(err, &answer) {
-		return false
-	}
-	state := answer.SQLState()
-	return strings.HasPrefix(state, "23") || strings.HasPrefix(state, "P0") || state == "40001" || state == "40P01"
 }
 
 // ErrDeclarationRefused indicates that no migration SQL was attempted.
