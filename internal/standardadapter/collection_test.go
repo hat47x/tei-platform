@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"strconv"
+	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -256,6 +257,29 @@ func TestAStaleDigestIsTheDeclaredConflict(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("a refused save changed the stored set: rows=%d, want 1", count)
+	}
+}
+
+// A header that declares no version cannot compare the one the caller states, so
+// the save is refused and the stored lines stay.
+func TestACollectionSaveRefusesAVersionThatCannotBeCompared(t *testing.T) {
+	writer, reader := openCollectionDatabase(t)
+	adapter := newCollection(t, writer)
+	if _, err := writer.Exec(`INSERT INTO enrollments VALUES (10, 1, 500, 'enrolled')`); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := adapter.StoredDigest(context.Background(), "school.enrollment.save_all_direct", int64(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := detailInput(digest, nil)
+	input["expectedVersion"] = "3"
+	if _, err := adapter.Invoke(context.Background(), "school.enrollment.save_all_direct", input); err == nil || !strings.Contains(err.Error(), "declares no version") {
+		t.Fatalf("a version that is not compared was accepted: %v", err)
+	}
+	var count int
+	if err := reader.QueryRow(`SELECT count(*) FROM enrollments WHERE course_id = 1`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("rows=%d err=%v, want the 1 stored line", count, err)
 	}
 }
 
