@@ -35,7 +35,7 @@ go run ./cmd/tei view \
   -application order_entry \
   -pattern order_entry.order_record \
   -command sales.submit_order \
-  -input order=1001 \
+  -input order=ORD-1 \
   -format text
 
 go run ./cmd/tei view \
@@ -63,7 +63,7 @@ go run ./cmd/tei view \
   -application order_entry \
   -pattern order_entry.order_record \
   -command sales.submit_order \
-  -input order=1001 \
+  -input order=ORD-1 \
   -execute \
   -period-state /tmp/xtea-periods.json \
   -format text
