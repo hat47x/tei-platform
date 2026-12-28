@@ -128,7 +128,7 @@ func TestDeclaredCreateStoresThePageValuesThroughTheHost(t *testing.T) {
 				VerifyCSRF: func(*http.Request, Principal) bool { return !tc.noCSRF },
 				Authorize:  func(context.Context, Principal, string) (bool, error) { return true, nil },
 				Audit:      func(AuditRecord) {},
-				Invoke: DeclaredCreateHandler{Application: "crm_app", Pattern: "crm_app.contact", Capability: tc.capability, Invoker: command.Invoker{
+				Invoke: DeclaredCreateHandler{Application: "crm_app", Pattern: "crm_app.contact", Capability: tc.capability, Keys: []core.CanonicalID{"crm.contact.contact_id"}, Invoker: command.Invoker{
 					World: world, Authorizer: tc.authorizer,
 					Executor: command.ReferenceDataExecutor{World: world, Store: store, KeyFields: []string{"p_contactid"}},
 				}},

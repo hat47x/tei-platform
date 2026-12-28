@@ -12,7 +12,6 @@ import (
 	"tei/internal/applicationview"
 	"tei/internal/command"
 	"tei/internal/core"
-	"tei/internal/operations"
 	"tei/internal/semantic"
 )
 
@@ -27,6 +26,8 @@ import (
 // without an offset is completed, with the time zone the application declares.
 type DeclaredCreateHandler struct {
 	Application, Pattern, Capability core.CanonicalID
+	// Keys are operations.DeclaredCreate.Keys: an empty one is refused.
+	Keys []core.CanonicalID
 	// Invoker must carry the durable executor and the current Authorizer.
 	Invoker command.Invoker
 }
@@ -82,7 +83,7 @@ func (h DeclaredCreateHandler) inputs(body map[string]json.RawMessage) (inputs m
 		if json.Unmarshal(body[name], &value) != nil || value == nil {
 			return nil, "INVALID_REQUEST", "the page value of " + name + " is missing or is not a string"
 		}
-		if *value == "" && operations.IdentifiesRow(h.Invoker.World, view.Commands[i].Effect.Data, input.Attribute) {
+		if *value == "" && slices.Contains(h.Keys, input.Attribute) {
 			return nil, "KEY_INCOMPLETE", name + " identifies the row and is empty"
 		}
 		// A browser does not hold a read-only item, such as a reference, to required.

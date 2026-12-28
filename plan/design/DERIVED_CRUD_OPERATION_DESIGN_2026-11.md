@@ -255,7 +255,7 @@ sequenceDiagram
 | 入力にない、必須かキーの属性 | 列が `optional` なら起動しない | 起きない。束ねていなくても尋ねる |
 | 入力にない任意の列 | 送らない。DBの既定値（なければNULL）が入る | 束ねた項目があれば尋ねない。なければ尋ね、空ならNULL（文字は空文字）で、DBの既定値は入らない |
 
-2行目は、必須の項目がフォームと公開文書から黙って消えないためである。キーかどうかは、どちらも `operations.IdentifiesRow` で決める。束ねた時は `TestThePublishedCreateRequestNamesWhatTheHostTakes`、束ねていない時は `TestAStudioCreateAsksForEveryStoredItem` で確かめている。
+2行目は、必須の項目がフォームと公開文書から黙って消えないためである。**キーと列の宣言は、その作成が書くDBの割り当てだけから取る。** 同じデータを別のDBにも割り当て、そちらの主キーが違っていても、この作成の起動・受け口・公開文書には関わらない。束ねた時は `TestThePublishedCreateRequestNamesWhatTheHostTakes`、束ねていない時は `TestAStudioCreateAsksForEveryStoredItem` で確かめている。
 
 | 誤った実装 | 起きること | 落とす試験 |
 | --- | --- | --- |

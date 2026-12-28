@@ -867,6 +867,26 @@ capability sales.shelf_note.add {
     primary-key sales.shelf_note.note_code
 }
 `)
+	// Another Database keeps the same Data by another key. The application does not
+	// use it, so neither its key nor its columns say anything about this create.
+	write("databases/note-archive/database.tei", `database note_archive {
+    kind relational
+    ownership managed-here
+    uses semantic sales
+}
+`)
+	write("databases/note-archive/persistence/shelf-note.tei", `persist note_archive.shelf_note {
+    database note_archive
+    semantic sales.shelf_note
+    table public.archived_notes
+
+    column sales.shelf_note.written_by -> written_by storage varchar required
+    column sales.shelf_note.note_code -> note_code storage varchar optional
+    column sales.shelf_note.urgent -> urgent storage boolean optional
+
+    primary-key sales.shelf_note.written_by
+}
+`)
 	write("applications/order-entry/patterns/shelf-note-record.tei", `pattern order_entry.shelf_note_record record {
     data sales.shelf_note
     interaction {

@@ -424,7 +424,7 @@ func buildDeclaredUpdateWiring(
 				perTarget.Executor = confirmed(subjectID, authorizer.rules.Resource)
 				if creates {
 					webcomposition.DeclaredCreateHandler{
-						Application: create.Application, Pattern: create.Pattern, Capability: create.Capability, Invoker: perTarget,
+						Application: create.Application, Pattern: create.Pattern, Capability: create.Capability, Keys: create.Keys, Invoker: perTarget,
 					}.ServeHTTP(w, r)
 					return
 				}
