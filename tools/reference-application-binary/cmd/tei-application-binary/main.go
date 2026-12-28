@@ -93,6 +93,9 @@ func run() error {
 		"binaryPath":     binaryPath,
 		"generatedFiles": files,
 	}
+	if ctx.ModelNotCompared != "" {
+		receipt["modelNotCompared"] = ctx.ModelNotCompared
+	}
 	b, _ := json.MarshalIndent(receipt, "", "  ")
 	fmt.Println(string(b))
 	return nil

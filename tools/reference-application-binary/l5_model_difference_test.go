@@ -1,11 +1,21 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"tei/internal/database/migration"
+	"tei/internal/database/physical"
+	"tei/internal/database/providers/sqlite"
+	"tei/internal/database/realization"
+	"tei/internal/database/schemadiff"
+	"tei/internal/environment"
+	"tei/internal/workspace"
 	"tei/tools/reference-application-binary/internal/appgen"
 )
 
@@ -93,6 +103,103 @@ func TestL5GenerationRefusesVersionsThatMissTheModel(t *testing.T) {
 				if !strings.Contains(err.Error(), want) {
 					t.Fatalf("want %q, got %v", want, err)
 				}
+			}
+		})
+	}
+}
+
+// The command on the reference mappings, as a person runs it. Matching versions
+// make an application whose migrate leaves the tables the model states; a
+// difference leaves no file; a comparison that was not made says so and is not
+// reported as a match.
+func TestL5CommandTellsAMatchADifferenceAndNoComparison(t *testing.T) {
+	if os.Getenv("GOOS") != "" || os.Getenv("GOARCH") != "" {
+		t.Skip("requires native generated-binary execution")
+	}
+	const databaseID = "sales_core"
+	reference := filepath.Join(repoRoot(t), "reference", "workspace")
+	loaded, err := workspace.Load(reference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desired, err := realization.RealizeDesired(realization.WithSemanticVarcharWidths(loaded.World.Persistence, realization.SemanticAttributeIndex(loaded.World)), databaseID, environment.ProviderSQLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := func(actual physical.SchemaSnapshot) []schemadiff.Change {
+		t.Helper()
+		diff, err := migration.CompareApplicationSchema(desired, actual, environment.ProviderSQLite)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return diff.Changes
+	}
+	statements, err := migration.Render(environment.ProviderSQLite, schemadiff.Diff{Changes: missing(physical.SchemaSnapshot{Database: databaseID})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := strings.Join(statements, "\n")
+	command := filepath.Join(t.TempDir(), "generate.exe")
+	if out, err := exec.Command("go", "build", "-o", command, "./cmd/tei-application-binary").CombinedOutput(); err != nil {
+		t.Fatalf("build the command: %v, %s", err, out)
+	}
+
+	for _, tc := range []struct{ name, sql, stderr string }{
+		{"match", model, ""},
+		{"difference", `CREATE TABLE orders (order_id INTEGER NOT NULL PRIMARY KEY);`, "add-column main.orders.customer_id: INTEGER NOT NULL"},
+		{"no comparison", model + "\nSELECT no_such_function();", "warning: whether the versions make the tables the model states was not checked: migration " + l5MigrationID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws, out := filepath.Join(t.TempDir(), "ws"), filepath.Join(t.TempDir(), "out")
+			if err := copyTree(reference, ws); err != nil {
+				t.Fatal(err)
+			}
+			versions := filepath.Join(ws, "databases", "sales-core", "migrations")
+			if err := os.RemoveAll(versions); err != nil {
+				t.Fatal(err)
+			}
+			l5WriteMigration(t, versions, l5MigrationID, tc.sql)
+			binary := filepath.Join(t.TempDir(), "app.exe")
+			cmd := exec.Command(command, "-workspace", ws, "-application", l5ApplicationID, "-out", out, "-binary", binary)
+			var stdout, stderr strings.Builder
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			err := cmd.Run()
+			t.Logf("%v, stderr: %s", err, stderr.String())
+			if !strings.Contains(stderr.String(), tc.stderr) || tc.stderr == "" && strings.Contains(stderr.String(), "warning:") {
+				t.Fatalf("stderr does not say %q", tc.stderr)
+			}
+			_, noFiles := os.Stat(out)
+			_, noBinary := os.Stat(binary)
+			if tc.name == "difference" {
+				if err == nil || !os.IsNotExist(noFiles) || !os.IsNotExist(noBinary) {
+					t.Fatalf("want a failure that writes nothing: %v, %v, %v", err, noFiles, noBinary)
+				}
+				return
+			}
+			if err != nil || noFiles != nil || noBinary != nil {
+				t.Fatalf("want an application: %v, %v, %v", err, noFiles, noBinary)
+			}
+			if recorded := strings.Contains(stdout.String(), `"modelNotCompared"`); recorded != (tc.name == "no comparison") {
+				t.Fatalf("the receipt does not tell a match from no comparison: %s", stdout.String())
+			}
+			if tc.name != "match" {
+				return
+			}
+			dsn := filepath.Join(t.TempDir(), "app.db")
+			if out, err := l5Run(t, binary, dsn, "migrate"); err != nil {
+				t.Fatalf("migrate: %v, %s", err, out)
+			}
+			db, err := sql.Open("sqlite", dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			observed, err := sqlite.Provider{Catalog: sqlite.SQLCatalogReader{DB: db}}.Introspect(context.Background(), environment.DatabaseInstance{Definition: databaseID, Provider: environment.ProviderSQLite})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if changes := missing(observed); len(observed.Tables) != 3 || len(changes) != 0 {
+				t.Fatalf("after migrate: %d tables, want 2 and the history; still missing %+v", len(observed.Tables), changes)
 			}
 		})
 	}
