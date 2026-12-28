@@ -1705,6 +1705,7 @@ jobs:
             'TestTheNormalHostStartConfirmsThePermissionInsideTheSave'
             'TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates'
             'TestTheNormalHostStartServesADeclaredCreatePage'
+            'TestTheNormalHostStartServesADeclaredCreatePage/from_a_generated_application'
             'TestTheNormalHostStartServesADeclaredCreatePage/in_a_browser'
             'TestTheNormalHostStartServesADeclaredCreatePage/the_published_request_is_what_the_Host_takes'
             'TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow'
