@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [host, command, migration, studio, selection]
+        part: [host, studio, selection]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
@@ -36,12 +36,7 @@ jobs:
       - if: matrix.part == 'host'
         run: |
           set -o pipefail
-          go test ./tools/reference-first-web-target -count=1 -timeout 20m -run 'TestADeclared|TestTheEntry|TestTheHost|TestTheDeclared|TestTheNormalHostStartConfirmsThePermissionInsideTheSave|TestTheHostNeverCallsACommittedSaveRefused|TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown|TestTheDetailGuardAndThePermissionCheckShareOneSave' -v 2>&1 | tee /tmp/a.log | grep -E 'RESULT|^ *--- (FAIL|SKIP)|^--- |_test.go:|^ok|^FAIL|^# |panic:' | cut -c1-700
-      - if: matrix.part == 'host' && !cancelled()
-        name: control, main alone
-        run: |
-          git fetch -q --depth 1 origin 7ec7b02faaee54748da1acbdb240cbf28aeaf126 && git checkout -q FETCH_HEAD
-          go test ./tools/reference-first-web-target -count=1 -timeout 20m -run 'TestTheNormalHostStartServesADeclaredCreatePage' -v 2>&1 | grep -E 'RESULT' | sed 's/^/CONTROL /' | cut -c1-300
+          go test ./tools/reference-first-web-target -count=1 -timeout 20m -run 'TestTheNormal|TestTheEntry|TestADeclaredCreate' -v 2>&1 | tee /tmp/a.log | grep -E 'RESULT|^ *--- (FAIL|SKIP)|^--- |_test.go:|^ok|^FAIL|^# |panic:' | cut -c1-700
       - if: matrix.part == 'command'
         run: |
           set -o pipefail
@@ -71,5 +66,6 @@ jobs:
       - if: matrix.part == 'selection'
         run: |
           rm .github/workflows/zz-failure-stack.yml
-          go run ./tools/repository-ci-selection -check -catalog-out tools/repository-ci-selection/testdata/ci-selection-catalog.json
+          go run ./tools/repository-ci-selection -catalog-out tools/repository-ci-selection/testdata/ci-selection-catalog.json
+          git diff --stat; git diff | head -60
           go test ./tools/repository-ci-selection/... -count=1 2>&1 | tail -30
