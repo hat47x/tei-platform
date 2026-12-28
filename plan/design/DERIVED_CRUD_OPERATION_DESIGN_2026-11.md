@@ -226,12 +226,12 @@ sequenceDiagram
 | --- | --- | --- |
 | 画面にある項目が、作成の入力にない | 人が入れた値が失われる | 入力に足すか、画面から外す |
 | 作成の入力が、画面の項目にない | 人が入れられない | 画面に足すか、入力から外す |
-| 必須の属性が作成の入力になく、列が `optional` | NULLのまま「保存した」と答える | 入力に足す。DBが既定値で埋める列なら `required` と宣言する |
+| 必須の属性か、キー（主キー・候補キー）の属性が作成の入力になく、列が `optional` | NULLのまま「保存した」と答える。候補キーがNULLの行は、同じ番号の検査にもかからない | 入力に足す。DBが既定値で埋める列なら `required` と宣言する |
 | 参照先を選ぶ項目が画面にある | 画面で選べない | 今は使えない（上の「まだできないこと」） |
 | この作成を動かす `record` のパターンが1つでない | 宣言の順で、書く列が変わる | 1つにする |
 | `http-api` の経路がちょうど1つでない、または `post` でない | 保存先の経路が決まらない | 経路を1つにする |
 
-3行目は、`tei validate` も同じ食い違いを `REQUIRED_NOT_CARRIED_BY_STORAGE` で知らせる。そちらは警告で、設計の途中を止めない。
+3行目のうち必須の属性は、`tei validate` も同じ食い違いを `REQUIRED_NOT_CARRIED_BY_STORAGE` で知らせる。そちらは警告で、設計の途中を止めない。
 
 **Studioは、この節の作成を実行しない。** 宣言が標準の作成を置き換えた操作だからである。フォームは見せるが、実行は断る。Studioが実行するのは、標準の導出のままの作成だけで、入力の決め方も違う。
 
@@ -255,7 +255,7 @@ sequenceDiagram
 | 初期値を、送信時やHostで補う | 人が空にした項目に、値が入る。項目が欠けた要求も通る | `TestTheNormalHostStartServesADeclaredCreatePage`（初期値を空にする場面と、項目が欠けた場面） |
 | 知らない拒否コードを「受け付けられなかった」と答える | 保存処理の後の失敗を、番号の重複か権限の問題だと案内する | `TestTheNormalHostStartServesADeclaredCreatePage`（実Chromeの場面） |
 | DBのエラーを、そのままログに書く | 人が入れた番号がログに残る | `TestTheNormalHostStartServesADeclaredCreatePage`（同じ番号の場面） |
-| 入力にない必須の属性を見ずに起動する | 必須の項目がNULLの行が増える | `TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart` |
+| 入力にない必須の属性やキーを見ずに起動する | 必須かキーの項目がNULLの行が増える | `TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart` |
 
 `TestTheNormalHostStartServesADeclaredCreatePage` は、通常の起動からHTTPと実Chromeで保存し、実PostgreSQLを別に読む。
 

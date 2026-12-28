@@ -1079,7 +1079,8 @@ func TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart(t *testing.T) {
 	t.Setenv("TEI_WEB_READ_PG_DSN", os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	for _, tc := range []struct{ name, extraItem, writtenBy, want string }{
 		{"an item the create does not take", "        item sales.shelf_note.written_by\n", "", "sales.shelf_note.written_by, which the create does not take"},
-		{"a required attribute nobody fills", "", " required", "does not take the required sales.shelf_note.written_by"},
+		{"a required attribute nobody fills", "", " required", "does not take the required or key attribute sales.shelf_note.written_by"},
+		{"a key nobody fills", "", "\n    candidate-key Writer {\n        field sales.shelf_note.written_by\n    }", "does not take the required or key attribute sales.shelf_note.written_by"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := shelfNoteWorkspace(t, tc.extraItem)
