@@ -1,0 +1,6 @@
+database crm_store {
+    kind relational
+    ownership managed-here
+    uses semantic crm
+    uses semantic fulfil
+}

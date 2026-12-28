@@ -116,6 +116,7 @@ func flattenApplications(apps []application.Application, normalizeSemanticUses b
 		SemanticUses []core.CanonicalID                `json:"semanticUses,omitempty"`
 		Validations  []core.CanonicalID                `json:"validations,omitempty"`
 		Databases    []application.DatabaseRequirement `json:"databases,omitempty"`
+		TimeZone     string                            `json:"timeZone,omitempty"`
 	}
 	for _, app := range apps {
 		semanticUses := app.SemanticUses
@@ -125,7 +126,7 @@ func flattenApplications(apps []application.Application, normalizeSemanticUses b
 			semanticUses = append([]core.CanonicalID(nil), app.SemanticUses...)
 			sort.Slice(semanticUses, func(i, j int) bool { return semanticUses[i] < semanticUses[j] })
 		}
-		identity := applicationIdentity{ID: app.ID, SemanticUses: semanticUses, Validations: app.Validations, Databases: app.Databases}
+		identity := applicationIdentity{ID: app.ID, SemanticUses: semanticUses, Validations: app.Validations, Databases: app.Databases, TimeZone: app.TimeZone}
 		if err := out.add("application", app.ID, identity); err != nil {
 			return nil, err
 		}

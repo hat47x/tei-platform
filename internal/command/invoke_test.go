@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"tei/internal/application"
@@ -194,4 +195,16 @@ func effectlessCommandWorld() ir.World {
 
 func requestForEffectlessWorld() Request {
 	return request()
+}
+
+// An entrance returns this message to the caller, so it never repeats a value.
+func TestInvokeRefusesTwoVersionsWithoutRepeatingThem(t *testing.T) {
+	stated := "7001"
+	req := request()
+	req.ExpectedVersion = &stated
+	req.Inputs = map[string]string{ExpectedVersionAlias: "7002"}
+	_, err := Invoker{World: commandWorld(), Authorizer: ReferenceAuthorizer{}}.Invoke(context.Background(), req)
+	if executionCode(t, err) != "INVALID_COMMAND_INPUT" || !strings.Contains(err.Error(), "business version") || strings.Contains(err.Error(), "700") {
+		t.Fatalf("err = %v, want the mismatch without either version", err)
+	}
 }

@@ -22,7 +22,7 @@ func TestReadOnlyViewsXteaExampleWorkspace(t *testing.T) {
 		t.Fatalf("unexpected pattern view: %#v", pattern.Value)
 	}
 
-	plan := host.PlanCommand("workspace-1", "order_entry", "order_entry.order_record", "sales.submit_order", map[string]string{"order": "ORD-1"})
+	plan := host.PlanCommand("workspace-1", "order_entry", "order_entry.order_record", "sales.submit_order", map[string]string{"order": "1001"})
 	if !plan.OK || plan.Value == nil || !plan.Value.Ready || plan.Value.Period == nil {
 		t.Fatalf("unexpected command plan: %+v", plan)
 	}
