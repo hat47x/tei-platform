@@ -1,4 +1,0 @@
-relation-storage lib_core.loan_item {
-    relation lib.loan.items
-    component lib.loan.loan_id -> loan_id storage varchar required
-}
