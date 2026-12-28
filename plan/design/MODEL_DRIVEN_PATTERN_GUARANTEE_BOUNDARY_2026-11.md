@@ -141,42 +141,43 @@ READ COMMITTEDでも、比較が守るのは比べた行だけである。別々
 
 #### 複数行にまたがる上限の置き場所
 
-**決めたこと（2026-12-27、[#9137](https://github.com/hat47x/tei-platform/issues/9137)）。** 「受注の明細の合計は100まで」のような規則は、U10の一意の規則と同じく、DBに守らせる。TEIに新しい差し込み口は足さない。DBの規則が`23514`（検査違反）で断れば、今の分類で業務の拒否（`COMMAND_BUSINESS_DENIED`）になり、何も書かれない。権限を確かめる口（`ConfirmInTransaction`、参照Hostの`confirmEffect`）には置かない。上限の超過が「権限を確かめられない」（503）と答えられるからである。
+**決めたこと（2026-12-27、2026-12-28訂正、[#9137](https://github.com/hat47x/tei-platform/issues/9137)）。** 「受注の明細の合計は100まで」のような規則は、U10の一意の規則と同じく、DBに守らせる。TEIに新しい差し込み口は足さない。DBの規則が`23514`（検査違反）で断れば業務の拒否（`COMMAND_BUSINESS_DENIED`）になり、何も書かれない。権限を確かめる口（`ConfirmInTransaction`、参照Hostの`confirmEffect`）には置かない。上限の超過が「権限を確かめられない」（503）と答えられるからである。
 
-明細40と40（上限100）を、2つの要求が同時に別々の行だけ55へ変えたときの答え（参照HostのHTTP、PostgreSQL 16、各12回同じ。[実行](https://github.com/hat47x/tei-platform/actions/runs/52100995994)）。
+DBの規則は、明細のトリガーとして次のとおりに書く。
 
-| TEIの見出しのロック（#9487） | DBの規則 | 2つの答え | 合計 |
-| --- | --- | --- | --- |
-| あり | なし | 200、200 | **110** |
-| あり | 明細のトリガーが合計を読む | 200、400 `COMMAND_BUSINESS_DENIED` | 95 |
-| なし | 明細のトリガーが合計を読む | 200、200 | **110** |
-| なし | トリガーが見出しを`FOR UPDATE`でロックし、次の文で合計を読む | 200、400 `COMMAND_BUSINESS_DENIED` | 95 |
-
-4行目の`FOR UPDATE`は、後の書き手がREPEATABLE READ以上だと守れないことがある。先の書き手は見出しを書き換えていないので、後の書き手は待った後も競合にならず、始めに見た古い合計を読む（[CLAUDE-12の実測](https://github.com/hat47x/tei-platform/issues/9137#issuecomment-8120039330)、PostgreSQL 17.12、参照HostのHTTPは各12回同じ）。
-
-| DBの既定の分離水準 | トリガーでの見出しの取り方 | 2つの答え | 合計 |
-| --- | --- | --- | --- |
-| REPEATABLE READ | `FOR UPDATE` | 200、200 | **110** |
-| REPEATABLE READ | 値を変えない`UPDATE` | 200、400（`40001`。[#9500](https://github.com/hat47x/tei-platform/pull/9500)の後は409の競合） | 95 |
-
-素のSQLで先と後の分離水準の組9通り（各6回）を比べると、値を変えない`UPDATE`は、どれも95だった。
-
-DBの規則は、次のとおりに書く。
-
-- **規則の中で、見出しの行を、値を変えない`UPDATE`で取る。** `FOR UPDATE`では取らない。TEIのロックは、明細を照合する操作があるアプリにしかない。規則の中で取れば、TEIの外の書き手にも、その分離水準によらず効く。代わりに、見出しの更新権限が要り、見出しの更新で動くトリガー（版を増やすものなど）も動く。
-- **見出しの`UPDATE`と合計の読取りを、別の文にする。** READ COMMITTEDでは、待った文は、待つ前の明細を読む。
-- **`23514`で断る。** 番号を付けない`RAISE EXCEPTION`（`P0001`）は、再送可の技術障害と答えられた。
-- **[#9512](https://github.com/hat47x/tei-platform/pull/9512)が入るまでは、確定の時まで遅らせない。** `DEFERRABLE INITIALLY DEFERRED`の規則は、何も書かれていないのに「結果不明」（502）と答えられた。入った後は、業務の拒否になる。
+- **確定の時に判定する（`DEFERRABLE INITIALLY DEFERRED`）。** その場で判定すると、最後の合計が上限以内の一括保存も、途中の合計で断られる。
+- **見出しの行を、値を変えない`UPDATE`で取る。** `FOR UPDATE`では取らない。後の書き手がREPEATABLE READ以上だと、待った後も競合にならず、始めに見た古い合計を読むからである。代わりに、見出しの更新権限が要り、見出しの更新で動くトリガー（版を増やすものなど）も動く。
+- **その次の、別の文で合計を読む。** READ COMMITTEDでは、待った文は、待つ前の明細を読む。
+- **`23514`で断る。** 番号を付けない`RAISE EXCEPTION`（`P0001`）は、技術障害と答えられる。
 - 合計を増やしうるすべての書込みと、上限そのものを変える書込みに付ける。
+
+**[#9512](https://github.com/hat47x/tei-platform/pull/9512)が前提である。** それまでは、確定の時に断ると、何も書かれていないのに「結果不明」（502）と答えられる。その間に使えるのは、その場の判定だけで、明細を1行ずつ書く操作しかないアプリに限る。
+
+明細40と40（上限100）で測った結果は次のとおり。答えは参照HostのHTTPで、#9512を重ねた木のものである（[CLAUDE-12の実測](https://github.com/hat47x/tei-platform/pull/9512#issuecomment-8136066790)、PostgreSQL 17、各12回同じ）。
+
+| 2つの要求が同時に、別々の行を55へ変える | DBの既定の分離水準 | 2つの答え | 合計 |
+| --- | --- | --- | --- |
+| DBの規則なし。TEIの見出しのロック（#9487）だけ（[別の実行](https://github.com/hat47x/tei-platform/actions/runs/52100995994)、PostgreSQL 16） | READ COMMITTED | 200、200 | **110** |
+| `FOR UPDATE`で取り、その場で判定（[#9512を重ねない木](https://github.com/hat47x/tei-platform/issues/9137#issuecomment-8120039330)） | REPEATABLE READ | 200、200 | **110** |
+| 上のとおりに書いた規則 | READ COMMITTED | 200、400 `COMMAND_BUSINESS_DENIED` | 95 |
+| 上のとおりに書いた規則 | REPEATABLE READ | 200、409 `COMMAND_RESOURCE_CONFLICT` | 95 |
+
+| 一括保存（`save_collection`）の内容 | 最後の合計 | その場で判定 | 確定の時に判定 |
+| --- | --- | --- | --- |
+| 70、30の順 | 100 | **断る** | 保存 |
+| 30、70の順 | 100 | 保存 | 保存 |
+| 1行を消し、60の行を足す | 100 | **断る** | 保存 |
+| 70、40 | 110 | 断る | 断る（何も書かれない） |
+
+一括保存は部品を直に呼んだ結果で、分離水準によらない（[CLAUDE-12](https://github.com/hat47x/tei-platform/pull/9479#issuecomment-8133919455)と[DSH-08](https://github.com/hat47x/tei-platform/pull/9479#issuecomment-8136614648)が別々に測って一致）。
 
 残る不足は次のとおり。
 
 - どの上限で断ったかは、利用者に伝わらない（Hostのログにも、番号と種類しか残らない）。
 - 上限の規則をモデルに書いて、このDBの規則を導く手段はない。一意の規則と違い、`tei validate`も、DBの規則がないことを知らせない。
-- この規則は、明細、見出しの順にロックする。見出し、明細の順に書く別の取引と同じ明細で重なると、デッドロックになる。`FOR UPDATE`の形と手書きのSQLを重ねた[実測](https://github.com/hat47x/tei-platform/issues/9137#issuecomment-8120039330)では、12回ともTEIの保存が断られ、何も書かれなかった。答えは上の`40P01`と同じである。`detailGuard`を宣言したアプリ（#9487）では、12回とも両方が確定した。
-  - TEIの一括保存とは、[#9487](https://github.com/hat47x/tei-platform/pull/9487)が入れば重ならない。一括保存は`detailGuard digest`の宣言がなければ動かず、その宣言があれば、明細1行の操作も見出しを先にロックするからである（[DSH-02の確認](https://github.com/hat47x/tei-platform/issues/9137#issuecomment-8119785515)。コードからの判断で、一括保存の操作では未測定）。
-  - 残るのは、#9487がない場合と、TEIの外のSQLが見出しを先にロックする場合である。
-- 測ったのは手で書いたトリガーと参照Hostで、生成したアプリの画面からではない。#9137の受入ではない。
+- Studioは、DBのどのエラーにも「結果不明」と答える。上限で断ったときも同じである（[実測](https://github.com/hat47x/tei-platform/pull/9512#issuecomment-8136691613)）。
+- 見出し、明細の順に書く別の取引と同じ明細で重なると、デッドロックになりうる。手書きのSQLを重ねた[実測](https://github.com/hat47x/tei-platform/issues/9137#issuecomment-8120039330)では、`detailGuard`の宣言がないと、12回ともTEIの保存が断られ、何も書かれなかった。宣言があれば（#9487）、手書きのSQLとも、TEIの一括保存とも（72回）起きなかった。
+- 一括保存のHTTPの答え、`saveunit`で複数行を書く保存、生成したアプリの画面では、まだ測っていない。#9137の受入ではない。
 
 ## 4. 保証できない範囲（未対応条件）
 
