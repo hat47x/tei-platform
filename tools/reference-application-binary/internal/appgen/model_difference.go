@@ -26,7 +26,8 @@ const versionsRunLimit = time.Minute
 
 // versionsPageLimit holds what the versions store to 256 MiB, at 4 KiB a page.
 // The database is in memory, so a version that inserts without end would use up
-// the memory of the machine long before the time limit.
+// the memory of the machine long before the time limit. Temporary tables are in
+// files of the machine, and are held to the same size apart.
 const versionsPageLimit = 65536
 
 // refuseVersionsThatMissTheModel stops the generation when the versions, run in
@@ -54,18 +55,24 @@ func refuseVersionsThatMissTheModel(world ir.World, database core.CanonicalID, v
 	}
 	required := map[string]bool{}
 	for _, change := range diff.Changes {
-		if c := change.BeforeColumn; change.Kind == schemadiff.DropColumn && c != nil && !c.Nullable && c.Default == "" {
+		if c := change.BeforeColumn; change.Kind == schemadiff.DropColumn && c != nil && !c.Nullable && (c.Default == "" || strings.EqualFold(c.Default, "NULL")) {
 			required[change.Table+"."+c.Name] = true
 		}
 	}
-	diff, unstated, err = migration.KeepUnmapped(diff, actual)
+	diff, kept, err := migration.KeepUnmapped(diff, actual)
 	if err != nil {
 		return nil, err.Error(), nil
 	}
-	for i, item := range unstated {
-		if required[item] {
-			unstated[i] += " (NOT NULL without a default: an INSERT that leaves it out fails, unless the column is generated)"
+	for _, item := range kept {
+		// SQLite makes these itself, for AUTOINCREMENT and ANALYZE, and lets
+		// nobody else use the prefix.
+		if strings.HasPrefix(item, "main.sqlite_") {
+			continue
 		}
+		if required[item] {
+			item += " (NOT NULL without a default: an INSERT that leaves it out fails, unless the column is generated)"
+		}
+		unstated = append(unstated, item)
 	}
 	for _, action := range diff.Undeclared {
 		unstated = append(unstated, fmt.Sprintf("%s %s of the foreign key on %s (%s)", action.FieldPath, action.ActualValue, action.Table, strings.Join(action.Columns, ", ")))
@@ -106,7 +113,7 @@ func schemaAfter(database core.CanonicalID, versions []MigrationView, limit time
 	if err != nil {
 		return physical.SchemaSnapshot{}, fmt.Errorf("keep the versions from opening files: %w", err)
 	}
-	if _, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA max_page_count = %d", versionsPageLimit)); err != nil {
+	if _, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA main.max_page_count = %d; PRAGMA temp.max_page_count = %[1]d", versionsPageLimit)); err != nil {
 		return physical.SchemaSnapshot{}, fmt.Errorf("limit what the versions store: %w", err)
 	}
 	for _, v := range versions {

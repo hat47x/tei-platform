@@ -22,9 +22,10 @@ func TestSchemaAfterEndsAndOpensNoFile(t *testing.T) {
 		{"a copy", "VACUUM INTO '" + filepath.Join(dir, "copy.db") + "'", "VACUUM"},
 		{"no end", "CREATE TABLE t AS WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r) SELECT count(*) AS n FROM r", "deadline exceeded"},
 		{"rows without end", "CREATE TABLE t (a); INSERT INTO t WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r) SELECT zeroblob(1000000) FROM r", "database or disk is full"},
+		{"temporary rows without end", "CREATE TEMP TABLE t (a); INSERT INTO t WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r) SELECT zeroblob(1000000) FROM r", "database or disk is full"},
 	} {
 		limit := 2 * time.Second
-		if tc.name == "rows without end" { // the size ends it, not the time
+		if strings.HasSuffix(tc.name, "rows without end") { // the size ends it, not the time
 			limit = versionsRunLimit
 		}
 		started := time.Now()
