@@ -434,8 +434,8 @@ func normalStartHandler(t *testing.T, db *sql.DB, root string) (operations.Decla
 }
 
 // publishedAnswer returns a check that a JSON answer is one the document of the
-// operation states. A create is posted to the Host itself, which also refuses in
-// plain text; the generated application answers an update in JSON only.
+// operation states. A create may be posted to the Host itself, which also refuses
+// in plain text; the generated application answers in JSON only.
 func publishedAnswer(t *testing.T, root, route, operation string) func(raw string) {
 	t.Helper()
 	api, err := operations.OperationAPIWorkspace(root, "order_entry", operation)
@@ -822,6 +822,7 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 			{"no version", "editor", true, object{"expectedVersion": ""}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", ""},
 			{"an item left out with its value", "editor", true, object{"line_number": omitted, "expected": object{"unit_price": "0"}}, http.StatusBadRequest, "INVALID_COMMAND_INPUT", ""},
 			{"an item left out", "editor", true, object{"line_number": omitted}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", ""},
+			{"no item at all", "editor", true, object{"unit_price": omitted, "line_number": omitted, "expected": object{}}, http.StatusUnprocessableEntity, "NOTHING_TO_SET", ""},
 			{"a version that is no counter", "editor", true, object{"expectedVersion": "x"}, http.StatusBadRequest, "INVALID_COMMAND_INPUT", ""},
 			{"no value that was read", "editor", true, object{"expected": object{}}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", ""},
 			{"a price that cannot be read", "editor", true, object{"expected": read("x", "2")}, http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", ""},
