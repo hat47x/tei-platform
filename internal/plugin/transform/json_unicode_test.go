@@ -169,3 +169,28 @@ func TestMaterializeSourceValidPairedSurrogateLiteral(t *testing.T) {
 		t.Fatal("materialized valid Unicode literal changed Source fingerprint")
 	}
 }
+
+func TestValidateJSONMembersDoesNotRelaxTransformValueNames(t *testing.T) {
+	raw := []byte(`{"nested":[{"":"value","q":null}]}`)
+	if err := transform.ValidateJSONMembers(raw); err != nil {
+		t.Fatalf("valid JSON member names rejected: %v", err)
+	}
+	if _, err := transform.ParseJSON(raw); err == nil || !strings.Contains(err.Error(), "field name is required") {
+		t.Fatalf("transform Value must still reject an empty field name: %v", err)
+	}
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{`{"":{"":0,"":1}}`, "declared more than once"},
+		{`{"q":1,"\u0071":2}`, "declared more than once"},
+		{`{"x":"\uD800"}`, "unpaired Unicode surrogate"},
+		{"{\"x\":\"" + string([]byte{0xff}) + "\"}", "not valid UTF-8"},
+		{`{}{}`, "multiple values"},
+		{strings.Repeat("[", 129) + "0" + strings.Repeat("]", 129), "nesting exceeds"},
+	} {
+		if err := transform.ValidateJSONMembers([]byte(tc.raw)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("error=%v, want %q", err, tc.want)
+		}
+	}
+}

@@ -555,7 +555,7 @@ tei target -workspace ./workspace -out ./generated-go \
   -module example.com/app -build -verify /tmp/verify.json
 ```
 
-答えは `satisfied`・`not-satisfied`・`undecided` の三つです。記録に書かなかった属性は「読んでいない値」であり、`undecided` になります（空文字やnullとは別です）。一つのケースでも期待と違えば終了コード1・`TARGET_VERIFICATION_FAILED` で止まり、その生成物は出力先へ公開しません。全ケースが一致したときだけ公開し、結果の `verification` にケースごとの期待と実際の答えを残します。**この検証が述べるのは「この試行でビルドした実行物が呼び手の記録に期待どおり答えた」ことだけであり、意味の受理・適合・実行許可ではありません。**
+答えは `satisfied`・`not-satisfied`・`undecided` の三つです。記録に書かなかった属性は「読んでいない値」であり、`undecided` になります（空文字やnullとは別です）。同じ項目を二度書いたファイルは、後の値を採らずに読込みで断ります。固定の項目名（`cases`・`expect` など）は、大文字と小文字だけが違う重複も断ります。一つのケースでも期待と違えば終了コード1・`TARGET_VERIFICATION_FAILED` で止まり、その生成物は出力先へ公開しません。全ケースが一致したときだけ公開し、結果の `verification` にケースごとの期待と実際の答えを残します。**この検証が述べるのは「この試行でビルドした実行物が呼び手の記録に期待どおり答えた」ことだけであり、意味の受理・適合・実行許可ではありません。**
 
 ## 6. 配備の参照経路
 
