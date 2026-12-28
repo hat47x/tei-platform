@@ -11,6 +11,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/operations"
+	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 	"tei/internal/workspace"
 )
@@ -477,6 +478,12 @@ func TestAMalformedHeaderVersionIsRefusedForACollectionSave(t *testing.T) {
 		if world.Persistence[i].SemanticData == "school.course" {
 			world.Persistence[i].VersionAttribute = "school.course.revision"
 		}
+	}
+	// Two capabilities can save this set; the operation is derived for one.
+	for i, namespace := range world.Semantics {
+		world.Semantics[i].Capabilities = slices.DeleteFunc(slices.Clone(namespace.Capabilities), func(c semantic.Capability) bool {
+			return c.ID == "school.enrollment.save_all_direct"
+		})
 	}
 	operation := &operations.Operation{ID: "courses.save_collection.school.course", Kind: "save_collection", Target: "school.course"}
 	for text, refused := range map[string]bool{"abc": true, "": true, "3": false} {
