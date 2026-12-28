@@ -583,6 +583,9 @@ function holdToPattern(input, pattern) {
 // failure: the operation ran and the contract said no. The panel keeps that
 // distinction, because a reader who saw "duplicate" must not retry the write.
 async function runDerivedOperation(output, plan, form) {
+  // A disabled button does not stop requestSubmit(), so the form itself refuses
+  // a second send while one is running or its result is unknown.
+  if (form.saveHeld) return;
   const inputs = {};
   for (const input of form.querySelectorAll("input[data-attribute]")) {
     inputs[input.getAttribute("data-attribute")] = input.value;
@@ -628,6 +631,7 @@ async function runDerivedOperation(output, plan, form) {
   }
   const result = output.querySelector('[data-execute-result="' + plan.operation + '"]');
   const button = form.querySelector('[data-execute-operation="' + plan.operation + '"]');
+  form.saveHeld = true;
   if (button) button.disabled = true;
   if (result) result.textContent = "実行中…";
 
@@ -643,6 +647,7 @@ async function runDerivedOperation(output, plan, form) {
   // off until the form is shown again. A reply that cannot be read is unknown too.
   const effectUnknown = !planned.ok || planned.ran.effectUnknown === true;
   const unknown = effectUnknown ? "（効果は不明：再送せず照会してください。続けるには、保存済みかを確かめてから、操作の形を表示し直します）" : "";
+  form.saveHeld = effectUnknown;
   if (button) button.disabled = effectUnknown;
 
   if (!planned.ok) {

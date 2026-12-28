@@ -186,11 +186,17 @@ test("a save can be sent again only when its result is known", async () => {
     form.emit("submit", {preventDefault() {}});
     const button = form.querySelector("[data-execute-operation]");
     assert.equal(button.disabled, true, name + ": while it runs");
+    // requestSubmit() reaches the form even though the button is disabled.
+    form.emit("submit", {preventDefault() {}});
+    assert.equal(h.calls.length, 2, name + ": sent again while it runs");
     reply(h.calls[1]);
     await new Promise(resolve => setImmediate(resolve));
     const said = h.element("operations-output").querySelector("[data-execute-result]").textContent;
     assert.equal(button.disabled, held, name + ": " + said);
     assert.equal(said.includes("効果は不明"), held, name + ": " + said);
+    form.emit("submit", {preventDefault() {}});
+    assert.equal(h.calls.length, held ? 2 : 3, name + ": sent again after the answer");
+    if (held) assert.equal(h.element("operations-output").querySelector("[data-execute-result]").textContent, said, name + ": the warning stays");
   }
 });
 
