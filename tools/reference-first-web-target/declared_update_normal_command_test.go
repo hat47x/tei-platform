@@ -321,21 +321,25 @@ func aValueTheOperationDoesNotTakeIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
-		body    string
-		applied bool
-		saved   string
+		body   string
+		status int
+		saved  string
 	}{
-		{`{"order_line_id":"3","unit_price":"25","line_number":"9","expected":{"unit_price":"7","line_number":"2"},"expectedVersion":"1","workspaceRevision":"r1"}`, false, "7.00|2|1"},
-		{`{"order_line_id":"3","unit_price":"25","expected":{"unit_price":"7"},"expectedVersion":"1","workspaceRevision":"r1"}`, true, "25.00|2|2"},
+		{`{"order_line_id":"3","unit_price":"25","line_number":"9","expected":{"unit_price":"7","line_number":"2"},"expectedVersion":"1","workspaceRevision":"r1"}`, http.StatusBadRequest, "7.00|2|1"},
+		{`{"order_line_id":"3","unit_price":"25","expected":{"unit_price":"7"},"expectedVersion":"1","workspaceRevision":"r1"}`, http.StatusOK, "25.00|2|2"},
 	} {
+		before := strings.Join(normalStartSnapshot(t, db), "\n")
 		answer := httptest.NewRecorder()
 		handler.ServeHTTP(answer, httptest.NewRequest(http.MethodPost, update.Route, strings.NewReader(c.body)))
+		if after := strings.Join(normalStartSnapshot(t, db), "\n"); c.status != http.StatusOK && after != before {
+			t.Errorf("sent %s: a refused request changed rows:\n%s\n%s", c.body, before, after)
+		}
 		var saved string
 		if err := db.QueryRow(`select unit_price::numeric(12,2)||'|'||line_number||'|'||row_version from public.order_lines where order_line_id = 3`).Scan(&saved); err != nil {
 			t.Fatal(err)
 		}
-		if (answer.Code == http.StatusOK) != c.applied || saved != c.saved {
-			t.Errorf("sent %s: %d %s, the row holds %s; want applied %v, %s", c.body, answer.Code, answer.Body, saved, c.applied, c.saved)
+		if answer.Code != c.status || saved != c.saved {
+			t.Errorf("sent %s: %d %s, the row holds %s; want %d, %s", c.body, answer.Code, answer.Body, saved, c.status, c.saved)
 		}
 	}
 }

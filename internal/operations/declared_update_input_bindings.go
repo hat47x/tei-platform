@@ -52,8 +52,8 @@ func updateScopeForCapabilityInputs(world ir.World, applicationID core.Canonical
 	return &narrowed
 }
 
-// takesTheRow reports whether a Capability takes the Data it changes as one input
-// (input order sales.order) and not item by item.
+// takesTheRow reports whether any input of a Capability is the Data it changes
+// (input order sales.order), even beside single items.
 func takesTheRow(capability semantic.Capability) bool {
 	for _, input := range capability.Inputs {
 		if capability.Effect != nil && string(input.Type) == string(capability.Effect.Data) {

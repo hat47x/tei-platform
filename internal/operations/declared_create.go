@@ -18,6 +18,11 @@ type DeclaredCreate struct {
 	Application, Pattern, Capability core.CanonicalID
 	Data                             core.CanonicalID
 	Route                            string
+	// Keys are the attributes of every key of the row in the table it writes.
+	Keys []core.CanonicalID
+	// MustFill are the required and key attributes whose column accepts NULL. The
+	// database does not refuse them empty, so the create has to take them.
+	MustFill []core.CanonicalID
 }
 
 // DeriveDeclaredCreate derives the declared create of operationID.
@@ -41,8 +46,19 @@ func DeriveDeclaredCreate(world ir.World, applicationID, operationID core.Canoni
 	if err != nil {
 		return DeclaredCreate{}, err
 	}
+	data, writes, err := mappingForOperation(world, applicationID, Operation{ID: string(operationID), Kind: op.Kind, Target: string(op.Target)})
+	if err != nil {
+		return DeclaredCreate{}, err
+	}
+	var mustFill []core.CanonicalID
+	for _, column := range writes.mapping.Columns {
+		if column.Attribute != writes.mapping.VersionAttribute && requiredButNullable(data, writes.mapping, column.Attribute) {
+			mustFill = append(mustFill, column.Attribute)
+		}
+	}
 	return DeclaredCreate{
 		Operation: api.Operation, Application: applicationID, Pattern: core.CanonicalID(pattern),
 		Capability: core.CanonicalID(op.Binding), Data: op.Target, Route: route,
+		Keys: keyAttributes(data, writes.mapping), MustFill: mustFill,
 	}, nil
 }
