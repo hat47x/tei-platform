@@ -109,6 +109,19 @@
 - 保存の中で権限を確かめ直す間の失敗。権限を確かめられないので、`TARGET_PERMISSION_UNAVAILABLE`（503）のままとする。
 - ロック待ちの時間切れ（`55P03`）。行が変わったとは言えないので、技術障害のままとする。
 
+生成したWeb画面からの新規作成（[#9399](https://github.com/hat47x/tei-platform/pull/9399)）も、同じ答えになる。参照HostのHTTPで、新しい行の追加をDBのトリガーが番号を付けて断ったときの結果は次のとおり。どれも行は残らない（PostgreSQL 16。[#9500と#9512がない`main`](https://github.com/hat47x/tei-platform/actions/runs/52236552821)、[重ねた木](https://github.com/hat47x/tei-platform/actions/runs/52237066932)）。
+
+| DBの番号 | 断った時 | #9500・#9512の前 | 後 |
+| --- | --- | --- | --- |
+| `23514` | 追加の文 | 400 `COMMAND_BUSINESS_DENIED` | 同じ |
+| `23514` | COMMIT | 502 `COMMAND_EFFECT_UNKNOWN` | 400 `COMMAND_BUSINESS_DENIED` |
+| `40001`、`40P01` | 追加の文 | 400 `COMMAND_EXECUTION_FAILED` | 409 `COMMAND_RESOURCE_CONFLICT` |
+| `40001`、`40P01` | COMMIT | 502 `COMMAND_EFFECT_UNKNOWN` | 409 `COMMAND_RESOURCE_CONFLICT` |
+| `P0001` | COMMIT | 502 `COMMAND_EFFECT_UNKNOWN` | 400 `COMMAND_EXECUTION_FAILED` |
+| `40003` | COMMIT | 502 `COMMAND_EFFECT_UNKNOWN` | 同じ |
+
+作成の画面は、`COMMAND_RESOURCE_CONFLICT`に「受け付けられませんでした。送り直す前に、保存済みかどうかを確かめてください」と案内する。二重の登録は促さないが、並行する取引のためとは伝わらない（「同じ番号がすでにあるか、権限がない場合があります」と出る）。
+
 この決まりは、`saveunit`を使う保存（Commandと参照Host）のものである。Studioの書込み（`standardadapter`）は、DBのどのエラーにも`DERIVED_OPERATION_EXECUTION_FAILED`（結果不明、照会が先）と答える。制約違反（`23514`）でも同じことを、実DBで確かめた（[DSH-08の実測](https://github.com/hat47x/tei-platform/pull/9512#issuecomment-8136691613)）。二重の書込みは促さないが、何も書かれていないのに「結果が分からない」としか伝わらない。
 
 直し方は、[#9512](https://github.com/hat47x/tei-platform/pull/9512)の後の別のPR（[#9523](https://github.com/hat47x/tei-platform/pull/9523)、Draft）とした。書込みの部品が、文の失敗と、DBが番号で断ったCOMMITにだけ分類を付ける。入口は、標準の部品を包まずに組み込んだとHostが示したときだけ、その分類を読む。COMMITの返事を失った場合と、包んだ部品は、「結果不明」のままにする。`40001`と`40P01`も、Studioでは「結果不明」のままである。競合と答えるには、操作が競合の結末を宣言している必要があり、新規登録はそれを持たないからである。
