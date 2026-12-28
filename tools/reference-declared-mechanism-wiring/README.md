@@ -86,6 +86,7 @@ go run ./tools/reference-declared-mechanism-wiring -write-baseline tools/referen
   ほかはどれも本番で呼ばれるが、呼出し元が Store・`failure.Failure` の interface 経由で、この呼出しグラフが辿れない偽陽性。呼出しを足すためだけの呼出しは作らず、水位を上げた。
 - #9368: `internal/saveunit` 59→62（`CheckDefaultIsolation`・`ReadCommittedUnitOfWork`・`DetailDigestUnsupported`）。どれも偽陽性。
   1つ目は参照Hostの起動時検査（`tools/reference-first-web-target`、測定の起点の外）が呼び、残る2つは `PostgresDataExecutor.Execute` が呼ぶ（`Executor` の interface 経由で、このグラフが辿れない）。
-- #9368: `internal/saveunit` 62→63（`LockGuardedHeaders`）、`internal/standardadapter` 11→12（`Semantics`）。どちらも偽陽性。
+- #9397: `internal/saveunit` 62→63（`Scan`）。偽陽性。`char(n)` の末尾の空白を除いて1行を読む `storedRow` のメソッドで、保存と読取りが `rowScanner` の interface 経由で呼ぶ。
+- #9368: `internal/saveunit` 63→64（`LockGuardedHeaders`）、`internal/standardadapter` 11→12（`Semantics`）。どちらも偽陽性。
   1つ目は `PostgresStore.ApplyChanges` と `Adapter` の1行の書込みが呼び、2つ目は1つ目が `SemanticWorld` として呼ぶ（どれも interface 経由で、このグラフが辿れない）。
 - #9368: `internal/database/blankpadded` 0→3（`Columns`・`Text`・`Values`）。偽陽性。`CollectionAdapter` の保存と要約値の読取りが呼ぶ（adapterのメソッド経由で、このグラフが辿れない）。
