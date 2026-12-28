@@ -1,0 +1,9 @@
+pattern sale_entry.customer_reference reference {
+    relation sale.order.customer
+    datasource main
+    contract-query {
+        contract sale_core.customer
+        query find_by_key
+        input sale.customer.customer_id -> customer_id
+    }
+}
