@@ -269,7 +269,11 @@ func parseAnswers(raw []byte) (map[string]string, error) {
 		if colon <= 0 || colon == len(line)-1 {
 			return nil, fmt.Errorf("the caller printed %q, which is not element:answer", line)
 		}
-		answers[line[:colon]] = line[colon+1:]
+		key := line[:colon]
+		if _, exists := answers[key]; exists {
+			return nil, fmt.Errorf("the caller printed more than one answer for %q", key)
+		}
+		answers[key] = line[colon+1:]
 	}
 	if len(answers) == 0 {
 		return nil, fmt.Errorf("the caller printed no answer")
