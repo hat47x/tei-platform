@@ -537,6 +537,10 @@ func checkValueDomains(world ir.World, plan applicationview.CommandPlan) error {
 		if len(typ.Values) == 0 {
 			continue
 		}
+		// An omittable choice may be left empty. A fixed value has no effect here and stays held to the domain.
+		if input.Value == "" && !attribute.Required && plan.Effect != nil {
+			continue
+		}
 		allowed := false
 		for _, value := range typ.Values {
 			if value == input.Value {
