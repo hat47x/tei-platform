@@ -77,7 +77,8 @@ try {
   const login = async ({ headers, cookies }) => {
     const context = await browser.newContext({ extraHTTPHeaders: headers });
     if (!input.oidc) await context.addCookies(Object.entries(cookies).map(([name, value]) => ({ name, value, url: url.origin })));
-    context.setDefaultTimeout(10000);
+    // The guest path can include both result lookup and automatic acknowledgement.
+    context.setDefaultTimeout(input.vm ? 90000 : 10000);
     // The first navigation can include cold Keycloak initialization.
     if (input.oidc) context.setDefaultNavigationTimeout(45000);
     context.on("page", tab => tab.on("pageerror", error => errors.push(error.message)));
@@ -417,6 +418,10 @@ try {
   assertPosts(negativeCount + 2);
   checkpoint("revoked-after-list");
   assert.equal(await receive(), "original");
+  if (input.vm) page.on("response", response => {
+    if (response.url() === url.origin + endpoint && response.request().method() === "POST")
+      console.error("VM browser original HTTP %d", response.status());
+  });
   const [ack, result] = await Promise.all([
     page.waitForResponse(r => r.url() === url.origin + endpoint && r.request().postDataJSON()?.acknowledge === true),
     click(panel.locator("button.operation-lookup"), endpoint),
