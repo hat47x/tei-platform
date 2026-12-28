@@ -108,3 +108,86 @@ func TestGenerationRefusesImportsTheSourceRevisionCannotCover(t *testing.T) {
 		t.Fatalf("want %v, got %v", workspace.ErrImportsNotBound, err)
 	}
 }
+
+// The generator reads fixed folders whatever sources lists. A file it would read
+// from outside the Source stops the generation; one it does not read does not.
+func TestGenerationRefusesAFileTheSourceRevisionDoesNotCover(t *testing.T) {
+	const query = "SELECT id FROM orders;\n"
+	for _, tc := range []struct {
+		name          string
+		files         map[string]string
+		link, sources string
+		want          []string
+	}{
+		{name: "a query folder that sources lists", files: map[string]string{"queries/extra.sql": query}, sources: "queries"},
+		{name: "files the generator does not read", files: map[string]string{"queries/NOTES.txt": "x", "drafts/extra.sql": query}},
+		{name: "a link in a folder that sources lists", files: map[string]string{"drafts/extra.sql": query, "queries/keep.sql": query}, link: "queries/extra.sql", sources: "queries"},
+		{name: "a query folder that sources does not list", files: map[string]string{"queries/extra.sql": query, "queries/old/more.SQL": query}, want: []string{"queries/extra.sql", "queries/old/more.SQL"}},
+		{name: "a link to a file outside the Source", files: map[string]string{"drafts/extra.sql": query, "queries/NOTES.txt": "x"}, link: "queries/extra.sql", want: []string{"queries/extra.sql"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := filepath.Join(t.TempDir(), "ws")
+			if err := copyTree(filepath.Join(repoRoot(t), "reference", "workspace"), ws); err != nil {
+				t.Fatal(err)
+			}
+			for file, text := range tc.files {
+				path := filepath.Join(ws, filepath.FromSlash(file))
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.link != "" {
+				if err := os.Symlink(filepath.Join("..", "drafts", "extra.sql"), filepath.Join(ws, filepath.FromSlash(tc.link))); err != nil {
+					t.Skipf("no symbolic links here: %v", err)
+				}
+			}
+			if tc.sources != "" {
+				listInSources(t, ws, tc.sources)
+			}
+			_, err := appgen.ExtractModel(ws, "order_entry")
+			if len(tc.want) == 0 && err != nil || len(tc.want) != 0 && err == nil {
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+			for _, file := range tc.want {
+				if !strings.Contains(err.Error(), file) {
+					t.Fatalf("the refusal does not name %s: %v", file, err)
+				}
+			}
+		})
+	}
+
+	// The other folders, and before the check of the versions, whose advice does
+	// not fit a folder that is not in the Source.
+	ws := filepath.Join(t.TempDir(), "ws")
+	if err := copyTree(filepath.Join(repoRoot(t), "reference", "workspace"), ws); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(ws, "tei.workspace.yaml")
+	if err := os.WriteFile(manifest, []byte("workspace: empty\nformatVersion: 1\nsources:\n  - releases\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(ws, "releases")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := appgen.ExtractModel(ws, "order_entry")
+	for _, file := range []string{"semantic/sales/order.tei", "applications/order-entry/application.tei", "databases/sales-core/database.tei"} {
+		if err == nil || !strings.Contains(err.Error(), file) {
+			t.Fatalf("the refusal does not name %s: %v", file, err)
+		}
+	}
+}
+
+func listInSources(t *testing.T, ws, folder string) {
+	t.Helper()
+	manifest := filepath.Join(ws, "tei.workspace.yaml")
+	source, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, []byte(strings.Replace(string(source), "  - releases\n", "  - releases\n  - "+folder+"\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

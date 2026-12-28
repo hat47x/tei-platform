@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"text/template"
 	"time"
 
+	"tei/internal/database/migration"
+	"tei/internal/environment"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 	"tei/tools/reference-application-binary/internal/teiparse"
@@ -74,6 +77,10 @@ type MigrationView struct {
 	// MixedDialects reports that the steps declare more than one dialect, so
 	// no single database can apply them.
 	MixedDialects bool
+	// Destructive describes the statements that need -allow-destructive, or is
+	// empty. TEI classifies them here, so the generated migrate carries no reader
+	// of SQL.
+	Destructive string
 }
 
 // CommandType represents an input/output struct for a command.
@@ -164,6 +171,10 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	if app == nil {
 		return nil, fmt.Errorf("application %q not found", applicationID)
 	}
+	revision, err := sourceRevision(workspaceRoot, world.Files)
+	if err != nil {
+		return nil, fmt.Errorf("source revision: %w", err)
+	}
 	if err := refuseUnsupportedMigrations(workspaceRoot, applicationID, world.Migrations); err != nil {
 		return nil, err
 	}
@@ -171,6 +182,7 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	ctx := &GenerationContext{
 		SchemaVersion:    "tei.application-binary.generation/v0",
 		ApplicationID:    applicationID,
+		SourceRevision:   revision,
 		ModelRevision:    modelRevision(world),
 		GeneratorID:      "tei.support.application-binary",
 		GeneratorVersion: "0.1.0",
@@ -184,9 +196,9 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	ctx.Validations = extractValidations(app)
 	ctx.Databases = world.Databases
 	ctx.Migrations = world.Migrations
-	ctx.MigrationViews = migrationViews(world.Migrations)
-	if ctx.SourceRevision, err = sourceRevision(workspaceRoot); err != nil {
-		return nil, fmt.Errorf("source revision: %w", err)
+	ctx.MigrationViews, err = migrationViews(world.Migrations)
+	if err != nil {
+		return nil, err
 	}
 
 	prov := map[string]any{
@@ -209,7 +221,7 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 // migrationViews turns parsed migrations into the template view: effective
 // dialect, per-step presence, a checksum over the steps, and the tables the
 // schema step creates.
-func migrationViews(migrations []*teiparse.Migration) []MigrationView {
+func migrationViews(migrations []*teiparse.Migration) ([]MigrationView, error) {
 	views := make([]MigrationView, 0, len(migrations))
 	for _, m := range migrations {
 		if m == nil {
@@ -235,9 +247,17 @@ func migrationViews(migrations []*teiparse.Migration) []MigrationView {
 
 			MixedDialects: mixedDialects(m),
 		}
+		// The generated migrate refuses every other dialect before it runs any.
+		if v.Dialect == string(environment.ProviderSQLite) && !v.MixedDialects {
+			offending, err := migration.DestructiveStatements(environment.ProviderSQLite, v.ID, []string{v.SchemaSQL, v.DataSQL, v.VerifySQL})
+			if err != nil {
+				return nil, err
+			}
+			v.Destructive = migration.DescribeDestructive(offending)
+		}
 		views = append(views, v)
 	}
-	return views
+	return views, nil
 }
 
 // effectiveDialect is the dialect the steps agree on. A migration whose steps
@@ -471,8 +491,9 @@ func extractValidations(app *teiparse.Application) []Validation {
 
 // sourceRevision is the revision of the managed Source that `tei model catalog`
 // reports as its modelRevision. ModelRevision here is another value: what this
-// generator read.
-func sourceRevision(root string) (string, error) {
+// generator read. A file in read that the revision does not cover is refused: the
+// generated application would change with it while the revision stays the same.
+func sourceRevision(root string, read []string) (string, error) {
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		return "", err
@@ -480,6 +501,23 @@ func sourceRevision(root string) (string, error) {
 	index, err := workspace.BuildSourceIndexFromLoad(root, loaded)
 	if err != nil {
 		return "", err
+	}
+	covered := map[string]bool{}
+	for _, artifact := range index.Artifacts {
+		covered[artifact.Path] = true
+	}
+	var outside []string
+	for _, file := range read {
+		path, err := filepath.Rel(root, file)
+		if err != nil {
+			return "", err
+		}
+		if path = filepath.ToSlash(path); !covered[path] {
+			outside = append(outside, path)
+		}
+	}
+	if len(outside) != 0 {
+		return "", fmt.Errorf("the generator reads %s, but the Source does not include it; list its folder under sources in tei.workspace.yaml, spelled as shown here, or move the file out of the folders the generator reads (semantic, applications, queries, databases)", strings.Join(outside, ", "))
 	}
 	return sourceindex.ModelRevision(index), nil
 }

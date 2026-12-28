@@ -21,14 +21,15 @@ const (
 	OperationSurfaceSchemaVersion = "tei.operations.operation-surface/v0"
 
 	operationSurfaceRuleID      = "tei.operation-surface/standard-crud"
-	operationSurfaceRuleVersion = "v6"
+	operationSurfaceRuleVersion = "v7"
 )
 
 // operationSurfaceRulePolicy is the derivation policy text covered by the rule
 // fingerprint. Changing a derivation rule without changing this text, or the
 // version, must fail review: the fingerprint is what lets a consumer tell that
 // two surfaces were produced by the same rules.
-const operationSurfaceRulePolicy = `standard-crud/v6
+const operationSurfaceRulePolicy = `standard-crud/v7
+routes: require one alias and mapping per direction before checking keys, including collection headers; reject multiple writers for a detail set
 list: requires a readable datasource alias and a persistence mapping
 identity: the only candidate key on the semantic data; with none, the persistence
           primary key; with several, the one that is the persistence primary key as a
@@ -247,8 +248,9 @@ func DeriveOperationSurfaceWithStandardComponents(
 		if applicationFilter != "" && string(app.ID) != applicationFilter {
 			continue
 		}
-		ops, appGaps := deriveApplicationOperations(world, app, index)
-		collectionOps, collectionGaps := deriveCollectionOperations(world, app, index)
+		routes := applicationRoutes(world, app)
+		ops, appGaps := deriveApplicationOperations(routes, app, index)
+		collectionOps, collectionGaps := deriveCollectionOperations(routes, app, index)
 		ops = append(ops, collectionOps...)
 		appGaps = append(appGaps, collectionGaps...)
 		ops, appGaps, appConflicts := applyDeclaredPatternLinks(world, app, index, ops, appGaps)
@@ -364,112 +366,108 @@ func (i surfaceIndex) bindingFor(kind string, data core.CanonicalID) string {
 }
 
 func deriveApplicationOperations(
-	world ir.World,
+	routes []dataRoutes,
 	app application.Application,
 	index surfaceIndex,
 ) ([]Operation, []SurfaceGap) {
 	var ops []Operation
 	var gaps []SurfaceGap
-	seen := map[string]struct{}{}
-
-	aliases := append([]application.DatabaseRequirement(nil), app.Databases...)
-	sort.Slice(aliases, func(i, j int) bool { return aliases[i].Alias < aliases[j].Alias })
-
-	for _, alias := range aliases {
-		for _, mapping := range persistenceForDatabase(world.Persistence, alias.TargetDatabase) {
-			periodID, rejects := periodFields(index, mapping.SemanticData)
-			element, ok := index.data[mapping.SemanticData]
-			if !ok {
-				// The missing semantic data is reported by the existing
-				// workspace validation; the surface does not duplicate it.
-				continue
+	for _, g := range routes {
+		element, ok := index.data[g.data]
+		if !ok {
+			continue
+		}
+		target := string(g.data)
+		for _, r := range g.all {
+			if r.alias.Access == database.AccessWrite {
+				gaps = append(gaps, SurfaceGap{Target: target, Kind: "list", Reason: "conflict", Detail: "datasource alias " + string(r.alias.Alias) + " is write-only"})
 			}
-			target := string(mapping.SemanticData)
+		}
+		if len(g.readers) == 1 {
+			mapping := g.readers[0].mapping
 			basis := mappingBasis(mapping)
 			key, keyGap := surfaceKey(element, mapping)
-			readable := alias.Access != database.AccessWrite
-			writable := alias.Access != database.AccessRead
-
-			if !readable {
-				gaps = append(gaps, SurfaceGap{
-					Target: target,
-					Kind:   "list",
-					Reason: "conflict",
-					Detail: "datasource alias " + string(alias.Alias) + " is write-only",
-				})
+			ops = append(ops, Operation{
+				ID:       operationID(app.ID, "list", mapping.SemanticData),
+				Kind:     "list",
+				Target:   target,
+				Origin:   "derived",
+				Autonomy: "unattended",
+				Basis:    basis,
+			})
+			if len(key) == 0 {
+				gaps = append(gaps, keyGap.gap(target, "read", "no candidate key or persistence primary key is declared"))
 			} else {
-				emitOperation(&ops, seen, Operation{
-					ID:       operationID(app.ID, "list", mapping.SemanticData),
-					Kind:     "list",
+				ops = append(ops, Operation{
+					ID:       operationID(app.ID, "read", mapping.SemanticData),
+					Kind:     "read",
 					Target:   target,
 					Origin:   "derived",
+					Inputs:   key,
 					Autonomy: "unattended",
 					Basis:    basis,
 				})
-				if len(key) == 0 {
-					gaps = append(gaps, keyGap.gap(target, "read", "no candidate key or persistence primary key is declared"))
-				} else {
-					emitOperation(&ops, seen, Operation{
-						ID:       operationID(app.ID, "read", mapping.SemanticData),
-						Kind:     "read",
-						Target:   target,
-						Origin:   "derived",
-						Inputs:   key,
-						Autonomy: "unattended",
-						Basis:    basis,
-					})
-				}
 			}
+		}
 
-			if !writable {
-				continue
-			}
-			if len(key) == 0 {
-				gaps = append(gaps, keyGap.gap(target, "create", "create requires an identifying key"))
-				continue
-			}
+		if len(g.readers) > 1 {
+			gaps = append(gaps, routeGap(g.data, "list", g.readers), routeGap(g.data, "read", g.readers))
+		}
+		if len(g.writers) > 1 {
+			gaps = append(gaps, routeGap(g.data, "create", g.writers), routeGap(g.data, "update", g.writers))
+		}
+		if len(g.writers) != 1 {
+			continue
+		}
+		mapping := g.writers[0].mapping
+		periodID, rejects := periodFields(index, g.data)
+		basis := mappingBasis(mapping)
+		key, keyGap := surfaceKey(element, mapping)
+		if len(key) == 0 {
+			gaps = append(gaps, keyGap.gap(target, "create", "create requires an identifying key"))
+			continue
+		}
 
-			emitOperation(&ops, seen, Operation{
-				ID:            operationID(app.ID, "create", mapping.SemanticData),
-				Kind:          "create",
-				Target:        target,
-				Origin:        "derived",
-				Inputs:        createInputs(mapping),
-				Preconditions: preconditionsFor(app, element, index),
-				Effects:       []string{"create:" + target},
-				Binding:       index.bindingFor("create", mapping.SemanticData),
-				Period:        periodID,
-				PeriodRejects: rejects,
-				Autonomy:      "attended",
-				Basis:         basis,
+		ops = append(ops, Operation{
+			ID:            operationID(app.ID, "create", mapping.SemanticData),
+			Kind:          "create",
+			Target:        target,
+			Origin:        "derived",
+			Inputs:        createInputs(mapping),
+			Preconditions: preconditionsFor(app, element, index),
+			Effects:       []string{"create:" + target},
+			Binding:       index.bindingFor("create", mapping.SemanticData),
+			Period:        periodID,
+			PeriodRejects: rejects,
+			Autonomy:      "attended",
+			Basis:         basis,
+		})
+
+		// PoC hypothesis H1: an update is derived with expected-state
+		// comparison. The caller sends the key and the values it read; the
+		// write applies only when they still match. A declared version
+		// attribute is a later, explicit alternative, not a requirement.
+		ops = append(ops, Operation{
+			ID:            operationID(app.ID, "update", mapping.SemanticData),
+			Kind:          "update",
+			Target:        target,
+			Origin:        "derived",
+			Inputs:        key,
+			Effects:       []string{"update:" + target},
+			Concurrency:   "expected-state",
+			Binding:       index.bindingFor("update", mapping.SemanticData),
+			Period:        periodID,
+			PeriodRejects: rejects,
+			Autonomy:      "attended",
+			Basis:         basis,
+		})
+		if index.updateIntent[mapping.SemanticData] {
+			gaps = append(gaps, SurfaceGap{
+				Target: target,
+				Kind:   "retire",
+				Reason: "missing-input",
+				Detail: "no lifecycle or state declaration exists for this data",
 			})
-
-			// PoC hypothesis H1: an update is derived with expected-state
-			// comparison. The caller sends the key and the values it read; the
-			// write applies only when they still match. A declared version
-			// attribute is a later, explicit alternative, not a requirement.
-			emitOperation(&ops, seen, Operation{
-				ID:            operationID(app.ID, "update", mapping.SemanticData),
-				Kind:          "update",
-				Target:        target,
-				Origin:        "derived",
-				Inputs:        key,
-				Effects:       []string{"update:" + target},
-				Concurrency:   "expected-state",
-				Binding:       index.bindingFor("update", mapping.SemanticData),
-				Period:        periodID,
-				PeriodRejects: rejects,
-				Autonomy:      "attended",
-				Basis:         basis,
-			})
-			if index.updateIntent[mapping.SemanticData] {
-				gaps = append(gaps, SurfaceGap{
-					Target: target,
-					Kind:   "retire",
-					Reason: "missing-input",
-					Detail: "no lifecycle or state declaration exists for this data",
-				})
-			}
 		}
 	}
 	for i := range ops {
@@ -491,16 +489,6 @@ func deriveApplicationOperations(
 		}
 	}
 	return ops, gaps
-}
-
-// emitOperation appends an operation once. Two aliases may reach the same
-// persistence mapping; the surface keeps the first deterministic result.
-func emitOperation(ops *[]Operation, seen map[string]struct{}, operation Operation) {
-	if _, exists := seen[operation.ID]; exists {
-		return
-	}
-	seen[operation.ID] = struct{}{}
-	*ops = append(*ops, operation)
 }
 
 // createInputs lists the persisted attributes a caller supplies. Column order
