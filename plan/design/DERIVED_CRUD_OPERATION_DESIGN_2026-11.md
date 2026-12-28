@@ -152,6 +152,7 @@ sequenceDiagram
 
   状態を変える操作が、ほかの項目も変えられる時（承認と同時に受注日を直すなど）も、その項目は同じ決まりに従う。**状態は、新しい値も読んだ値も要求に入れない。** 移る前と後の状態は宣言から決まるためで、入れた要求は400 `INVALID_REQUEST` で断る。移る前の状態でない行は、版が合っていても `expected-state` で断る。`TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp` の `an approval that also changes the day` で確かめる。
 - 参照実行（メモリ）は版を比べられないので、版を述べた要求を拒否する。
+- 版を宣言しない書込先へ `expectedVersion` を述べた更新は、値が空文字でも文字列でなくても、書く前に拒否する。明示の `null` は欠落と同じで、何も述べていないものとして扱う。拒否の文に送られた値は入れない。
 - 振る舞いは `internal/standardadapter/declared_version_pg_test.go` が実PostgreSQLで固定する。
 
 **未決・未対応。**

@@ -557,6 +557,23 @@ func TestAStatedVersionThatCannotBeComparedIsRefused(t *testing.T) {
 	if err := reader.QueryRow(`SELECT status FROM students WHERE student_id = 1`).Scan(&status); err != nil || status != "active" {
 		t.Fatalf("status=%q err=%v, want active", status, err)
 	}
+	for _, stated := range []any{"", int64(3)} {
+		_, err := adapter.Invoke(context.Background(), "school.student.save", map[string]any{
+			"school.student.student_id": int64(1), "school.student.status": "archived", "expectedVersion": stated,
+		})
+		if err == nil || !strings.Contains(err.Error(), "declares no version") {
+			t.Fatalf("version %#v was accepted: %v", stated, err)
+		}
+	}
+	// An explicit null states nothing, so there is nothing to compare.
+	if _, err := adapter.Invoke(context.Background(), "school.student.save", map[string]any{
+		"school.student.student_id": int64(1), "school.student.status": "archived", "expectedVersion": nil,
+	}); err != nil {
+		t.Fatalf("a null version: %v", err)
+	}
+	if err := reader.QueryRow(`SELECT status FROM students WHERE student_id = 1`).Scan(&status); err != nil || status != "archived" {
+		t.Fatalf("status=%q err=%v, want archived", status, err)
+	}
 }
 
 // TestUpdateWithoutAKeyIsRefused fixes that the adapter will not scan a table

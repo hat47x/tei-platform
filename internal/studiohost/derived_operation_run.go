@@ -235,8 +235,9 @@ func runnableDerivedOperation(operation *operations.Operation) *Failure {
 // service returns proves no such thing and stays unknown.
 func refuseMalformedVersion(world ir.World, application core.CanonicalID, operation *operations.Operation, inputs map[string]any) *Failure {
 	const name = operations.DeclaredUpdateExpectedVersionField
-	text, ok := inputs[name].(string)
-	if !ok || operation.Kind != "update" {
+	// An explicit null states no version, as an omitted one does.
+	stated := inputs[name]
+	if stated == nil || operation.Kind != "update" {
 		return nil
 	}
 	form, err := operations.BuildOperationForm(world, application, core.CanonicalID(operation.ID))
@@ -247,9 +248,13 @@ func refuseMalformedVersion(world ir.World, application core.CanonicalID, operat
 		return businessRejection("INVALID_ARGUMENT", fmt.Sprintf(
 			"この操作が書くデータは版を宣言していないので、%s（読んだときの版）を比べられません。何も書き込んでいません", name))
 	}
+	text, ok := stated.(string)
+	if !ok {
+		return nil // the writer reads a value that is not text
+	}
 	if _, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64); err != nil {
 		return businessRejection("INVALID_ARGUMENT", fmt.Sprintf(
-			"%s（読んだときの版）は整数で入力してください（受け取った値: %q）。何も書き込んでいません", name, text))
+			"%s（読んだときの版）は整数で入力してください。何も書き込んでいません", name))
 	}
 	return nil
 }
