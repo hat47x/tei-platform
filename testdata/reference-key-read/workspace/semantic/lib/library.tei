@@ -1,0 +1,71 @@
+namespace lib
+
+type MemberId from std.identifier
+type CardCode from std.code
+type PhoneCode from std.code
+type BranchCode from std.code
+type CopyNo from std.integer
+type LoanId from std.identifier
+type LoanItemId from std.identifier
+
+// 合成データ。display_name は同名の別会員があり得るので同一性に使わない。
+data Member {
+    candidate-key MemberKey {
+        field lib.member.member_id
+    }
+    attribute memberId type lib.member_id
+    attribute cardCode type lib.card_code
+    attribute phoneCode type lib.phone_code
+    attribute displayName type std.text
+    attribute memo type std.text
+}
+
+data Copy {
+    candidate-key CopyKey {
+        field lib.copy.branch_code
+        field lib.copy.copy_no
+    }
+    attribute branchCode type lib.branch_code
+    attribute copyNo type lib.copy_no
+    attribute title type std.text
+}
+
+data LoanItem {
+    candidate-key LoanItemKey {
+        field lib.loan_item.item_id
+    }
+    attribute itemId type lib.loan_item_id
+    attribute itemLabel type std.text
+    attribute quantity type std.integer
+}
+
+data Loan {
+    candidate-key LoanKey {
+        field lib.loan.loan_id
+    }
+    attribute loanId type lib.loan_id
+    attribute memberId type lib.member_id
+    attribute cardCode type lib.card_code
+    attribute phoneCode type lib.phone_code
+    attribute copyBranch type lib.branch_code
+    attribute copyNo type lib.copy_no
+    relation member to lib.member one
+        key lib.loan.member_id -> lib.member.member_id
+    relation cardHolder to lib.member one
+        key lib.loan.card_code -> lib.member.card_code
+    relation phoneHolder to lib.member one
+        key lib.loan.phone_code -> lib.member.phone_code
+    relation reviewer to lib.member one
+    relation copy to lib.copy one
+        key lib.loan.copy_branch -> lib.copy.branch_code
+        key lib.loan.copy_no -> lib.copy.copy_no
+    relation branchOnly to lib.copy one
+        key lib.loan.copy_branch -> lib.copy.branch_code
+    relation branchCopies to lib.copy many
+        key lib.loan.copy_branch -> lib.copy.branch_code
+    relation items to lib.loan_item many
+}
+
+validation lib.loan_item.quantity_positive positive {
+    attribute lib.loan_item.quantity
+}

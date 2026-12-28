@@ -119,6 +119,11 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if err != nil {
 		return Result{}, err
 	}
+	for _, input := range plan.Inputs {
+		if input.Null {
+			change.Fields[string(input.Attribute)] = saveunit.FieldChange{SetNull: true}
+		}
+	}
 	if err := applyPostgresExpectations(e.World, capability.Effect, change, request, nil); err != nil {
 		return Result{}, err
 	}
@@ -364,7 +369,7 @@ func postgresAttributeValues(world ir.World, plan applicationview.CommandPlan, d
 	attributes := dataAttributes(world, data)
 	out := map[core.CanonicalID]string{}
 	for _, input := range plan.Inputs {
-		if !input.Provided {
+		if !input.Provided || input.Null {
 			continue
 		}
 		attribute, ok := bindings[input.Name]
@@ -583,7 +588,7 @@ func applyPostgresExpectations(world ir.World, effect *semantic.DataEffect, chan
 		version, hasVersion := expected[versionAttribute]
 		if request.ExpectedVersion != nil {
 			if hasVersion && version != *request.ExpectedVersion {
-				return invalidExpectedInput("%s has two different business versions: %q and %q", effect.Data, version, *request.ExpectedVersion)
+				return invalidExpectedInput("%s has two different business versions", effect.Data)
 			}
 			version = *request.ExpectedVersion
 			hasVersion = true
@@ -594,7 +599,7 @@ func applyPostgresExpectations(world ir.World, effect *semantic.DataEffect, chan
 		if hasVersion {
 			if column, mapped := mappedColumnForAttribute(mapping, versionAttribute); mapped && column.Storage == persistence.StorageInt64 {
 				if _, err := strconv.ParseInt(version, 10, 64); err != nil {
-					return invalidExpectedInput("business version %q is not an int64 counter for %s", version, effect.Data)
+					return invalidExpectedInput("the business version is not an int64 counter for %s", effect.Data)
 				}
 			}
 			delete(expected, versionAttribute)
@@ -655,7 +660,7 @@ func applyPostgresScopeValues(world ir.World, effect *semantic.DataEffect, chang
 			change.ExpectedState = map[core.CanonicalID]string{}
 		}
 		if prior, present := change.ExpectedState[attribute]; present && prior != value {
-			return invalidExpectedInput("%s expects scope attribute %s to be both %q and %q", effect.Data, attribute, prior, value)
+			return invalidExpectedInput("%s expects scope attribute %s to have two different values", effect.Data, attribute)
 		}
 		change.ExpectedState[attribute] = value
 	}
