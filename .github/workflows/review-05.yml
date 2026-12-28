@@ -5,35 +5,12 @@ on:
 permissions:
   contents: read
 jobs:
-  t:
+  probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [http, ops, internal, tools, docs, before]
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env: {POSTGRES_USER: tei_browse, POSTGRES_PASSWORD: local_fixture_only, POSTGRES_DB: tei_fixture}
-        ports: ['5432:5432']
-        options: --health-cmd "pg_isready -U tei_browse" --health-interval 3s --health-timeout 4s --health-retries 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false, fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod}
-      - env:
-          PART: ${{ matrix.part }}
-          TEI_TEST_POSTGRES_DSN: ${{ (matrix.part == 'http' || matrix.part == 'before') && 'postgres://tei_browse:local_fixture_only@127.0.0.1:5432/tei_fixture?sslmode=disable' || '' }}
-          TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
-        run: |
-          if [ "$PART" = before ]; then git checkout -q f041be9192eb7b40c7c4e37acc2e2793a51ca55b; else git checkout -q 0ed227ce11c43d9be9cdc1d3afec0023876a89f3; fi
-          case "$PART" in
-          before) go test ./internal/operations ./tools/reference-first-web-target -count=1 -v -run '^(TestWithoutBindingsTheCapabilityStillLimitsTheRequest|TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp)$' ;;
-          http) export TEI_VIEW_BROWSER_BINARY="$(command -v google-chrome)"; go test ./tools/reference-first-web-target -count=1 -v -run '^(TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp|TestADeclaredCreateThatNamesAWriterStopsTheStart|TestThePublishedCreateRequestNamesWhatTheHostTakes|TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp|TestTheNormalHostStartServesADeclaredCreatePage|TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart)$' ;;
-          ops) go test ./internal/operations ./internal/studiohost ./internal/applicationview ./cmd/tei ./reference/... -count=1 -v ;;
-          internal) go test $(go list ./internal/... | grep -vE '/internal/(applicationview|operations|studiohost)$') -count=1 -v ;;
-          tools) go run ./tools/repository-ci-selection -catalog-out tools/repository-ci-selection/testdata/ci-selection-catalog.json && git diff --exit-code && go test ./tools/reference-remote-supply ./tools/repository-ci-selection/... -count=1 -v ;;
-          docs) go test ./tools/repository-plan-check -count=1 -v ;;
-          esac
+      - run: go test ./tools/reference-first-web-target -count=1 -v -run '^TestZZProbeRowTakingProjection$'

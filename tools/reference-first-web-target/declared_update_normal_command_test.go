@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -34,6 +35,7 @@ import (
 // accepted verifier settings, not a new authentication product.
 func TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp(t *testing.T) {
 	t.Run("a value the operation does not take is refused", aValueTheOperationDoesNotTakeIsRefused)
+	t.Run("a row-taking update is refused on the declared route", aRowTakingUpdateIsRefusedOnTheDeclaredRoute)
 	db := normalStartDB(t)
 	normalStartLineTables(t, db)
 	before := normalStartSnapshot(t, db)
@@ -275,10 +277,11 @@ func normalStartCommandConfig(t *testing.T, _ string) (string, string, ed25519.P
 	return configPath, authzPath, private, issued
 }
 
-// aValueTheOperationDoesNotTakeIsRefused: the Contract permits line_number, the
-// Capability takes only unit_price and no Pattern states a binding. The Host must
-// not answer applied for a line_number it drops.
-func aValueTheOperationDoesNotTakeIsRefused(t *testing.T) {
+// unboundLineUpdate is the declared line update with line_number permitted by the
+// Contract and no Pattern stating an input binding. rowTaking makes the
+// Capability take the line as one input instead of item by item.
+func unboundLineUpdate(t *testing.T, rowTaking bool) (*sql.DB, webcomposition.DeclaredUpdateHandler, string) {
+	t.Helper()
 	db := normalStartDB(t)
 	normalStartLineTables(t, db)
 	root := normalStartWorkspace(t)
@@ -296,6 +299,9 @@ func aValueTheOperationDoesNotTakeIsRefused(t *testing.T) {
 		if err := os.WriteFile(full, []byte(unbound), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if rowTaking {
+		guardedShelfEdit(t, root, "semantic/sales/line-actions.tei", "    input order_line_id sales.order_line_id\n    input unit_price std.money\n", "    input order_line sales.order_line\n")
 	}
 	loaded, err := workspace.Load(root)
 	if err != nil {
@@ -320,22 +326,52 @@ func aValueTheOperationDoesNotTakeIsRefused(t *testing.T) {
 	if _, err := db.Exec(`update public.order_lines set unit_price = 7, line_number = 2, row_version = 1 where order_line_id = 3`); err != nil {
 		t.Fatal(err)
 	}
+	return db, handler, update.Route
+}
+
+// aValueTheOperationDoesNotTakeIsRefused: the Contract permits line_number, the
+// Capability takes only unit_price and no Pattern states a binding. The Host must
+// not answer applied for a line_number it drops.
+func aValueTheOperationDoesNotTakeIsRefused(t *testing.T) {
+	db, handler, route := unboundLineUpdate(t, false)
 	for _, c := range []struct {
-		body    string
-		applied bool
-		saved   string
+		body   string
+		status int
+		answer string
+		saved  string
 	}{
-		{`{"order_line_id":"3","unit_price":"25","line_number":"9","expected":{"unit_price":"7","line_number":"2"},"expectedVersion":"1","workspaceRevision":"r1"}`, false, "7.00|2|1"},
-		{`{"order_line_id":"3","unit_price":"25","expected":{"unit_price":"7"},"expectedVersion":"1","workspaceRevision":"r1"}`, true, "25.00|2|2"},
+		{`{"order_line_id":"3","unit_price":"25","line_number":"9","expected":{"unit_price":"7","line_number":"2"},"expectedVersion":"1","workspaceRevision":"r1"}`, http.StatusBadRequest, "field line_number is not part of this operation", "7.00|2|1"},
+		{`{"order_line_id":"3","unit_price":"25","expected":{"unit_price":"7"},"expectedVersion":"1","workspaceRevision":"r1"}`, http.StatusOK, `"applied"`, "25.00|2|2"},
 	} {
+		before := strings.Join(normalStartSnapshot(t, db), "\n")
 		answer := httptest.NewRecorder()
-		handler.ServeHTTP(answer, httptest.NewRequest(http.MethodPost, update.Route, strings.NewReader(c.body)))
+		handler.ServeHTTP(answer, httptest.NewRequest(http.MethodPost, route, strings.NewReader(c.body)))
+		if after := strings.Join(normalStartSnapshot(t, db), "\n"); c.status != http.StatusOK && after != before {
+			t.Errorf("sent %s: a refused request changed rows:\n%s\n%s", c.body, before, after)
+		}
 		var saved string
 		if err := db.QueryRow(`select unit_price::numeric(12,2)||'|'||line_number||'|'||row_version from public.order_lines where order_line_id = 3`).Scan(&saved); err != nil {
 			t.Fatal(err)
 		}
-		if (answer.Code == http.StatusOK) != c.applied || saved != c.saved {
-			t.Errorf("sent %s: %d %s, the row holds %s; want applied %v, %s", c.body, answer.Code, answer.Body, saved, c.applied, c.saved)
+		if answer.Code != c.status || !strings.Contains(answer.Body.String(), c.answer) || saved != c.saved {
+			t.Errorf("sent %s: %d %s, the row holds %s; want %d %s, %s", c.body, answer.Code, answer.Body, saved, c.status, c.answer, c.saved)
 		}
+	}
+}
+
+// aRowTakingUpdateIsRefusedOnTheDeclaredRoute: a request states items, never the
+// row the Capability takes, so the Command refuses it and no value is dropped.
+func aRowTakingUpdateIsRefusedOnTheDeclaredRoute(t *testing.T) {
+	db, handler, route := unboundLineUpdate(t, true)
+	before := strings.Join(normalStartSnapshot(t, db), "\n")
+	answer := httptest.NewRecorder()
+	handler.ServeHTTP(answer, httptest.NewRequest(http.MethodPost, route, strings.NewReader(
+		`{"order_line_id":"3","unit_price":"25","expected":{"unit_price":"7"},"expectedVersion":"1","workspaceRevision":"r1"}`)))
+	if answer.Code != http.StatusBadRequest || !strings.Contains(answer.Body.String(), "INVALID_COMMAND_INPUT") ||
+		!strings.Contains(answer.Body.String(), "order_line") {
+		t.Errorf("a row-taking update answered %d %s", answer.Code, answer.Body)
+	}
+	if after := strings.Join(normalStartSnapshot(t, db), "\n"); after != before {
+		t.Errorf("a refused request changed rows:\n%s\n%s", before, after)
 	}
 }

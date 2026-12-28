@@ -89,7 +89,7 @@ type Options struct {
 	// list reader fills. The binding is explicit: the generator does not infer
 	// a detail key from equal input names or from a display position.
 	DetailInputFromRow map[string]string
-	// OperationID names a derived update operation (for example
+	// OperationID names a derived update or create operation (for example
 	// order_entry.update.sales.order_line) whose declared http-api route the
 	// application serves. The route, key and changeable inputs are derived;
 	// empty means the application only reads.
