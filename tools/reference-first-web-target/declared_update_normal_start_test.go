@@ -893,6 +893,34 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		t.Fatalf("the insert counter reads %d after one save and one duplicate", attempted)
 	}
 	for _, tc := range []struct {
+		shape, state string
+		status       int
+		answer, code string
+	}{
+		{"at the insert", "23514", http.StatusBadRequest, "rejected", "COMMAND_BUSINESS_DENIED"},
+		{"at COMMIT", "23514", http.StatusBadRequest, "rejected", "COMMAND_BUSINESS_DENIED"},
+		{"at the insert", "40001", http.StatusConflict, "rejected", "COMMAND_RESOURCE_CONFLICT"},
+		{"at COMMIT", "40001", http.StatusConflict, "rejected", "COMMAND_RESOURCE_CONFLICT"},
+		{"at the insert", "40P01", http.StatusConflict, "rejected", "COMMAND_RESOURCE_CONFLICT"},
+		{"at COMMIT", "40P01", http.StatusConflict, "rejected", "COMMAND_RESOURCE_CONFLICT"},
+		{"at COMMIT", "P0001", http.StatusBadRequest, "rejected", "COMMAND_EXECUTION_FAILED"},
+		{"at COMMIT", "40003", http.StatusBadGateway, "unknown", "COMMAND_EFFECT_UNKNOWN"},
+	} {
+		run(`create or replace function public.refuse_shelf_note() returns trigger language plpgsql as $$ begin raise exception 'refused' using errcode = '` + tc.state + `'; end $$`)
+		if tc.shape == "at COMMIT" {
+			run(`create constraint trigger refuse_note after insert on public.shelf_notes deferrable initially deferred for each row execute function public.refuse_shelf_note()`)
+		} else {
+			run(`create trigger refuse_note after insert on public.shelf_notes for each row execute function public.refuse_shelf_note()`)
+		}
+		got := send(map[string]any{"note_code": "N-7"})
+		run(`drop trigger refuse_note on public.shelf_notes`)
+		t.Logf("RESULT create %s %s: %d %s %s", tc.state, tc.shape, got.status, got.answer.Status, got.answer.Code)
+		if got.status != tc.status || got.answer.Status != tc.answer || got.answer.Code != tc.code || stored() != first+"db" {
+			t.Errorf("create refused %s with %s: status=%d body=%s rows=%s", tc.shape, tc.state, got.status, got.raw, stored())
+		}
+	}
+	attempted = inserts()
+	for _, tc := range []struct {
 		name, item string
 		value      any
 		status     int
