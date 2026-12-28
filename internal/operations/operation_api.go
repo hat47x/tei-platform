@@ -519,7 +519,7 @@ func apiForContract(world ir.World, applicationID core.CanonicalID, contract Ope
 	if generated {
 		writeAsEntranceText(world, types, requestProperties, contract.Kind == "create")
 	}
-	if generated && bound != nil && len(mutableInputNames) != 0 {
+	if false && generated && bound != nil && len(mutableInputNames) != 0 {
 		// The Command requires every input its Capability declares, so an item that
 		// keeps its value is sent as well, with the value that was read.
 		sort.Strings(mutableInputNames)
