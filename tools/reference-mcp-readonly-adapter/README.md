@@ -31,12 +31,23 @@ go build -o /tmp/tei-mcp ./tools/reference-mcp-readonly-adapter
 | `tei_model_locate` | `operations.LocateWorkspace` | `tei model locate` |
 | `tei_model_overview` | `operations.OverviewWorkspace` | `tei model overview` |
 | `tei_inspect` | `operations.InspectSubject` | `tei inspect` |
+| `tei_inspect_rule_dependencies` | 選択済み `inspectoradapter.RuleDependencyReader` と共通限定投影 | `tei inspect-rule-dependencies` |
 | `tei_trace` | `operations.TraceWorkspace` | `tei trace` |
 | `tei_validate` | `operations.ValidateWorkspace` | `tei validate -workspace ... -json` |
 
 各 tool の結果は `content[0].text` に、CLI と同じ `schemaVersion`・`ok`・`result`／`error` の**JSON 1件**として入ります。`error.code` は CLI と同じ**文字列**です（JSON-RPC の数値 `error` とは別に保ちます）。読取りに失敗したときは `isError: true` を付けます。
 
 `tei_validate` は `result` で包まず、CLI の `validate -workspace ... -json` と同じ最上位の形（`diagnostics`・`worldFingerprint`・`sourceIndexFingerprint`・`declarationCounts`・`workspace`）を返します。検証の不合格も `isError: true` です。文書の組み立ては `internal/operations` の1つの投影を CLI と共有します（[#3420](https://github.com/hat47x/tei-platform/issues/3420)）。
+
+### 規則依存の限定投影（#988）
+
+`tei_inspect_rule_dependencies` は `subjectKind: "semantic-validation"` と正確な `subjectId` を必須とし、任意の `expectedFingerprint` を受け取ります。起動時に指定されたWorkspaceから既存LocalInspectorHostで追加契約を選択し、CLIと同じ共通投影・失敗分類を使用します。選択できない場合は代替経路を呼びません。応答は `tei.cli.inspect-rule-dependencies/v0` です。
+
+```json
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"tei_inspect_rule_dependencies","arguments":{"subjectKind":"semantic-validation","subjectId":"sales.order.lines.line_number_unique"}}}
+```
+
+宣言済み直接依存・規則定義位置・版を返し、推移依存はunknownです。実際のRead、規則評価、入力ごとのSource位置、編集権限・別主体への開示許可を示しません。定数も設計情報です。このstdio参照経路は既にWorkspaceを読む資格を持つローカルHostでの利用に限り、外部主体への送出は既存の認可・開示境界を別途通す必要があります。
 
 ## 入力の検査
 
@@ -67,13 +78,14 @@ tool が宣言していない引数は、操作を呼ぶ前に **`-32602` で拒
 
 `main_test.go` が次を検査します。
 
-- 公開する tool が上の6つだけで、名前に書込み系の語を含まないこと
-- 6つの tool の結果が、同じ Workspace に対する `operations` の戻り値と一致すること（`worldFingerprint`・`sourceIndexFingerprint`・`snapshotFingerprint`・`schemaVersion`）
+- 公開する tool が上の7つだけで、名前に書込み系の語を含まないこと
+- 従来6つの tool の結果が、同じ Workspace に対する `operations` の戻り値と一致すること（`worldFingerprint`・`sourceIndexFingerprint`・`snapshotFingerprint`・`schemaVersion`）
 - `tei_validate` の文書が、実 CLI の `validate -workspace ... -json` と同じ欄と同じ値を持ち、`isError` と `ok` が対応すること（`validate_parity_test.go`）
 - 未対応の対象種類が `isError: true` と `UNSUPPORTED_SUBJECT_KIND` で返ること
 - `inspect`・`trace` が、実CLIと実MCPの別プロセスで同じ値と同じ `error.code` を返すこと（成功2件・対象不在・未知kind・古い指紋・負のoffset）。`ok` と `isError` の反転一致も含む（`inspect_trace_parity_test.go`）
+- 規則依存は、実CLIと実MCPで正常・対象不在・旧指紋の結果を比較し、不正引数をHost選択前に拒否し、選択失敗の内部文言を返さないことを検査する（`rule_dependencies_test.go`、`inspect_trace_parity_test.go`）
 - 必須引数の欠落が**両方拒否**されること。CLI は `INVALID_ARGUMENT`（#3733 で統一）、MCP は `-32602` で、層が違うだけである。CLI の符号が 1 つであることと、`INVALID_SUBJECT` が「値は渡されたが使えない」に残ることは `cmd/tei/cli_failure_classification_test.go` が固定する（#3420 の層の統一は未着手）
-- 広告する6 tool が、実CLIの `commands` と一致すること（対応するコマンドの存在・`effect` が read-only・`writeFlags` が無い・`schemaVersion`・`jsonContract`）。tool の説明が対応する CLI 呼出しを名指しすること（`discovery_parity_test.go`）
+- 広告する7 tool が、実CLIの `commands` と一致すること（対応するコマンドの存在・`effect` が read-only・`writeFlags` が無い・`schemaVersion`・`jsonContract`）。tool の説明が対応する CLI 呼出しを名指しすること（`discovery_parity_test.go`）
 - 宣言していない引数が結果を返さず `-32602` で拒否されること（`TestAdapterRejectsUndeclaredArguments`）
 - `initialize` の応答と、通知に返答しないこと
 - 要求の封筒の不正（不正JSON、非オブジェクト、`jsonrpc`・`method`・`params`・`id` の型不正、`id: null`）を `-32700`／`-32600` で1回だけ拒否して処理を続けること。`id` を返せない応答は `id: null`。不正な通知に応答しないこと。`tools/call` の `params`・`name`・`arguments` 欠落や型不正が `-32602` になること（`envelope_test.go`）
