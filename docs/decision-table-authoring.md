@@ -274,6 +274,8 @@ so this decision was not applied to them)
 
 **「当てなかった」は「一致した」ではありません。** 答えが出ていないだけです。
 
+当てた決定の、行ごとの判定・答え・理由は、`-format json` では `decisionPerRow` に、`-format html` では各行の表に出ます。text には出ません。
+
 ## 9. 結果の読み方
 
 決定を当てると、四つのうち一つが返ります。**実際の出力**は次のとおりです。
