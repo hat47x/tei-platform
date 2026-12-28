@@ -132,3 +132,44 @@ func TestWriteDestinationReadHTMLMarksTheDeclarationUnchecked(t *testing.T) {
 		t.Fatalf("the declaration is not marked unchecked")
 	}
 }
+
+// Each row shows what every applied decision made of it: the outcome, the
+// answer when there is one, and why there is none when there is not (#9496).
+func TestDestinationReadHTMLShowsWhatEachDecisionMadeOfTheRow(t *testing.T) {
+	read := destinationReadFixture()
+	read.PerRow, read.PerRowUndecided = nil, nil
+	read.DecisionPerRow = map[string]map[string]destinationDecisionAnswer{
+		`["1001"]`: {
+			"sales.b_none":      {Outcome: "no-match"},
+			"sales.a_rate":      {Outcome: "matched", Row: 2, Answer: "<10>", Rows: []int{2}},
+			"sales.c_conflict":  {Outcome: "conflict", Rows: []int{1, 3}},
+			"sales.d_undecided": {Outcome: "undecided", Unread: []string{"band"}, Missing: []string{"quantity", "price"}},
+			"sales.e_text":      {Outcome: "matched", Row: 1, Answer: `"undecided"`, Rows: []int{1}},
+		},
+	}
+	var out bytes.Buffer
+	if code, err := writeDestinationReadHTML(&out, read); err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v", code, err)
+	}
+	first, second, found := strings.Cut(out.String(), `<h3>[&#34;1002&#34;]</h3>`)
+	if !found {
+		t.Fatalf("row 1002 is not on the page:\n%s", out.String())
+	}
+	want := `<tr><td>sales.a_rate</td><td>matched</td><td>&lt;10&gt;</td><td>rows 2</td></tr>
+<tr><td>sales.b_none</td><td>no-match</td><td></td><td></td></tr>
+<tr><td>sales.c_conflict</td><td>conflict</td><td></td><td>rows 1, 3</td></tr>
+<tr><td>sales.d_undecided</td><td>undecided</td><td></td><td>not read: band; no value: quantity, price</td></tr>
+<tr><td>sales.e_text</td><td>matched</td><td>&#34;undecided&#34;</td><td>rows 1</td></tr>
+`
+	if !strings.Contains(first, want) {
+		t.Errorf("row 1001 does not show its decisions in order:\n%s", first)
+	}
+	// A row only decisions answered is not a row without an answer.
+	const none = "この行に答えはない。"
+	if strings.Contains(first, none) {
+		t.Errorf("row 1001 has decision answers, but the page says it has none")
+	}
+	if !strings.Contains(second, none) || strings.Contains(second, "<th>decision</th>") {
+		t.Errorf("row 1002 has no answer, but the page does not say so:\n%s", second)
+	}
+}
