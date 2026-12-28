@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -53,9 +54,12 @@ func TestTwoRealWorkspaceSnapshotsDetectSQLChangeOmittedByTypedGraph(t *testing.
 
 // A changed public route is a changed contract, but the typed graph does not
 // carry it: the review must stay unresolved instead of reading as "no impact".
+// Beside a typed change the answer is "recheck" for the typed change alone, and
+// only sourceChanges still names the file that holds the route.
 func TestAChangedPublicRouteStaysUnresolved(t *testing.T) {
-	roots := map[string]string{"/orders/submit": t.TempDir(), "/orders": t.TempDir()}
-	for route, root := range roots {
+	const patternFile, semanticFile = "applications/order-entry/patterns/submit-order.tei", "semantic/sales/order.tei"
+	snapshot := func(route string, typed bool) string {
+		root := t.TempDir()
 		if err := os.CopyFS(root, os.DirFS(filepath.Join("..", "..", "reference", "workspace"))); err != nil {
 			t.Fatal(err)
 		}
@@ -73,19 +77,50 @@ func TestAChangedPublicRouteStaysUnresolved(t *testing.T) {
     }
 }
 `
-		file := filepath.Join(root, "applications", "order-entry", "patterns", "submit-order.tei")
-		if err := os.WriteFile(file, []byte(pattern), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(patternFile)), []byte(pattern), 0600); err != nil {
 			t.Fatal(err)
 		}
+		if typed {
+			file := filepath.Join(root, filepath.FromSlash(semanticFile))
+			body, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const before, after = "    input order sales.order\n", "    input order sales.order_line\n"
+			if strings.Count(string(body), before) != 1 {
+				t.Fatal("the reference capability changed")
+			}
+			if err := os.WriteFile(file, []byte(strings.Replace(string(body), before, after, 1)), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return root
 	}
-	consumer := workspaceKey("application-pattern", "order_entry.submit_order")
-	report, err := reviewWorkspaceDiff(roots["/orders/submit"], roots["/orders"], "order-entry-reference", consumer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(report.SourceChanges) != 1 || len(report.Impact.Changes) != 0 || report.Decision.Action != "unresolved" ||
-		report.Decision.ReasonCodes[0] != "source-changed-without-typed-graph-diff" {
-		t.Fatalf("changed route: %+v", report)
+	base := snapshot("/orders/submit", false)
+	for _, c := range []struct {
+		name, route    string
+		typed          bool
+		action, reason string
+		files          []string
+	}{
+		{"the route", "/orders", false, "unresolved", "source-changed-without-typed-graph-diff", []string{patternFile}},
+		{"a type", "/orders/submit", true, "recheck", "typed-reference-impact-candidate", []string{semanticFile}},
+		{"both", "/orders", true, "recheck", "typed-reference-impact-candidate", []string{patternFile, semanticFile}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			report, err := reviewWorkspaceDiff(base, snapshot(c.route, c.typed), "order-entry-reference", workspaceKey("application-pattern", "order_entry.submit_order"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var files []string
+			for _, change := range report.SourceChanges {
+				files = append(files, change.Path)
+			}
+			if !slices.Equal(files, c.files) || (len(report.Impact.Changes) != 0) != c.typed ||
+				report.Decision.Action != c.action || report.Decision.ReasonCodes[0] != c.reason || report.Decision.ExecutionAllowed {
+				t.Fatalf("files %v, %+v", files, report)
+			}
+		})
 	}
 }
 

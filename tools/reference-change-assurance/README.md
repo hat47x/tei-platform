@@ -86,6 +86,8 @@ go run ./tools/reference-change-assurance \
 
 Patternの公開routeの変更と、入力をどの属性へ束縛するかの変更も、型付きグラフには現れず、同じ理由の `unresolved` になります。説明文だけの変更とも区別できないので、この理由が出たときは `sourceChanges` のファイルを人が読んで確かめます。属性やCapabilityの入力の型を変えた場合は、影響するConsumerを挙げて `recheck` にします（[#9494](https://github.com/hat47x/tei-platform/issues/9494)）。
 
+型の変更とrouteの変更が同じ比較に入ると、答えは型の変更だけのときと同じ `recheck` になり、routeが未決であることは `sourceChanges` のファイル名にしか残りません。PRを1本ずつ、今の `main` と、そのPRを入れた木とで比べ、`recheck` のときも `sourceChanges` を全部読みます。
+
 有効な型付きグラフでConsumer自身または型付き依存先の変更が確認されれば`recheck`を提案します。未解決参照、Consumer不在、Rule fingerprintの差、管理対象Source変更の影響不明は`unresolved`です。いずれも`reuse-candidate`を発行せず、`executionAllowed=false`です。
 
 二つの`Load`は**各々が原子的なmulti-file snapshotではありません**。Source Indexが扱わない未管理ファイル、Runtime Effect、旧資産の意味同値、Provider artifact、外部データや権限、独立Expectationとreceiptの真正性を証明しません。`sourceChanges`はビジネス意味の差分ではなくバイト指紋の差分です。実際にSourceが変わっていない場合でも、独立した検証証拠がないため再利用を認定しません。
