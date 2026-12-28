@@ -180,7 +180,7 @@ func TestGeneratedScreenOperationResultClassificationMatchesTheAdapterVocabulary
 // The shared, hand-written table of answers, including fields that are not
 // strings, run through the script the generated screen carries.
 func TestGeneratedScreenOperationResultMatchesTheSharedAnswerTable(t *testing.T) {
-	const wantRows = 211
+	const wantRows = 219
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is not available; generated screen script classification was not observed")
@@ -245,6 +245,27 @@ func TestGeneratedScreenOperationResultMatchesTheSharedAnswerTable(t *testing.T)
 		if view.Category != category || view.Write != write || view.ResendAllowed {
 			t.Errorf("%s (rereadFailed=%t): category=%s write=%s resendAllowed=%t, want %s %s false",
 				row.Name, rereadFailed, view.Category, view.Write, view.ResendAllowed, category, write)
+		}
+	}
+}
+
+// The Go adapter and the screen each hold a list of the codes returned before
+// any write. Both are checked against the shared table, so a code that only the
+// screen knows would go unnoticed without a row of its own.
+func TestEveryPreWriteCodeOfTheScreenHasARowInTheSharedTable(t *testing.T) {
+	_, rest, found := strings.Cut(screenOperationResultScriptForTest(t), "var screenOperationPreWriteCodes = ")
+	list, _, closed := strings.Cut(rest, ";")
+	var codes []string
+	if err := json.Unmarshal([]byte(list), &codes); !found || !closed || err != nil || len(codes) == 0 {
+		t.Fatalf("the screen's list is not readable: %v", err)
+	}
+	table, err := os.ReadFile(filepath.Join("..", "..", "tools", "reference-operation-result-display", "testdata", "declared_update_answers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range codes {
+		if !bytes.Contains(table, []byte(`"answer": {"status": "rejected", "code": "`+code+`"}`)) {
+			t.Errorf("%s has no row for a plain refusal", code)
 		}
 	}
 }
