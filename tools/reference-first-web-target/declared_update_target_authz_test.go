@@ -1228,6 +1228,7 @@ func theGeneratedPageSendsAKeyTheHostAuthorizes(t *testing.T) {
 	build := buildDetailGuardBinaries(t)
 	t.Setenv("TZ", "Asia/Tokyo") // the application writes a moment in its own zone
 	for _, scene := range []struct{ semantic, storage, column, stored, shown, granted string }{
+		{"std.date", "date", "date", "2026-12-01", "2026-12-01", "2026-12-01"},
 		{"std.decimal", "decimal", "numeric(10,2)", "1", "1.00", "1"},
 		{"std.datetime", "datetime-tz", "timestamptz", "2026-12-01T00:00:00Z", "2026-12-01T09:00:00+09:00", "2026-12-01T00:00:00.000000Z"},
 		{"std.boolean", "boolean", "boolean", "true", "true", "true"},

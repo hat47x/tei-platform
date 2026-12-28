@@ -886,7 +886,7 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 	if text := logged.String(); strings.Contains(text, "N-1") || !strings.Contains(text, "SQLSTATE 23505") {
 		t.Fatalf("the log of a refused duplicate: %s", text)
 	}
-	refused("too long", send(map[string]any{"note_code": "N-1234567"}), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", first+"db")
+	refused("too long", send(map[string]any{"note_code": "N-1234567"}), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", first+"db")
 	// PostgreSQL refuses the value that is too long while it plans the insert.
 	attempted := inserts()
 	if attempted != 2 {
