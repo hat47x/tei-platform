@@ -26,7 +26,7 @@ const within = (step, work) => {
 };
 const navigate = async (page, destination, user, renewed = false) => {
   if (input.oidc) assert.equal((await page.context().cookies()).length, 0);
-  await page.goto(destination.href);
+  await page.goto(destination.href, input.vm ? {waitUntil: "domcontentloaded", timeout: 90000} : {});
   if (!input.oidc) return;
   // Never submit credentials to an unexpected form or origin.
   const issuer = new URL(input.oidc.issuer);
