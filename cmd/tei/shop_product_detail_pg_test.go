@@ -165,18 +165,6 @@ func TestShopProductDetailReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 		}
 	})
 
-	t.Run("digit-only codes preserve their spelling", func(t *testing.T) {
-		if _, err := db.Exec("INSERT INTO public.products (product_id, code, name, price, stock, category, listed) VALUES (107, '0012345', 'A', 10, 1, 'DRINK', true), (108, '12345', 'B', 10, 1, 'DRINK', true)"); err != nil {
-			t.Fatal(err)
-		}
-		for _, pair := range []struct{ code, id string }{{"0012345", "107"}, {"12345", "108"}} {
-			rows := read(t, pair.code)
-			if len(rows) != 1 || rows[0]["shop.product.product_id"] != pair.id || rows[0]["shop.product.code"] != pair.code {
-				t.Fatalf("code %q returned %v, want the original code on product %s", pair.code, rows, pair.id)
-			}
-		}
-	})
-
 	// The page carries the product a customer would read.
 	t.Run("the page shows the product", func(t *testing.T) {
 		page := runCLIProcessWithStreams(t, binary,

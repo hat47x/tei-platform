@@ -392,16 +392,6 @@ lookup customer_lookup on order_entry.order_record.customerId
 - on-empty: reject | allow
 ```
 
-このうち`output`は、record Patternの`item … lookup`に続くブロックで書けます。
-
-```text
-item order_entry.order.customer_id lookup order_entry.customer_reference master.customer.customer_id {
-    output master.customer.name -> order_entry.order.ship_name
-}
-```
-
-`lookup`は何を選ぶか、`output`は選んだ一行から何を写すかを表します。写した値は入力の提案で、利用者が直せます。導出でも保存でもありません。`tei view -environment`にrecord Patternと選択キーを渡すと、項目ごとに「値（`value`）・値なし（`no-value`）・問合せが返していない（`not-returned`）」を返し、何も書き込みません。読取りに失敗した場合と、返った行が選んだキーを示さない場合は、提案せずに失敗します。`-format html`は、提案を直せる値として入れた新規入力の画面を返します。`-input <項目>=<値>`で渡した入力済みの値は、空にした場合も残し、残りの項目は選んだキーに追随します。入力欄が落とす値や変えてしまう値は、入れずに理由を示します。画面からの選択、保存への接続、生成アプリでの表示、`on-empty`は未実装です。
-
 これにより、参照先の存在・項目の型・必須の有無を、起動前に検査できます。X-TEAは結合キーを省略すると参照先の主キーに既定していました（知識目録F-23）。TEIでは、参照先のキーと入力の対応を型付きで必須にし、任意結合かどうかも宣言します。
 
 **受入条件.**
