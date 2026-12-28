@@ -47,6 +47,8 @@ type Failure struct {
 	// EffectUnknown reports that a partial effect may have been applied, so a
 	// caller must not resend with a new operation identity.
 	EffectUnknown bool `json:"effectUnknown,omitempty"`
+	// Input names the one input the refusal is about, so a screen can report it there.
+	Input string `json:"input,omitempty"`
 }
 
 // studioFailureClassification is the decision one Studio code maps to. It is

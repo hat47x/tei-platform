@@ -270,6 +270,9 @@ type Application struct {
 	Patterns        []Pattern             `json:"patterns,omitempty"`
 	Packages        []Package             `json:"packages,omitempty"`
 	PackageBindings []PackageBinding      `json:"packageBindings,omitempty"`
+	// TimeZone is the IANA zone a date-time entered without an offset is read in.
+	// Empty declares none: such a value is then refused, never guessed.
+	TimeZone string `json:"timeZone,omitempty"`
 }
 
 // PackageBindingは、Applicationが使うPackageの版を固定する。

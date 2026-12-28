@@ -644,7 +644,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			}
 			proposal, err := readLookupProposal(
 				loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID),
-				core.CanonicalID(*environmentID), values,
+				core.CanonicalID(*environmentID), values, *format == "html",
 			)
 			if errors.Is(err, errViewEnvironmentInput) {
 				return fail("INVALID_ARGUMENT", err.Error(), 2)

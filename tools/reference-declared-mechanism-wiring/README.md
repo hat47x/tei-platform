@@ -87,3 +87,5 @@ go run ./tools/reference-declared-mechanism-wiring -write-baseline tools/referen
 - #9368: `internal/database/blankpadded` 0→3（`Columns`・`Text`・`Values`）。偽陽性。`CollectionAdapter` の保存と要約値の読取りが呼ぶ（adapterのメソッド経由で、このグラフが辿れない）。
 - #8350: `internal/security/effectcommit/commandadapter` 3→5（`AnswersRepeat`・`RefusalCode`）。偽陽性。`command.Invoker` の `mayRepeat` と `receiptRefusalCode` が、
   `receiptExecutor` の interface 経由で呼ぶ（このグラフが辿れない）。もとからある3つ（`Execute`・`Observe`・`ObservePersistence`）も同じ理由である。
+- #1127: `internal/application` 6→7（`InstantIn`）、`internal/applicationview` 2→3（`MomentZone`）。
+  どちらも参照Hostの新規作成の受け口（`reference/web-composition/go-host`、測定の起点の外）が、時差のない日時を宣言した時間帯で読むために呼ぶ。`tei target` の生成物からは、まだ呼ばれない。
