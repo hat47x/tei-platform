@@ -525,7 +525,7 @@ func apiForContract(world ir.World, applicationID core.CanonicalID, contract Ope
 		answer := out.Paths[bound.Route][bound.Method].Responses["default"].(map[string]any)
 		answer["description"] = "what happened to the row; the row itself is not returned"
 		if contract.Kind == "create" {
-			// The caller of a create reaches the Host itself, which refuses a
+			// The caller of a create may reach the Host itself, which refuses a
 			// session, a missing proof or a permission in plain text.
 			answer["content"].(map[string]any)["text/plain"] = map[string]any{"schema": map[string]any{"type": "string"}}
 		}
@@ -861,7 +861,7 @@ func hostAnswerSchema() map[string]any {
 	return apiObjectSchema(map[string]any{
 		"status": map[string]any{
 			"type": "string", "enum": []string{"applied", "rejected", "unknown"},
-			"description": "applied: the row holds the values sent; rejected: this request stored nothing; unknown: read the row before deciding, do not resend",
+			"description": "applied: the row holds the values that were sent; rejected: this request stored nothing; unknown: read the row before deciding, do not resend",
 		},
 		"code":     text,
 		"conflict": map[string]any{"type": "string", "enum": []string{"missing", "row-version", "expected-state", "workspace-revision"}},

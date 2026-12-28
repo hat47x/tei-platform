@@ -144,12 +144,14 @@ sequenceDiagram
   | --- | --- | --- | --- | --- |
   | ログインしていない | 401 | `HOST_REFUSED`（生成したアプリの答え） | — | ログインし直す |
   | 操作の権限がない、画面から送られた証拠（CSRF）がない | 403 | 同上 | — | 権限を確かめる。版や値の違いは知らせない |
-  | 版か、読んだ値を述べていない。送った項目と、読んだ値の項目が揃わない | 422 | `PRECONDITION_REQUIRED` | — | 読み直して、述べる |
+  | 版か、送った項目の読んだ値を述べていない。読んだ値だけを述べて、その項目を送っていない | 422 | `PRECONDITION_REQUIRED` | — | 読み直して、述べる |
   | 変えられる項目が、読んだ値ごと抜けている。版が整数でない | 400 | `INVALID_COMMAND_INPUT` | — | 変えない項目も、読んだ文字列のまま両方に送る |
   | 読んだ値が、その型として読めない（数の項目に `x`） | 400 | `COMMAND_EXECUTION_FAILED` | — | 同上。入力の誤りなので `INVALID_COMMAND_INPUT` が正しいが、まだ分けていない（比べる値の読み方を直す [#9425](https://github.com/hat47x/tei-platform/pull/9425) の後） |
   | 行がない | 409 | `SAVE_EXPECTED_STATE_CONFLICT` | `missing` | 一覧から選び直す |
   | 版が違う | 409 | 同上 | `row-version` | 読み直してから、改めて決める |
   | 版は同じで、変える項目の読んだ値が違う | 409 | 同上 | `expected-state` | 同上 |
+
+  変える項目を1つも送っていない更新は、生成したアプリが422 `NOTHING_TO_SET` で断る。
 
   要求には、**変えない項目も含めて、変えられる項目をすべて入れる**。Commandは、Capabilityが宣言した入力をすべて求めるためである。公開文書（`operation-api`）も、その項目と、`expected` の中の同じ項目を必須と書く。2項目のうち片方だけ読んだ値が違う時も、両方書かない。値を変えた要求をもう一度送ると、版が進んでいるので `row-version` で断る。何も変えなかった要求は、もう一度送っても `applied` になる。生成したアプリから実PostgreSQLまでを、`TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp` の `a refusal says why and writes nothing` が、この表から手で書いた期待値で確かめる。
 
@@ -163,7 +165,9 @@ sequenceDiagram
   | `code`・`message` | 断った理由の符号と説明 |
   | `conflict` | 行が違っていた時の種類。上の表の3つと、生成元の版が違う時の `workspace-revision` |
 
-  更新は生成したアプリが受けるので、いつもJSONで答える。作成は呼び出す側がHostへ直接送るので、入口で断る時（セッション、画面の証拠、操作の権限）は文字だけの答えになる。文書はこの2つの形も書き分ける。相手側のサーバーが受ける操作の応答は、これまでどおりデータの項目である。実際の答えとの一致は、上の試験と `TestTheNormalHostStartServesADeclaredCreatePage` が、断る場面も含めて確かめる。
+  `unknown` は、書く前に止まった時も、書き終えた後に答えだけが失われた時も同じである。行を読むまで区別できない。
+
+  生成したアプリを通した要求には、いつもJSONで答える。Hostへ直接送った作成は、入口で断る時（セッション、画面の証拠、操作の権限）だけ、文字だけの答えになる。文書は、この2つの形を両方載せる。相手側のサーバーが受ける操作の応答は、これまでどおりデータの項目である。実際の答えとの一致は、上の試験と `TestTheNormalHostStartServesADeclaredCreatePage` が、断る場面も含めて確かめる。
 - 参照実行（メモリ）は版を比べられないので、版を述べた要求を拒否する。
 - 振る舞いは `internal/standardadapter/declared_version_pg_test.go` が実PostgreSQLで固定する。
 
