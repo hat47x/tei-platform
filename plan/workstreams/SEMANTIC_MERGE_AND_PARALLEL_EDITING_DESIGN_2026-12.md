@@ -224,7 +224,7 @@ stale判定の後の**手順**は、新しい関数を要らない。既存の `
 | **宣言どうしの別の例（[#9502](https://github.com/hat47x/tei-platform/issues/9502#issuecomment-8133843729)）**: 2つのブランチが、別々の操作の公開URLを同じ `/orders` に変えた。各単独で `tei validate` を通り、競合なしでマージでき、統合木は `APPLICATION_PATTERN_INTERACTION_BINDING_ROUTE_DUPLICATE` で失敗した | 拾えるのは型と規則の食い違いだけではない |
 | **拾えなかった例（[#9502](https://github.com/hat47x/tei-platform/issues/9502#issuecomment-8119692362)）**: 合計の上限が100の受注で、2つのブランチが別々の明細を40から55に変えた。合計は各単独で95、統合木で110。`tei validate` は統合木も通し、`tei view` だけが規則に反すると答えた | **`tei validate` は行の値を読まない** |
 
-**`tei validate` の合格が言うのは、宣言どうしが矛盾しないことまで。** 初期データなどの行もGitで管理するWorkspaceでは、統合後の木から確認用のDBを作り、規則を使う一覧を `tei view` で読んで、規則の答えも確かめる。アプリが `uses validation` で使うと宣言していない規則は、`tei view` も答えない。運用中のDBへの同時更新は別の問いで、[保証境界](../design/MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)が扱う。
+**`tei validate` の合格が言うのは、今の `validate` が検査する宣言の契約に、違反が見つからなかったことまで。** まだ検査していない宣言の意味もあるので、宣言どうしに矛盾がないことの証明ではない。検査の規則も同じ変更に入るとき（例：新しい役割の追加）は、統合後の木から作った `tei` で検査する。古い `tei` は、正しい宣言を断る。初期データなどの行もGitで管理するWorkspaceでは、統合後の木から確認用のDBを作り、規則を使う一覧を `tei view` で読んで、規則の答えも確かめる。アプリが `uses validation` で使うと宣言していない規則は、`tei view` も答えない。運用中のDBへの同時更新は別の問いで、[保証境界](../design/MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)が扱う。
 
 **`rule` は `add-validation` で書けない。** `add-validation` が書くのは `validation <id> <kind> { ... }` ブロックだけで、規程Workspaceの規則は `.tei.md` の `rule <id>:`（operatorの適用）である。_operator 型の validation を `add-validation` で書けるようにもしない（判断2の一部）。
 
