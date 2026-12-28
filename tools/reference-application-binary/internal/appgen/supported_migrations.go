@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/database"
 	"tei/internal/database/migration"
 	"tei/internal/environment"
 	"tei/internal/workspace"
@@ -31,6 +32,10 @@ func refuseUnsupportedMigrations(workspaceRoot, applicationID string, carried []
 				uses[required.TargetDatabase] = true
 			}
 		}
+	}
+	managed := map[core.CanonicalID]bool{}
+	for _, db := range loaded.World.Databases {
+		managed[db.ID] = db.Ownership == database.OwnershipManagedHere
 	}
 	order := map[migration.StepKind]int{migration.StepSchema: 1, migration.StepData: 2, migration.StepVerify: 3}
 	carriedByID := map[string]*teiparse.Migration{}
@@ -71,6 +76,8 @@ func refuseUnsupportedMigrations(workspaceRoot, applicationID string, carried []
 			return refuse(fmt.Sprintf("application %s does not use this database", applicationID))
 		case first != nil && first.Database != m.Database:
 			return refuse(fmt.Sprintf("the generated migrate opens one database, and version %s is for database %s", first.ID, first.Database))
+		case !managed[m.Database]:
+			return refuse("this Source only observes the database; its owner changes it")
 		}
 		if c := carriedByID[m.ID]; c == nil || !carriesTheDeclaredSteps(c, m) {
 			return refuse("the generator does not read the same steps as TEI does; write each step header as `data sql sqlite {` on its own line, and no SQL line that starts with a word of the declaration such as database or recovery")
