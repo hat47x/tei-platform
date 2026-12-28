@@ -1,0 +1,10 @@
+environment development {
+    bundle tei.reference.providers ^1
+
+    database-instance sale_core.dev {
+        definition sale_core
+        provider postgres
+    }
+
+    bind sale_entry.main -> sale_core.dev
+}

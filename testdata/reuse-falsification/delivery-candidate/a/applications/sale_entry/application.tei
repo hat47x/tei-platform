@@ -1,0 +1,11 @@
+application sale_entry {
+    uses semantic sale
+
+    database main {
+        target sale_core
+        access read-write
+        requires {
+            contract sale_core.customer ^1
+        }
+    }
+}
