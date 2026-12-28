@@ -158,6 +158,7 @@ func TestReadRowsAgainstRealPostgres(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1) // the temporary table below lives in one session
 	ctx := context.Background()
 
 	var actual string
@@ -260,6 +261,36 @@ func TestReadRowsAgainstRealPostgres(t *testing.T) {
 	}
 	if len(report.NullsInNonNullable) != 1 {
 		t.Fatalf("the null in a non-nullable column is not named: %v", report.NullsInNonNullable)
+	}
+
+	// 3. A char(n) column reads as varchar does (#9324), from a Data's own table and from
+	// a relation's storage: the padding is no value, and a varchar's trailing blank is.
+	if _, err := db.ExecContext(ctx, `create temp table tei_three_element_padded (c char(7), v varchar(7))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `insert into tei_three_element_padded values ('AB', 'AB '), ('', ''), (null, null)`); err != nil {
+		t.Fatal(err)
+	}
+	declared := []threeelement.RelationStorageColumn{{SourceAttribute: "c", Column: "c"}, {SourceAttribute: "v", Column: "v"}}
+	fromTable, err := readTable(ctx, db, enforcing, threeelement.PersistenceTable{Table: "tei_three_element_padded",
+		Columns: []threeelement.PersistenceColumn{{Attribute: "c", Column: "c"}, {Attribute: "v", Column: "v"}}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromRelation, err := readRelationStorage(ctx, db, enforcing, threeelement.RelationStorageDeclaration{Table: "tei_three_element_padded", Columns: declared}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][2]string{{"AB", "AB "}, {"", ""}, {"", ""}}
+	if len(fromTable) != len(want) || len(fromRelation) != len(want) {
+		t.Fatalf("read %d and %d rows, want %d", len(fromTable), len(fromRelation), len(want))
+	}
+	for i, w := range want {
+		for path, values := range map[string][]threeelement.GeneratedValue{"table": fromTable[i].Values, "relation": fromRelation[i].Values} {
+			if values[0].Value != w[0] || values[1].Value != w[1] {
+				t.Errorf("%s row %d = %q, %q, want %q", path, i, values[0].Value, values[1].Value, w)
+			}
+		}
 	}
 }
 
