@@ -236,11 +236,11 @@ func TestTheCLIConfirmsTheResultInTheSameTransaction(t *testing.T) {
 		before := lineCount()
 		code, out := collectionSave(t, string(receipts), recordOf("op-a1", readDigest(),
 			map[string]any{"sales.order_line.order_line_id": int64(7201), "sales.order_line.quantity": "9", "sales.order_line.amount": "1"}))
-		if code != 0 {
-			t.Fatalf("the CLI failed: code=%d out=%s", code, out)
+		if code != 1 {
+			t.Fatalf("the CLI did not exit 1: code=%d out=%s", code, out)
 		}
 		ok, outcome, _ := decodeOutcome(t, out)
-		if !ok || outcome != "conflict" {
+		if ok || outcome != "conflict" {
 			t.Fatalf("a different request on a used identity did not answer conflict: ok=%t outcome=%q", ok, outcome)
 		}
 		if after := lineCount(); after != before {

@@ -154,7 +154,7 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &report); err != nil {
 			t.Fatalf("invalid CLI JSON: %v (%s)", err, out)
 		}
-		if report.SchemaVersion != "tei.cli.collection-save/v0" {
+		if report.SchemaVersion != "tei.cli.collection-save/v1" {
 			t.Fatalf("schemaVersion=%q", report.SchemaVersion)
 		}
 		if !report.OK {
@@ -221,16 +221,14 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 					"-operation", operationID,
 					"-record", recordOf(stale, rows...))
 				answer := answer{out: out}
-				if code == 0 {
-					answer.ok = true
-					var report struct {
-						Result struct {
-							Outcome string `json:"outcome"`
-						} `json:"result"`
-					}
-					_ = json.Unmarshal([]byte(out), &report)
-					answer.outcome = report.Result.Outcome
+				answer.ok = code == 0
+				var report struct {
+					Result struct {
+						Outcome string `json:"outcome"`
+					} `json:"result"`
 				}
+				_ = json.Unmarshal([]byte(out), &report)
+				answer.outcome = report.Result.Outcome
 				answers <- answer
 			}()
 		}
@@ -241,7 +239,7 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 			switch {
 			case a.ok && a.outcome == "updated":
 				successes++
-			case a.ok && a.outcome == "conflict":
+			case !a.ok && a.outcome == "conflict":
 				conflicts++
 			default:
 				t.Fatalf("one concurrent caller did not answer a business result: ok=%t outcome=%q out=%s", a.ok, a.outcome, a.out)
@@ -304,16 +302,14 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 				"-operation", operationID,
 				"-record", recordOf(stale, movedLines...))
 			a := answer{out: out}
-			if code == 0 {
-				a.ok = true
-				var report struct {
-					Result struct {
-						Outcome string `json:"outcome"`
-					} `json:"result"`
-				}
-				_ = json.Unmarshal([]byte(out), &report)
-				a.outcome = report.Result.Outcome
+			a.ok = code == 0
+			var report struct {
+				Result struct {
+					Outcome string `json:"outcome"`
+				} `json:"result"`
 			}
+			_ = json.Unmarshal([]byte(out), &report)
+			a.outcome = report.Result.Outcome
 			answers <- a
 		}()
 		go func() {
@@ -323,16 +319,14 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 				"-operation", operationID,
 				"-record", recordOf(stale))
 			a := answer{out: out}
-			if code == 0 {
-				a.ok = true
-				var report struct {
-					Result struct {
-						Outcome string `json:"outcome"`
-					} `json:"result"`
-				}
-				_ = json.Unmarshal([]byte(out), &report)
-				a.outcome = report.Result.Outcome
+			a.ok = code == 0
+			var report struct {
+				Result struct {
+					Outcome string `json:"outcome"`
+				} `json:"result"`
 			}
+			_ = json.Unmarshal([]byte(out), &report)
+			a.outcome = report.Result.Outcome
 			answers <- a
 		}()
 		close(start)
@@ -343,7 +337,7 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 				successes++
 				continue
 			}
-			if a.ok && a.outcome == "conflict" {
+			if !a.ok && a.outcome == "conflict" {
 				conflicts++
 				continue
 			}
@@ -645,13 +639,16 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 			"-workspace", workspacePath,
 			"-operation", operationID,
 			"-record", recordOf(stale, twoLines...))
-		if code != 0 {
-			t.Fatalf("the CLI failed instead of answering a business refusal: code=%d out=%s", code, out)
+		if code != 1 {
+			t.Fatalf("the CLI did not exit 1 for a save that stored nothing: code=%d out=%s", code, out)
 		}
-		// A business refusal is an OUTCOME value, not an execution error: the
-		// operation ran and said no.
+		// The operation ran and said no: the outcome stays, and a script that
+		// reads only ok or the exit code does not take it for a save (#8350).
 		var report struct {
-			OK     bool `json:"ok"`
+			OK    bool `json:"ok"`
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
 			Result struct {
 				Outcome string `json:"outcome"`
 				Payload struct {
@@ -662,7 +659,7 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &report); err != nil {
 			t.Fatalf("invalid CLI JSON: %v (%s)", err, out)
 		}
-		if !report.OK || report.Result.Outcome != "conflict" {
+		if report.OK || report.Error.Code != "COMMAND_RESOURCE_CONFLICT" || report.Result.Outcome != "conflict" {
 			t.Fatalf("a stale digest did not answer the declared conflict outcome: %s", out)
 		}
 		now := readDigest("9101")
@@ -671,6 +668,93 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 		}
 		if after := lineCountOf(t, db); after != before {
 			t.Fatalf("a refused stale-digest save changed the set: %d -> %d", before, after)
+		}
+	})
+
+	t.Run("the exit code says whether the save was refused, conflicted or is unknown", func(t *testing.T) {
+		host, err := studiohost.NewReadOnly([]string{workspacePath})
+		if err != nil {
+			t.Fatalf("compose the Studio host: %v", err)
+		}
+		host.Execution = entry.Service()
+		drop := `drop trigger if exists cli_answer on public.xtea_order_lines`
+		t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), drop) })
+		type want struct {
+			exit    int
+			code    string
+			unknown bool
+			// studio is the outcome or the failure kind the screen entrance answers.
+			studio string
+		}
+		denied := want{1, "COMMAND_BUSINESS_DENIED", false, "business_rejection"}
+		conflict := want{1, "COMMAND_RESOURCE_CONFLICT", false, "conflict"}
+		unknown := want{2, "COMMAND_EFFECT_UNKNOWN", true, "technical_failure"}
+		wrongRow := map[string]any{"sales.order_line.order_line_id": int64(7101), "sales.order_line.no_such": "2"}
+		for _, scene := range []struct {
+			name, state string
+			deferred    bool
+			row         map[string]any
+			want        want
+		}{
+			{"check in the statement", "23514", false, twoLines[0], denied},
+			{"check at commit", "23514", true, twoLines[0], denied},
+			{"serialization in the statement", "40001", false, twoLines[0], conflict},
+			{"serialization at commit", "40001", true, twoLines[0], conflict},
+			{"deadlock in the statement", "40P01", false, twoLines[0], conflict},
+			{"deadlock at commit", "40P01", true, twoLines[0], conflict},
+			{"completion unknown at commit", "40003", true, twoLines[0], unknown},
+			{"a raise without a number at commit", "P0001", true, twoLines[0], unknown},
+			{"an attribute the model does not declare", "", false, wrongRow, denied},
+		} {
+			t.Run(scene.name, func(t *testing.T) {
+				statements := []string{drop}
+				if scene.state != "" {
+					create := `create trigger cli_answer before insert`
+					if scene.deferred {
+						create = `create constraint trigger cli_answer after insert`
+					}
+					timing := ` for each row`
+					if scene.deferred {
+						timing = ` deferrable initially deferred for each row`
+					}
+					statements = append(statements,
+						`create or replace function public.cli_answer() returns trigger language plpgsql as $fn$ begin raise exception 'unique limit' using errcode = '`+scene.state+`'; end $fn$`,
+						create+` on public.xtea_order_lines`+timing+` execute function public.cli_answer()`)
+				}
+				for _, statement := range statements {
+					if _, err := db.ExecContext(ctx, statement); err != nil {
+						t.Fatalf("%s: %v", statement, err)
+					}
+				}
+				digest := readDigest("9101")
+				code, out := run(t, "collection-save",
+					"-workspace", workspacePath, "-operation", operationID, "-record", recordOf(digest, scene.row))
+				var report struct {
+					OK    bool                 `json:"ok"`
+					Error cliInspectionFailure `json:"error"`
+				}
+				if err := json.Unmarshal([]byte(out), &report); err != nil {
+					t.Fatalf("invalid CLI JSON: %v (%s)", err, out)
+				}
+				if code != scene.want.exit || report.OK || report.Error.Code != scene.want.code || report.Error.EffectUnknown != scene.want.unknown {
+					t.Errorf("the CLI answered exit %d %+v, want %+v", code, report, scene.want)
+				}
+				response := host.ExecuteDerivedOperation("workspace-1", "order_entry", operationID, map[string]any{
+					"sales.order.order_id": int64(9101), "detail_digest": digest, "sales.order.lines": toAny([]map[string]any{scene.row}),
+				})
+				studio := ""
+				if response.Value != nil {
+					studio = response.Value.Outcome
+				} else if response.Failure != nil {
+					studio = response.Failure.Kind
+				}
+				if studio != scene.want.studio {
+					t.Errorf("the Studio entrance answered %q (%+v), want %q", studio, response.Failure, scene.want.studio)
+				}
+				if after := readDigest("9101"); after != digest {
+					t.Errorf("a save that was not confirmed changed the set")
+				}
+			})
 		}
 	})
 
@@ -705,7 +789,7 @@ func TestTheCLIRunsACollectionSaveThroughTheStudioComposition(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &refusal); err != nil {
 			t.Fatalf("invalid refusal JSON: %v (%s)", err, out)
 		}
-		if refusal.SchemaVersion != "tei.cli.collection-save/v0" || refusal.OK {
+		if refusal.SchemaVersion != "tei.cli.collection-save/v1" || refusal.OK {
 			t.Fatalf("refusal envelope = %+v", refusal)
 		}
 	})

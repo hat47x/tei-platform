@@ -64,3 +64,7 @@ type commitFailure struct {
 func (e *commitFailure) Error() string { return "commit the save: " + e.err.Error() }
 
 func (e *commitFailure) Unwrap() error { return e.err }
+
+// concurrentAbortReason tells a reader of the conflict answer that the database,
+// not a comparison, ended the save.
+const concurrentAbortReason = "the database ended this save because of a concurrent one; nothing was stored, so read again before saving"
