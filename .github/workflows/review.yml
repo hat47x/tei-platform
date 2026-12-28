@@ -9,22 +9,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: shape, run: 'TestReviewShape', sqlite: ''}
-          - {name: shape-1.62, run: 'TestReviewShape', sqlite: v1.62.0}
-          - {name: command, run: 'TestReviewTheCommand', sqlite: ''}
+          - {name: author, run: 'TestL5GenerationRefuses|TestSchemaAfterEnds'}
+          - {name: author-command, run: 'TestL5CommandTells'}
+          - {name: review, run: 'TestReview'}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "f6ed89985b6d71cec765ead6870acf83ae375ef8", path: new, fetch-depth: 0}
+        with: {ref: "9e6e247220bb78dc18f56af47be4afd071ba4d8b", path: new, fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: new/go.mod, cache-dependency-path: new/go.sum}
       - shell: bash
         run: |
-          cd new; git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit fb609ff675698d7e8f783d83e14a64cf1aa105bc; echo "count TREE $(git rev-parse HEAD^{tree})"
-          D=tools/reference-application-binary; cp ../review/outcome/shape_test.go $D/review_shape_test.go
-          if [ -n '${{ matrix.sqlite }}' ]; then GOTOOLCHAIN=auto go get modernc.org/sqlite@${{ matrix.sqlite }} 2>&1 | tail -3; fi
-          X=0; go test -count=1 -v -timeout 10m -run '${{ matrix.run }}' ./$D > /tmp/t 2>&1 || X=1
+          cd new; git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit 96793b11034b45a38b09ffb05104e405c0b99221; echo "count TREE $(git rev-parse HEAD^{tree})"
+          D=tools/reference-application-binary; cp ../review/outcome/says2_test.go $D/review_says_test.go; cp ../review/outcome/disk_test.go $D/internal/appgen/review_disk_test.go
+          X=0; go test -count=1 -v -timeout 10m -run '${{ matrix.run }}' ./$D ./$D/internal/appgen > /tmp/t 2>&1 || X=1
           grep -vE '^=== ' /tmp/t | cut -c1-900 | tail -90
           for k in PASS FAIL SKIP; do echo "count $k $(grep -cE "^ *--- $k" /tmp/t)"; done
           exit $X
