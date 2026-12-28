@@ -431,7 +431,7 @@ func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
 		{"a create has no version to compare", versioned, create, nil, ""},
 		// Not the version check: a version is no input of a create.
 		{"a create that names a version", versioned, create, "abc", "INVALID_COMMAND_INPUT"},
-		{"no declared version", standardCRDWorkspace(t), update, "abc", ""},
+		{"no declared version", standardCRDWorkspace(t), update, "3", "INVALID_ARGUMENT"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			host, err := NewReadOnly([]string{c.root})
