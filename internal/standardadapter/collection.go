@@ -97,8 +97,20 @@ func NewCollection(world ir.World, writer *sql.DB, dialect Dialect, database cor
 //
 // A digest mismatch is the declared `conflict` business answer, not an error:
 // the save did not run and the caller's read is stale. A statement failure is
-// an error whose effect is unknown.
-func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.CanonicalID, input any) (capabilityinvoke.BusinessResult, error) {
+// an error whose failure contract says whether the database refused it; a
+// COMMIT whose reply is lost stays unclassified and effect-unknown at the
+// entrances.
+func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.CanonicalID, input any) (result capabilityinvoke.BusinessResult, err error) {
+	defer func() {
+		if err == nil {
+			return
+		}
+		var commit *commitFailure
+		if errors.As(err, &commit) {
+			return
+		}
+		err = failureAtStatement(err)
+	}()
 	if c == nil || c.Writer == nil || c.Dialect == nil {
 		return capabilityinvoke.BusinessResult{}, errors.New("collection adapter is not composed")
 	}
@@ -320,7 +332,7 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return capabilityinvoke.BusinessResult{}, fmt.Errorf("commit the save: %w", err)
+		return capabilityinvoke.BusinessResult{}, &commitFailure{err: failureAtCommit(err)}
 	}
 	payload := map[string]any{"table": detailMapping.Table, "rows": len(rows)}
 	if receiptRequired {

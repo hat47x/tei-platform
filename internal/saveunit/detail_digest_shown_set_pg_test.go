@@ -14,6 +14,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	"tei/internal/failure"
 	"tei/internal/semantic"
 )
 
@@ -117,6 +118,50 @@ func approve(ctx context.Context, store Store, begin UnitOfWorkTx, world Semanti
 		}},
 	})
 	return err
+}
+
+// The header another actor deleted is named by the refusal itself, not by a read
+// failure around it: the command layer decides from the outermost code.
+func TestHeaderOnlySaveNamesTheMissingHeader(t *testing.T) {
+	db, store, world := headerOnlyFixture(t)
+	mustExec(t, db, `DELETE FROM public.hdr_request WHERE request_no = 'R1'`)
+	err := approve(context.Background(), store, store.ReadCommittedUnitOfWork(), world, "sha256:any")
+	var refused *SaveError
+	if !errors.As(err, &refused) || refused.Code != "SAVE_PG_PARENT_MISSING" {
+		t.Fatalf("err=%v, want SAVE_PG_PARENT_MISSING", err)
+	}
+}
+
+// PostgreSQL text cannot hold U+0000, so no retry of this key ever succeeds. The
+// save reads the row by its key before it writes, and that read refuses first.
+func TestHeaderOnlyReadRefusesAKeyTheColumnCannotHold(t *testing.T) {
+	db, store, _ := headerOnlyFixture(t)
+	key := EncodeKey(KeyValue{Attribute: "desk.request.no", Value: "R\x00"})
+	_, err := store.ReadSnapshot([]EntityKey{{Data: "desk.request", Key: key}})
+	if !failure.IsBusinessRejection(err) {
+		t.Fatalf("err=%v, want a refusal", err)
+	}
+	mustExec(t, db, `DROP TABLE public.hdr_request`)
+	if _, err := store.ReadSnapshot([]EntityKey{{Data: "desk.request", Key: headerOnlyKey}}); !failure.IsTechnicalFailure(err) {
+		t.Fatalf("err=%v, want a missing table to stay a fault", err)
+	}
+}
+
+// The store finds these before it sends anything, and no retry changes them.
+func TestAValueTheMappingCannotCarryIsARefusal(t *testing.T) {
+	store := &PostgresStore{}
+	required := persistence.ColumnMapping{Attribute: "desk.line.paid", Column: "paid", Storage: persistence.StorageBoolean, Nullability: persistence.Required}
+	entry := PostgresStoreMapping{Mapping: persistence.Mapping{SemanticData: "desk.line", Table: "line", Columns: []persistence.ColumnMapping{required}}}
+	store.mappings = map[core.CanonicalID]PostgresStoreMapping{"desk.line": entry}
+	word := "perhaps"
+	for name, fields := range map[string]PatchSet{
+		"left out": {}, "null": {"desk.line.paid": {SetNull: true}}, "not a boolean": {"desk.line.paid": {Value: &word}},
+	} {
+		err := store.insertChange(context.Background(), nil, entry, EntityChange{Data: "desk.line", Kind: ChangeKindCreate, Fields: fields}, nil)
+		if !failure.IsBusinessRejection(err) || failure.IsRetryable(err) {
+			t.Errorf("%s: err=%v, want a refusal that is not retryable", name, err)
+		}
+	}
 }
 
 func digestConflict(err error) bool {

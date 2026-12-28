@@ -620,13 +620,15 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestShownDigestLeftOutIsNotRefusedByTheSaveUnit$|^TestShownEmptySet$|^TestShownLineValuesByType$|^TestShownLinesAndAWriterThatLeavesTheHeaderAlone$|^TestShownLinesAndAnAttachUnderAForeignKey$|^TestShownLinesAndDigestMustComeFromOneSnapshot$|^TestShownLinesGuardAHeaderWithoutAVersion$|^TestShownReadCannotTakeTheHeaderLock$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$",
+      "pattern": "^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestHeaderOnlyReadRefusesAKeyTheColumnCannotHold$|^TestHeaderOnlySaveNamesTheMissingHeader$|^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestShownDigestLeftOutIsNotRefusedByTheSaveUnit$|^TestShownEmptySet$|^TestShownLineValuesByType$|^TestShownLinesAndAWriterThatLeavesTheHeaderAlone$|^TestShownLinesAndAnAttachUnderAForeignKey$|^TestShownLinesAndDigestMustComeFromOneSnapshot$|^TestShownLinesGuardAHeaderWithoutAVersion$|^TestShownReadCannotTakeTheHeaderLock$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$",
       "tests": [
         "TestABlankPaddedColumnIsReadWithoutItsPadding",
         "TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute",
         "TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown",
         "TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath",
         "TestAnExtraPhysicalColumnDoesNotReachTheDigest",
+        "TestHeaderOnlyReadRefusesAKeyTheColumnCannotHold",
+        "TestHeaderOnlySaveNamesTheMissingHeader",
         "TestHeaderOnlyUpdateComparesTheLinesThatWereShown",
         "TestPostgresRecordsAConfirmedResult",
         "TestPostgresSaveUnitAgainstIsolatedPostgres",
@@ -868,6 +870,41 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestAKnownEffectIsNeitherUnknownNorRejected$|^TestAnUnknownEffectIsNeverProvenUnwritten$|^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve$|^TestLifecycleInvokerMarksAFailureItCannotProveUnknown$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestReferenceRefusalsAreBusinessRejections$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$",
+      "tests": [
+        "TestAKnownEffectIsNeitherUnknownNorRejected",
+        "TestAnUnknownEffectIsNeverProvenUnwritten",
+        "TestCommandVersionAndStatePreconditionsReachRealPostgres",
+        "TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve",
+        "TestLifecycleInvokerMarksAFailureItCannotProveUnknown",
+        "TestPostgresDataExecutorAgainstIsolatedPostgres",
+        "TestReferenceRefusalsAreBusinessRejections",
+        "TestSpellingsOfOneIntegerKeyNameOneRow",
+        "TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText",
+        "TestThePostgresExecutorAddressesASingleKeyHoldingASlash"
+      ],
+      "package": "internal/command"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestARefusedTakeoverStaysUnknown$|^TestOnlyTheAdapterItselfProvesARefusal$",
+      "tests": [
+        "TestARefusedTakeoverStaysUnknown",
+        "TestOnlyTheAdapterItselfProvesARefusal"
+      ],
+      "package": "internal/security/effectcommit/commandadapter"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgres$|^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$",
+      "tests": [
+        "TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgres",
+        "TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres"
+      ],
+      "package": "internal/studiohost"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestTheGeneratedScreenNamesEachRowByItsKey$|^TestTheViewStatesHowManyRowsItRead$",
       "tests": [
         "TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead",
@@ -1068,18 +1105,6 @@
         "TestBothEntrancesAnswerTheSameContractRefusal"
       ],
       "package": "cmd/tei"
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$",
-      "tests": [
-        "TestCommandVersionAndStatePreconditionsReachRealPostgres",
-        "TestPostgresDataExecutorAgainstIsolatedPostgres",
-        "TestSpellingsOfOneIntegerKeyNameOneRow",
-        "TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText",
-        "TestThePostgresExecutorAddressesASingleKeyHoldingASlash"
-      ],
-      "package": "internal/command"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
@@ -1415,14 +1440,6 @@
         "TestTheReaderLoopFromListingToRealHTTP"
       ],
       "package": "cmd/tei"
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$",
-      "tests": [
-        "TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres"
-      ],
-      "package": "internal/studiohost"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
@@ -1905,6 +1922,7 @@
       "TestADuplicateRelationStorageDeclarationIsRefusedBeforeTheCoverage",
       "TestADuplicateSQLRealizationIsRefusedAtLoad",
       "TestAGuardRefusalNeverOpensTheTransaction",
+      "TestAKnownEffectIsNeitherUnknownNorRejected",
       "TestALimitThatKeepsBothRowsStillReadsPartly",
       "TestALimitedQueryIsPartialAndKeepsFewerRows",
       "TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring",
@@ -1932,6 +1950,7 @@
       "TestAPresenceRuleIsAnsweredPerRowFromPostgres",
       "TestAPresenceRuleIsAnsweredPerRowFromPostgres/row_1",
       "TestAPresenceRuleIsAnsweredPerRowFromPostgres/row_2",
+      "TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgres",
       "TestAQueryReadingAnotherTableIsAPartialRead",
       "TestAQueryReadingAnotherTableIsAPartialRead/an_overlap_is_read",
       "TestAQueryReadingAnotherTableIsAPartialRead/no_rows_are_read",
@@ -1939,6 +1958,7 @@
       "TestAQueryThatComparesTooManyColumnsIsAPartialRead",
       "TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown",
       "TestAReferenceCalendarDayColumnDecidesRealPostgresRows",
+      "TestARefusedTakeoverStaysUnknown",
       "TestARequiredIfRuleIsDecidedFromRealPostgresRows",
       "TestARequiredIfRuleIsDecidedFromRealPostgresRows/a_discount_and_a_reason",
       "TestARequiredIfRuleIsDecidedFromRealPostgresRows/a_discount_and_no_reason",
@@ -2017,6 +2037,7 @@
       "TestAnOpenEndedPeriodRuleIsDecidedFromRealPostgresRows/an_open_period_starts_after_a_closed_one",
       "TestAnOpenEndedPeriodRuleIsDecidedFromRealPostgresRows/two_open_periods_overlap",
       "TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows",
+      "TestAnUnknownEffectIsNeverProvenUnwritten",
       "TestAnyExistentialDualsDecidePartialReadsFromPostgres",
       "TestAnyExistentialDualsDecidePartialReadsFromPostgres/order_1080",
       "TestAnyExistentialDualsDecidePartialReadsFromPostgres/order_1081",
@@ -2128,12 +2149,16 @@
       "TestHandwrittenNotifyCommitAnswerLossIsNotSuccess",
       "TestHandwrittenNotifyPartialFailureRollsBack",
       "TestHandwrittenNotifyWithIndependentRead",
+      "TestHeaderOnlyReadRefusesAKeyTheColumnCannotHold",
+      "TestHeaderOnlySaveNamesTheMissingHeader",
       "TestHeaderOnlyUpdateComparesTheLinesThatWereShown",
       "TestHistoryRecordsTheApplicationAndJudgesTheReRun",
       "TestHostWiredPostgresBrowseDrivesTheRunningWebSubmit",
       "TestIdentityLinkDeploymentServesProvisionAndResolveOverRealPostgres",
       "TestIndependentWarehouseDataFormThroughProductView",
+      "TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve",
       "TestLegacySchemaAdoptionPlanReportsEveryCoverageState",
+      "TestLifecycleInvokerMarksAFailureItCannotProveUnknown",
       "TestMayReplayRefusesDispatchedAndUnreadableAttempts",
       "TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres",
       "TestMigrationApplyRefusesAStalePlanAgainstRealPostgres",
@@ -2156,6 +2181,7 @@
       "TestOnDeletePolicyIsEnforcedByRealPostgres",
       "TestOnDeletePolicyRoundTripsThroughIntrospectionOnRealPostgres",
       "TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute",
+      "TestOnlyTheAdapterItselfProvesARefusal",
       "TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute",
       "TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL",
       "TestOrderSubmitSchemaReadinessAgainstRealPostgres",
@@ -2244,6 +2270,7 @@
       "TestRealPostgresReferenceSalesCoreConverges",
       "TestRealPostgresStaleConstraintRenamePlanIsRefused",
       "TestRealPostgresUniqueAndForeignKeyConverge",
+      "TestReferenceRefusalsAreBusinessRejections",
       "TestReferenceRuntimePreservesShippedOn",
       "TestRelationOwnedParentKeyGetsCompleteCoverage",
       "TestRepeatableReadReaderSeesTheSnapshotConsistentPast",

@@ -117,6 +117,14 @@ var postgresSQLState = map[string]databaseClassification{
 	"23502": {"NOT_NULL_VIOLATION", failure.BusinessRejection, false, false},
 	"23514": {"CHECK_VIOLATION", failure.BusinessRejection, false, false},
 	"23P01": {"EXCLUSION_VIOLATION", failure.BusinessRejection, false, false},
+	// The value does not fit the column: sending it again never succeeds.
+	"22001": {"VALUE_TOO_LONG", failure.BusinessRejection, false, false},
+	"22003": {"VALUE_OUT_OF_RANGE", failure.BusinessRejection, false, false},
+	"22P02": {"VALUE_MALFORMED", failure.BusinessRejection, false, false},
+	"22007": {"VALUE_MALFORMED", failure.BusinessRejection, false, false},    // not a date or time
+	"22008": {"VALUE_OUT_OF_RANGE", failure.BusinessRejection, false, false}, // no such date or time
+	"22021": {"VALUE_MALFORMED", failure.BusinessRejection, false, false},    // U+0000 or a broken byte
+	"22P05": {"VALUE_MALFORMED", failure.BusinessRejection, false, false},    // no such character in the database's encoding
 	"42501": {"INSUFFICIENT_PRIVILEGE", failure.BusinessRejection, false, false},
 	"40001": {"SERIALIZATION_FAILURE", failure.TechnicalFailure, true, true},
 	"40P01": {"DEADLOCK_DETECTED", failure.TechnicalFailure, true, true},
@@ -126,6 +134,19 @@ var postgresSQLState = map[string]databaseClassification{
 	"08003": {"DATABASE_UNAVAILABLE", failure.TechnicalFailure, true, true},
 	"08006": {"DATABASE_UNAVAILABLE", failure.TechnicalFailure, true, true},
 	"53300": {"TOO_MANY_CONNECTIONS", failure.TechnicalFailure, true, true},
+}
+
+// RefusedAtCommit reports that PostgreSQL answered COMMIT with an error it only
+// gives when it rolls back: a constraint (23), a deferred trigger's exception
+// (P0), a serialization failure or a deadlock. Any other error may come with a
+// closed connection, and 40003 says the completion is unknown.
+func RefusedAtCommit(err error) bool {
+	var answer interface{ SQLState() string }
+	if !errors.As(err, &answer) {
+		return false
+	}
+	state := answer.SQLState()
+	return strings.HasPrefix(state, "23") || strings.HasPrefix(state, "P0") || state == "40001" || state == "40P01"
 }
 
 // sqliteResultCode maps the SQLite primary result codes. The driver reports the
