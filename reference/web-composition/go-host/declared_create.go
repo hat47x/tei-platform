@@ -12,6 +12,7 @@ import (
 	"tei/internal/applicationview"
 	"tei/internal/command"
 	"tei/internal/core"
+	"tei/internal/ir"
 	"tei/internal/semantic"
 )
 
@@ -81,7 +82,7 @@ func (h DeclaredCreateHandler) inputs(body map[string]json.RawMessage) (inputs m
 		if json.Unmarshal(body[name], &value) != nil || value == nil {
 			return nil, "INVALID_REQUEST", "the page value of " + name + " is missing or is not a string"
 		}
-		if *value == "" && h.identifies(view.Commands[i].Effect.Data, input.Attribute) {
+		if *value == "" && IdentifiesRow(h.Invoker.World, view.Commands[i].Effect.Data, input.Attribute) {
 			return nil, "KEY_INCOMPLETE", name + " identifies the row and is empty"
 		}
 		// A browser does not hold a read-only item, such as a reference, to required.
@@ -110,14 +111,14 @@ func pageItem(attribute core.CanonicalID) string {
 	return string(attribute[strings.LastIndexByte(string(attribute), '.')+1:])
 }
 
-// identifies reports whether an attribute is part of a key of the created Data.
-func (h DeclaredCreateHandler) identifies(data, attribute core.CanonicalID) bool {
-	for _, mapping := range h.Invoker.World.Persistence {
+// IdentifiesRow reports whether an attribute is part of a key of the Data.
+func IdentifiesRow(world ir.World, data, attribute core.CanonicalID) bool {
+	for _, mapping := range world.Persistence {
 		if mapping.SemanticData == data && slices.Contains(mapping.PrimaryKey, attribute) {
 			return true
 		}
 	}
-	for _, namespace := range h.Invoker.World.Semantics {
+	for _, namespace := range world.Semantics {
 		for _, candidate := range namespace.Data {
 			if candidate.ID != data {
 				continue
