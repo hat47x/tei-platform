@@ -221,12 +221,16 @@ stale判定の後の**手順**は、新しい関数を要らない。既存の `
 | 受理境界の入口は元々 `[]Operation` で、`MapResolutionToCandidate` は一部品にすぎない | 案2の前提（Deltaの入力契約の変更）は成り立たなかった |
 | 規程の1変更は複数ファイルにまたがる（属性・永続化列・契約・rule） | 種別ごとのOperationは整合の責任を受理境界へ移す。まとめる働きはGitが既に持つ |
 | **経路Bの実測**: 型変更ブランチとrule追加ブランチが各単独で `tei validate` を通り、git merge が競合なしで成功し、統合木は `SEMANTIC_VALIDATION_NOT_AFTER_REQUIRES_DATE_ATTRIBUTES` で失敗し新ruleと両属性を名指した（`path_b_semantic_conflict_test.go`） | **経路Bは行ベースマージが通す意味の競合を拾う**。これが経路Bを正とする実測の根拠 |
+| **宣言どうしの別の例（[#9502](https://github.com/hat47x/tei-platform/issues/9502#issuecomment-8133843729)）**: 2つのブランチが、別々の操作の公開URLを同じ `/orders` に変えた。各単独で `tei validate` を通り、競合なしでマージでき、統合木は `APPLICATION_PATTERN_INTERACTION_BINDING_ROUTE_DUPLICATE` で失敗した | 拾えるのは型と規則の食い違いだけではない |
+| **拾えなかった例（[#9502](https://github.com/hat47x/tei-platform/issues/9502#issuecomment-8119692362)）**: 合計の上限が100の受注で、2つのブランチが別々の明細を40から55に変えた。合計は各単独で95、統合木で110。`tei validate` は統合木も通し、`tei view` だけが規則に反すると答えた | **`tei validate` は行の値を読まない** |
+
+**`tei validate` の合格が言うのは、宣言どうしが矛盾しないことまで。** 初期データなどの行もGitで管理するWorkspaceでは、統合後の木から確認用のDBを作り、規則を使う一覧を `tei view` で読んで、規則の答えも確かめる。アプリが `uses validation` で使うと宣言していない規則は、`tei view` も答えない。運用中のDBへの同時更新は別の問いで、[保証境界](../design/MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)が扱う。
 
 **`rule` は `add-validation` で書けない。** `add-validation` が書くのは `validation <id> <kind> { ... }` ブロックだけで、規程Workspaceの規則は `.tei.md` の `rule <id>:`（operatorの適用）である。_operator 型の validation を `add-validation` で書けるようにもしない（判断2の一部）。
 
 受入条件の改訂（二つから三つへ）: この設計の版空間は**三つ**ある——分析モデル文書の指紋、WorkspaceのSource木のrevision、手順書fixtureの指紋（§4.5の2026-12-09追記）。**三つを互いに代入しない。経路Bの基準はGitの木だけで、TEIは版空間を新設しない。**
 
-見直す条件: 経路Bでは足りない具体例が実測つきで示されたとき（そのとき初めて、その変更を一つのOperationとして足す）。統合木の検証が意味の競合を拾えなかったとき（#8356の実測は陽性。逆転したら経路Bの欠陥として別issueで起票する）。
+見直す条件: 経路Bでは足りない具体例が実測つきで示されたとき（そのとき初めて、その変更を一つのOperationとして足す）。統合木の検証が意味の競合を拾えなかったとき（#8356の実測は陽性。逆転したら経路Bの欠陥として別issueで起票する）。後者には、2026-12-28時点で上の「拾えなかった例」が当たる。[#9502](https://github.com/hat47x/tei-platform/issues/9502)で扱い、経路Bを正とする判断は変えていない。
 
 ### 4.6 レビューの役割（Role）は重みにならない（2026-12-07 実装）
 
