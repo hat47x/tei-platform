@@ -134,4 +134,7 @@ func TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgr
 			}
 		})
 	}
+	t.Run("collection_known_and_unknown_commit", func(t *testing.T) {
+		testProvenCollectionSave(t, dsn)
+	})
 }
