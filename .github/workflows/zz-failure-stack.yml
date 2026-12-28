@@ -1,7 +1,7 @@
 name: Failure stack (test only)
 on:
   push:
-    branches: ['review/01-failure-stack-20261228']
+    branches: ['review/01-failure-stack-main967-20261228']
 permissions:
   contents: read
 jobs:
