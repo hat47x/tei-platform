@@ -42,6 +42,7 @@ th{background:rgba(127,127,127,.12)}
 .answer-not-satisfied{color:#a93226;font-weight:600}
 .answer-undecided{color:#7d6608;font-weight:600}
 .empty{color:#666;font-style:italic}
+.select code{white-space:pre-wrap}
 .reason{display:block;color:#666;font-size:.8rem}
 @media (max-width:640px){
 main{padding:1rem .75rem 3rem}
@@ -70,9 +71,9 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 {{if .Read.Rows}}
 <div class="scroll">
 <table>
-<thead><tr><th>key</th>{{range .Columns}}<th>{{.}}</th>{{end}}{{range .Rules}}<th>{{.}}</th>{{end}}</tr></thead>
+<thead><tr><th>key</th>{{range .Columns}}<th>{{.}}</th>{{end}}{{range .Rules}}<th>{{.}}</th>{{end}}{{if .Read.Selections}}<th>new entry</th>{{end}}</tr></thead>
 <tbody>
-{{range .Rows}}<tr><td>{{.Key}}</td>{{range .Cells}}<td{{if .Null}} class="null"{{end}}>{{.Text}}</td>{{end}}{{range .Answers}}<td class="answer-{{.Class}}">{{.Answer}}{{if .Reason}}<span class="reason">{{.Reason}}</span>{{end}}</td>{{end}}</tr>
+{{range .Rows}}<tr><td>{{.Key}}</td>{{range .Cells}}<td{{if .Null}} class="null"{{end}}>{{.Text}}</td>{{end}}{{range .Answers}}<td class="answer-{{.Class}}">{{.Answer}}{{if .Reason}}<span class="reason">{{.Reason}}</span>{{end}}</td>{{end}}{{if $.Read.Selections}}<td>{{range .Selections}}<div class="select"><code>-pattern {{.Pattern}}</code>{{range $name, $value := .Inputs}} <code>-input {{$name}}={{$value}}</code>{{end}}{{if .Reason}}<span class="reason">{{.Reason}}</span>{{end}}</div>{{end}}</td>{{end}}</tr>
 {{end}}</tbody>
 </table>
 </div>
@@ -95,9 +96,10 @@ type browseReadPage struct {
 }
 
 type browseReadPageRow struct {
-	Key     string
-	Cells   []browseReadPageCell
-	Answers []destinationReadAnswerPage
+	Key        string
+	Cells      []browseReadPageCell
+	Answers    []destinationReadAnswerPage
+	Selections []browseSelection
 }
 
 // browseReadPageCell is one value of one row, in the column order the Query
@@ -141,7 +143,7 @@ func browseReadPageOf(read browseRead) browseReadPage {
 				Class:  destinationReadAnswerClass(answer),
 			})
 		}
-		page.Rows = append(page.Rows, browseReadPageRow{Key: row.Key, Cells: cells, Answers: answers})
+		page.Rows = append(page.Rows, browseReadPageRow{Key: row.Key, Cells: cells, Answers: answers, Selections: read.Selections[row.Key]})
 	}
 	ids := make([]string, 0, len(read.NotAsked))
 	for id := range read.NotAsked {
