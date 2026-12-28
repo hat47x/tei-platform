@@ -97,7 +97,7 @@ C1以降の名称・階層は候補であり、現行コマンドを大量に改
 | --- | --- | --- |
 | モデル（設計） | 作業領域の `*.tei`・`*.tei.md`・`.sql` を書く。CLIは読み返しに `validate`・`inspect` を使う | 設計を書くCLIコマンドは無い。Source編集はエディタと共有Acceptanceの責務であり、新しい編集正本を作らない（[#1124](https://github.com/hat47x/tei-platform/issues/1124)） |
 | 検査 | `validate -json`、`inspect`、`view -environment`、`source-index` | 関係全体の一意性・全件性は、宣言と実行Queryの対応を同じ読取で確認できた場合だけ完全とする。接続先のない環境では実DBを読めない |
-| DB移行 | `db-introspect` → `plan-migration -version -write-version` → `migration-apply` | 差分の計算が `desired-schema` と `plan-migration` で二重（§13）。生成したアプリ自身の `migrate` サブコマンドは出荷CLIの生成物に接続していない（[ADR-0049](../adr/0049-native-versioned-migration-and-deployment-scope.md)、L5）。初版に続く版を**非空のDB**へ適用する経路は受入で固定した（追加列は nullable、NULLは `undecided` として読む） |
+| DB移行 | `db-introspect` → `plan-migration -version -write-version` → `migration-apply -workspace -version` | 差分の計算が `desired-schema` と `plan-migration` で二重（§13）。生成したアプリ自身の `migrate` サブコマンドは出荷CLIの生成物に接続していない（[ADR-0049](../adr/0049-native-versioned-migration-and-deployment-scope.md)、L5）。初版に続く版を**非空のDB**へ適用する経路は受入で固定した（追加列は nullable、NULLは `undecided` として読む） |
 | 生成 | `target -reader -rule -build`（`-target c` は実験） | 下げられる規則の種類が限られる（`positive`・宣言Operatorの `non-negative`・`within`・1レコード形の `at-most` と `at-least`・`tei.presence.is-present`／`is-absent`・`required-if`）。`relation-unique`・`no-overlap`・行集合比較（`tei.number.every-at-most`／`every-at-least`／存在量化子 `some-above`／`some-below`。制限は同じ行の列か定数。加えて1列だけを読む `every-non-negative`／`every-non-zero`／`some-zero`／`some-negative`。`every-non-negative` だけが `absent as zero` を読む。日付は `tei.day.every-not-before`／`every-not-after`／`some-before`／`some-after` が正規化した日で比較し、期限は同じ行の日付列か規則に書いた暦日、`every-*` は欠けた日を `open` として読む。presence は `tei.presence.every-present`／`every-absent`／`some-present`／`some-absent` が1列だけを読み、null は「値を持たない」と決め、未読は undecided のまま扱う。文字は `tei.text.every-non-empty`／`some-empty`（1列の空文字）と `tei.text.every-same-as`／`some-different-from`（同じ行の文字列か規則に書いた引用文字列との比較、`every-same-as` だけが `absent as empty` を読む）を扱う。真偽は `tei.truth.every-is-true`／`every-is-false`／`some-is-true`／`some-is-false` が1列だけを読み、`every-is-true` だけが `absent as false` を読む。範囲は `tei.number.every-within`／`some-outside` が同じ行の値と下限・上限（列か定数）を読み、下限が上限を超える行は仕様の誤りとして拒否する。任意型は `tei.any.every-same-as`／`every-different-from`／`some-same-as`／`some-different-from` が、値が読まれた型ごとの正規形で比較し、型が違えば同じ文字でも別の値として扱う。`any` 入力の値は属性の宣言型で型付けし、宣言型の無い例のセルだけが引用で型を述べる）は `-rule` で名指したときに下げる。readerを明示して `-rule` を省略した既定選択では、readerを先に解決して、そのreaderが覆うrelationの規則を選択に含め、覆えない規則だけ理由付きで `skippedRules` に残す。readerを明示しない既定選択では、relationを覆うreaderが決まらないため `skippedRules` に残す。`-rule` を省略した既定選択では、下げなかった規則と理由を `skippedRules` として返す（名指しした規則はエラーのまま）。`tei artifacts` の生成種類への統合（L2）は未実施。Queryの変更が生成readerを変えることと、宣言した `at-most`／`at-least` Operator の比較が値と答えの両方で画面に出ることは、受入で固定した |
 | 実行 | 生成バイナリの `-serve`（実行時に `tei` は介在しない） | 待受成功後の実アドレス通知は[#8620](https://github.com/hat47x/tei-platform/pull/8620)で統合済み。`/evaluate` はHTTP本文の1レコードを受ける |
 | 確認 | 生成画面と `view` の答えを、Seedから手で決めた期待と照合する | 生成画面の coverage は、共有判定（`internal/driver`。宣言SQLとrelation storageの照合）と、同じread-only・反復可能読み取りトランザクションでの物理検査（plain table・継承なし・RLSなし・宣言列一致）の両方が通ったときだけ `complete` とする。`complete` のときだけ関係全体の答えに使える。**`relation-unique`・`no-overlap`・行集合比較は名指したときだけ生成し、生成アプリの `/relations` と画面の「relation as a whole」表で answer・理由・about を出す**（readerを明示した既定選択では選択に含まれ、`skippedRules` から消える。readerを明示しない既定選択では理由付きで残る）。行集合比較のうち未対応の演算子は残る。追加した単項4形は生成アプリの実DB結果と手書き期待を照合した段階で、`tei view` との相互照合は未実施。実Chromeの表示、Ownerの業務意味受理、本番配備は範囲外。自動の受入は [`cmd/tei/stock_ledger_cli_cycle_real_db_test.go`](../../cmd/tei/stock_ledger_cli_cycle_real_db_test.go) が実PostgreSQLで毎回走らせる（実Chromeではない） |
@@ -282,17 +282,17 @@ build情報にコミットが無い場合（`-buildvcs=false`、checkout外で�
 
 ## 13. 移行の表し方を一つにする（2026-12-06、#7154）
 
-移行を表す経路が三つあった。**どれが正本か**を決め、他の二つをその投影として扱う。
+移行を表す経路が三つあった。正本は[ADR-0049](../adr/0049-native-versioned-migration-and-deployment-scope.md)の決定1に従い、Sourceに宣言した版だけとする。この節は当初、計画のJSONを正本としていたが、同ADRに合わせて2026-12-26に改めた。
 
 | 経路 | 何を出すか | 位置づけ |
 | --- | --- | --- |
 | `desired-schema -format sql` | 空の観測との差分から CREATE 文 | **初回作成の投影**。適用はしない。0→1 の一方向だけを扱うので「移行」ではない |
-| `plan-migration` | 実DBの観測との差分から migration Definition（JSON） | **正本**。差分・fingerprint・段・文を持つ。`-actual` の観測に基づく |
-| Source に宣言した移行 | `migration-fingerprint`／`database-reconcile` が読む | **宣言された意図の正本**。計画はこの意図と実DBの観測から作る |
+| `plan-migration` | 実DBの観測との差分から、Sourceの版（`-write-version`）か migration Definition（JSON） | **版の下書き**。書いた版は人が読んで直す。`-actual` の観測に基づく |
+| Source に宣言した版 | `migration-apply -version`、`migration-fingerprint`、`database-reconcile`、生成アプリの `migrate` が読む | **正本**。適用の入力になる |
 
-`migration-apply` が実行するのは `plan-migration` の Definition だけである。`desired-schema` の SQL を直接流す経路は初回作成に限り、適用の経路ではない。手順書の `psql` へ流す記述は初回作成の説明として読む。
+`migration-apply` は、`-workspace` と `-version` で名指しした版を適用する。計画のJSONを適用する `-plan` も残っているが、ADR-0049は計画のJSONを適用の入力にしないと決めている。`desired-schema` の SQL を直接流す経路は初回作成に限り、適用の経路ではない。手順書の `psql` へ流す記述は初回作成の説明として読む。
 
-**適用の一経路。** `migration.ApplyPostgresWithFreshObservation` が適用直前の再観測を行い、観測を踏まえた描画が計画の文と一致することを要求する。`migration-apply` はこの検査を緩めない。**適用の経路を増やすときは、この検査を通すこと**を条件にする。
+**適用の前の検査。** 版を適用する入口ごとに何を確かめるかは、[データモデルと物理DBの往復](DATA_MODEL_PHYSICAL_DB_ROUNDTRIP_2026-12.md)の§5.2を正本とする。`-plan` の経路だけは、`migration.ApplyPostgresWithFreshObservation` が適用直前に観測し直し、描き直した文が計画の文と一致することを求める。**適用の入口を増やすときは、§5.2の表に列を足し、ADR-0049が求める検査を通すこと**を条件にする。
 
 **未解決。** 三つの経路が同じ差分区間を別々に計算している事実は残る。一本化には、初回作成を `plan-migration` の特殊形として表すか、`desired-schema` を「観測が空であることを要求する plan」へ寄せるかの判断が要る。この節は**どれが正本か**を決めただけで、計算の重複は解いていない。
 

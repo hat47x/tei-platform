@@ -107,7 +107,7 @@ func TestDeclaredCreateStoresThePageValuesThroughTheHost(t *testing.T) {
 		{name: "empty required item", body: strings.Replace(full, "O-1", "", 1), status: 422, code: "INVALID_REQUEST", message: "owner"},
 		{name: "a stated offset", body: strings.Replace(full, "T10:00", "T10:00:00+09:00", 1), status: 200, stored: `" a\nb " due=2027-01-31 met=2027-01-31T10:00:00+09:00`},
 		{name: "a time the zone repeats", body: strings.Replace(full, "2027-01-31T10:00", "2026-11-01T01:30", 1), status: 422, code: "INVALID_COMMAND_INPUT", message: "met"},
-		{name: "no such day", body: strings.Replace(full, "01-31", "02-30", 1), status: 400, code: "INVALID_COMMAND_INPUT", message: "2027-02-30"},
+		{name: "no such day", body: strings.Replace(full, "01-31", "02-30", 1), status: 400, code: "INVALID_COMMAND_INPUT", message: "due: "},
 		{name: "no JSON", body: "contact_id=C-1", status: 400, code: "INVALID_REQUEST"},
 		{name: "the update of the same page", body: full, capability: "crm.contact_update", status: 422, code: "COMMAND_NOT_DECLARED"},
 		{name: "not permitted", body: full, authorizer: refuseCommand{}, status: 403, code: "COMMAND_UNAUTHORIZED"},
@@ -145,6 +145,9 @@ func TestDeclaredCreateStoresThePageValuesThroughTheHost(t *testing.T) {
 				var answer DeclaredUpdateAnswer
 				if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil {
 					t.Fatal(err)
+				}
+				if strings.Contains(answer.Message, "p_") {
+					t.Errorf("answer %+v names an input the page does not show", answer)
 				}
 				if answer.Code != tc.code || !strings.Contains(answer.Message, tc.message) || (answer.Status == "applied") != (tc.status == 200) {
 					t.Fatalf("answer %+v, want code %q naming %q", answer, tc.code, tc.message)

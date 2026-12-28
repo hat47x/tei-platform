@@ -213,8 +213,9 @@ func refuseAmbiguousUpdate(world ir.World, applicationID core.CanonicalID, opera
 // route and Host put the request field names (the attribute-local names) into
 // the Command input map. If a Capability input is named after another
 // attribute, or is not a Key or client-mutable field at all, the Command can
-// write an attribute different from the one the caller stated (including its
-// expected value). Refusing at derivation keeps the request field, its bound
+// write an attribute different from the one the caller stated. The Host still
+// compares the expected value with the stated attribute, so that comparison
+// matches and does not reveal the write to the other one. Refusing at derivation keeps the request field, its bound
 // attribute, and the Capability parameter one identity. It is called for the
 // record Pattern, which decides the column written, and for the http-api one.
 func validateUpdateCapabilityInputs(world ir.World, operationID core.CanonicalID, capabilityID string, bindings []application.CommandInputBinding, out DeclaredUpdate, propertyAttributes map[string]core.CanonicalID) error {
