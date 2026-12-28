@@ -482,14 +482,14 @@ func apiForContract(world ir.World, applicationID core.CanonicalID, contract Ope
 		if contract.Transition == nil {
 			requestRequired = append(requestRequired, DeclaredUpdateExpectedField)
 		}
-		if operationDeclaresVersion(world, core.CanonicalID(contract.Target)) {
-			requestProperties[DeclaredUpdateExpectedVersionField] = map[string]any{
-				"type":        "string",
-				"description": "the business row version read before this update",
-				"x-tei-role":  "read-version",
-			}
-			requestRequired = append(requestRequired, DeclaredUpdateExpectedVersionField)
+	}
+	if (contract.Kind == "update" || contract.Kind == "save_collection") && operationDeclaresVersion(world, core.CanonicalID(contract.Target)) {
+		requestProperties[DeclaredUpdateExpectedVersionField] = map[string]any{
+			"type":        "string",
+			"description": "the business row version read before this update",
+			"x-tei-role":  "read-version",
 		}
+		requestRequired = append(requestRequired, DeclaredUpdateExpectedVersionField)
 	}
 	// A declared digest guard is a required input the contract names without
 	// making it an attribute. It travels as a string so a caller cannot send a

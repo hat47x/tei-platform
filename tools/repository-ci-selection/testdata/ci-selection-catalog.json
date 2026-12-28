@@ -695,6 +695,7 @@
       "tests": [
         "TestABlankPaddedDetailKeyFindsItsStoredRow",
         "TestADetailSaveAdvancesTheDeclaredVersions",
+        "TestADetailSaveKeepsAnImmutableValue",
         "TestAMomentDigestsTheSameAcrossProvidersAndSessions",
         "TestAOneRowWriteLocksTheHeaderWhoseLinesAreCompared",
         "TestASingleRowWriteOwnsTheDeclaredVersion",
@@ -1916,6 +1917,7 @@
       "TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether",
       "TestADestructiveVersionFromAnEmptyDatabaseNeedsNoNaming",
       "TestADetailSaveAdvancesTheDeclaredVersions",
+      "TestADetailSaveKeepsAnImmutableValue",
       "TestADuplicatePersistenceMappingIsRefusedBeforeTheCoverageIsQualified",
       "TestADuplicateRelationStorageDeclarationIsRefusedBeforeTheCoverage",
       "TestADuplicateSQLRealizationIsRefusedAtLoad",
@@ -1987,6 +1989,7 @@
       "TestARowScopedTypedAbsentMappingDecidesRealPostgresRows",
       "TestARowScopedTypedTextRuleDecidesRealPostgresRows",
       "TestASecondRelationStorageBlockIsRefusedAtLoad",
+      "TestASingleRowUpdateRefusesAnImmutableAttribute",
       "TestASingleRowWriteOwnsTheDeclaredVersion",
       "TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath",
       "TestAStorageEntryWithNoComponentsIsRefusedAtParse",

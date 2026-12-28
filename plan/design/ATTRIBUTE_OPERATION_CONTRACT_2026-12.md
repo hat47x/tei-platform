@@ -111,7 +111,7 @@ sequenceDiagram
 
   保存集合の要求と、すべての応答は、相手側のサーバーの行と同じ書き方である。識別子は、保存する列が整数でも、どの行でも文字列とする。`expected` は読んだ文字列をそのまま送るので、この書き方の対象にしない（§3.3）。文書では書けず、Hostが断るものは、64ビットを超える整数、宣言の桁を超える小数、7桁以上の秒である。この規則は [#1127](https://github.com/hat47x/tei-platform/issues/1127#issuecomment-8088084215) で決めた。
 - **対象外**：`json` の列（画面は従来どおり `maxlength` で止めるので、絵文字などを短く数える）、文字の列に置いた数や時刻の長さ（DBが断る）、PostgreSQL以外のDB、明細の集合。
-- **「読んだ時の値」の渡し方**は、型付きの `ExpectedState` と予約名 `expected:<属性>`（完全名・局所名）の3通りある。どれで渡しても②の答えは同じである。型付きと予約名が同じ項目で食い違えば断る。この値は、書く時に保存済みの行とも比べるので、違う値を渡して長さと桁の検査を外しても書き込まれない。省くのは検査だけで、書込みは省かない。同じ値を送っても版は進む。
+- **「読んだ時の値」の渡し方**は、型付きの `ExpectedState` と予約名 `expected:<属性>`（完全名・局所名）の3通りある。どれで渡しても②の答えは同じである。型付きと予約名が同じ項目で食い違えば断る。この値は、書く時に保存済みの行とも比べるので、違う値を渡して長さと桁の検査を外しても書き込まれない。省くのは検査だけである。送った値がすべて保存値と同じ時に書くかどうかと、版の進み方は、[標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)の2.1が決める。
 - **試験**：`TestTheSharedValueCheck`（値ごとの期待。①が②より狭くないことも見る）、`TestAnInputIsHeldToTheDeclaredLengthOfItsAttribute`（2つの長さ）、`TestAnUpdateChecksOnlyAChangedValueAgainstItsColumn`（更新で見る範囲）、`TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres`（渡し方）、`TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues`（保存される値）。
 
 ### 3.3 書く値・比べる値・表示・同値／不変（2026-12-26 統合）
