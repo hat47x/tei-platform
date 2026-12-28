@@ -67,7 +67,7 @@
 | 構成の不足 | `HOST_NOT_CONFIGURED`、`COMMAND_EXECUTOR_UNAVAILABLE`、`COMMAND_AUTHORIZER_UNAVAILABLE`、`COMMAND_PERIOD_STATE_UNAVAILABLE`、`COMMAND_NOT_DECLARED`、`COMMAND_DATASOURCE_READ_ONLY`、`WRITER_MISMATCH`、`ENVIRONMENT_PREREQUISITE_MISMATCH`、`RECEIPT_UNAVAILABLE` | 利用者には直せない。運用の担当者に知らせる | なし |
 | 上のどれでもない | 一覧にある残りのコード。`HOST_REFUSED`は、ログイン切れと権限の拒否の両方で出る | 理由を決めつけず、運用の担当者に知らせる | なし |
 
-- **結果を照会できる画面では、照会が先である。** 通信の再送で、先に届いた同じ保存が書いたかもしれない。要求の誤りだけで決まる拒否を除き、まず保存の結果を照会し、記録がないと分かってから、この表の行動を示す。
+- **結果を照会できる画面では、照会が先である。** 通信の再送で、先に届いた同じ保存が書いたかもしれない。要求の誤りだけで決まる拒否を除き、まず保存の結果を照会し、記録がないと分かってから、この表の行動を示す。照会の手段がない画面（[#9399](https://github.com/hat47x/tei-platform/pull/9399)の新規入力の画面など）では、保存済みかを読み直して確かめることを、この表の行動より先に案内する。
 - `COMMAND_PERIOD_STATE_UNAVAILABLE`は、名前は「いまは確かめられない」と似ているが、締めの状態を読む先が構成されていないという意味である。時間をおいても直らない。
 - 値の長さ・桁・文字の誤りは、宣言から分かるものを、書く前の検査で断るのが先である。その場合は「入力の誤り」になり、項目も示せる。保存先まで届いたものは、制約の違反と同じコードになる（[#9501](https://github.com/hat47x/tei-platform/pull/9501)）ので、行を分けない。
 
