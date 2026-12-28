@@ -138,7 +138,7 @@ func TestDeclaredCreateStoresThePageValuesThroughTheHost(t *testing.T) {
 			}
 			w := httptest.NewRecorder()
 			host.ServeHTTP(w, httptest.NewRequest("POST", "/contacts", strings.NewReader(tc.body)))
-			if w.Code != tc.status || strings.Contains(w.Body.String(), "rule-17") {
+			if w.Code != tc.status || strings.Contains(w.Body.String(), "rule-17") || strings.Contains(w.Body.String(), "2027-02-30") || strings.Contains(w.Body.String(), "2026-11-01") || strings.Contains(w.Body.String(), "p_due") {
 				t.Fatalf("answer %d %s, want %d", w.Code, w.Body, tc.status)
 			}
 			if tc.code != "" || tc.status == 200 {

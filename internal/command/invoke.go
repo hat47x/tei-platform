@@ -352,7 +352,7 @@ func (i Invoker) Invoke(ctx context.Context, request Request) (Result, error) {
 		} else if *request.ExpectedVersion != *expectedVersion {
 			return Result{}, &ExecutionError{
 				Code:    "INVALID_COMMAND_INPUT",
-				Message: fmt.Sprintf("the business version is stated both in Request.ExpectedVersion (%q) and as a reserved input name (%q); the mismatch is refused", *request.ExpectedVersion, *expectedVersion),
+				Message: "the business version is stated with different values in Request.ExpectedVersion and as a reserved input name; the mismatch is refused",
 			}
 		}
 	}
