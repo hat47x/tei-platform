@@ -8,8 +8,27 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
+
+var (
+	sharedBuildCacheOnce sync.Once
+	sharedBuildCacheRoot string
+	sharedBuildCacheErr  error
+)
+
+// sharedBuildCache returns a writable cache root reused by every generated
+// module build in this process. Reusing GOCACHE and GOMODCACHE compiles
+// modernc.org/sqlite and downloads its module once instead of once per
+// generated application. The directory is created here rather than inherited
+// from GOMODCACHE: an inherited cache may be unwritable.
+func sharedBuildCache() (string, error) {
+	sharedBuildCacheOnce.Do(func() {
+		sharedBuildCacheRoot, sharedBuildCacheErr = os.MkdirTemp("", "tei-appgen-shared-cache-")
+	})
+	return sharedBuildCacheRoot, sharedBuildCacheErr
+}
 
 // BuildResult holds build artifact metadata including performance timing.
 type BuildResult struct {
@@ -34,20 +53,27 @@ func Build(workspaceRoot, appID, sourceDir, outputPath, platform string) (*Build
 func BuildModule(sourceDir, outputPath, platform string) (*BuildResult, error) {
 	buildStart := time.Now()
 
-	goCache := filepath.Join(sourceDir, ".gocache")
+	sharedCache, err := sharedBuildCache()
+	if err != nil {
+		return nil, fmt.Errorf("shared build cache: %w", err)
+	}
+	goCache := filepath.Join(sharedCache, "gocache")
 	goTmp := filepath.Join(sourceDir, ".gotmp")
-	goModCache := filepath.Join(sourceDir, ".gomodcache")
+	goModCache := filepath.Join(sharedCache, "gomodcache")
 	for _, dir := range []string{goCache, goTmp, goModCache} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, fmt.Errorf("mkdir %s: %w", dir, err)
 		}
 	}
 
-	// The generated module needs a writable module cache of its own. The
-	// inherited GOMODCACHE can be unwritable (a shared Windows cache), and the
-	// checksum database then fails the tidy step even though this tool's own
-	// build succeeded. GOFLAGS=-mod=mod lets tidy update the generated go.mod,
-	// and GONOSUMDB/GOSUMDB keep the generated module from reaching the network.
+	// The generated module needs a writable module cache. The inherited
+	// GOMODCACHE can be unwritable (a shared Windows cache), and the checksum
+	// database then fails the tidy step even though this tool's own build
+	// succeeded. This process creates its own shared cache root once
+	// (sharedBuildCache), so every generated application in the process reuses
+	// the downloaded module and the compiled modernc.org/sqlite. GOFLAGS=-mod=mod
+	// lets tidy update the generated go.mod, and GONOSUMDB/GOSUMDB keep the
+	// generated module from reaching the network.
 	buildEnv := append(buildEnv(),
 		"GOCACHE="+goCache,
 		"GOTMPDIR="+goTmp,
@@ -56,12 +82,12 @@ func BuildModule(sourceDir, outputPath, platform string) (*BuildResult, error) {
 		"GONOSUMDB=*",
 		"GOSUMDB=off")
 
-	// `go mod tidy` resolves the generated module's dependencies. The module
-	// cache is private to the generated tree (an inherited shared cache can be
-	// unwritable), so tidy downloads what it needs. A transient proxy failure
-	// then turns a healthy tree into a red health run (observed: a TLS handshake
-	// timeout fetching modernc.org/sqlite). Retry a bounded number of times; a
-	// genuine resolution error still fails after the last attempt.
+	// `go mod tidy` resolves the generated module's dependencies. The shared
+	// module cache starts empty, so the first tidy in the process downloads what
+	// it needs; later builds reuse it. A transient proxy failure on that first
+	// download turns a healthy tree into a red health run (observed: a TLS
+	// handshake timeout fetching modernc.org/sqlite). Retry a bounded number of
+	// times; a genuine resolution error still fails after the last attempt.
 	if err := runTidy(sourceDir, buildEnv); err != nil {
 		return nil, err
 	}
