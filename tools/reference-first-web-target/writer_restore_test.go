@@ -18,10 +18,16 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 	if db == "directory" {
 		key = "TEI_DIRECTORY"
 	}
+	if db == "identity" {
+		key = "TEI_IDENTITY_FIXTURE"
+	}
 	filename := "/tmp/" + name
 	args := []string{"exec", os.Getenv(key), "pg_dump", "-Fc", "-U", "postgres", "-d", db, "-f", filename}
 	if db == "directory" {
 		args = append(args, "-t", "public.directory_account")
+	}
+	if db == "identity" {
+		args = append(args, "-t", "public.writer_seal")
 	}
 	if load {
 		args = []string{"exec", os.Getenv(key), "pg_restore", "-1", "--clean", "--if-exists", "-U", "postgres", "-d", db, filename}
@@ -43,6 +49,10 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	if count < 9 || old != witness() || !strings.HasSuffix(prior, "|t") {
 		t.Fatal("missing enabled baseline")
 	}
+	epoch := os.Getenv("TEI_EPOCH") == "1"
+	if epoch {
+		restoreFixtureImage(t, false, "identity", "sealsBefore")
+	}
 	snapshotDirectory(t, false, "beforeBoth")
 	restoreFixtureImage(t, false, "directory", "account")
 	restoreFixtureImage(t, false, "witness", "prior")
@@ -56,11 +66,6 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	}
 	snapshotDirectory(t, false, "afterBoth")
 	restoreFixtureImage(t, false, "witness", "latest")
-	// Neither the clock nor the revision DB changed during the partial restore.
-	restoreFixtureImage(t, true, "directory", "account")
-	if directorySQL(t, row) != prior || directorySQL(t, clock) != current || witness() != current {
-		t.Fatal("partial restore not isolated")
-	}
 	sealMatch := func(subject string) bool {
 		var query string
 		if subject == "" {
@@ -74,23 +79,60 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		}
 		return directorySQL(t, query) == latest
 	}
-	if !sealMatch("") || sealMatch(subject) {
-		t.Fatal("expected isolated account mismatch")
+	if epoch {
+		if !sealMatch("") || !sealMatch(subject) {
+			t.Fatal("missing current seals")
+		}
+		restoreFixtureImage(t, false, "identity", "sealsAfter")
+		snapshotDirectory(t, true, "beforeBoth")
+		restoreFixtureImage(t, true, "witness", "prior")
+		restoreFixtureImage(t, true, "identity", "sealsBefore")
+		if directorySQL(t, row) != prior || directorySQL(t, clock) != old || witness() != old || !sealMatch("") || !sealMatch(subject) || onlineCount(t, "TEI_IDENTITY_FIXTURE") != count {
+			t.Fatal("all three restore images must agree on the enabled account")
+		}
+		w := p.authorities.primary.continuity
+		observed := func() string { w.mu.Lock(); defer w.mu.Unlock(); return fmt.Sprint(w.generation) }
+		if observed() != strings.Split(old, "|")[0] {
+			t.Fatal("edge was polled during restore")
+		}
+		t.Logf("all records restored: enabled account, clock, witness and both seals agree at %s; online=%d", observed(), count)
+		p.rejectStale(t, "disable", reject)
+		if observed() != strings.Split(current, "|")[0] {
+			t.Fatal("commit notification did not survive restore")
+		}
+		if _, ok := p.authorities.primary.begin(t.Context(), os.Getenv("TEI_OIDC_ISSUER")); ok {
+			t.Fatal("stale image allowed login")
+		}
+		t.Logf("live edge drained committed generation %s; stale login start refused", observed())
+		// Loss of the live connection cannot transfer old tickets to a new one.
+		w.close()
+		p.rejectStale(t, "combined", reject)
+		t.Log("subscription closed: three untouched contexts refused")
+		restoreFixtureImage(t, true, "identity", "sealsAfter")
+	} else {
+		// Neither the clock nor the revision DB changed during the partial restore.
+		restoreFixtureImage(t, true, "directory", "account")
+		if directorySQL(t, row) != prior || directorySQL(t, clock) != current || witness() != current {
+			t.Fatal("partial restore not isolated")
+		}
+		if !sealMatch("") || sealMatch(subject) {
+			t.Fatal("expected isolated account mismatch")
+		}
+		t.Logf("partial restore: account=%s, clock and witness=%s, only account seal differs", prior, strings.Split(current, "|")[0])
+		p.rejectStale(t, "disable", reject)
+		// Restore both databases to the same old revision while all browser
+		// sessions in the next group have made zero requests since listing.
+		snapshotDirectory(t, true, "beforeBoth")
+		restoreFixtureImage(t, true, "witness", "prior")
+		if directorySQL(t, row) != prior || directorySQL(t, clock) != old || witness() != old || sealMatch("") || sealMatch(subject) {
+			t.Fatal("joint rollback not reproduced")
+		}
+		if _, ok := p.authorities.primary.begin(t.Context(), os.Getenv("TEI_OIDC_ISSUER")); ok {
+			t.Fatal("joint rollback allowed login start")
+		}
+		t.Logf("joint restore: clock and witness=%s, identity seals remain at %s, login start refused", strings.Split(old, "|")[0], strings.Split(current, "|")[0])
+		p.rejectStale(t, "combined", reject)
 	}
-	t.Logf("partial restore: account=%s, clock and witness=%s, only account seal differs", prior, strings.Split(current, "|")[0])
-	p.rejectStale(t, "disable", reject)
-	// Restore both databases to the same old revision while all browser
-	// sessions in the next group have made zero requests since listing.
-	snapshotDirectory(t, true, "beforeBoth")
-	restoreFixtureImage(t, true, "witness", "prior")
-	if directorySQL(t, row) != prior || directorySQL(t, clock) != old || witness() != old || sealMatch("") || sealMatch(subject) {
-		t.Fatal("joint rollback not reproduced")
-	}
-	if _, ok := p.authorities.primary.begin(t.Context(), os.Getenv("TEI_OIDC_ISSUER")); ok {
-		t.Fatal("joint rollback allowed login start")
-	}
-	t.Logf("joint restore: clock and witness=%s, identity seals remain at %s, login start refused", strings.Split(old, "|")[0], strings.Split(current, "|")[0])
-	p.rejectStale(t, "combined", reject)
 	restoreFixtureImage(t, true, "witness", "latest")
 	snapshotDirectory(t, true, "afterBoth")
 	if directorySQL(t, row) != disabled || directorySQL(t, clock) != current || witness() != current || !sealMatch("") || !sealMatch(subject) {

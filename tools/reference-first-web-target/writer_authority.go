@@ -16,11 +16,12 @@ import (
 // One issuer per configured identity database/realm. The directory key is
 // (issuer, verified subject). No caller-provided account, sid or database.
 type writerAuthority struct {
+	continuity                         *writerContinuity
 	identity, directory, peer, witness string
 }
 
 func configuredAuthority(live bool) (*writerAuthority, error) {
-	a := &writerAuthority{os.Getenv("TEI_WRITER_IDENTITY_DSN"), os.Getenv("TEI_WRITER_DIRECTORY_DSN"), os.Getenv("TEI_WRITER_PEER_DSN"), os.Getenv("TEI_WRITER_WITNESS_DSN")}
+	a := &writerAuthority{new(writerContinuity), os.Getenv("TEI_WRITER_IDENTITY_DSN"), os.Getenv("TEI_WRITER_DIRECTORY_DSN"), os.Getenv("TEI_WRITER_PEER_DSN"), os.Getenv("TEI_WRITER_WITNESS_DSN")}
 	seen := map[string]bool{}
 	for _, dsn := range []string{a.identity, a.peer, a.directory, a.witness} {
 		if !live || strings.TrimSpace(dsn) == "" || seen[dsn] {
@@ -56,7 +57,7 @@ func (a *writerAuthority) current(ctx context.Context, issuer string, generation
 	return match, ok
 }
 
-func (a *writerAuthority) begin(ctx context.Context, issuer string) (int64, bool) {
+func (a *writerAuthority) login(ctx context.Context, issuer string) (int64, uint64, bool) {
 	var generation int64
 	var revision, origin string
 	var seal []byte
@@ -64,18 +65,32 @@ func (a *writerAuthority) begin(ctx context.Context, issuer string) (int64, bool
 	if !readAuthorityRow(ctx, a.directory, `SELECT generation,revision::text,identity_origin,retired,
  public.seal_state(to_jsonb(c)) FROM public.directory_clock c
  WHERE issuer=$1 AND NOT pg_is_in_recovery()`, []any{&generation, &revision, &origin, &retired, &seal}, issuer) || generation <= 0 {
-		return 0, false
+		return 0, 0, false
 	}
 	match, ok := a.current(ctx, issuer, generation, revision)
 	if !ok || !match {
-		return 0, false
+		return 0, 0, false
 	}
 	// Before the login redirect we know the issuer, but not the subject.
 	var s browserSession
 	s.principal.Issuer = issuer
 	first, second := observeMember(ctx, a.identity, s), observeMember(ctx, a.peer, s)
 	m, status := singleWriter(first, second)
-	return generation, status == 200 && (retired || first.reachable && second.reachable) && m.origin == origin && len(seal) > 0 && bytes.Equal(seal, m.clockSeal)
+	if status != 200 || (!retired && (!first.reachable || !second.reachable)) || m.origin != origin || len(seal) == 0 || !bytes.Equal(seal, m.clockSeal) {
+		return 0, 0, false
+	}
+	ticket, status := a.continuity.check(ctx, a.endpoint(first), m, generation, nil)
+	return generation, ticket, status == 200
+}
+func (a *writerAuthority) endpoint(first memberObservation) string {
+	if first.reachable && !first.standby {
+		return a.identity
+	}
+	return a.peer
+}
+func (a *writerAuthority) begin(ctx context.Context, issuer string) (int64, bool) {
+	generation, _, ok := a.login(ctx, issuer)
+	return generation, ok
 }
 
 type memberObservation struct {
@@ -150,5 +165,6 @@ func (a *writerAuthority) verify(ctx context.Context, s browserSession) int {
 	if !match {
 		return 401
 	}
-	return 200
+	_, status = a.continuity.check(ctx, a.endpoint(first), member, generation, &s)
+	return status
 }

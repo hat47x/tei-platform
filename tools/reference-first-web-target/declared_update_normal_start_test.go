@@ -2911,6 +2911,9 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 					phase = "two-writers"
 					if os.Getenv("TEI_RESTORE") == "1" {
 						phase = "account-only"
+						if os.Getenv("TEI_EPOCH") == "1" {
+							phase = "all-records"
+						}
 					}
 				case "enable":
 					phase = "recovered-old"
@@ -3135,6 +3138,7 @@ func (p *writerProbe) startOIDC(t *testing.T, configPath string) []byte {
 	var auth *writerAuthority
 	if p.authorities != nil {
 		auth = p.authorities.primary
+		t.Cleanup(auth.continuity.close)
 	}
 	handler, err := newAuthorityBrowser(cfg, origin, p.appURL, peer, live, &identityObserver{
 		authority: func(pair, direct int) {

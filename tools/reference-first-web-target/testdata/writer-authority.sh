@@ -34,6 +34,28 @@ CREATE TABLE writer_seal (issuer text, subject text, generation bigint, seal byt
  PRIMARY KEY(issuer,subject,generation));
 GRANT INSERT ON writer_seal TO mark_append;
 GRANT SELECT ON writer_seal TO writer_reader;
+-- Notifications live on a connected backend, outside the backup images.
+-- Carry no session IDs or account data. The receiver can only refuse.
+CREATE FUNCTION writer_notice() RETURNS trigger LANGUAGE plpgsql AS \$\$
+BEGIN
+ IF TG_TABLE_NAME='writer_seal' THEN
+   IF NEW.subject='' THEN
+     PERFORM pg_notify('tei_writer_cut','clock:'||NEW.generation||':'||encode(NEW.seal,'hex'));
+   END IF;
+ ELSIF TG_TABLE_NAME='offline_user_session' THEN
+   IF OLD.offline_flag='0' THEN
+     PERFORM pg_notify('tei_writer_cut','sid:'||encode(sha256(convert_to(OLD.user_session_id,'UTF8')),'hex'));
+   END IF;
+ ELSE
+   PERFORM pg_notify('tei_writer_cut','sub:'||encode(sha256(convert_to(NEW.id,'UTF8')),'hex'));
+ END IF;
+ RETURN NULL;
+END
+\$\$;
+CREATE TRIGGER writer_clock_notice AFTER INSERT ON writer_seal FOR EACH ROW EXECUTE FUNCTION writer_notice();
+CREATE TRIGGER writer_end_notice AFTER DELETE ON offline_user_session FOR EACH ROW EXECUTE FUNCTION writer_notice();
+CREATE TRIGGER writer_disable_notice AFTER UPDATE OF enabled ON user_entity FOR EACH ROW
+ WHEN (OLD.enabled AND NOT NEW.enabled) EXECUTE FUNCTION writer_notice();
 CREATE VIEW writer_online AS
  SELECT r.name AS realm, u.id AS subject, s.user_session_id AS sid
  FROM realm r JOIN user_entity u ON r.id=u.realm_id

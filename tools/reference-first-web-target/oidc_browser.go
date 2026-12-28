@@ -60,6 +60,9 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	if auth != nil {
+		defer auth.continuity.close()
+	}
 	handler, err := newAuthorityBrowser(cfg, *origin, *app, peer, *live, nil, auth)
 	if err != nil {
 		return err
@@ -71,11 +74,13 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 }
 
 type browserLogin struct {
+	ticket                              uint64
 	generation                          int64
 	expires                             time.Time
 	state, verifier, nonce, destination string
 }
 type browserSession struct {
+	ticket              uint64
 	generation          int64
 	loginID             string
 	expires, deadline   time.Time
@@ -130,7 +135,7 @@ func exchangeLogin(ctx context.Context, client *http.Client, cfg oidclogin.Confi
 	if err != nil || json.Unmarshal(raw, &claims) != nil || claims.Nonce != tx.nonce || claims.Azp != cfg.ClientID || !verified.ExpiresAt.After(now) {
 		return empty, invalid
 	}
-	return browserSession{generation: tx.generation, loginID: claims.SID, view: claims.View, expires: verified.ExpiresAt, deadline: now.Add(verified.ExpiresAt.Sub(now)), token: tokens.ID, access: tokens.Access, principal: webcomposition.Principal{ProviderID: cfg.ProviderID, Issuer: cfg.ExpectedIssuer, Subject: verified.Identity.Subject}}, nil
+	return browserSession{ticket: tx.ticket, generation: tx.generation, loginID: claims.SID, view: claims.View, expires: verified.ExpiresAt, deadline: now.Add(verified.ExpiresAt.Sub(now)), token: tokens.ID, access: tokens.Access, principal: webcomposition.Principal{ProviderID: cfg.ProviderID, Issuer: cfg.ExpectedIssuer, Subject: verified.Identity.Subject}}, nil
 }
 
 // Check the access token from the same code exchange against the configured
@@ -417,10 +422,11 @@ func newAuthorityBrowser(config declaredUpdateStartupConfig, origin, app, peer s
 				return
 			}
 			var generation int64
+			var ticket uint64
 			if auth != nil {
 				mu.Unlock()
 				var valid bool
-				generation, valid = auth.begin(r.Context(), cfg.ExpectedIssuer)
+				generation, ticket, valid = auth.login(r.Context(), cfg.ExpectedIssuer)
 				if !valid {
 					reject(503)
 					return
@@ -433,7 +439,7 @@ func newAuthorityBrowser(config declaredUpdateStartupConfig, origin, app, peer s
 				}
 			}
 			id := browserRandom()
-			tx := browserLogin{generation: generation, expires: now.Add(5 * time.Minute), nonce: browserRandom(), state: browserRandom(), verifier: browserRandom(), destination: "/"}
+			tx := browserLogin{ticket: ticket, generation: generation, expires: now.Add(5 * time.Minute), nonce: browserRandom(), state: browserRandom(), verifier: browserRandom(), destination: "/"}
 			if r.URL.RawQuery != "" {
 				tx.destination += "?" + r.URL.RawQuery
 			}
