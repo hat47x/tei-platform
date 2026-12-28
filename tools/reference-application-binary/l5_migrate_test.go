@@ -616,7 +616,7 @@ func TestL5MigrateStopsBeforeItRunsAnything(t *testing.T) {
 		{"destructive and not named", database(t, true, beforeDrop...), nil, "-allow-destructive " + drop},
 		{"another version named", database(t, true, beforeDrop...), []string{"-allow-destructive", first}, "-allow-destructive " + drop},
 		{"a later version is applied", database(t, true, `DELETE FROM tei_migration_history WHERE version = '`+first+`'`), nil, first + " is not applied"},
-		{"history of an unknown version", database(t, true, `INSERT INTO tei_migration_history VALUES ('20991231_001', 'sha256:0', '', 'native')`), nil, "20991231_001"},
+		{"history of an unknown version", database(t, true, `INSERT INTO tei_migration_history (version, checksum, applied_at, tool) VALUES ('20991231_001', 'sha256:0', '', 'native')`), nil, "20991231_001"},
 		{"an argument migrate does not take", database(t, true, beforeDrop...), []string{drop}, "does not take"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -654,7 +654,7 @@ func TestL5MigrateNamesATriggerAndStopsWhenTheHistoryChanged(t *testing.T) {
 	// The first version of an empty database needs no name, even a destructive one.
 	l5WriteMigration(t, versions, l5MigrationID, `CREATE TABLE orders (id TEXT PRIMARY KEY); DELETE FROM orders;`)
 	l5WriteMigration(t, versions, trigger, `CREATE TRIGGER g AFTER INSERT ON orders BEGIN DELETE FROM orders WHERE id <> NEW.id; END; INSERT INTO orders VALUES ('o2');`)
-	l5WriteMigration(t, versions, "20261211_003", `INSERT INTO tei_migration_history VALUES ('another', 'sha256:0', '', 'native');`)
+	l5WriteMigration(t, versions, "20261211_003", `INSERT INTO tei_migration_history (version, checksum, applied_at, tool) VALUES ('another', 'sha256:0', '', 'native');`)
 	l5WriteMigration(t, versions, "20261211_004", `CREATE TABLE late (id TEXT);`)
 	binary := l5Build(t, ws)
 	dsn := filepath.Join(t.TempDir(), "trigger.db")
@@ -695,5 +695,103 @@ func TestL5MigrateNamesATriggerAndStopsWhenTheHistoryChanged(t *testing.T) {
 	}
 	if out, _ := l5Run(t, binary, dsn, "migrate", "-allow-destructive", trigger); !strings.Contains(out, "20261211_004 was not applied") || orders() != "o2" {
 		t.Fatalf("the named trigger version did not run: orders %s, %s", orders(), out)
+	}
+
+	// Declared exclusive, a run still stops when the history changed, and the next
+	// one does not take over what it could omit.
+	dsn = filepath.Join(t.TempDir(), "exclusive.db")
+	if out, err := l5Run(t, binary, dsn, "migrate", "-exclusive"); err == nil || !strings.Contains(out, "20261211_004 was not applied") {
+		t.Fatalf("an exclusive run went on after the history changed: %v, %s", err, out)
+	}
+	exclusive, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer exclusive.Close()
+	if _, err := exclusive.Exec(`DELETE FROM tei_migration_history WHERE version <> '` + l5MigrationID + `'`); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := l5Run(t, binary, dsn, "migrate", "-exclusive"); err == nil || !strings.Contains(out, "-allow-destructive "+trigger) {
+		t.Fatalf("the next exclusive run took over the omission: %v, %s", err, out)
+	}
+}
+
+// SQLite can refuse the COMMIT itself: another connection still reads the
+// database, or a deferred foreign key has no parent. The run stops there, the
+// version leaves nothing behind, and a later migrate applies it once.
+func TestL5RefusedCommitLeavesTheVersionUnapplied(t *testing.T) {
+	if os.Getenv("GOOS") != "" || os.Getenv("GOARCH") != "" {
+		t.Skip("requires native generated-binary execution")
+	}
+	const second, third = "20261211_002", "20261211_003"
+	ws := l5SQLiteWorkspace(t)
+	versions := filepath.Join(ws, "databases", "sales-core", "migrations")
+	l5WriteMigration(t, versions, second, `CREATE TABLE line (order_id TEXT REFERENCES orders (id) DEFERRABLE INITIALLY DEFERRED); INSERT INTO line VALUES ('o1');`)
+	l5WriteMigration(t, versions, third, `CREATE TABLE late (id TEXT);`)
+	binary, firstOnly := l5Build(t, ws), l5Build(t, l5SQLiteWorkspace(t))
+
+	for _, tc := range []struct{ name, params, want string }{
+		{"another connection reads", "", "database is locked"},
+		{"a deferred foreign key has no parent", "?_pragma=foreign_keys(1)", "FOREIGN KEY constraint failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dsn := filepath.Join(t.TempDir(), "commit.db")
+			db, err := sql.Open("sqlite", dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			db.SetMaxOpenConns(1)
+			state := func() string {
+				t.Helper()
+				var tables, applied string
+				if err := db.QueryRow(`SELECT coalesce(group_concat(name), '') FROM (SELECT name FROM sqlite_master WHERE name IN ('orders', 'line', 'late') ORDER BY name)`).Scan(&tables); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.QueryRow(`SELECT coalesce(group_concat(version), '') FROM (SELECT version FROM tei_migration_history ORDER BY version)`).Scan(&applied); err != nil {
+					t.Fatal(err)
+				}
+				return tables + " / " + applied
+			}
+			// Bring the database to where only the first version is applied.
+			if out, err := l5Run(t, firstOnly, dsn, "migrate"); err != nil {
+				t.Fatalf("apply the first version: %v, %s", err, out)
+			}
+			reader, err := db.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reader.Rollback()
+			if tc.params == "" {
+				var n int
+				if err := reader.QueryRow(`SELECT count(*) FROM orders`).Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, err := l5Run(t, binary, "file:"+filepath.ToSlash(dsn)+tc.params, "migrate")
+			t.Logf("migrate said: %s", out)
+			if err == nil || !strings.Contains(out, "commit migration "+second) || !strings.Contains(out, tc.want) {
+				t.Fatalf("err = %v, want a failed commit of %s that says %q:\n%s", err, second, tc.want, out)
+			}
+			reader.Rollback()
+			if got, want := state(), "orders / "+l5MigrationID; got != want {
+				t.Fatalf("after the refused commit: %s, want %s", got, want)
+			}
+
+			// With the cause gone, the same binary applies what is left.
+			if _, err := db.Exec(`INSERT INTO orders VALUES ('o1')`); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := l5Run(t, binary, "file:"+filepath.ToSlash(dsn)+tc.params, "migrate"); err != nil {
+				t.Fatalf("migrate again: %v, %s", err, out)
+			}
+			if got, want := state(), "late,line,orders / "+strings.Join([]string{l5MigrationID, second, third}, ","); got != want {
+				t.Fatalf("after migrating again: %s, want %s", got, want)
+			}
+			var lines int
+			if err := db.QueryRow(`SELECT count(*) FROM line`).Scan(&lines); err != nil || lines != 1 {
+				t.Fatalf("the second version left %d rows, want 1: %v", lines, err)
+			}
+		})
 	}
 }
