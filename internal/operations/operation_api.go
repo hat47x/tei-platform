@@ -35,18 +35,17 @@ const OperationAPISchemaVersion = "tei.operations.operation-api/v0"
 const OperationAPIOpenAPIVersion = "3.1.0"
 
 // OperationAPITransportBindingNotDerived is the value x-tei-transport.binding
-// carries today. The contract declares what an operation takes and answers, not
-// how a caller reaches it: no path, verb, media type or security scheme is
-// declared anywhere the derivation can read, so none is invented here.
+// carries for an operation whose command declares no `bind http-api`: no route is
+// invented for it.
 const OperationAPITransportBindingNotDerived = "not-derived"
 
 // OperationAPI is the OpenAPI-shaped projection of one operation contract.
 //
 // It answers "what does this operation take and give back, in a form an external
-// client generator can read" and it answers nothing about where that operation is
-// published. `paths` is therefore always the empty object and `x-tei-transport`
-// says why: a document that carried an invented `POST /orders/{id}` would be read
-// as a deployed endpoint and as permission to call it.
+// client generator can read". `paths` holds the route its command declares and is
+// the empty object without one, and `x-tei-transport` says which: a document that
+// carried an invented `POST /orders/{id}` would be read as a deployed endpoint and
+// as permission to call it.
 //
 // The parts that ARE derived are the request and response schemas: each contract
 // field is turned into a JSON Schema from the semantic type the World declares,
@@ -66,7 +65,7 @@ type OperationAPI struct {
 	// verbatim, so a reader never has to look up the contract to know what kind
 	// of operation this is or which capability is bound to it.
 	XTeiOperation APIOperationRef `json:"x-tei-operation"`
-	// XTeiTransport states that no route is derived, with the reason. It is
+	// XTeiTransport states whether a route is declared, with the reason. It is
 	// present on every document so an empty `paths` object is never read as
 	// "this operation is published nowhere" or "it takes no input".
 	XTeiTransport APITransport `json:"x-tei-transport"`
