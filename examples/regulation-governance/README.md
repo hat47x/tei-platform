@@ -251,6 +251,7 @@ go test ./cmd/tei -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProd
 - **評価に使う6つの真偽値は、Contract Query のSQLが現在の日付・対象・組織の入力から
   導く。** 保存列ではなく、決定表はその結果だけを読む。読めない事実はNULLとして
   返り、決定表は `undecided` を返す（falseに丸めない）。
+- 規程の終了日（`effective_to`）がNULLなら期限を設けませんが、期限付き例外の終了日（`valid_to`）がNULLでも無期限とはみなしません。
 - 実測は2系統あり、**使用したPostgreSQLの版が違う**ことを区別して記録します:
   - ローカル受入: 2026-12-09、ハーネスのローカル使い捨てPostgreSQL（**17.12**）で **PASS**。
   - CI受入: `.github/workflows/tei-regulation-governance-postgres-ci.yml` が同じDB名・DSNで

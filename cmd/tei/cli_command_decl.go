@@ -515,7 +515,7 @@ var (
 		Name:          "decide",
 		Effect:        "read-only",
 		Required:      []string{"-workspace", "-operator"},
-		Optional:      []string{"-values", "-records", "-format"},
+		Optional:      []string{"-values", "-record", "-records", "-feed", "-format"},
 		Output:        "text; json when -format json; a Markdown page of one record's answer when -format markdown",
 		SchemaVersion: decideResponseSchemaVersion,
 		JSONContract:  "enveloped",
