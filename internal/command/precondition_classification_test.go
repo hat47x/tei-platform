@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 
 	"tei/internal/core"
@@ -139,6 +140,9 @@ func TestInvalidExpectedPreconditionsAreInvalidCommandInputs(t *testing.T) {
 			}
 			if execution.Code != "INVALID_COMMAND_INPUT" {
 				t.Fatalf("code=%s, want INVALID_COMMAND_INPUT; message=%s", execution.Code, execution.Message)
+			}
+			if strings.Contains(execution.Message, badVersion) {
+				t.Fatalf("message=%s repeats the value", execution.Message)
 			}
 			if execution.Kind() != failure.BusinessRejection {
 				t.Fatalf("kind=%v, want business rejection", execution.Kind())

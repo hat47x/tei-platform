@@ -38,6 +38,13 @@ func l5SQLiteWorkspace(t *testing.T) string {
 	if err := os.RemoveAll(migrationsDir); err != nil {
 		t.Fatalf("drop the PostgreSQL migrations: %v", err)
 	}
+	// The versions of these tests make small tables of their own, not the ones the
+	// reference mappings state, and the generator compares the two.
+	for _, dir := range []string{"persistence", "relation-storage"} {
+		if err := os.RemoveAll(filepath.Join(dst, "databases", "sales-core", dir)); err != nil {
+			t.Fatalf("drop the mappings: %v", err)
+		}
+	}
 	l5WriteMigration(t, migrationsDir, l5MigrationID, `CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY);`)
 	return dst
 }

@@ -297,9 +297,9 @@ func checkInput(world ir.World, effect *CommandEffect, attributeID, typeRef core
 	stored, refusal := operations.CheckInputValue(primitiveTypeOf(typeRef, types), column, required && !unchanged, value)
 	switch {
 	case refusal != nil:
-		return value, false, refusalSentence(refusal.Code, value, column)
+		return value, false, refusalSentence(refusal.Code, column)
 	case stored == nil && !create:
-		return value, false, refusalSentence(operations.InputValueRequired, value, column)
+		return value, false, refusalSentence(operations.InputValueRequired, column)
 	case stored == nil:
 		return value, true, ""
 	case !create:
@@ -308,29 +308,31 @@ func checkInput(world ir.World, effect *CommandEffect, attributeID, typeRef core
 	return *stored, false, ""
 }
 
-func refusalSentence(code operations.InputValueRefusalCode, value string, column *persistence.ColumnMapping) string {
+// refusalSentence never repeats the value: an entrance returns it to the caller,
+// and nothing in the model says which values are secret.
+func refusalSentence(code operations.InputValueRefusalCode, column *persistence.ColumnMapping) string {
 	switch code {
 	case operations.InputValueRequired, operations.InputValueNotNullable:
 		return "値が空です"
 	case operations.InputValueTooLong:
-		return fmt.Sprintf("%sは%d文字を超えています", value, *column.MaxLength)
+		return fmt.Sprintf("%d文字を超えています", *column.MaxLength)
 	case operations.InputValueDoesNotFit:
 		precision, scale, _ := column.DecimalWidth()
-		return fmt.Sprintf("%sは全体%d桁・小数%d桁に収まりません", value, precision, scale)
+		return fmt.Sprintf("全体%d桁・小数%d桁に収まりません", precision, scale)
 	case operations.InputValueNotAnInteger:
-		return value + "は整数ではありません"
+		return "整数ではありません"
 	case operations.InputValueNotANumber:
-		return value + "は数値ではありません"
+		return "数値ではありません"
 	case operations.InputValueNotABoolean:
-		return value + "はtrue/falseではありません"
+		return "true/falseではありません"
 	case operations.InputValueNotADate:
-		return value + "はYYYY-MM-DDではありません"
+		return "YYYY-MM-DDではありません"
 	case operations.InputValueNotAMoment:
-		return value + "はオフセット付きの日時（RFC3339、秒の小数は6桁まで）ではありません"
+		return "オフセット付きの日時（RFC3339、秒の小数は6桁まで）ではありません"
 	case operations.InputValueNotATime:
-		return value + "はHH:MMではありません"
+		return "HH:MMではありません"
 	}
-	return value + "は使えない値です"
+	return "使えない値です"
 }
 
 // inputColumn finds the one column the effect stores an input in. Two mappings

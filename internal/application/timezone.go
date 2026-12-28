@@ -38,10 +38,10 @@ func InstantIn(zone, value string) (string, error) {
 	}
 	switch len(found) {
 	case 0:
-		return "", fmt.Errorf("%sは%sに存在しない時刻です", value, zone)
+		return "", fmt.Errorf("%sに存在しない時刻です", zone)
 	case 1:
 		return found[0].Format(time.RFC3339Nano), nil
 	default:
-		return "", fmt.Errorf("%sは%sに2回あり、どちらの時刻か決められません", value, zone)
+		return "", fmt.Errorf("%sに2回ある時刻で、どちらか決められません", zone)
 	}
 }
