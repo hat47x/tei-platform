@@ -66,7 +66,7 @@ func CompareApplicationSchema(desired, actual physical.SchemaSnapshot, provider 
 
 // isSQLiteHistory recognizes a table that a generated SQLite application uses as
 // its history (tools/reference-application-binary/templates/migrations.go.tmpl):
-// the name and the four columns its migrate reads and writes, in any case because
+// the name and the four columns every such migrate has written, in any case because
 // SQLite ignores it. SQLite reserves no name, so a business table may share it.
 func isSQLiteHistory(table physical.Table) bool {
 	for _, name := range []string{"version", "checksum", "applied_at", "tool"} {
