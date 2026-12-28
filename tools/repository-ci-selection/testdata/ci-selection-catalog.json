@@ -868,6 +868,32 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestAKnownEffectIsNeitherUnknownNorRejected$|^TestAnUnknownEffectIsNeverProvenUnwritten$|^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve$|^TestLifecycleInvokerMarksAFailureItCannotProveUnknown$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestReferenceRefusalsAreBusinessRejections$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$",
+      "tests": [
+        "TestAKnownEffectIsNeitherUnknownNorRejected",
+        "TestAnUnknownEffectIsNeverProvenUnwritten",
+        "TestCommandVersionAndStatePreconditionsReachRealPostgres",
+        "TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve",
+        "TestLifecycleInvokerMarksAFailureItCannotProveUnknown",
+        "TestPostgresDataExecutorAgainstIsolatedPostgres",
+        "TestReferenceRefusalsAreBusinessRejections",
+        "TestSpellingsOfOneIntegerKeyNameOneRow",
+        "TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText",
+        "TestThePostgresExecutorAddressesASingleKeyHoldingASlash"
+      ],
+      "package": "internal/command"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestARefusedTakeoverStaysUnknown$|^TestOnlyTheAdapterItselfProvesARefusal$",
+      "tests": [
+        "TestARefusedTakeoverStaysUnknown",
+        "TestOnlyTheAdapterItselfProvesARefusal"
+      ],
+      "package": "internal/security/effectcommit/commandadapter"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestTheGeneratedScreenNamesEachRowByItsKey$|^TestTheViewStatesHowManyRowsItRead$",
       "tests": [
         "TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead",
@@ -1068,18 +1094,6 @@
         "TestBothEntrancesAnswerTheSameContractRefusal"
       ],
       "package": "cmd/tei"
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$",
-      "tests": [
-        "TestCommandVersionAndStatePreconditionsReachRealPostgres",
-        "TestPostgresDataExecutorAgainstIsolatedPostgres",
-        "TestSpellingsOfOneIntegerKeyNameOneRow",
-        "TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText",
-        "TestThePostgresExecutorAddressesASingleKeyHoldingASlash"
-      ],
-      "package": "internal/command"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
@@ -1905,6 +1919,7 @@
       "TestADuplicateRelationStorageDeclarationIsRefusedBeforeTheCoverage",
       "TestADuplicateSQLRealizationIsRefusedAtLoad",
       "TestAGuardRefusalNeverOpensTheTransaction",
+      "TestAKnownEffectIsNeitherUnknownNorRejected",
       "TestALimitThatKeepsBothRowsStillReadsPartly",
       "TestALimitedQueryIsPartialAndKeepsFewerRows",
       "TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring",
@@ -1939,6 +1954,7 @@
       "TestAQueryThatComparesTooManyColumnsIsAPartialRead",
       "TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown",
       "TestAReferenceCalendarDayColumnDecidesRealPostgresRows",
+      "TestARefusedTakeoverStaysUnknown",
       "TestARequiredIfRuleIsDecidedFromRealPostgresRows",
       "TestARequiredIfRuleIsDecidedFromRealPostgresRows/a_discount_and_a_reason",
       "TestARequiredIfRuleIsDecidedFromRealPostgresRows/a_discount_and_no_reason",
@@ -2017,6 +2033,7 @@
       "TestAnOpenEndedPeriodRuleIsDecidedFromRealPostgresRows/an_open_period_starts_after_a_closed_one",
       "TestAnOpenEndedPeriodRuleIsDecidedFromRealPostgresRows/two_open_periods_overlap",
       "TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows",
+      "TestAnUnknownEffectIsNeverProvenUnwritten",
       "TestAnyExistentialDualsDecidePartialReadsFromPostgres",
       "TestAnyExistentialDualsDecidePartialReadsFromPostgres/order_1080",
       "TestAnyExistentialDualsDecidePartialReadsFromPostgres/order_1081",
@@ -2133,7 +2150,9 @@
       "TestHostWiredPostgresBrowseDrivesTheRunningWebSubmit",
       "TestIdentityLinkDeploymentServesProvisionAndResolveOverRealPostgres",
       "TestIndependentWarehouseDataFormThroughProductView",
+      "TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve",
       "TestLegacySchemaAdoptionPlanReportsEveryCoverageState",
+      "TestLifecycleInvokerMarksAFailureItCannotProveUnknown",
       "TestMayReplayRefusesDispatchedAndUnreadableAttempts",
       "TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres",
       "TestMigrationApplyRefusesAStalePlanAgainstRealPostgres",
@@ -2156,6 +2175,7 @@
       "TestOnDeletePolicyIsEnforcedByRealPostgres",
       "TestOnDeletePolicyRoundTripsThroughIntrospectionOnRealPostgres",
       "TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute",
+      "TestOnlyTheAdapterItselfProvesARefusal",
       "TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute",
       "TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL",
       "TestOrderSubmitSchemaReadinessAgainstRealPostgres",
@@ -2244,6 +2264,7 @@
       "TestRealPostgresReferenceSalesCoreConverges",
       "TestRealPostgresStaleConstraintRenamePlanIsRefused",
       "TestRealPostgresUniqueAndForeignKeyConverge",
+      "TestReferenceRefusalsAreBusinessRejections",
       "TestReferenceRuntimePreservesShippedOn",
       "TestRelationOwnedParentKeyGetsCompleteCoverage",
       "TestRepeatableReadReaderSeesTheSnapshotConsistentPast",

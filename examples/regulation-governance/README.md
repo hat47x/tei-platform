@@ -284,8 +284,8 @@ go test ./tools/reference-regulation-governance \
   **PASS**（9サブテスト）。CI受入は同じworkflowが **`postgres:16` サービス**の同じDBで
   実行し、SKIPを拒否する。
 - **認可拒否・業務拒否・不明の区別は参照実行の読み取りです。** 製品の
-  `Invoker` は実行器の失敗を `COMMAND_EXECUTION_FAILED` に包むため、参照実行は
-  原因鎖をたどって区別しています。製品全体の分類は #8018 が所有します。
+  `Invoker` は業務の拒否を `COMMAND_BUSINESS_DENIED`、版か操作IDの不一致を
+  `COMMAND_RESOURCE_CONFLICT` と答え、参照実行はその原因を読んで区別しています。製品全体の分類は #8018 が所有します。
 
 ## この例のファイル
 

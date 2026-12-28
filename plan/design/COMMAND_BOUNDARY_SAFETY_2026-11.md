@@ -65,7 +65,7 @@ Command境界は「宣言」と「実行」の間に立つ。これまでは、�
 | 失敗 | Lifecycleの段階 | 再送 |
 | --- | --- | --- |
 | 入力不正・宣言なし・認可拒否・期間拒否 | observed / rejected | 同じowner/generationでは再送しない |
-| `EffectUnknown`付きの失敗（commit失敗・rollback失敗・宣言外の効果） | unknown | 同じowner/generationでは再送しない。別owner・高いgenerationでtakeover |
+| `EffectUnknown`付きの失敗（commit失敗・rollback失敗・宣言外の効果） | unknown | 同じowner/generationでは再送しない。別owner・高いgenerationでtakeover。引継ぎは再実行なので、前の試行の結果が分かり、二重にも書かない部品だけに許す（[共通の失敗モデル 2.4](UNIFIED_FAILURE_MODEL_2026-11.md#24-書いていないと言えるのは取引の全体を知る層だけ)） |
 
 ## 4. 具体例
 
@@ -364,7 +364,7 @@ sequenceDiagram
   H-->>S: 確定・拒否・競合・結果不明
 ```
 
-実DBへの保存で「何も書いていないと証明できる」のは、標準のPostgreSQL実行部品が自分の取引だけを使い、Commitに達していない場合に限る。別の実行部品で包んだ場合や、保存処理を差し替えた場合は、同じコードが返っても拒否とは答えず、実行の失敗とする。
+「何も書いていない」と証明できる範囲と、証明できないときの答えは、[共通の失敗モデル 2.4](UNIFIED_FAILURE_MODEL_2026-11.md#24-書いていないと言えるのは取引の全体を知る層だけ)に従う。
 
 ### この設計を覆す反例
 
