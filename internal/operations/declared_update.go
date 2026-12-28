@@ -153,6 +153,7 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 			case DeclaredUpdateExpectedField, DeclaredUpdateExpectedVersionField, DeclaredUpdateWorkspaceRevisionField, DeclaredUpdateDetailDigestField:
 				// Reserved request fields are not semantic write attributes:
 				// their values are read value/version guards handled below.
+				out.Versioned = out.Versioned || name == DeclaredUpdateExpectedVersionField
 				continue
 			}
 		}
@@ -197,11 +198,6 @@ func DeriveDeclaredUpdate(world ir.World, applicationID, operationID core.Canoni
 	}
 	if len(out.Mutable) == 0 && len(out.FixedInputs) == 0 {
 		return DeclaredUpdate{}, fmt.Errorf("operation %s exposes no changeable input", operationID)
-	}
-	for _, mapping := range world.Persistence {
-		if string(mapping.SemanticData) == string(op.Target) && mapping.VersionAttribute != "" {
-			out.Versioned = true
-		}
 	}
 	// The record pattern the Command path runs: it carries the Capability as a
 	// command of the target Data.
