@@ -59,16 +59,19 @@
 | --- | --- | --- | --- |
 | 入力の誤り | `INVALID_COMMAND_INPUT`、`INVALID_REQUEST`、`KEY_INCOMPLETE`、`NOTHING_TO_SET` | 示した項目を直す | 入力の名前（`input`） |
 | 権限がない | `COMMAND_UNAUTHORIZED`、`TARGET_PERMISSION_DENIED`、`TARGET_OUT_OF_SCOPE` | 権限の管理者に確かめる | なし。規則の名前も、対象があるかどうかも伝えない |
-| いまは確かめられない | `TARGET_PERMISSION_UNAVAILABLE`、`TRANSITION_GUARD_UNAVAILABLE`、`COMMAND_PERIOD_STATE_FAILED`、`COMMAND_TRANSACTION_BEGIN_FAILED` | 権限がない、条件に合わない、とは言わない。時間をおいて、読み直してからやり直す | なし |
+| いまは確かめられない | `TARGET_PERMISSION_UNAVAILABLE`、`TRANSITION_GUARD_UNAVAILABLE`、`COMMAND_PERIOD_STATE_FAILED`、`COMMAND_TRANSACTION_BEGIN_FAILED` | 権限がない、条件に合わない、とは言わない。時間をおいて、読み直してからやり直す。続くなら、運用の担当者に知らせる | なし |
 | 締めた期間 | `COMMAND_PERIOD_CLOSED`、`COMMAND_PERIOD_CORRECTION_REQUIRED` | 入力を直しても通らない。期間が訂正の操作を宣言していれば、それを使う | 期間と、訂正の操作の名前 |
 | 状態の条件を満たさない | `TRANSITION_GUARD_NOT_SATISFIED` | 読み直して、いまの状態を確かめる | 条件の規則の名前 |
 | 読んだ後に値が変わった | `TRANSITION_GUARD_EXPECTATION_CONFLICT` | 読み直して、いまの値を確かめる | なし |
 | 保存先が受け付けない | `COMMAND_BUSINESS_DENIED` | 業務の規則に合わないか、入力した値の長さ・桁・文字を保存先が持てない。入力を見直し、分からなければ運用の担当者に知らせる | なし。制約の名前から宣言した規則への対応がなく、値が長すぎるときのPostgreSQLの答えには列の名前がない |
 | 構成の不足 | `HOST_NOT_CONFIGURED`、`COMMAND_EXECUTOR_UNAVAILABLE`、`COMMAND_AUTHORIZER_UNAVAILABLE`、`COMMAND_PERIOD_STATE_UNAVAILABLE`、`COMMAND_NOT_DECLARED`、`COMMAND_DATASOURCE_READ_ONLY`、`WRITER_MISMATCH`、`ENVIRONMENT_PREREQUISITE_MISMATCH`、`RECEIPT_UNAVAILABLE` | 利用者には直せない。運用の担当者に知らせる | なし |
-| 上のどれでもない | 一覧にある残りのコード。`HOST_REFUSED`は、ログイン切れと権限の拒否の両方で出る | 理由を決めつけず、運用の担当者に知らせる | なし |
+| 入口が受け付けない | `HOST_REFUSED` | HTTPの状態で分ける。401はログインし直す。503は「いまは確かめられない」と同じ。ほか（403など）は「上のどれでもない」と同じ | なし |
+| 上のどれでもない | 一覧にある残りのコード | 理由を決めつけず、運用の担当者に知らせる | なし |
 
 - **結果を照会できる画面では、照会が先である。** 通信の再送で、先に届いた同じ保存が書いたかもしれない。要求の誤りだけで決まる拒否を除き、まず保存の結果を照会し、記録がないと分かってから、この表の行動を示す。照会の手段がない画面では、保存済みかを読み直して確かめることを、この表の行動より先に案内する。
 - いまの実装は、入口ごとに違う。**新規入力の画面**は、断られたときも不明のときも、保存済みかを確かめるよう案内する。ただし、どこを見ればよいかは示さない。断られた理由も分けず、締めた期間や権限を確かめられないときも「同じ番号がすでにあるか、権限がない場合があります」と出す。**Studioの作成**は、不明のときに「再送せず照会してください」と出すだけで、どう照会するかは示さない。
+- **`HOST_REFUSED`は、理由ではなく、断った場所を表す。** 生成した中継は、HostがJSONでない4xxで断ったときに、このコードを付ける。OIDCの入口（[#9525](https://github.com/hat47x/tei-platform/pull/9525)）も、要求をアプリへ渡す前に断ったときに付ける。401はログイン切れか本人の確認の失敗で、503は本人の確認先が応答しないときである。403には、送信元の不一致、CSRFの不一致、操作の権限なしが混じるので、「権限がない」とは言わない。
+- `HOST_REFUSED`でも「保存していない」とは言わない。その要求は書く前に断られているが、通信の再送で先に届いた同じ保存が、書いたかもしれないためである。401なら「ログインし直して、保存済みかを確かめる」と案内する。
 - `COMMAND_PERIOD_STATE_UNAVAILABLE`は、名前は「いまは確かめられない」と似ているが、締めの状態を読む先が構成されていないという意味である。時間をおいても直らない。
 - 値の長さ・桁・文字の誤りは、宣言から分かるものを、書く前の検査で断るのが先である。その場合は「入力の誤り」になり、項目も示せる。保存先まで届いたものは、制約の違反と同じコードになる（[#9501](https://github.com/hat47x/tei-platform/pull/9501)）ので、行を分けない。
 
