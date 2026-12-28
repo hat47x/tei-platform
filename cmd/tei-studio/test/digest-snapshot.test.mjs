@@ -172,6 +172,28 @@ test("a refused value is reported at its field until the field is edited", async
   assert.equal(validity, "");
 });
 
+test("a save can be sent again only when its result is known", async () => {
+  const saved = {operation: "roster.save_collection.school.course", binding: "roster.course_roster", outcome: "saved"};
+  for (const [name, reply, held] of [
+    ["saved", call => call.resolve(success(saved)), false],
+    ["refused", call => call.resolve({ok: false, failure: {code: "INVALID_COMMAND_INPUT", message: "x"}}), false],
+    ["the Host does not know", call => call.resolve({ok: false, failure: {code: "DERIVED_OPERATION_EXECUTION_FAILED", message: "x", effectUnknown: true}}), true],
+    ["the reply is lost", call => call.reject(new Error("closed")), true],
+    ["the reply has no result", call => call.resolve({ok: true}), true],
+    ["the result cannot be read", call => call.resolve(success({outcome: "saved"})), true],
+  ]) {
+    const {h, form} = await saveForm();
+    form.emit("submit", {preventDefault() {}});
+    const button = form.querySelector("[data-execute-operation]");
+    assert.equal(button.disabled, true, name + ": while it runs");
+    reply(h.calls[1]);
+    await new Promise(resolve => setImmediate(resolve));
+    const said = h.element("operations-output").querySelector("[data-execute-result]").textContent;
+    assert.equal(button.disabled, held, name + ": " + said);
+    assert.equal(said.includes("効果は不明"), held, name + ": " + said);
+  }
+});
+
 test("text the declared type cannot hold is kept out, and only a changed value can be saved after it", async () => {
   const raw = plan();
   raw.fields[0].typing = "^[0-9\u{1F600}]{0,2}$";

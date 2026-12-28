@@ -744,7 +744,9 @@ export function planDerivedRun(response) {
       return {ok: false, problems: ["MISSING_FAILURE_CODE"], ran: null};
     }
     // An unknown effect is not a refusal: the caller must look the result up,
-    // not resend. The plan keeps that flag so the panel can say so.
+    // not resend. The plan keeps that flag so the panel can say so. The renderer
+    // makes the two codes below itself, when the Host's reply did not arrive or
+    // could not be read: the Host may have saved by then.
     return {
       ok: true,
       problems: [],
@@ -754,7 +756,8 @@ export function planDerivedRun(response) {
         message: valueOf(failure.message),
         kind: valueOf(failure.kind),
         retryable: valueOf(failure.retryable),
-        effectUnknown: failure.effectUnknown === true,
+        effectUnknown: failure.effectUnknown === true ||
+          ["HOST_TRANSPORT_FAILURE", "INVALID_HOST_RESPONSE"].includes(failure.code),
         input: valueOf(failure.input),
       },
     };

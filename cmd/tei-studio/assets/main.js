@@ -638,11 +638,15 @@ async function runDerivedOperation(output, plan, form) {
     plan.operation,
     inputs,
   );
-  if (button) button.disabled = false;
-
   const planned = planDerivedRun(response);
+  // A second click after an unknown result could save twice, so the button stays
+  // off until the form is shown again. A reply that cannot be read is unknown too.
+  const effectUnknown = !planned.ok || planned.ran.effectUnknown === true;
+  const unknown = effectUnknown ? "（効果は不明：再送せず照会してください。続けるには、保存済みかを確かめてから、操作の形を表示し直します）" : "";
+  if (button) button.disabled = effectUnknown;
+
   if (!planned.ok) {
-    if (result) result.textContent = "実行結果の形式が不正です: " + planned.problems.join(", ");
+    if (result) result.textContent = "実行結果の形式が不正です: " + planned.problems.join(", ") + unknown;
     return;
   }
   const ran = planned.ran;
@@ -654,7 +658,6 @@ async function runDerivedOperation(output, plan, form) {
     // The operation did not run, or ran and could not be attributed. The Host
     // says whether the effect is unknown, and that changes what a reader may do
     // next: an unknown effect must be looked up, not resent.
-    const unknown = ran.effectUnknown ? "（効果は不明：再送せず照会してください）" : "";
     if (result) result.textContent = "実行できず: " + ran.code + " / " + ran.message + unknown;
     const refused = ran.input && form.querySelector('[data-attribute="' + ran.input + '"]');
     if (refused) {
