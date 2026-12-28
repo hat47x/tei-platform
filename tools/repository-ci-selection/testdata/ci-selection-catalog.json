@@ -621,7 +621,7 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestHeaderOnlyReadRefusesAKeyTheColumnCannotHold$|^TestHeaderOnlySaveNamesTheMissingHeader$|^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestShownDigestLeftOutIsNotRefusedByTheSaveUnit$|^TestShownEmptySet$|^TestShownLineValuesByType$|^TestShownLinesAndAWriterThatLeavesTheHeaderAlone$|^TestShownLinesAndAnAttachUnderAForeignKey$|^TestShownLinesAndDigestMustComeFromOneSnapshot$|^TestShownLinesGuardAHeaderWithoutAVersion$|^TestShownReadCannotTakeTheHeaderLock$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$",
+      "pattern": "^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestALineMoveLocksItsTwoHeadersInKeyOrder$|^TestALineMovedWhileTheWriteWaitsLocksItsNewHeader$|^TestALineWriteLocksTheHeaderWhoseLinesAreCompared$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestHeaderOnlyReadRefusesAKeyTheColumnCannotHold$|^TestHeaderOnlySaveNamesTheMissingHeader$|^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestShownDigestLeftOutIsNotRefusedByTheSaveUnit$|^TestShownEmptySet$|^TestShownLineValuesByType$|^TestShownLinesAndATEILineUpdateInProgress$|^TestShownLinesAndAWriterThatLeavesTheHeaderAlone$|^TestShownLinesAndAnAttachUnderAForeignKey$|^TestShownLinesAndDigestMustComeFromOneSnapshot$|^TestShownLinesGuardAHeaderWithoutAVersion$|^TestShownReadCannotTakeTheHeaderLock$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$",
       "tests": [
         "TestABlankPaddedColumnIsReadWithoutItsPadding",
         "TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute",
@@ -691,13 +691,14 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestADetailSaveAdvancesTheDeclaredVersions$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestAOneRowWriteLocksTheHeaderWhoseLinesAreCompared$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$",
+      "pattern": "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestADetailSaveAdvancesTheDeclaredVersions$|^TestADetailSaveKeepsAnImmutableValue$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestAOneRowWriteLocksTheHeaderWhoseLinesAreCompared$|^TestASingleRowUpdateRefusesAnImmutableAttribute$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$",
       "tests": [
         "TestABlankPaddedDetailKeyFindsItsStoredRow",
         "TestADetailSaveAdvancesTheDeclaredVersions",
         "TestADetailSaveKeepsAnImmutableValue",
         "TestAMomentDigestsTheSameAcrossProvidersAndSessions",
         "TestAOneRowWriteLocksTheHeaderWhoseLinesAreCompared",
+        "TestASingleRowUpdateRefusesAnImmutableAttribute",
         "TestASingleRowWriteOwnsTheDeclaredVersion",
         "TestConcurrentDigestSavesIncludeAnEmptyReplacement",
         "TestConcurrentDigestSavesOnDifferentParentsBothApply",
@@ -891,6 +892,15 @@
         "TestThePostgresExecutorAddressesASingleKeyHoldingASlash"
       ],
       "package": "internal/command"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgres$|^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$",
+      "tests": [
+        "TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgres",
+        "TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres"
+      ],
+      "package": "internal/studiohost"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
