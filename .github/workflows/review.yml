@@ -4,26 +4,25 @@ permissions: {contents: read}
 jobs:
   difference:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {name: author, run: 'TestL5GenerationRefuses|TestSchemaAfterEnds'}
-          - {name: author-command, run: 'TestL5CommandTells'}
+          - {name: author, run: 'TestL5Migrate|TestModelShape|TestL5Generation|TestSchemaAfter'}
           - {name: review, run: 'TestReview'}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "591cce9e16fe041e6ec72c45a887dc9284e5f040", path: new, fetch-depth: 0}
+        with: {ref: "bc84f00d3cbccbf1d2e530bf098dc2524075aca9", path: new, fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: new/go.mod, cache-dependency-path: new/go.sum}
       - shell: bash
         run: |
-          cd new; git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit 25c355caeaa9babd3103ad3632a86bb2c1a387a9; echo "count TREE $(git rev-parse HEAD^{tree})"
-          D=tools/reference-application-binary; cp ../review/outcome/says2_test.go $D/review_says_test.go; cp ../review/outcome/disk_test.go $D/internal/appgen/review_disk_test.go
-          X=0; go test -count=1 -v -timeout 10m -run '${{ matrix.run }}' ./$D ./$D/internal/appgen > /tmp/t 2>&1 || X=1
-          grep -vE '^=== ' /tmp/t | cut -c1-900 | tail -90
+          cd new; git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit 7e31109135b37699fffaa49d687846d35668b3e2; echo "count TREE $(git rev-parse HEAD^{tree})"
+          D=tools/reference-application-binary; cp ../review/outcome/hist_test.go $D/review_hist_test.go
+          X=0; go test -count=1 -v -timeout 12m -run '${{ matrix.run }}' ./$D ./$D/internal/appgen > /tmp/t 2>&1 || X=1
+          grep -E 'SAYS|ROWS|CHANGED|^ *--- |^(ok|FAIL)|build:|error' /tmp/t | cut -c1-700 | head -150
           for k in PASS FAIL SKIP; do echo "count $k $(grep -cE "^ *--- $k" /tmp/t)"; done
           exit $X
