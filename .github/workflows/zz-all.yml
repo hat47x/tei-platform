@@ -1,0 +1,25 @@
+name: Review stack, every Go test (test only)
+on:
+  push:
+    branches: ['review/01-stack-all-go-tests-20261228']
+permissions:
+  contents: read
+jobs:
+  go:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with: {go-version-file: go.mod}
+      - run: |
+          git -c user.name=review -c user.email=review@example.invalid checkout -q HEAD~1
+          go list ./... | awk -v s=${{ matrix.shard }} 'NR%4==s' > /tmp/p; wc -l /tmp/p
+          rc=0; xargs go test -count=1 -timeout 30m < /tmp/p > /tmp/a.log 2>&1 || rc=$?
+          grep -E '^ *--- FAIL|^FAIL|^panic:|^# |\[build failed\]|_test.go:[0-9]+:' /tmp/a.log | cut -c1-500 | head -120
+          grep -c '^ok' /tmp/a.log; exit $rc
