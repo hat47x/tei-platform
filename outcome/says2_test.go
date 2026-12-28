@@ -77,6 +77,12 @@ func TestReviewWhatTheGenerationSays(t *testing.T) {
 		{"required column", o("external_id TEXT", "external_id TEXT, must TEXT NOT NULL"), index + lines},
 		{"required generated column", o("external_id TEXT", "external_id TEXT, must TEXT NOT NULL AS ('x') STORED"), index + lines},
 		{"NOT NULL DEFAULT NULL", o("external_id TEXT", "external_id TEXT, must TEXT NOT NULL DEFAULT NULL"), index + lines},
+		{"ANALYZE", orders, index + lines + "INSERT INTO orders VALUES (1, 'a'); ANALYZE;"},
+		{"a table named sqliteX", orders, index + lines + "CREATE TABLE sqliteX (a);"},
+		{"AUTOINCREMENT in an unmapped table", orders, index + lines + "CREATE TABLE seq (a INTEGER PRIMARY KEY AUTOINCREMENT);"},
+		{"DEFAULT (NULL)", o("external_id TEXT", "external_id TEXT, must TEXT NOT NULL DEFAULT (NULL)"), index + lines},
+		{"DEFAULT 'NULL'", o("external_id TEXT", "external_id TEXT, must TEXT NOT NULL DEFAULT 'NULL'"), index + lines},
+		{"a small temporary table", orders, "CREATE TEMP TABLE w AS SELECT 1 AS a; DROP TABLE w;" + index + lines},
 		{"verify would fail", orders, index + lines + "INSERT INTO orders VALUES (1, 'a');"},
 	} {
 		ws := l5SQLiteWorkspace(t)

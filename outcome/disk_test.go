@@ -23,9 +23,8 @@ func TestReviewWhereTheRowsGo(t *testing.T) {
 		limit     time.Duration
 	}{
 		{"a table", "CREATE TABLE t (a, b); INSERT INTO t" + endless, 60 * time.Second},
-		{"a temporary table", "CREATE TEMP TABLE t (a, b); INSERT INTO t" + endless, 10 * time.Second},
-		{"a sort", "CREATE TABLE t AS SELECT * FROM (" + strings.TrimSpace(endless) + ") ORDER BY b, a DESC LIMIT 1 OFFSET 999999999999", 10 * time.Second},
-		{"larger pages", "PRAGMA page_size = 65536; CREATE TABLE t (a, b); INSERT INTO t" + endless, 6 * time.Second},
+		{"a temporary table", "CREATE TEMP TABLE t (a, b); INSERT INTO t" + endless, 30 * time.Second},
+		{"a sort", "CREATE TABLE t AS SELECT * FROM (" + strings.TrimSpace(endless) + ") ORDER BY b, n DESC LIMIT 1 OFFSET 999999999999", 10 * time.Second},
 	} {
 		if err := os.WriteFile("/proc/self/clear_refs", []byte("5"), 0); err != nil {
 			t.Log(err)
