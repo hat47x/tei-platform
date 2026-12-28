@@ -1,0 +1,55 @@
+package appgen
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// A build keeps its caches under sourceDir, or under the directory the caller
+// names in SharedBuildCacheEnv, and leaves nothing in the temporary directory.
+func TestBuildModuleKeepsItsCacheWhereItsCallerSays(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out")
+	root := t.TempDir()
+	module := func(body string) string {
+		dir := t.TempDir()
+		for name, text := range map[string]string{"go.mod": "module m\n\ngo 1.26.10\n", "main.go": body} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	there := func(path string) bool {
+		_, err := os.Stat(path)
+		return err == nil
+	}
+	tmp := t.TempDir()
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, tmp)
+	}
+
+	for _, shared := range []string{"", root} {
+		t.Setenv(SharedBuildCacheEnv, shared)
+		for body, fails := range map[string]bool{"package main\n\nfunc main() {}\n": false, "package main\n\nfunc main() { x }\n": true} {
+			dir := module(body)
+			if _, err := BuildModule(dir, out, ""); (err != nil) != fails {
+				t.Fatalf("shared %q, want failure %v: %v", shared, fails, err)
+			}
+			own := there(filepath.Join(dir, ".gocache"))
+			if own != (shared == "") {
+				t.Fatalf("shared %q: a cache under sourceDir is %v", shared, own)
+			}
+			if shared != "" && !there(filepath.Join(shared, "gocache")) {
+				t.Fatalf("no cache under %s", shared)
+			}
+		}
+	}
+	left, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Fatalf("left in the temporary directory: %v", left)
+	}
+}
