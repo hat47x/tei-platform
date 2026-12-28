@@ -48,9 +48,9 @@ func (s *writingRefusal) Invoke(context.Context, core.CanonicalID, core.Canonica
 
 func TestAnUnprovenServiceDoesNotLendItsClassifiedError(t *testing.T) {
 	service := &writingRefusal{err: classified23514()}
-	host := hostWithExecution(t, service)
+	host := hostWithValidationExecution(t, service)
 	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
-		map[string]any{"sales.order.order_id": "1"})
+		map[string]any{"sales.order.order_id": "1", "sales.order.status": "open"})
 	if r.OK || r.Failure == nil {
 		t.Fatalf("the service failure was not reported: %+v", r)
 	}
@@ -80,9 +80,9 @@ func TestAnEmbeddingWrapperDoesNotInheritTheProof(t *testing.T) {
 		DriverExecutionService: DriverExecutionService{StandardWriteProvenance: StandardWriteProof},
 		err:                    classified23514(),
 	}
-	host := hostWithExecution(t, service)
+	host := hostWithValidationExecution(t, service)
 	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
-		map[string]any{"sales.order.order_id": "1"})
+		map[string]any{"sales.order.order_id": "1", "sales.order.status": "open"})
 	if r.OK || r.Failure == nil {
 		t.Fatalf("the wrapped service failure was not reported: %+v", r)
 	}
