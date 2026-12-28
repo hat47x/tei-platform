@@ -133,6 +133,20 @@ sequenceDiagram
 
 - 版にできるのは、主キーの外にある必須の `int64` 列だけである。それ以外の宣言は、書く前に拒否する。
 - 一行の更新が0行だったとき、標準の書込みは「行がない」と「版が進んでいる」を区別せず `conflict` を返す。汎用保存機構の直接経路の拒否コードと削除の扱いは[汎用保存機構](../../internal/saveunit/README.md)に置く。
+- 宣言した更新のHost（`DeclaredUpdateHandler`）は、断った理由を分けて答える。**どの行も、何も書かない。** 複数に当てはまる時は、上の行で答える。
+
+  | 断る理由 | HTTP | 符号 | `conflict` | 次にすること |
+  | --- | --- | --- | --- | --- |
+  | ログインしていない | 401 | `HOST_REFUSED`（生成したアプリの答え） | — | ログインし直す |
+  | 操作の権限がない、画面から送られた証拠（CSRF）がない | 403 | 同上 | — | 権限を確かめる。版や値の違いは知らせない |
+  | 版か、読んだ値を述べていない。送った項目と、読んだ値の項目が揃わない | 422 | `PRECONDITION_REQUIRED` | — | 読み直して、述べる |
+  | 変えられる項目が、読んだ値ごと抜けている。版が整数でない | 400 | `INVALID_COMMAND_INPUT` | — | 変えない項目も、読んだ文字列のまま両方に送る |
+  | 読んだ値が、その型として読めない（数の項目に `x`） | 400 | `COMMAND_EXECUTION_FAILED` | — | 同上。入力の誤りなので `INVALID_COMMAND_INPUT` が正しいが、まだ分けていない（比べる値の読み方を直す [#9425](https://github.com/hat47x/tei-platform/pull/9425) の後） |
+  | 行がない | 409 | `SAVE_EXPECTED_STATE_CONFLICT` | `missing` | 一覧から選び直す |
+  | 版が違う | 409 | 同上 | `row-version` | 読み直してから、改めて決める |
+  | 版は同じで、変える項目の読んだ値が違う | 409 | 同上 | `expected-state` | 同上 |
+
+  要求には、**変えない項目も含めて、変えられる項目をすべて入れる**。Commandは、Capabilityが宣言した入力をすべて求めるためである。公開文書（`operation-api`）も、その項目と、`expected` の中の同じ項目を必須と書く。2項目のうち片方だけ読んだ値が違う時も、両方書かない。成功した要求をもう一度送ると、版が進んでいるので `row-version` で断る。生成したアプリから実PostgreSQLまでを、`TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp` の `a refusal says why and writes nothing` が、この表から手で書いた期待値で確かめる。
 - 参照実行（メモリ）は版を比べられないので、版を述べた要求を拒否する。
 - 振る舞いは `internal/standardadapter/declared_version_pg_test.go` が実PostgreSQLで固定する。
 

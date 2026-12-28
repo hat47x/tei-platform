@@ -515,13 +515,17 @@ func apiForContract(world ir.World, applicationID core.CanonicalID, contract Ope
 
 	// A create or update reaches TEI's Host when a record pattern runs it. A route
 	// declared without one is served by a counterparty, from these JSON types.
-	generated := contract.Kind == "create" || contract.Kind == "update"
-	if generated && bound != nil {
-		_, _, err := recordPatternRunning(world, applicationID, core.CanonicalID(contract.Operation), out.XTeiOperation)
-		generated = err == nil
-	}
+	generated := (contract.Kind == "create" || contract.Kind == "update") && (bound == nil || routeRunsOnHost(world, applicationID, contract))
 	if generated {
 		writeAsEntranceText(world, types, requestProperties, contract.Kind == "create")
+	}
+	if generated && bound != nil && len(mutableInputNames) != 0 {
+		// The Command requires every input its Capability declares, so an item that
+		// keeps its value is sent as well, with the value that was read.
+		sort.Strings(mutableInputNames)
+		requestProperties[DeclaredUpdateExpectedField].(map[string]any)["required"] = mutableInputNames
+		requestRequired = dedupeStrings(append(append(requestRequired, DeclaredUpdateExpectedField), mutableInputNames...))
+		sort.Strings(requestRequired)
 	}
 
 	requestName := contract.Operation + apiRequestSchemaSuffix
@@ -829,6 +833,16 @@ func apiSchemaFor(
 		}
 	}
 	return schema, gap
+}
+
+// routeRunsOnHost reports whether TEI's Host serves the declared route of an
+// operation: a record pattern runs it.
+func routeRunsOnHost(world ir.World, applicationID core.CanonicalID, contract OperationContract) bool {
+	if httpBindingForCapability(world, applicationID, contract.Binding, routeBasis(contract.Basis, contract.OverriddenBy)) == nil {
+		return false
+	}
+	_, _, err := recordPatternRunning(world, applicationID, core.CanonicalID(contract.Operation), APIOperationRef{Target: core.CanonicalID(contract.Target), Binding: contract.Binding})
+	return err == nil
 }
 
 // writeAsEntranceText states the properties of a request as TEI's Host reads

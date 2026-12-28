@@ -2353,6 +2353,7 @@
       "TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp",
       "TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp",
       "TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp",
+      "TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp/a_refusal_says_why_and_writes_nothing",
       "TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp/the_published_request_is_what_the_Host_takes",
       "TestTheObservedDeleteActionIsComparedAndChangedByARealPlan",
       "TestTheObservedUpdateActionIsReportedAsUndeclared",
