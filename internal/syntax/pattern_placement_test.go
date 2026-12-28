@@ -8,7 +8,7 @@ import (
 )
 
 // A pattern kind written in the application body must say where patterns go. The
-// generic "expected database, uses, or binds" cannot tell a misplaced pattern
+// generic "expected database, uses, binds, or time-zone" cannot tell a misplaced pattern
 // apart from a typo, which is what a designer hit in round 60 (#4128).
 func TestPatternKindInApplicationBodyNamesItsPlacement(t *testing.T) {
 	for _, kind := range application.PatternKinds {
@@ -27,7 +27,7 @@ func TestPatternKindInApplicationBodyNamesItsPlacement(t *testing.T) {
 		if !strings.Contains(message, "pattern <application>.<id> "+kind) {
 			t.Errorf("%s: message does not show the declaration form: %s", kind, message)
 		}
-		if strings.Contains(message, "expected database, uses, or binds") {
+		if strings.Contains(message, "expected database, uses, binds, or time-zone") {
 			t.Errorf("%s: message is still the generic one: %s", kind, message)
 		}
 	}
@@ -41,7 +41,7 @@ func TestUnknownApplicationBodyTokenKeepsTheGenericMessage(t *testing.T) {
 		t.Fatal("expected a parse error")
 	}
 	message, ok := ErrorMessage(err)
-	if !ok || message != "expected database, uses, or binds" {
+	if !ok || message != "expected database, uses, binds, or time-zone" {
 		t.Fatalf("message=%q ok=%v", message, ok)
 	}
 }
