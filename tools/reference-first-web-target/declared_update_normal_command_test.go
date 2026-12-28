@@ -10,15 +10,20 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"tei/internal/command"
+	"tei/internal/core"
 	"tei/internal/operations"
+	"tei/internal/saveunit"
 	"tei/internal/workspace"
 	webcomposition "tei/reference/web-composition/go-host"
 )
@@ -28,6 +33,7 @@ import (
 // authorization composition; the config file only supplies the already
 // accepted verifier settings, not a new authentication product.
 func TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp(t *testing.T) {
+	t.Run("a value the operation does not take is refused", aValueTheOperationDoesNotTakeIsRefused)
 	db := normalStartDB(t)
 	normalStartLineTables(t, db)
 	before := normalStartSnapshot(t, db)
@@ -267,4 +273,69 @@ func normalStartCommandConfig(t *testing.T, _ string) (string, string, ed25519.P
 		t.Fatal(err)
 	}
 	return configPath, authzPath, private, issued
+}
+
+// aValueTheOperationDoesNotTakeIsRefused: the Contract permits line_number, the
+// Capability takes only unit_price and no Pattern states a binding. The Host must
+// not answer applied for a line_number it drops.
+func aValueTheOperationDoesNotTakeIsRefused(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	root := normalStartWorkspace(t)
+	guardedShelfEdit(t, root, "databases/sales-core/contracts/order-line.tei", "    write sales.order_line.unit_price\n", "    write sales.order_line.unit_price\n    write sales.order_line.line_number\n")
+	for _, pattern := range []string{"line-update.tei", "line-update-http.tei"} {
+		full := filepath.Join(root, "applications", "order-entry", "patterns", pattern)
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unbound := regexp.MustCompile(`(?m)^ +input .*\n`).ReplaceAllString(string(raw), "")
+		if unbound == string(raw) {
+			t.Fatalf("%s states no binding to remove", pattern)
+		}
+		if err := os.WriteFile(full, []byte(unbound), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mappings, err := command.PostgresMappingsFromWorld(loaded.World)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := saveunit.NewPostgresStore(db, command.WorldSemantics{World: loaded.World}, mappings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := webcomposition.DeclaredUpdateHandler{Update: update, Revision: "r1", Invoker: command.Invoker{
+		World: loaded.World, Executor: command.PostgresDataExecutor{World: loaded.World, Store: store},
+		Authorizer: command.ReferenceAuthorizer{}, DurableStore: true,
+	}}
+	if _, err := db.Exec(`update public.order_lines set unit_price = 7, line_number = 2, row_version = 1 where order_line_id = 3`); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		body    string
+		applied bool
+		saved   string
+	}{
+		{`{"order_line_id":"3","unit_price":"25","line_number":"9","expected":{"unit_price":"7","line_number":"2"},"expectedVersion":"1","workspaceRevision":"r1"}`, false, "7.00|2|1"},
+		{`{"order_line_id":"3","unit_price":"25","expected":{"unit_price":"7"},"expectedVersion":"1","workspaceRevision":"r1"}`, true, "25.00|2|2"},
+	} {
+		answer := httptest.NewRecorder()
+		handler.ServeHTTP(answer, httptest.NewRequest(http.MethodPost, update.Route, strings.NewReader(c.body)))
+		var saved string
+		if err := db.QueryRow(`select unit_price::numeric(12,2)||'|'||line_number||'|'||row_version from public.order_lines where order_line_id = 3`).Scan(&saved); err != nil {
+			t.Fatal(err)
+		}
+		if (answer.Code == http.StatusOK) != c.applied || saved != c.saved {
+			t.Errorf("sent %s: %d %s, the row holds %s; want applied %v, %s", c.body, answer.Code, answer.Body, saved, c.applied, c.saved)
+		}
+	}
 }
