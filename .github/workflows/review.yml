@@ -18,12 +18,13 @@ jobs:
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
+          set +e
           if [ -n "${{ matrix.merge }}" ]; then git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit ${{ matrix.merge }}; fi
           echo "count TREE $(git rev-parse HEAD^{tree})"
           D=tools/reference-application-binary
           go build -o /tmp/cli ./$D/cmd/tei-application-binary
           left(){ echo "count LEFT $1 | dirs=$(ls -A $T | wc -l) MB=$(du -sm $T | cut -f1) | $(ls -A $T | tr '\n' ' ' | cut -c1-150)"; }
-          run(){ n=$1; shift; s=$(date +%s); TMPDIR=$T /tmp/cli -workspace reference/workspace -application order_entry "$@" > /tmp/o 2>/tmp/e; echo "count RUN $n exit=$? sec=$(($(date +%s)-s)) $(tail -c 200 /tmp/e | tr '\n' ' ')"; left "$n"; }
+          run(){ n=$1; shift; s=$(date +%s); TMPDIR=$T /tmp/cli -workspace reference/workspace -application order_entry "$@" > /tmp/o 2>/tmp/e; x=$?; echo "count RUN $n exit=$x sec=$(($(date +%s)-s)) $(tail -c 300 /tmp/e | tr "\n" " ")"; left "$n"; }
           T=/tmp/a; mkdir $T; run "temp-source-1" -binary /tmp/b1; run "temp-source-2" -binary /tmp/b2
           T=/tmp/b; mkdir $T; run "failing-build" -binary /tmp/b3 -platform plan9/nope
           T=/tmp/c; mkdir $T; run "explicit-out" -out $T/out -binary /tmp/b4; rm -rf $T/out; left "after-removing-out"
