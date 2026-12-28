@@ -2,38 +2,27 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  exclusive:
+  difference:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
         include:
+          - {name: author, run: 'TestL5GenerationRefuses|TestL5CommandTells|TestSchemaAfterEnds'}
           - {name: review, run: 'TestReview'}
-          - {name: mutant-carries-over, run: 'TestReviewExclusiveRefusedCommit'}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: review}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "f50c053fa35b4abfc470d95ee0f98acf89761593", path: new, fetch-depth: 0}
+        with: {ref: "f6ed89985b6d71cec765ead6870acf83ae375ef8", path: new, fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: new/go.mod, cache-dependency-path: new/go.sum}
       - shell: bash
         run: |
-          cd new; git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit b697d415df14383205ff67054ce207a08c808075; echo "count TREE $(git rev-parse HEAD^{tree})"
-          D=tools/reference-application-binary; cp ../review/outcome/exclusive_review_test.go $D/
-          python3 - "${{ matrix.name }}" <<'E'
-          import sys
-          f='tools/reference-application-binary/l5_migrate_test.go'; s=open(f).read()
-          a='		t.Fatalf("build generated binary: %v", err)\n	}\n'; assert s.count(a)==1
-          s=s.replace(a,a+'	reviewLogBuild(t, binary)\n')
-          open(f,'w').write(s)
-          if sys.argv[1].startswith('mutant'):
-              f='tools/reference-application-binary/templates/migrations.go.tmpl'; s=open(f).read()
-              a='if exclusive && len(applied) == 0 {'; assert s.count(a)==1; open(f,'w').write(s.replace(a,'if exclusive {'))
-          E
-          X=0; go vet ./$D || X=1
-          go test -count=1 -v -timeout 12m -run '${{ matrix.run }}' ./$D > /tmp/t 2>&1 || X=1
-          grep -vE '^=== ' /tmp/t | cut -c1-700 | tail -90
+          cd new; git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit 5e489589b6581bb85d8d8eb4aaf928f86ed24557; echo "count TREE $(git rev-parse HEAD^{tree})"
+          D=tools/reference-application-binary; cp ../review/outcome/says_test.go $D/review_says_test.go; cp ../review/outcome/mem_test.go $D/internal/appgen/review_mem_test.go
+          X=0; go test -count=1 -v -timeout 10m -run '${{ matrix.run }}' ./$D ./$D/internal/appgen > /tmp/t 2>&1 || X=1
+          grep -vE '^=== ' /tmp/t | cut -c1-900 | tail -90
           for k in PASS FAIL SKIP; do echo "count $k $(grep -cE "^ *--- $k" /tmp/t)"; done
           exit $X
