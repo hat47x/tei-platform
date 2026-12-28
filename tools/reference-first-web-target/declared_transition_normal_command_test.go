@@ -244,6 +244,77 @@ func TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGenerated
 	if got := normalStartSnapshot(t, db); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("generated transition old source changed the database: %v", got)
 	}
+	t.Run("an approval that also changes the day", func(t *testing.T) { theApprovalThatAlsoChangesTheDay(t, db, cli) })
+}
+
+// theApprovalThatAlsoChangesTheDay: a transition may take other changeable items.
+// Its published request, its Host and its row are held to DERIVED_CRUD_OPERATION_DESIGN
+// section 2.1; the state itself is never sent.
+func theApprovalThatAlsoChangesTheDay(t *testing.T, db *sql.DB, cli string) {
+	root := detailGuardWorkspace(t, false, false)
+	status, day := "            input status sales.order.status\n", "            input ordered_on sales.order.ordered_on\n"
+	for path, edits := range map[string][]string{
+		"semantic/sales/order-approval-actions.tei":                     {"    input status sales.order_status\n", "    input ordered_on std.date\n"},
+		"applications/order-entry/patterns/order-transition-record.tei": {status, day},
+		"applications/order-entry/patterns/approve-order-reference.tei": {status, day},
+		"databases/sales-core/contracts/order.tei":                      {"    write sales.order.status\n", "    write sales.order.ordered_on\n"},
+	} {
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), edits[0]) != 1 {
+			t.Fatalf("%s does not hold %q exactly once", path, edits[0])
+		}
+		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), edits[0], edits[0]+edits[1], 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	required, admits, _ := publishedRequest(t, root, "public.orders", normalStartTransitionOperation)
+	if got := strings.Join(required, " "); got != "expected expectedVersion order_id ordered_on" || admits("status", "approved") {
+		t.Fatalf("the document requires %q and admits a status: %v", got, admits("status", "approved"))
+	}
+	host := buildGuardWiring(t, root, normalStartTransitionOperation, normalStartTransitionAction, db, nil)
+	server := httptest.NewServer(host.wiring.Handler)
+	t.Cleanup(server.Close)
+	chain := startDetailGuardApp(t, detailGuardBuild{cli: cli}.generate(t, root), detailGuardHost{address: strings.TrimPrefix(server.URL, "http://")})
+
+	detailGuardExec(t, db, `update public.orders set status = 'draft', row_version = 1, ordered_on = '2026-11-05' where order_id = 1001`)
+	row := func() (state string) {
+		t.Helper()
+		if err := db.QueryRow(`select status || ' ' || to_char(ordered_on, 'YYYY-MM-DD') || ' v' || row_version from public.orders where order_id = 1001`).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	type object = map[string]any
+	for _, c := range []struct {
+		name           string
+		change         object
+		status         int
+		code, conflict string
+		row            string
+	}{
+		{"the day left out with its value", object{"ordered_on": nil, "expected": nil}, http.StatusBadRequest, "INVALID_COMMAND_INPUT", "", "draft 2026-11-05 v1"},
+		{"the value that was read left out", object{"expected": nil}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", "", "draft 2026-11-05 v1"},
+		{"the state sent as well", object{"status": "approved"}, http.StatusBadRequest, "INVALID_REQUEST", "", "draft 2026-11-05 v1"},
+		{"an old version", object{"expectedVersion": "0"}, http.StatusConflict, "SAVE_EXPECTED_STATE_CONFLICT", "row-version", "draft 2026-11-05 v1"},
+		{"a false day", object{"expected": object{"ordered_on": "2026-11-04"}}, http.StatusConflict, "SAVE_EXPECTED_STATE_CONFLICT", "expected-state", "draft 2026-11-05 v1"},
+		{"as published", nil, http.StatusOK, "", "", "approved 2026-11-06 v2"},
+		{"approved already", object{"expectedVersion": "2", "expected": object{"ordered_on": "2026-11-06"}}, http.StatusConflict, "SAVE_EXPECTED_STATE_CONFLICT", "expected-state", "approved 2026-11-06 v2"},
+	} {
+		body := object{"order_id": "1001", "expectedVersion": "1", "ordered_on": "2026-11-06", "expected": object{"ordered_on": "2026-11-05"}}
+		for name, value := range c.change {
+			if body[name] = value; value == nil {
+				delete(body, name)
+			}
+		}
+		code, answer := host.send(t, chain.appURL, body)
+		if code != c.status || answer.Code != c.code || answer.Conflict != c.conflict || row() != c.row {
+			t.Errorf("%s: %d %+v, the row holds %q; want %d %s %s, %q", c.name, code, answer, row(), c.status, c.code, c.conflict, c.row)
+		}
+	}
 }
 
 func waitHTTPWithStderr(t *testing.T, url string, timeout time.Duration, stderr *bytes.Buffer) {
