@@ -236,7 +236,7 @@ func runnableDerivedOperation(operation *operations.Operation) *Failure {
 func refuseMalformedVersion(world ir.World, application core.CanonicalID, operation *operations.Operation, inputs map[string]any) *Failure {
 	const name = operations.DeclaredUpdateExpectedVersionField
 	text, ok := inputs[name].(string)
-	if !ok || operation.Kind != "update" {
+	if !ok || (operation.Kind != "update" && operation.Kind != "save_collection") {
 		return nil
 	}
 	form, err := operations.BuildOperationForm(world, application, core.CanonicalID(operation.ID))
