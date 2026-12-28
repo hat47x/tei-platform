@@ -251,6 +251,14 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 			{"written before the check failed", "", "5", writesFirst{writeDB, unreadable}, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst, "301"},
 			{"foreign key", fmt.Sprintf(statement, "23503"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
 			{"check", fmt.Sprintf(statement, "23514"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"value too long", fmt.Sprintf(statement, "22001"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"value out of range", fmt.Sprintf(statement, "22003"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"value malformed", fmt.Sprintf(statement, "22P02"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"not a date", fmt.Sprintf(statement, "22007"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"date out of range", fmt.Sprintf(statement, "22008"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"byte the encoding cannot hold", fmt.Sprintf(statement, "22021"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"character the database cannot hold", fmt.Sprintf(statement, "22P05"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"division by zero", fmt.Sprintf(statement, "22012"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "300"},
 			{"serialization", fmt.Sprintf(statement, "40001"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "300"},
 			{"lock not available", fmt.Sprintf(statement, "55P03"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "300"},
 			{"foreign key at commit", fmt.Sprintf(commit, "23503"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst, "300"},
@@ -283,6 +291,26 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 		install("")
 		if _, err := writeDB.ExecContext(ctx, `update public.versioned_order_lines set amount = 300 where order_line_id = 9103`); err != nil {
 			t.Fatal(err)
+		}
+	})
+
+	t.Run("a value the database cannot take is refused, not retryable", func(t *testing.T) {
+		version := "5"
+		for name, request := range map[string]Request{
+			"text with U+0000": {Capability: versionTestUpdate, ExpectedVersion: &version,
+				Inputs: map[string]string{"order_id": "9003", "status": "a\x00", "expected:status": "open"}},
+			"text too long": {Capability: versionTestUpdate, ExpectedVersion: &version,
+				Inputs: map[string]string{"order_id": "9003", "status": strings.Repeat("a", 33), "expected:status": "open"}},
+		} {
+			request.Application, request.Pattern = versionTestApplication, versionTestPattern
+			_, err := invoke(request)
+			var got *ExecutionError
+			if !errors.As(err, &got) || got.Code != "COMMAND_BUSINESS_DENIED" || got.Retryable() != failure.NotRetryable {
+				t.Errorf("%s: err=%v, want COMMAND_BUSINESS_DENIED", name, err)
+			}
+		}
+		if status, _, _, revision := readOrder(9003); status != "open" || revision != 5 || readLines() != initialLines {
+			t.Errorf("a refused value changed 9003: status=%q revision=%d lines=%s", status, revision, readLines())
 		}
 	})
 
