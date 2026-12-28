@@ -384,6 +384,11 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 				continue
 			}
 			text := formatCell(cell, columnTypes[position[column.Column]].DatabaseTypeName())
+			// The driver pads a char(n) value with blanks the database does not
+			// compare or measure. varchar and text keep theirs: they are data.
+			if columnTypes[position[column.Column]].DatabaseTypeName() == "BPCHAR" {
+				text = strings.TrimRight(text, " ")
+			}
 			row[column.Attribute] = &text
 		}
 		if len(readerKeyAttributes) != 0 {
