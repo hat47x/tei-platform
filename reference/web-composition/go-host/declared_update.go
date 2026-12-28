@@ -234,7 +234,7 @@ func validateDeclaredUpdateRequest(
 			return invalid("PRECONDITION_REQUIRED", "no expected value for "+name)
 		}
 		inputs[name] = value
-		inputs["expected:"+attribute] = read
+		_, _ = attribute, read
 		usedExpected++
 	}
 	if update.Transition != nil {
