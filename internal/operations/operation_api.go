@@ -483,7 +483,7 @@ func apiForContract(world ir.World, applicationID core.CanonicalID, contract Ope
 			requestRequired = append(requestRequired, DeclaredUpdateExpectedField)
 		}
 	}
-	if (contract.Kind == "update" || contract.Kind == "save_collection") && operationDeclaresVersion(world, core.CanonicalID(contract.Target)) {
+	if contract.versionAttribute != "" && (contract.Kind == "update" || contract.Kind == "save_collection") {
 		requestProperties[DeclaredUpdateExpectedVersionField] = map[string]any{
 			"type":        "string",
 			"description": "the business row version read before this update",
@@ -631,10 +631,6 @@ func contractFieldFor(contract OperationContract, attributeID core.CanonicalID) 
 		}
 	}
 	return ContractField{}, false
-}
-
-func operationDeclaresVersion(world ir.World, target core.CanonicalID) bool {
-	return operationVersionAttribute(world, target) != ""
 }
 
 // apiTitle names the document from the operation, not from a hand-written header.

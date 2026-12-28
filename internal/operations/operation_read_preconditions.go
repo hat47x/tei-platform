@@ -4,7 +4,6 @@ import (
 	"sort"
 
 	"tei/internal/core"
-	"tei/internal/ir"
 )
 
 // ReadPrecondition is one reserved input a caller supplies from the row it
@@ -30,11 +29,11 @@ type ReadPrecondition struct {
 // expected/expectedVersion properties (names, requiredness and x-tei-role),
 // including the transition case where expected is optional because the fixed
 // state is bound by the declaration.
-func readPreconditionsFor(world ir.World, contract OperationContract) []ReadPrecondition {
+func readPreconditionsFor(contract OperationContract) []ReadPrecondition {
 	switch contract.Kind {
 	case "update":
 	case "save_collection":
-		return versionPreconditionsFor(world, contract)
+		return versionPreconditionsFor(contract)
 	default:
 		return nil
 	}
@@ -78,30 +77,17 @@ func readPreconditionsFor(world ir.World, contract OperationContract) []ReadPrec
 		Required: contract.Transition == nil,
 		Fields:   mutable,
 	}}
-	return append(out, versionPreconditionsFor(world, contract)...)
+	return append(out, versionPreconditionsFor(contract)...)
 }
 
-func versionPreconditionsFor(world ir.World, contract OperationContract) []ReadPrecondition {
-	attribute := operationVersionAttribute(world, core.CanonicalID(contract.Target))
-	if attribute == "" {
+func versionPreconditionsFor(contract OperationContract) []ReadPrecondition {
+	if contract.versionAttribute == "" {
 		return nil
 	}
 	return []ReadPrecondition{{
 		Name:      DeclaredUpdateExpectedVersionField,
 		Role:      "read-version",
 		Required:  true,
-		Attribute: attribute,
+		Attribute: contract.versionAttribute,
 	}}
-}
-
-// operationVersionAttribute is the mapped version attribute of the target, or
-// empty when the mapping declares none. The API and the UI projections use this
-// one answer for whether an update has a business version.
-func operationVersionAttribute(world ir.World, target core.CanonicalID) core.CanonicalID {
-	for _, mapping := range world.Persistence {
-		if mapping.SemanticData == target && mapping.VersionAttribute != "" {
-			return mapping.VersionAttribute
-		}
-	}
-	return ""
 }

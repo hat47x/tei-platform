@@ -153,7 +153,7 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 		Binding:              contract.Binding,
 		UpdateScope:          contract.UpdateScope,
 		FixedInputs:          append([]FixedInput(nil), contract.FixedInputs...),
-		ReadPreconditions:    readPreconditionsFor(world, contract),
+		ReadPreconditions:    readPreconditionsFor(contract),
 		DetailSet:            contract.DetailSet,
 		RelatedUpdateEffects: relatedEffects,
 		AuthorityLimits: []string{
