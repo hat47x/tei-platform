@@ -137,7 +137,7 @@ func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operation
 	if failure := runnableDerivedOperation(named); failure != nil {
 		return DerivedOperationRunResponse{Failure: failure}
 	}
-	if failure := refuseMalformedVersion(loaded.World, core.CanonicalID(trimmedApplication), named, inputs); failure != nil {
+	if failure := refuseMalformedVersion(loaded.World, named, inputs); failure != nil {
 		return DerivedOperationRunResponse{Failure: failure}
 	}
 	// A create whose operation form cannot be derived cannot be checked against
@@ -232,18 +232,14 @@ func runnableDerivedOperation(operation *operations.Operation) *Failure {
 // hold. It looks at the text the caller typed before the service is invoked, so
 // it can say nothing was written; an error the service returns proves no such
 // thing and stays unknown.
-func refuseMalformedVersion(world ir.World, application core.CanonicalID, operation *operations.Operation, inputs map[string]any) *Failure {
+func refuseMalformedVersion(world ir.World, operation *operations.Operation, inputs map[string]any) *Failure {
 	const name = operations.DeclaredUpdateExpectedVersionField
 	text, ok := inputs[name].(string)
 	if !ok || operation.Kind != "update" {
 		return nil
 	}
-	form, err := operations.BuildOperationForm(world, application, core.CanonicalID(operation.ID))
-	if err != nil {
-		return nil // the writer answers for an operation without a form
-	}
-	for _, precondition := range form.ReadPreconditions {
-		if precondition.Name != name {
+	for _, mapping := range world.Persistence {
+		if string(mapping.SemanticData) != operation.Target || mapping.VersionAttribute == "" {
 			continue
 		}
 		if _, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64); err != nil {

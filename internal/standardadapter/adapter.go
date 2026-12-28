@@ -464,11 +464,6 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
-	// A stated version that is not compared would look like a guard.
-	if stated := values[operations.DeclaredUpdateExpectedVersionField]; version == "" && stated != nil {
-		return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s states %s, but mapping %s declares no version to compare",
-			mapping.SemanticData, operations.DeclaredUpdateExpectedVersionField, mapping.ID)
-	}
 	assignments := map[string]any{}
 	where, err := a.keyConditions(mapping, values)
 	if err != nil {
