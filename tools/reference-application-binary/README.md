@@ -106,3 +106,7 @@ go run ./tools/reference-application-binary/cmd/tei-application-binary \
 - 規則の評価は `validationeval` の第二実装です。生成物と既存の Evaluator を同じ入力に流す差分試験（`TestVGGeneratedGateMatchesFixedExpected`）と、手で固定した期待値（`testdata/validation_gate_expected.json`）で照合し、わずかに誤った生成器4種（0を許す、重複を見逃す、短絡しない、評価不能を拒否に畳む）が落ちることを `TestVGMutantsAreCaught` で確認しています。
 
 主張できる範囲: 「宣言された規則を、宣言された順序と3値で評価する」まで。`submit_order` の成立、Authorization、効果、入力データの取得元は範囲外です。
+
+## ビルドのキャッシュ
+
+生成したモジュールのビルドは、`GOCACHE` と `GOMODCACHE` を生成先の下に作ります。生成先と一緒に消え（`-out` が無いときはコマンドが消します）、一時フォルダーには残りません。環境変数 `TEI_APPGEN_SHARED_BUILD_CACHE` を指定したときだけ、その下に作って使い回します。その場所は指定した側が消します。このパッケージの試験は `TestMain` で作って消します。強制終了や時間切れのときは消えません。
