@@ -336,6 +336,18 @@ func ModelFingerprint(model ThreeElementModel) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// mergeDeclarationFingerprint binds a review to the declarations compared by
+// the merge, including AuthorityLimits. The public ModelFingerprint keeps its
+// structural-only contract. Cached diagnostics and the fingerprint stamp are
+// observations, not declarations.
+func mergeDeclarationFingerprint(model ThreeElementModel) string {
+	model.ModelFingerprint = ""
+	model.Diagnostics = nil
+	b, _ := json.Marshal(model)
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
 // ThreeElementModel is the unified three-element analysis model.
 type ThreeElementModel struct {
 	SchemaVersion    string            `json:"schemaVersion"`

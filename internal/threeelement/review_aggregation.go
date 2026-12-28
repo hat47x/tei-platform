@@ -139,13 +139,14 @@ type ExtraDecision struct {
 
 // ReviewAggregation is the result of aggregating several reviews of one merge.
 type ReviewAggregation struct {
-	SchemaVersion   string           `json:"schemaVersion"`
-	MergeStatus     string           `json:"mergeStatus"`
-	Reviewers       []string         `json:"reviewers"`
-	Identities      []IdentityReview `json:"identities"`
-	ExtraDecisions  []ExtraDecision  `json:"extraDecisions,omitempty"`
-	Unresolved      []string         `json:"unresolved,omitempty"`
-	AuthorityLimits []string         `json:"authorityLimits,omitempty"`
+	SchemaVersion   string                  `json:"schemaVersion"`
+	MergeStatus     string                  `json:"mergeStatus"`
+	Revisions       []MergeProposalRevision `json:"revisions,omitempty"`
+	Reviewers       []string                `json:"reviewers"`
+	Identities      []IdentityReview        `json:"identities"`
+	ExtraDecisions  []ExtraDecision         `json:"extraDecisions,omitempty"`
+	Unresolved      []string                `json:"unresolved,omitempty"`
+	AuthorityLimits []string                `json:"authorityLimits,omitempty"`
 }
 
 // AggregateReviews combines several reviews of one merge proposal.
@@ -160,6 +161,7 @@ func AggregateReviews(merge MergeResult, reviews []MergeReview) (ReviewAggregati
 	aggregation := ReviewAggregation{
 		SchemaVersion:   "tei.three-element.review-aggregation/v0",
 		MergeStatus:     merge.Status,
+		Revisions:       append([]MergeProposalRevision(nil), merge.Revisions...),
 		AuthorityLimits: ReviewAuthorityLimits(),
 	}
 

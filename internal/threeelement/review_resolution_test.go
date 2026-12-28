@@ -318,3 +318,121 @@ func TestResolveReviewsStatesItsAuthorityLimits(t *testing.T) {
 		}
 	}
 }
+
+// Same structural fingerprint, conflict identity and status do not imply the
+// same reviewed declarations. AuthorityLimits are compared by merge but not
+// by ModelFingerprint. Keep the public structural fingerprint unchanged.
+func TestResolveReviewsBindsTheReviewedDeclarations(t *testing.T) {
+	fixture := func(limit string) ThreeElementModel {
+		data := dataElement("order", "Order")
+		data.AuthorityLimits = []string{limit}
+		return resolutionFixture("base", data)
+	}
+	base, ours, theirs := fixture("observation-only"), fixture("read-only"), fixture("source-only")
+	merge := MergeModels(base, ours, theirs)
+	if len(merge.Conflicts) != 1 || merge.Conflicts[0].ID != "order" || merge.Status != MergeStatusConflicted {
+		t.Fatalf("expected one declaration conflict: %+v", merge)
+	}
+	aggregation, err := AggregateReviews(merge, []MergeReview{reviewFor("human", ReviewChoiceKeepOurs)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(aggregation.Revisions) != 3 {
+		t.Fatalf("missing aggregation revisions: %+v", aggregation)
+	}
+	resolution, err := ResolveReviews(merge, ours, theirs, aggregation)
+	if err != nil || len(resolution.Applied) != 1 || len(resolution.Unresolved) != 0 ||
+		len(resolution.Resolved.DataElements) != 1 {
+		t.Fatalf("same reviewed declarations must resolve: %+v / %v", resolution, err)
+	}
+	limits := resolution.Resolved.DataElements[0].AuthorityLimits
+	if len(limits) != 1 || limits[0] != "read-only" {
+		t.Fatalf("unexpected applied declaration: %+v", limits)
+	}
+
+	moved := fixture("no-source-writes")
+	if ModelFingerprint(moved) != ModelFingerprint(ours) {
+		t.Fatal("the structural fingerprint contract changed")
+	}
+	recomputed := MergeModels(base, moved, theirs)
+	if recomputed.Status != merge.Status || len(recomputed.Conflicts) != 1 ||
+		recomputed.Conflicts[0].ID != merge.Conflicts[0].ID ||
+		recomputed.Conflicts[0].Kind != merge.Conflicts[0].Kind {
+		t.Fatalf("the changed declaration must retain the same conflict identity: %+v", recomputed)
+	}
+	if recomputed.Revisions[1].Fingerprint != merge.Revisions[1].Fingerprint ||
+		recomputed.Revisions[1].DeclarationFingerprint == merge.Revisions[1].DeclarationFingerprint {
+		t.Fatalf("the review-specific revision did not move: %+v", recomputed.Revisions)
+	}
+	if _, err := ResolveReviews(recomputed, moved, theirs, aggregation); err == nil {
+		t.Fatal("a review of a different authority declaration was applied")
+	}
+
+	// A changed cache stamp is not a changed declaration.
+	observed := ours
+	observed.ModelFingerprint = "stale-stamp"
+	observed.Diagnostics = []Diagnostic{{Code: "cached-observation", Severity: SeverityWarning}}
+	reobserved := MergeModels(base, observed, theirs)
+	if _, err := ResolveReviews(reobserved, observed, theirs, aggregation); err != nil {
+		t.Fatalf("cached observations must not invalidate a declaration review: %v", err)
+	}
+}
+
+func TestResolveReviewsRefusesMissingRevisionBinding(t *testing.T) {
+	merge, ours, theirs := resolutionScenario(t)
+	aggregation, err := AggregateReviews(merge, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := aggregation
+	legacy.Revisions = nil
+	if _, err := ResolveReviews(merge, ours, theirs, legacy); err == nil {
+		t.Fatal("a legacy aggregation without revisions was accepted")
+	}
+	// A legacy proposal and its matching legacy aggregation are still not
+	// bound to declarations.
+	for i := range merge.Revisions {
+		merge.Revisions[i].DeclarationFingerprint = ""
+	}
+	legacy, err = AggregateReviews(merge, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveReviews(merge, ours, theirs, legacy); err == nil {
+		t.Fatal("legacy records without declaration fingerprints were accepted")
+	}
+}
+
+// The reviewed conflict's name and kind remain the same when any of the
+// three inputs moves. Each side is checked, not just the selected side.
+func TestResolveReviewsRefusesChangedInputRevisions(t *testing.T) {
+	fixture := func(name string) ThreeElementModel {
+		return resolutionFixture("base", dataElement("order", name))
+	}
+	base, ours, theirs := fixture("Order"), fixture("Ours order"), fixture("Theirs order")
+	merge := MergeModels(base, ours, theirs)
+	aggregation, err := AggregateReviews(merge, []MergeReview{reviewFor("human", ReviewChoiceKeepOurs)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		side               string
+		base, ours, theirs ThreeElementModel
+	}{
+		{"base", fixture("Other base"), ours, theirs},
+		{"ours", base, fixture("Other ours"), theirs},
+		{"theirs", base, ours, fixture("Other theirs")},
+	} {
+		t.Run(tc.side, func(t *testing.T) {
+			moved := MergeModels(tc.base, tc.ours, tc.theirs)
+			if len(moved.Conflicts) != 1 || moved.Status != merge.Status ||
+				moved.Conflicts[0].ID != merge.Conflicts[0].ID ||
+				moved.Conflicts[0].Kind != merge.Conflicts[0].Kind {
+				t.Fatalf("expected the same conflict identity and kind: %+v", moved)
+			}
+			if _, err := ResolveReviews(moved, tc.ours, tc.theirs, aggregation); err == nil {
+				t.Fatalf("a review of another %s revision was accepted", tc.side)
+			}
+		})
+	}
+}
