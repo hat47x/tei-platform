@@ -1564,7 +1564,9 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount
 		reader = "other_core/other_core.order_line/find_by_order/sql/postgres"
 	}
 	selectedDB, otherDB := openWriterDB(t, selectedName, legacy), openWriterDB(t, otherName, false)
-	p := &writerProbe{authorities: authorities, changeAccount: changeAccount, selectedDB: selectedDB, otherDB: otherDB, selectedWriter: selectedWriter, otherWriter: otherWriter, lookupResults: make(chan string, 8), held: make(chan *http.Request, 1), legacy: legacy}
+	// At the split-brain checkpoint three groups of three browsers each
+	// list their attempt before the coordinator drains the observations.
+	p := &writerProbe{authorities: authorities, changeAccount: changeAccount, selectedDB: selectedDB, otherDB: otherDB, selectedWriter: selectedWriter, otherWriter: otherWriter, lookupResults: make(chan string, 9), held: make(chan *http.Request, 1), legacy: legacy}
 	p.refuseAt.Store("")
 	base := []string{
 		"1|1001|1|A-100|2.00|100.00||v1", "2|1001|2|B-200|0.00|250.00||v1", "3|1001|2|C-300|5.00|0.00||v1",
