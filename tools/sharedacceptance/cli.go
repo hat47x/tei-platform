@@ -423,6 +423,26 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if command == "map-resolution" {
+		// The five source documents must remain available for review and
+		// reproducibility. Even a successful candidate must not replace them.
+		if *outPath != "" {
+			for _, input := range []struct {
+				flag string
+				path string
+			}{
+				{flag: "-declaration", path: *declarationPath},
+				{flag: "-merge-proposal", path: *mergeProposalPath},
+				{flag: "-aggregation", path: *aggregationPath},
+				{flag: "-resolution", path: *resolutionPath},
+				{flag: "-base-model", path: *baseModelPath},
+			} {
+				collision, err := outputpath.SameFile(input.path, *outPath)
+				if err != nil || collision {
+					fmt.Fprintln(stderr, command+"の-outは"+input.flag+"の入力ファイルを上書きできません（別名・シンボリックリンクも含みます）")
+					return 2
+				}
+			}
+		}
 		declarationData, err := os.ReadFile(*declarationPath)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
@@ -455,9 +475,22 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		if len(inexpressible) > 0 {
-			// The mapping refused: the JSON answers with the reasons, but the
-			// exit code tells the caller not to feed anything to review/accept.
-			if code := emit(map[string]any{"inexpressible": inexpressible}); code != 0 {
+			// A refusal is not a candidate. Never create or replace -out with
+			// refusal reasons. Keep the existing stdout report when no file
+			// was requested; otherwise report the reasons on stderr.
+			report := map[string]any{"inexpressible": inexpressible}
+			if *outPath != "" {
+				encoded, err := encodeJSON(report)
+				if err != nil {
+					fmt.Fprintln(stderr, err)
+					return 1
+				}
+				if _, err := fmt.Fprint(stderr, string(encoded)); err != nil {
+					fmt.Fprintln(stderr, err)
+				}
+				return 1
+			}
+			if code := emit(report); code != 0 {
 				return code
 			}
 			return 1
