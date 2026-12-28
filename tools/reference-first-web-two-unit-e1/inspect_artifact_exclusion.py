@@ -378,13 +378,68 @@ def effective_allowance(policy=None, packages=None):
 
 
 def compare_allowance(before, after):
-    """Lists "profile package kind" entries that after adds or drops."""
+    """Lists "profile package kind" entries that after adds or drops.
+
+    A package that only moved to another directory is reported as a move, not
+    as widening. The flat comparison cannot tell those apart on its own: the
+    old path disappears ("narrowed") and the new path appears ("widened") even
+    though the same capability is permitted, so a pure relocation turned the
+    check red for #8915 and for every PR carrying the same move (#8955).
+
+    A relocation is recognised by the same profile and the same leaf package
+    name on both sides, with exactly one package on each side so two distinct
+    packages that happen to share a leaf name are never conflated. Only the
+    capabilities that are new at the destination are widened; capabilities
+    that are only at the source are narrowed; capabilities present on both
+    sides under different directories are moves. Anything the pairing cannot
+    account for is reported as widening, so an unrecognised addition is still
+    refused rather than absorbed by the move.
+    """
     def flat(allowance):
         return {"%s %s %s" % (profile, pkg, kind)
                 for profile, table in allowance.items()
                 for pkg, kinds in table.items() for kind in kinds}
+
+    def leaf(pkg):
+        return pkg.rsplit("/", 1)[-1]
+
+    def group(entries):
+        out = {}
+        for entry in entries:
+            profile, pkg, kind = entry.split(" ", 2)
+            out.setdefault((profile, leaf(pkg)), []).append((pkg, kind))
+        return out
+
     old, new = flat(before), flat(after)
-    return {"widened": sorted(new - old), "narrowed": sorted(old - new)}
+    added, dropped = new - old, old - new
+    widened, narrowed, moved = [], [], []
+
+    added_by_leaf, dropped_by_leaf = group(added), group(dropped)
+    for key in sorted(set(added_by_leaf) | set(dropped_by_leaf)):
+        profile, _ = key
+        arrived = added_by_leaf.get(key, [])
+        left = dropped_by_leaf.get(key, [])
+        arrived_packages = {pkg for pkg, _ in arrived}
+        left_packages = {pkg for pkg, _ in left}
+        if len(arrived_packages) == 1 and len(left_packages) == 1 \
+                and arrived_packages != left_packages:
+            arrived_package = next(iter(arrived_packages))
+            left_package = next(iter(left_packages))
+            arrived_kinds = {kind for _, kind in arrived}
+            left_kinds = {kind for _, kind in left}
+            for kind in sorted(arrived_kinds & left_kinds):
+                moved.append("%s %s -> %s %s" % (profile, left_package, arrived_package, kind))
+            for kind in sorted(arrived_kinds - left_kinds):
+                widened.append("%s %s %s" % (profile, arrived_package, kind))
+            for kind in sorted(left_kinds - arrived_kinds):
+                narrowed.append("%s %s %s" % (profile, left_package, kind))
+            continue
+        for pkg, kind in arrived:
+            widened.append("%s %s %s" % (profile, pkg, kind))
+        for pkg, kind in left:
+            narrowed.append("%s %s %s" % (profile, pkg, kind))
+    return {"widened": sorted(widened), "narrowed": sorted(narrowed),
+            "moved": sorted(moved)}
 
 
 def load_allowance(path=ALLOWANCE_PATH):
