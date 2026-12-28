@@ -31,16 +31,20 @@ func (auth *writerAuthority) incarnation(ctx context.Context, issuer string) str
 	if id == "" || auth.witness == "" || auth.witness == auth.identity {
 		return ""
 	}
-	var ok bool
-	if !authorityRead(ctx, auth.witness, `SELECT incarnation=$2::uuid
+	// A restored pair can agree on an obsolete cut. Require a separately
+	// admitted postmaster, and bind both login and session to this boot.
+	var boot string
+	if !authorityRead(ctx, auth.witness, `SELECT b.boot
+ FROM public.writer_checkpoint c CROSS JOIN public.writer_boot b
+ WHERE c.issuer=$1 AND c.incarnation=$2::uuid
+ AND b.boot=current_setting('cluster_name') AND b.started=pg_postmaster_start_time()
  AND NOT pg_is_in_recovery() AND EXISTS (
  SELECT FROM pg_catalog.pg_trigger WHERE tgrelid='public.writer_checkpoint'::regclass
  AND tgname='checkpoint_predecessor' AND tgenabled IN ('O','A')
- AND tgfoid='public.advance_checkpoint()'::regprocedure)
- FROM public.writer_checkpoint WHERE issuer=$1`, &ok, issuer, id) || !ok {
+ AND tgfoid='public.advance_checkpoint()'::regprocedure)`, &boot, issuer, id) || boot == "" {
 		return ""
 	}
-	return id
+	return id + "/" + boot
 }
 
 // Equal local rows and sequence values are not proof of freshness.

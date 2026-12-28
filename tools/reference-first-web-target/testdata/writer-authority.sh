@@ -12,8 +12,13 @@ start_authorities() {
         exec postgres -D "$PGDATA" -c "cluster_name=$NODE_ID"')
     directory=$(docker run --rm -d --network "$network" -p 127.0.0.1::5432 \
         -e POSTGRES_PASSWORD -e POSTGRES_DB=directory postgres:17.12-alpine)
-    witness=$(docker run --rm -d --network "$network" -p 127.0.0.1::5432 --network-alias writer-marker \
-        -e POSTGRES_PASSWORD -e POSTGRES_DB=witness postgres:17.12-alpine)
+    local -a witness_args=(-c "cluster_name=$(openssl rand -hex 16)") witness_supervisor=()
+    if [[ ${TEI_JOINT_VM:-} == 1 ]]; then
+        witness_supervisor=(-e PGDATA=/var/lib/postgresql/data/live --label tei.physical=witness)
+        witness_args=(sh -ec 'docker-entrypoint.sh postgres "$@" & wait $! || :; exec tail -f /dev/null' sh "${witness_args[@]}")
+    fi
+    witness=$(docker run --rm -d "${witness_supervisor[@]}" --network "$network" -p 127.0.0.1::5432 --network-alias writer-marker \
+        -e POSTGRES_PASSWORD -e POSTGRES_DB=witness postgres:17.12-alpine "${witness_args[@]}")
     for node in "$directory" "$standby" "$witness"; do
         for _ in {1..90}; do
             docker exec "$node" pg_isready -h 127.0.0.1 -U postgres >/dev/null && break

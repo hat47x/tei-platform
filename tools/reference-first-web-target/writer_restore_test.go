@@ -21,7 +21,18 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 	if db == "identity" {
 		key = "TEI_IDENTITY_FIXTURE"
 	}
-	if db == "identity" && os.Getenv("TEI_PHYSICAL_VM") == "1" {
+	joint := db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
+	if joint || (db == "identity" && os.Getenv("TEI_PHYSICAL_VM") == "1") {
+		if joint {
+			switch name {
+			case "prior":
+				name = "sealsBefore"
+			case "latest":
+				name = "sealsAfter"
+			default:
+				t.Fatal("unknown witness image")
+			}
+		}
 		action := ""
 		switch {
 		case !load && name == "sealsBefore":
@@ -39,12 +50,24 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 		const probe = "select system_identifier::text||'|'||pg_postmaster_start_time()::text from pg_control_system()"
 		before := strings.Split(fixtureSQL(t, key, db, probe), "|")
 		cmd := exec.CommandContext(t.Context(), "bash", "testdata/writer-physical.sh", action)
+		cmd.Args = append(cmd.Args, db)
 		if err := cmd.Run(); err != nil {
 			t.Fatalf("physical %s failed: %v", action, err)
 		}
 		after := strings.Split(fixtureSQL(t, key, db, probe), "|")
+		if joint && action == "save" {
+			if len(before) != 2 || strings.Join(before, "|") != strings.Join(after, "|") {
+				t.Fatal("witness backup changed process")
+			}
+			t.Log("witness save: verified full pg_basebackup of admitted running postmaster")
+			return
+		}
 		if len(before) != 2 || len(after) != 2 || before[0] != after[0] || before[1] == after[1] {
 			t.Fatal("expected restarted original cluster")
+		}
+		if joint {
+			t.Logf("witness %s: complete PGDATA, same system identifier, new postmaster", action)
+			return
 		}
 		t.Logf("physical %s: complete PGDATA, same system identifier, new postmaster", action)
 		return
@@ -89,7 +112,18 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	checkpoint := func() string {
 		return fixtureSQL(t, "TEI_WITNESS_FIXTURE", "witness", "select cut_number,incarnation from writer_checkpoint")
 	}
-	var baseline, retained string
+	joint := os.Getenv("TEI_JOINT_VM") == "1"
+	boot := func() string {
+		return fixtureSQL(t, "TEI_WITNESS_FIXTURE", "witness", "select boot,boot=current_setting('cluster_name'),started=pg_postmaster_start_time() from writer_boot")
+	}
+	var baseline, retained, approved, beforeCheckpoint string
+	if joint {
+		approved = boot()
+		beforeCheckpoint = checkpoint()
+		if !strings.HasSuffix(approved, "|t|t") || p.authorities.primary.incarnation(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) == "" {
+			t.Fatal("no admitted witness before backup")
+		}
+	}
 	if physical {
 		baseline = numbers()
 	}
@@ -178,13 +212,24 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 					}
 					if physical {
 						var outside int64
-						if n, _ := fmt.Sscanf(retained, "%d|", &outside); n != 1 || outside <= high || row != high || numbers() != baseline || checkpoint() != retained {
+						wantCheckpoint := retained
+						if joint {
+							wantCheckpoint = beforeCheckpoint
+						}
+						if n, _ := fmt.Sscanf(retained, "%d|", &outside); n != 1 || outside <= high || row != high || numbers() != baseline || checkpoint() != wantCheckpoint {
 							t.Fatal("missing independent physical rollback evidence")
 						}
 						if local := p.authorities.primary.localIncarnation(t.Context(), os.Getenv("TEI_OIDC_ISSUER")); local == "" || local != strings.Split(original, "|")[1] {
 							t.Fatal("old primary alone must appear valid")
 						}
-						t.Logf("physical: old primary alone matches, row=%d sequence=%d independent=%d", row, high, outside)
+						if joint {
+							if boot() != strings.TrimSuffix(approved, "|t|t")+"|f|f" || beforeCheckpoint != fmt.Sprintf("%d|%s", row, strings.Split(original, "|")[1]) {
+								t.Fatal("restored cut or approval not reproduced")
+							}
+							t.Logf("joint: row=%d sequence=%d witness=%d disabled=%d, both old identifiers match, boot and start differ", row, high, row, outside)
+						} else {
+							t.Logf("physical: old primary alone matches, row=%d sequence=%d independent=%d", row, high, outside)
+						}
 					} else {
 						t.Logf("dual: restored original incarnation and all seals, row=%d sequence=%d", row, high)
 					}
@@ -256,6 +301,17 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	snapshotDirectory(t, true, "afterBoth")
 	if directorySQL(t, row) != disabled || directorySQL(t, clock) != current || witness() != current || !sealMatch("") || !sealMatch(subject) {
 		t.Fatal("recovery did not restore disabled state")
+	}
+	if joint {
+		// Test controller retained the disabled cut independently of both images.
+		// Never derive approval from agreement between the two restored copies.
+		if checkpoint() != retained || anchor() != cut || boot() != strings.TrimSuffix(approved, "|t|t")+"|f|f" || p.authorities.primary.incarnation(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) != "" {
+			t.Fatal("latest pair requires explicit admission")
+		}
+		if fixtureSQL(t, "TEI_WITNESS_FIXTURE", "witness", "update writer_boot set boot=current_setting('cluster_name'),started=pg_postmaster_start_time() where boot<>current_setting('cluster_name') and not pg_is_in_recovery()") != "UPDATE 1" || !strings.HasSuffix(boot(), "|t|t") || p.authorities.primary.incarnation(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) == "" {
+			t.Fatal("failed to admit verified disabled state")
+		}
+		t.Log("joint: latest pair refused until explicit admission against retained disabled cut")
 	}
 	if directorySQL(t, "update directory_account set enabled=true where subject='"+subject+"'") != "UPDATE 1" || directorySQL(t, clock) == current || directorySQL(t, clock) != witness() || !sealMatch("") || !sealMatch(subject) {
 		t.Fatal("missing new activation")
