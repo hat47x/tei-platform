@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -57,16 +58,28 @@ func (a *writerAuthority) current(ctx context.Context, issuer string, generation
 
 func (a *writerAuthority) begin(ctx context.Context, issuer string) (int64, bool) {
 	var generation int64
-	var revision string
-	if !readAuthorityRow(ctx, a.directory, `SELECT generation,revision::text FROM public.directory_clock
- WHERE issuer=$1 AND NOT pg_is_in_recovery()`, []any{&generation, &revision}, issuer) || generation <= 0 {
+	var revision, origin string
+	var seal []byte
+	var retired bool
+	if !readAuthorityRow(ctx, a.directory, `SELECT generation,revision::text,identity_origin,retired,
+ public.seal_state(to_jsonb(c)) FROM public.directory_clock c
+ WHERE issuer=$1 AND NOT pg_is_in_recovery()`, []any{&generation, &revision, &origin, &retired, &seal}, issuer) || generation <= 0 {
 		return 0, false
 	}
 	match, ok := a.current(ctx, issuer, generation, revision)
-	return generation, ok && match
+	if !ok || !match {
+		return 0, false
+	}
+	// Before the login redirect we know the issuer, but not the subject.
+	var s browserSession
+	s.principal.Issuer = issuer
+	first, second := observeMember(ctx, a.identity, s), observeMember(ctx, a.peer, s)
+	m, status := singleWriter(first, second)
+	return generation, status == 200 && (retired || first.reachable && second.reachable) && m.origin == origin && len(seal) > 0 && bytes.Equal(seal, m.clockSeal)
 }
 
 type memberObservation struct {
+	clockSeal, accountSeal     []byte
 	reachable, standby, online bool
 	origin                     string
 }
@@ -77,9 +90,11 @@ func observeMember(ctx context.Context, dsn string, s browserSession) memberObse
 	m.reachable = readAuthorityRow(ctx, dsn, `SELECT pg_is_in_recovery(),
  CASE WHEN NOT pg_is_in_recovery() THEN current_setting('cluster_name') || ':' ||
  left(pg_walfile_name(pg_current_wal_insert_lsn()),8) ELSE '' END,
- EXISTS(SELECT FROM public.writer_online WHERE realm=$1 AND subject=$2 AND sid=$3)`,
-		[]any{&m.standby, &m.origin, &m.online},
-		s.principal.Issuer[strings.LastIndex(s.principal.Issuer, "/")+1:], s.principal.Subject, s.loginID)
+ EXISTS(SELECT FROM public.writer_online WHERE realm=$1 AND subject=$2 AND sid=$3),
+ (SELECT seal FROM public.writer_seal WHERE issuer=$4 AND subject='' ORDER BY generation DESC LIMIT 1),
+ (SELECT seal FROM public.writer_seal WHERE issuer=$4 AND subject=$2 ORDER BY generation DESC LIMIT 1)`,
+		[]any{&m.standby, &m.origin, &m.online, &m.clockSeal, &m.accountSeal},
+		s.principal.Issuer[strings.LastIndex(s.principal.Issuer, "/")+1:], s.principal.Subject, s.loginID, s.principal.Issuer)
 	return m
 }
 
@@ -93,7 +108,7 @@ func singleWriter(first, second memberObservation) (memberObservation, int) {
 	if second.reachable && !second.standby {
 		return memberObservation{}, 401
 	}
-	if !first.online || first.origin == "" || strings.HasPrefix(first.origin, ":") {
+	if first.origin == "" || strings.HasPrefix(first.origin, ":") {
 		return memberObservation{}, 401
 	}
 	return first, 200
@@ -109,6 +124,9 @@ func (a *writerAuthority) verify(ctx context.Context, s browserSession) int {
 	if status != 200 {
 		return status
 	}
+	if !member.online || len(member.clockSeal) == 0 || len(member.accountSeal) == 0 {
+		return 401
+	}
 	// Loss of contact is not fencing. An unavailable peer is acceptable only
 	// after independent retirement and a new admission for the surviving node.
 	var generation int64
@@ -116,10 +134,10 @@ func (a *writerAuthority) verify(ctx context.Context, s browserSession) int {
 	var eligible bool
 	if !readAuthorityRow(ctx, a.directory, `SELECT c.generation,c.revision::text,
  (c.identity_origin=$4 AND c.admitted_at>0 AND $3 BETWEEN c.admitted_at AND c.generation
- AND (c.retired OR $5) AND EXISTS(SELECT FROM public.directory_account a
- WHERE a.issuer=c.issuer AND a.subject=$2 AND a.enabled AND a.generation BETWEEN 1 AND $3))
+ AND (c.retired OR $5) AND public.seal_state(to_jsonb(c))=$6 AND EXISTS(SELECT FROM public.directory_account a
+ WHERE a.issuer=c.issuer AND a.subject=$2 AND a.enabled AND a.generation BETWEEN 1 AND $3 AND public.seal_state(to_jsonb(a))=$7))
  FROM public.directory_clock c WHERE c.issuer=$1 AND NOT pg_is_in_recovery()`,
-		[]any{&generation, &revision, &eligible}, s.principal.Issuer, s.principal.Subject, s.generation, member.origin, first.reachable && second.reachable) {
+		[]any{&generation, &revision, &eligible}, s.principal.Issuer, s.principal.Subject, s.generation, member.origin, first.reachable && second.reachable, member.clockSeal, member.accountSeal) {
 		return 503
 	}
 	if !eligible {

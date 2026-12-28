@@ -25,8 +25,15 @@ start_authorities() {
 }
 
 configure_authorities() {
+    local mark
+    mark=$(openssl rand -hex 24)
     docker exec -i "$db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d identity <<SQL
 CREATE ROLE writer_reader LOGIN PASSWORD '$reader';
+CREATE ROLE mark_append LOGIN PASSWORD '$mark';
+CREATE TABLE writer_seal (issuer text, subject text, generation bigint, seal bytea NOT NULL,
+ PRIMARY KEY(issuer,subject,generation));
+GRANT INSERT ON writer_seal TO mark_append;
+GRANT SELECT ON writer_seal TO writer_reader;
 CREATE VIEW writer_online AS
  SELECT r.name AS realm, u.id AS subject, s.user_session_id AS sid
  FROM realm r JOIN user_entity u ON r.id=u.realm_id
@@ -53,6 +60,13 @@ CREATE TABLE directory_clock (issuer text PRIMARY KEY, generation bigint NOT NUL
  identity_origin text NOT NULL, admitted_at bigint NOT NULL CHECK (admitted_at BETWEEN 1 AND generation));
 ALTER TABLE directory_clock ADD COLUMN retired boolean NOT NULL DEFAULT false, ADD COLUMN revision uuid NOT NULL;
 CREATE EXTENSION postgres_fdw;
+CREATE SERVER identity_mark FOREIGN DATA WRAPPER postgres_fdw
+ OPTIONS (host 'identity-db,identity-next', dbname 'identity', connect_timeout '3', target_session_attrs 'read-write');
+CREATE USER MAPPING FOR CURRENT_USER SERVER identity_mark OPTIONS (user 'mark_append', password '$mark');
+CREATE FOREIGN TABLE seal_sink (issuer text, subject text, generation bigint, seal bytea)
+ SERVER identity_mark OPTIONS (schema_name 'public', table_name 'writer_seal');
+CREATE FUNCTION seal_state(value jsonb) RETURNS bytea LANGUAGE sql IMMUTABLE STRICT AS
+ 'SELECT sha256(convert_to(value::text,''UTF8''))';
 CREATE SERVER marker FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'writer-marker', dbname 'witness', connect_timeout '3');
 CREATE USER MAPPING FOR CURRENT_USER SERVER marker OPTIONS (user 'clock_append', password '$stamp');
 CREATE FOREIGN TABLE revision_sink (issuer text, generation bigint, revision uuid)
@@ -69,13 +83,14 @@ BEGIN
    END IF;
  END IF;
  NEW.revision=gen_random_uuid();
+ INSERT INTO seal_sink VALUES(NEW.issuer,'',NEW.generation,seal_state(to_jsonb(NEW)));
  INSERT INTO revision_sink VALUES(NEW.issuer,NEW.generation,NEW.revision);
  RETURN NEW;
 END
 \$\$;
 CREATE TRIGGER record_clock BEFORE INSERT OR UPDATE ON directory_clock FOR EACH ROW EXECUTE FUNCTION record_revision();
 INSERT INTO directory_clock (issuer,generation,identity_origin,admitted_at) VALUES ('$TEI_OIDC_ISSUER',1,'$origin',1);
-CREATE TABLE directory_account (issuer text REFERENCES directory_clock, subject text, enabled boolean NOT NULL,
+CREATE TABLE directory_account (issuer text REFERENCES directory_clock, subject text CHECK(subject<>''), enabled boolean NOT NULL,
  generation bigint NOT NULL, PRIMARY KEY(issuer,subject));
 CREATE FUNCTION stamp_account() RETURNS trigger LANGUAGE plpgsql AS \$\$
 BEGIN
@@ -84,11 +99,27 @@ BEGIN
 END
 \$\$;
 CREATE TRIGGER account_change BEFORE INSERT OR UPDATE ON directory_account FOR EACH ROW EXECUTE FUNCTION stamp_account();
+CREATE FUNCTION record_account() RETURNS trigger LANGUAGE plpgsql AS \$\$
+DECLARE epoch bigint;
+BEGIN
+ IF TG_OP='DELETE' THEN
+   UPDATE directory_clock SET generation=generation+1 WHERE issuer=OLD.issuer RETURNING generation INTO STRICT epoch;
+   INSERT INTO seal_sink VALUES (OLD.issuer,OLD.subject,epoch,seal_state('null'::jsonb));
+   RETURN OLD;
+ END IF;
+ IF TG_OP='UPDATE' AND (NEW.issuer,NEW.subject) IS DISTINCT FROM (OLD.issuer,OLD.subject) THEN
+   RAISE EXCEPTION 'replace the account instead of changing its immutable key';
+ END IF;
+ INSERT INTO seal_sink VALUES (NEW.issuer,NEW.subject,NEW.generation,seal_state(to_jsonb(NEW)));
+ RETURN NEW;
+END
+\$\$;
+CREATE TRIGGER seal_account AFTER INSERT OR UPDATE OR DELETE ON directory_account FOR EACH ROW EXECUTE FUNCTION record_account();
 INSERT INTO directory_account (issuer,subject,enabled) VALUES
  ('$TEI_OIDC_ISSUER','$TEI_OIDC_EDITOR_SUB',true),('$TEI_OIDC_ISSUER','$TEI_OIDC_VIEWER_SUB',true);
 GRANT SELECT ON directory_clock,directory_account TO writer_reader;
 SQL
-    export TEI_STANDBY="$standby" TEI_DIRECTORY="$directory"
+    export TEI_WITNESS_FIXTURE="$witness" TEI_STANDBY="$standby" TEI_DIRECTORY="$directory"
     export TEI_WRITER_IDENTITY_DSN="postgres://writer_reader:$reader@$(docker port "$db" 5432/tcp)/identity?sslmode=disable"
     export TEI_WRITER_DIRECTORY_DSN="postgres://writer_reader:$reader@$(docker port "$directory" 5432/tcp)/directory?sslmode=disable"
     export TEI_REPLAY_DSN="postgres://writer_reader:$reader@$(docker port "$standby" 5432/tcp)/identity?sslmode=disable"

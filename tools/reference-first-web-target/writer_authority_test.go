@@ -28,7 +28,7 @@ func takeAuthorityFixture(t *testing.T) *authorityFixture {
 	}
 	// Never pause recovery or change directory state outside this run's isolated network.
 	var network string
-	for _, key := range []string{"TEI_IDENTITY_FIXTURE", "TEI_STANDBY", "TEI_DIRECTORY"} {
+	for _, key := range []string{"TEI_IDENTITY_FIXTURE", "TEI_STANDBY", "TEI_DIRECTORY", "TEI_WITNESS_FIXTURE"} {
 		id := os.Getenv(key)
 		if !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(id) {
 			t.Fatal("invalid fixture ID")

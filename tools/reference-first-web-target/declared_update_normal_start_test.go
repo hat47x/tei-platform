@@ -2909,6 +2909,9 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 					phase = "directory-rollback"
 				case "disable":
 					phase = "two-writers"
+					if os.Getenv("TEI_RESTORE") == "1" {
+						phase = "account-only"
+					}
 				case "enable":
 					phase = "recovered-old"
 				case "dormant":
@@ -2952,7 +2955,11 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 				if action == "logout" {
 					p.testRollback(t, rejectSessions)
 				} else if action == "disable" {
-					p.testSplit(t, rejectSessions)
+					if os.Getenv("TEI_RESTORE") == "1" {
+						p.testRestore(t, rejectSessions)
+					} else {
+						p.testSplit(t, rejectSessions)
+					}
 				}
 				continue
 			}
