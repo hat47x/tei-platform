@@ -27,6 +27,24 @@ func guardWriterVM(next http.Handler, auth *writerAuthority, issuer string) http
 }
 
 func (auth *writerAuthority) incarnation(ctx context.Context, issuer string) string {
+	id := auth.localIncarnation(ctx, issuer)
+	if id == "" || auth.witness == "" || auth.witness == auth.identity {
+		return ""
+	}
+	var ok bool
+	if !authorityRead(ctx, auth.witness, `SELECT incarnation=$2::uuid
+ AND NOT pg_is_in_recovery() AND EXISTS (
+ SELECT FROM pg_catalog.pg_trigger WHERE tgrelid='public.writer_checkpoint'::regclass
+ AND tgname='checkpoint_predecessor' AND tgenabled IN ('O','A')
+ AND tgfoid='public.advance_checkpoint()'::regprocedure)
+ FROM public.writer_checkpoint WHERE issuer=$1`, &ok, issuer, id) || !ok {
+		return ""
+	}
+	return id
+}
+
+// Equal local rows and sequence values are not proof of freshness.
+func (auth *writerAuthority) localIncarnation(ctx context.Context, issuer string) string {
 	var id string
 	if !authorityRead(ctx, auth.identity, `SELECT a.incarnation::text
  FROM public.writer_incarnation a
@@ -34,7 +52,10 @@ func (auth *writerAuthority) incarnation(ctx context.Context, issuer string) str
     WHERE issuer=a.issuer AND subject='' ORDER BY generation DESC LIMIT 1) c
  ON (c.generation,c.seal)=(a.generation,a.seal)
  CROSS JOIN public.writer_cut_number n
- WHERE n.is_called AND a.cut_number=n.last_value AND a.issuer=$1 AND NOT pg_is_in_recovery()
+ WHERE EXISTS (SELECT FROM pg_catalog.pg_trigger
+ WHERE tgrelid='public.writer_incarnation'::regclass AND tgname='publish_cut'
+ AND tgfoid='public.publish_cut()'::regprocedure AND tgenabled IN ('O','A'))
+ AND n.is_called AND a.cut_number=n.last_value AND a.issuer=$1 AND NOT pg_is_in_recovery()
  AND a.origin=current_setting('cluster_name')||':'||left(pg_walfile_name(pg_current_wal_insert_lsn()),8)
  AND (SELECT count(*) FROM pg_catalog.pg_trigger
  WHERE tgenabled IN ('O','A') AND tgfoid='public.rotate_writer_incarnation()'::regprocedure
@@ -70,11 +91,12 @@ func runWriterGate(ctx context.Context, args []string) error {
 	host, _, err := net.SplitHostPort(*addr)
 	target, bad := url.Parse(*upstream)
 	dsn := os.Getenv("TEI_WRITER_IDENTITY_DSN")
-	if err != nil || host != "127.0.0.1" || fs.NArg() != 0 || dsn == "" || !browserURL(*issuer, true) ||
+	witness := os.Getenv("TEI_WRITER_WITNESS_DSN")
+	if err != nil || host != "127.0.0.1" || fs.NArg() != 0 || dsn == "" || witness == "" || witness == dsn || !browserURL(*issuer, true) ||
 		bad != nil || !browserURL(*upstream, false) || target.Scheme != "http" || target.Hostname() != "127.0.0.1" || target.Port() == "" || target.Host == *addr {
 		return errors.New("expected fixed identity endpoint, issuer and distinct private loopback tunnel")
 	}
-	handler := guardWriterVM(writerGateProxy(target), &writerAuthority{identity: dsn}, *issuer)
+	handler := guardWriterVM(writerGateProxy(target), &writerAuthority{identity: dsn, witness: witness}, *issuer)
 	srv := &http.Server{Addr: *addr, Handler: handler, ReadTimeout: 15 * time.Second, WriteTimeout: 50 * time.Second, IdleTimeout: time.Minute}
 	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
 	defer stop()

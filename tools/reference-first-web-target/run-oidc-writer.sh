@@ -36,7 +36,7 @@ export TEI_OIDC_EDITOR_PASSWORD TEI_OIDC_VIEWER_PASSWORD TEI_OIDC_REDIRECT_URI
 image=$(docker build --quiet ./keycloak)
 unset TEI_OIDC_ADMIN_PORT TEI_WRITER_NODE TEI_PARTITION_NODE TEI_PARTITION_PEER TEI_PARTITION_TC TEI_LIVE_MERGE TEI_AUTHORITY_PORT TEI_PERSISTENT TEI_IDENTITY_FIXTURE
 unset TEI_STANDBY TEI_DIRECTORY TEI_WRITER_IDENTITY_DSN TEI_WRITER_DIRECTORY_DSN TEI_REPLAY_DSN
-unset TEI_DUAL_VM TEI_SILENT_VM TEI_VM TEI_PROMOTION TEI_ROLLBACK TEI_RESTORE TEI_EPOCH TEI_WRITER_WITNESS_DSN TEI_WRITER_PEER_DSN
+unset TEI_PHYSICAL_VM TEI_DUAL_VM TEI_SILENT_VM TEI_VM TEI_PROMOTION TEI_ROLLBACK TEI_RESTORE TEI_EPOCH TEI_WRITER_WITNESS_DSN TEI_WRITER_PEER_DSN
 jdbc=jdbc:postgresql://identity-db:5432/identity
 witness= standby= directory= publish=()
 network= db= cid= peer= authority=
@@ -48,11 +48,15 @@ cleanup() {
     if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null; fi
 }
 trap cleanup EXIT
-if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm]" >&2; exit 2; fi
+if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm]" >&2; exit 2; fi
 case "${1:-}" in
     "") cid=$(docker create --rm -p 127.0.0.1::8080 "$image" \
             start-dev --cache=local --import-realm) ;;
-    --two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm)
+    --two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm)
+        if [[ "$1" == --physical-vm ]]; then
+            export TEI_PHYSICAL_VM=1
+            set -- --dual-vm
+        fi
         if [[ "$1" == --dual-vm ]]; then
             export TEI_DUAL_VM=1
             set -- --silent-vm
@@ -97,7 +101,14 @@ case "${1:-}" in
         export POSTGRES_PASSWORD
         primary_args=()
         if (( ${#publish[@]} )); then primary_args=(-c "cluster_name=$(openssl rand -hex 16)"); fi
-        db=$(docker run -d --rm --network "$network" --label tei.writer-db=identity-fixture --network-alias identity-db \
+        supervisor=()
+        if [[ ${TEI_PHYSICAL_VM:-} == 1 ]]; then
+            # Keep the disposable container and its network identity across
+            # clean PostgreSQL shutdowns and swaps of the entire data directory.
+            supervisor=(-e PGDATA=/var/lib/postgresql/data/live --label tei.physical=isolated)
+            primary_args=(sh -ec 'docker-entrypoint.sh postgres "$@" & wait $! || :; exec tail -f /dev/null' sh "${primary_args[@]}")
+        fi
+        db=$(docker run -d --rm "${supervisor[@]}" --network "$network" --label tei.writer-db=identity-fixture --network-alias identity-db \
             "${publish[@]}" -e POSTGRES_PASSWORD -e POSTGRES_DB=identity postgres:17.12-alpine "${primary_args[@]}")
         for _ in {1..60}; do
             docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d identity >/dev/null && break
@@ -179,7 +190,7 @@ PY
             authority=$(create_node management-fixture)
         fi
         unset POSTGRES_PASSWORD ;;
-    *) echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm]" >&2; exit 2 ;;
 esac
 # Stream a per-run realm into the disposable container. Never write credentials
 # to the checkout or pass them on the Docker command line.

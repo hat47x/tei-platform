@@ -76,6 +76,21 @@ CREATE TABLE revisions (issuer text, generation bigint, revision uuid NOT NULL,
 GRANT INSERT ON revisions TO clock_append;
 GRANT SELECT ON revisions TO writer_reader;
 SQL
+    if [[ ${TEI_SILENT_VM:-} == 1 ]]; then
+        local checkpoint
+        checkpoint=$(openssl rand -hex 24)
+        docker exec -i "$witness" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d witness <<SQL
+CREATE ROLE cut_append LOGIN PASSWORD '$checkpoint';
+SQL
+        docker exec -i "$witness" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d witness < testdata/writer-checkpoint.sql
+        docker exec -i "$db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d identity <<SQL
+CREATE EXTENSION postgres_fdw;
+CREATE SERVER checkpoint_server FOREIGN DATA WRAPPER postgres_fdw
+ OPTIONS (host 'writer-marker', dbname 'witness', connect_timeout '3');
+CREATE USER MAPPING FOR CURRENT_USER SERVER checkpoint_server OPTIONS (user 'cut_append', password '$checkpoint');
+SQL
+        docker exec -i "$db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d identity < testdata/writer-publish.sql
+    fi
     local origin
     origin=$(docker exec "$db" psql -XAt -U postgres -d identity -c "select current_setting('cluster_name')||':'||left(pg_walfile_name(pg_current_wal_insert_lsn()),8)")
     [[ $origin =~ ^[a-f0-9]{32}:[0-9A-F]{8}$ ]]

@@ -57,7 +57,7 @@ func TestWriterVMGuest(t *testing.T) {
 	f.Close()
 	addresses := []string{c.Config.Session.Issuer, c.App, "http://127.0.0.1:" + c.Peer, c.Identity, c.Directory, c.Standby, c.Witness}
 	if c.Upstream != "" {
-		addresses = []string{c.Identity}
+		addresses = []string{c.Identity, c.Witness}
 	}
 	for _, addr := range addresses {
 		u, err := url.Parse(addr)
@@ -282,7 +282,7 @@ func startVM(t *testing.T, c vmConfig) *vmProbe {
 	}
 	c.OnlyEdge = true
 	edge := startWriterGuest(t, c)
-	gateConfig := vmConfig{Identity: c.Identity, Upstream: "http://10.0.2.2:" + edge.port, PrivateChannel: edge.channel}
+	gateConfig := vmConfig{Identity: c.Identity, Witness: c.Witness, Upstream: "http://10.0.2.2:" + edge.port, PrivateChannel: edge.channel}
 	gateConfig.Config.Session.Issuer = c.Config.Session.Issuer
 	gate := startWriterGuest(t, gateConfig)
 	gate.edge = edge
@@ -418,6 +418,7 @@ func (v *vmProbe) ready(t *testing.T, origin string) {
 
 func TestWriterGateConfiguration(t *testing.T) {
 	t.Setenv("TEI_WRITER_IDENTITY_DSN", "unused")
+	t.Setenv("TEI_WRITER_WITNESS_DSN", "independent")
 	for _, addr := range []string{"http://127.0.0.1:8082", "http://127.0.0.1:8090/path", "http://localhost:8081", "https://example.invalid", ""} {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		err := runWriterGate(ctx, []string{"--issuer", "https://issuer.invalid/realm", "--upstream", addr})

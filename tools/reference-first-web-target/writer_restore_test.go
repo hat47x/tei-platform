@@ -21,8 +21,39 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 	if db == "identity" {
 		key = "TEI_IDENTITY_FIXTURE"
 	}
+	if db == "identity" && os.Getenv("TEI_PHYSICAL_VM") == "1" {
+		action := ""
+		switch {
+		case !load && name == "sealsBefore":
+			action = "save"
+		case !load && name == "sealsAfter":
+			return // keep the stopped latest directory on rewind
+		case load && name == "sealsBefore":
+			action = "rewind"
+			t.Cleanup(func() { _ = exec.Command("bash", "testdata/writer-physical.sh", "resume").Run() })
+		case load && name == "sealsAfter":
+			action = "recover"
+		default:
+			t.Fatal("unknown physical phase")
+		}
+		const probe = "select system_identifier::text||'|'||pg_postmaster_start_time()::text from pg_control_system()"
+		before := strings.Split(fixtureSQL(t, key, db, probe), "|")
+		cmd := exec.CommandContext(t.Context(), "bash", "testdata/writer-physical.sh", action)
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("physical %s failed: %v", action, err)
+		}
+		after := strings.Split(fixtureSQL(t, key, db, probe), "|")
+		if len(before) != 2 || len(after) != 2 || before[0] != after[0] || before[1] == after[1] {
+			t.Fatal("expected restarted original cluster")
+		}
+		t.Logf("physical %s: complete PGDATA, same system identifier, new postmaster", action)
+		return
+	}
 	filename := "/tmp/" + name
 	args := []string{"exec", os.Getenv(key), "pg_dump", "-Fc", "-U", "postgres", "-d", db, "-f", filename}
+	if db == "witness" {
+		args = append(args, "-t", "public.revisions")
+	}
 	if db == "directory" {
 		args = append(args, "-t", "public.directory_account")
 	}
@@ -54,6 +85,14 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	numbers := func() string {
 		return fixtureSQL(t, "TEI_IDENTITY_FIXTURE", "identity", "select cut_number,last_value from writer_incarnation cross join writer_cut_number")
 	}
+	physical := os.Getenv("TEI_PHYSICAL_VM") == "1"
+	checkpoint := func() string {
+		return fixtureSQL(t, "TEI_WITNESS_FIXTURE", "witness", "select cut_number,incarnation from writer_checkpoint")
+	}
+	var baseline, retained string
+	if physical {
+		baseline = numbers()
+	}
 	var original, cut string
 	if silent {
 		original = anchor()
@@ -84,6 +123,12 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	}
 	if silent {
 		cut = anchor()
+		if physical {
+			retained = checkpoint()
+			if !strings.HasSuffix(retained, "|"+strings.Split(cut, "|")[1]) {
+				t.Fatal("missing committed external checkpoint")
+			}
+		}
 		if original == cut || !strings.HasPrefix(cut, strings.Split(current, "|")[0]+"|") {
 			t.Fatal("no external revocation generation")
 		}
@@ -128,10 +173,21 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 				if dual {
 					expected = original
 					var row, high int64
-					if n, _ := fmt.Sscanf(numbers(), "%d|%d", &row, &high); n != 2 || row <= 0 || high <= row {
+					if n, _ := fmt.Sscanf(numbers(), "%d|%d", &row, &high); n != 2 || row <= 0 || (!physical && high <= row) {
 						t.Fatal("cut counter rollback not reproduced")
 					}
-					t.Logf("dual: restored original incarnation and all seals, row=%d sequence=%d", row, high)
+					if physical {
+						var outside int64
+						if n, _ := fmt.Sscanf(retained, "%d|", &outside); n != 1 || outside <= high || row != high || numbers() != baseline || checkpoint() != retained {
+							t.Fatal("missing independent physical rollback evidence")
+						}
+						if local := p.authorities.primary.localIncarnation(t.Context(), os.Getenv("TEI_OIDC_ISSUER")); local == "" || local != strings.Split(original, "|")[1] {
+							t.Fatal("old primary alone must appear valid")
+						}
+						t.Logf("physical: old primary alone matches, row=%d sequence=%d independent=%d", row, high, outside)
+					} else {
+						t.Logf("dual: restored original incarnation and all seals, row=%d sequence=%d", row, high)
+					}
 				}
 				if anchor() != expected || p.authorities.primary.incarnation(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) != "" {
 					t.Fatal("external cut lost")
@@ -169,6 +225,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 			t.Log("subscription closed: three untouched contexts refused")
 		}
 		restoreFixtureImage(t, true, "identity", "sealsAfter")
+		if physical {
+			standbyAt(t, false)
+		}
 	} else {
 		// Neither the clock nor the revision DB changed during the partial restore.
 		restoreFixtureImage(t, true, "directory", "account")
