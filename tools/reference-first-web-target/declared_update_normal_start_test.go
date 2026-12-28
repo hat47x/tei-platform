@@ -1355,6 +1355,36 @@ func TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart(t *testing.T) {
 	}
 }
 
+// Only a standard update can name its writer. A create that names one must stop
+// the start, not serve a page that saves without the check it asked for.
+func TestADeclaredCreateThatNamesAWriterStopsTheStart(t *testing.T) {
+	root := shelfNoteWorkspace(t, "")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+	rewriteDeclaredOperation(t, configPath, noteOperation, normalStartHostAction)
+	setShelfScope(t, configPath, "")
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ writer, want string }{
+		{`"writer":"development/sales/sales_core.shelf_note","writerDatabase":"orders","writerSystemId":"1",`, "does not select the standard update " + noteOperation},
+		{"", "needs the Host's PostgreSQL connection"}, // without a writer the same create gets past the check
+	} {
+		if err := os.WriteFile(configPath, []byte("{"+tc.writer+strings.TrimPrefix(string(raw), "{")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := buildDeclaredUpdateWiring(configPath, "order_entry", loaded, root,
+			legacyFixturePath(t, "users.json"), authzPath, nil, nil, nil, nil)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("writer %q: err=%v, want %q", tc.writer, err, tc.want)
+		}
+	}
+}
+
 // A Capability input whose name is bound to another attribute is refused where
 // the declaration becomes a declared update: CLI generation and Host wiring.
 // The positive declaration is exercised by the existing generated-app -> Host
