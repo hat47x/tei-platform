@@ -1735,6 +1735,29 @@ func TestThePublishedCreateRequestNamesWhatTheHostTakes(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root := shelfNoteWorkspace(t, "")
+			// Another Database keeps the same Data by another key. The application does
+			// not use it, so it says nothing about what this create takes.
+			for path, content := range map[string]string{
+				"database.tei": "database note_archive {\n    kind relational\n    ownership managed-here\n    uses semantic sales\n}\n",
+				"persistence/shelf-note.tei": `persist note_archive.shelf_note {
+    database note_archive
+    semantic sales.shelf_note
+    table public.archived_notes
+
+    column sales.shelf_note.written_by -> written_by storage varchar required
+
+    primary-key sales.shelf_note.written_by
+}
+`,
+			} {
+				full := filepath.Join(root, "databases", "note-archive", filepath.FromSlash(path))
+				if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 			for _, edit := range c.edits {
 				path := filepath.Join(root, "applications", "order-entry", "patterns", edit[0])
 				switch edit[0] {
