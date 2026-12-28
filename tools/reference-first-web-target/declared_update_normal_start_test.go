@@ -1321,6 +1321,7 @@ type writerReplyBarrier struct {
 	release chan struct{}
 }
 type writerProbe struct {
+	vm                              *vmProbe
 	authorities                     *authorityFixture
 	directRefusal, directoryRefusal atomic.Int32
 	barrier                         atomic.Pointer[writerReplyBarrier]
@@ -2537,7 +2538,7 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	persistent := p.oidc != nil && os.Getenv("TEI_PERSISTENT") == "1"
 	partition := !persistent && p.oidc != nil && os.Getenv("TEI_PARTITION_NODE") != ""
 	rollback := os.Getenv("TEI_ROLLBACK") == "1"
-	initial := map[string]any{"rollback": rollback, "partition": partition, "inFlight": inFlight, "url": p.appURL, "route": p.route, "rebound": p.reboundHost != ""}
+	initial := map[string]any{"vm": p.vm != nil, "rollback": rollback, "partition": partition, "inFlight": inFlight, "url": p.appURL, "route": p.route, "rebound": p.reboundHost != ""}
 	if p.oidc != nil {
 		initial["oidc"], initial["initial"], initial["peer"] = p.oidc, "editor", "viewer"
 	} else {
@@ -2930,7 +2931,11 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 					phase = "approved-dormant"
 				}
 			}
-			t.Logf("Keycloak %s: pending, resume and acknowledge each returned 401; no Host lookup, both DBs unchanged", phase)
+			status := 401
+			if p.vm != nil && (phase == "all-records" || phase == "combined") {
+				status = 503
+			}
+			t.Logf("Keycloak %s: pending, resume and acknowledge each returned %d; no Host lookup, both DBs unchanged", phase, status)
 		}
 		for _, action := range []string{"logout", "disable", "enable"} {
 			if action != "enable" {
@@ -3172,6 +3177,10 @@ func (p *writerProbe) startOIDC(t *testing.T, configPath string) []byte {
 		}}, auth)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if os.Getenv("TEI_VM") == "1" {
+		p.vm = startVM(t, vmConfig{Config: cfg, Origin: origin, App: p.appURL, Peer: peer, Identity: auth.identity, Directory: auth.directory, Standby: auth.peer, Witness: auth.witness})
+		handler = &p.vm.gate
 	}
 	listener, err := net.Listen("tcp", parsed.Host)
 	if err != nil {

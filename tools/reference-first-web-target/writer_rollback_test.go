@@ -64,6 +64,19 @@ func (p *writerProbe) rewind(t *testing.T, phase string, reject func(string)) {
 }
 
 func (p *writerProbe) rejectStale(t *testing.T, phase string, reject func(string)) {
+	if p.vm != nil {
+		before := p.vm.state(t, "GET")
+		reject(phase)
+		after := p.vm.state(t, "GET")
+		if phase == "logout" {
+			if after.Refused-before.Refused != 3 {
+				t.Fatal("expected guest authority refusals")
+			}
+		} else if after != before {
+			t.Fatal("prior handle reached restored guest")
+		}
+		return
+	}
 	before := p.directoryRefusal.Load()
 	reject(phase)
 	if p.directoryRefusal.Load()-before != 3 {

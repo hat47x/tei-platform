@@ -53,6 +53,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	if epoch {
 		restoreFixtureImage(t, false, "identity", "sealsBefore")
 	}
+	if p.vm != nil {
+		p.vm.save(t)
+	}
 	snapshotDirectory(t, false, "beforeBoth")
 	restoreFixtureImage(t, false, "directory", "account")
 	restoreFixtureImage(t, false, "witness", "prior")
@@ -90,24 +93,33 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		if directorySQL(t, row) != prior || directorySQL(t, clock) != old || witness() != old || !sealMatch("") || !sealMatch(subject) || onlineCount(t, "TEI_IDENTITY_FIXTURE") != count {
 			t.Fatal("all three restore images must agree on the enabled account")
 		}
-		w := p.authorities.primary.continuity
-		observed := func() string { w.mu.Lock(); defer w.mu.Unlock(); return fmt.Sprint(w.generation) }
-		if observed() != strings.Split(old, "|")[0] {
-			t.Fatal("edge was polled during restore")
+		if p.vm != nil {
+			p.vm.restore(t)
+			if fmt.Sprint(p.vm.before.Generation) != strings.Split(old, "|")[0] {
+				t.Fatal("wrong restored generation")
+			}
+			reject("disable")
+			reject("combined")
+		} else {
+			w := p.authorities.primary.continuity
+			observed := func() string { w.mu.Lock(); defer w.mu.Unlock(); return fmt.Sprint(w.generation) }
+			if observed() != strings.Split(old, "|")[0] {
+				t.Fatal("edge was polled during restore")
+			}
+			t.Logf("all records restored: enabled account, clock, witness and both seals agree at %s; online=%d", observed(), count)
+			p.rejectStale(t, "disable", reject)
+			if observed() != strings.Split(current, "|")[0] {
+				t.Fatal("commit notification did not survive restore")
+			}
+			if _, ok := p.authorities.primary.begin(t.Context(), os.Getenv("TEI_OIDC_ISSUER")); ok {
+				t.Fatal("stale image allowed login")
+			}
+			t.Logf("live edge drained committed generation %s; stale login start refused", observed())
+			// Loss of the live connection cannot transfer old tickets to a new one.
+			w.close()
+			p.rejectStale(t, "combined", reject)
+			t.Log("subscription closed: three untouched contexts refused")
 		}
-		t.Logf("all records restored: enabled account, clock, witness and both seals agree at %s; online=%d", observed(), count)
-		p.rejectStale(t, "disable", reject)
-		if observed() != strings.Split(current, "|")[0] {
-			t.Fatal("commit notification did not survive restore")
-		}
-		if _, ok := p.authorities.primary.begin(t.Context(), os.Getenv("TEI_OIDC_ISSUER")); ok {
-			t.Fatal("stale image allowed login")
-		}
-		t.Logf("live edge drained committed generation %s; stale login start refused", observed())
-		// Loss of the live connection cannot transfer old tickets to a new one.
-		w.close()
-		p.rejectStale(t, "combined", reject)
-		t.Log("subscription closed: three untouched contexts refused")
 		restoreFixtureImage(t, true, "identity", "sealsAfter")
 	} else {
 		// Neither the clock nor the revision DB changed during the partial restore.
@@ -141,7 +153,12 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	if directorySQL(t, "update directory_account set enabled=true where subject='"+subject+"'") != "UPDATE 1" || directorySQL(t, clock) == current || directorySQL(t, clock) != witness() || !sealMatch("") || !sealMatch(subject) {
 		t.Fatal("missing new activation")
 	}
-	reject("enable")
+	if p.vm != nil {
+		p.vm.reopen(t)
+		p.rejectStale(t, "enable", reject)
+	} else {
+		reject("enable")
+	}
 	p.rejectStale(t, "dormant", reject)
 	if onlineCount(t, "TEI_IDENTITY_FIXTURE") != count {
 		t.Fatal("old login rows disappeared")

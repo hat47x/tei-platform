@@ -1,0 +1,261 @@
+//go:build !tei_order_only && !tei_repair_only
+
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"tei/tools/reference-first-web-target/vmfence"
+)
+
+// Only the Linux guest test supplies this hook.
+var syncGuestClock func(int64) error
+
+type vmConfig struct {
+	Channel                               string
+	Config                                declaredUpdateStartupConfig
+	Origin, App, Peer                     string
+	Identity, Directory, Standby, Witness string
+}
+type vmState struct {
+	Boot         string
+	PID          uint32
+	Generation   int64
+	Ticket, Lost uint64
+	Refused      int
+	Calls        int
+}
+
+// Run only in the disposable initramfs. Keep exact issuer and app URLs.
+func TestWriterVMGuest(t *testing.T) {
+	if os.Getenv("TEI_GUEST") != "1" || os.Getpid() != 1 || syncGuestClock == nil {
+		t.Skip("QEMU guest only")
+	}
+	var c vmConfig
+	f, err := os.Open("/config")
+	if err != nil || json.NewDecoder(f).Decode(&c) != nil {
+		t.Fatal("guest config")
+	}
+	f.Close()
+	for _, addr := range []string{c.Config.Session.Issuer, c.App, "http://127.0.0.1:" + c.Peer, c.Identity, c.Directory, c.Standby, c.Witness} {
+		u, err := url.Parse(addr)
+		if err != nil || u.Hostname() != "127.0.0.1" {
+			t.Fatal("fixture endpoint")
+		}
+		l, err := net.Listen("tcp4", u.Host)
+		if err != nil {
+			t.Fatal("fixture relay")
+		}
+		go func() {
+			for {
+				in, e := l.Accept()
+				if e != nil {
+					return
+				}
+				go func() {
+					defer in.Close()
+					out, e := net.DialTimeout("tcp4", "10.0.2.2:"+u.Port(), 3*time.Second)
+					if e != nil {
+						return
+					}
+					defer out.Close()
+					go func() { io.Copy(out, in); out.(*net.TCPConn).CloseWrite() }()
+					io.Copy(in, out)
+				}()
+			}
+		}()
+	}
+	a := &writerAuthority{new(writerContinuity), c.Identity, c.Directory, c.Standby, c.Witness}
+	w := a.continuity
+	boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	state := vmState{Boot: strings.TrimSpace(string(boot))}
+	handler, e := newAuthorityBrowser(c.Config, c.Origin, c.App, c.Peer, true, &identityObserver{
+		authority: func(pair, direct int) {
+			if pair == 200 && direct == 401 {
+				w.mu.Lock()
+				state.Refused++
+				w.mu.Unlock()
+			}
+		},
+		retired: func(bool) {}, checked: func(int, int) {},
+	}, a)
+	if e != nil {
+		t.Fatal("guest browser")
+	}
+	go http.ListenAndServe(":8091", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if c.Channel == "" || r.Header.Get("Fixture-Channel") != c.Channel {
+			rw.WriteHeader(403)
+			return
+		}
+		if r.Method == "POST" {
+			http.DefaultTransport.(*http.Transport).CloseIdleConnections()
+			w.close()
+		}
+		if r.Method == "PUT" {
+			now, err := strconv.ParseInt(r.Header.Get("Fixture-Time"), 10, 64)
+			if err != nil || syncGuestClock(now) != nil {
+				rw.WriteHeader(500)
+				return
+			}
+		}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		state.PID = 0
+		if w.conn != nil {
+			state.PID = w.conn.PgConn().PID()
+		}
+		state.Generation, state.Ticket, state.Lost = w.generation, w.serial, w.lost
+		json.NewEncoder(rw).Encode(state)
+	}))
+	t.Fatal(http.ListenAndServe(":8090", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if c.Channel == "" || r.Header.Get("Fixture-Channel") != c.Channel {
+			rw.WriteHeader(403)
+			return
+		}
+		r.Header.Del("Fixture-Channel")
+		w.mu.Lock()
+		state.Calls++
+		w.mu.Unlock()
+		handler.ServeHTTP(rw, r)
+	})))
+}
+
+type vmProbe struct {
+	gate                  vmfence.Gate
+	next                  http.Handler
+	control, dir, channel string
+	before                vmState
+}
+
+func (v *vmProbe) read(method string) (vmState, bool) {
+	var s vmState
+	r, _ := http.NewRequest(method, v.control, nil)
+	r.Header.Set("Fixture-Channel", v.channel)
+	if method == "PUT" {
+		r.Header.Set("Fixture-Time", strconv.FormatInt(time.Now().UnixNano(), 10))
+	}
+	client := http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	res, e := client.Do(r)
+	if e != nil {
+		return s, false
+	}
+	defer res.Body.Close()
+	return s, json.NewDecoder(res.Body).Decode(&s) == nil && s.Boot != ""
+}
+func (v *vmProbe) state(t *testing.T, method string) vmState {
+	t.Helper()
+	s, ok := v.read(method)
+	if !ok {
+		t.Fatal("guest state unavailable")
+	}
+	return s
+}
+func (v *vmProbe) monitor(t *testing.T, action string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "python3", "testdata/vm-monitor.py", v.dir, action)
+	if cmd.Run() != nil {
+		t.Fatalf("VM %s failed", action)
+	}
+}
+func (v *vmProbe) save(t *testing.T) {
+	v.gate.Fence()
+	v.before = v.state(t, "GET")
+	if v.before.PID == 0 || v.before.Ticket < 9 {
+		t.Fatal("missing live listener")
+	}
+	v.monitor(t, "savevm")
+}
+func (v *vmProbe) restore(t *testing.T) {
+	if changed := v.state(t, "POST"); changed.PID != 0 || changed.Lost <= v.before.Lost {
+		t.Fatal("expected changed guest memory")
+	}
+	v.monitor(t, "loadvm")
+	got := v.state(t, "GET")
+	if got != v.before {
+		t.Fatal("guest memory not restored")
+	}
+	t.Logf("QEMU loadvm: same boot, restored listener PID=%d generation=%d ticket=%d lost=%d calls=%d", got.PID, got.Generation, got.Ticket, got.Lost, got.Calls)
+}
+func (v *vmProbe) reopen(t *testing.T) {
+	if v.state(t, "GET") != v.before {
+		t.Fatal("closed gate forwarded traffic")
+	}
+	if v.state(t, "POST").PID != 0 {
+		t.Fatal("listener reset failed")
+	}
+	// Restore wall time independently of authorization. Keep the original
+	// JWT validation and never treat clock sync as evidence of revocation.
+	if v.state(t, "PUT").Boot != v.before.Boot {
+		t.Fatal("guest clock recovery failed")
+	}
+	t.Log("restored guest: idle transports closed, wall clock synchronized, same boot")
+	v.gate.Admit(v.next)
+}
+
+func startVM(t *testing.T, c vmConfig) *vmProbe {
+	t.Helper()
+	port := func() string {
+		l, e := net.Listen("tcp4", "127.0.0.1:0")
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer l.Close()
+		return strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	}
+	edge, control := port(), port()
+	v := &vmProbe{dir: t.TempDir(), control: "http://127.0.0.1:" + control}
+	c.Channel = browserRandom()
+	v.channel = c.Channel
+	raw, e := json.Marshal(c)
+	if e != nil {
+		t.Fatal("serialize fixture")
+	}
+	exe, e := os.Executable()
+	if e != nil {
+		t.Fatal(e)
+	}
+	cmd := exec.Command("bash", "testdata/vm-guest.sh", v.dir, exe, edge, control)
+	cmd.Stdin = bytes.NewReader(raw)
+	cmd.Stderr = os.Stderr
+	if cmd.Start() != nil {
+		t.Fatal("start guest")
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	t.Cleanup(func() { cmd.Process.Kill(); <-done })
+	for i := 0; ; i++ {
+		if _, ok := v.read("GET"); ok {
+			break
+		}
+		select {
+		case err := <-done:
+			done <- err
+			t.Fatalf("guest exited %v", err)
+		case <-time.After(time.Second):
+		}
+		if i > 80 {
+			t.Fatal("guest boot timeout")
+		}
+	}
+	target, _ := url.Parse("http://127.0.0.1:" + edge)
+	v.next = &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		r.SetURL(target)
+		r.Out.Host = r.In.Host
+		r.Out.Header.Set("Fixture-Channel", v.channel)
+	},
+		Transport: &http.Transport{DisableKeepAlives: true}}
+	v.gate.Admit(v.next)
+	return v
+}

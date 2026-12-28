@@ -369,9 +369,9 @@ try {
         await rejectAll("failover", active, 503);
         await rejectAll("recovered", active);
       }
-      await rejectAll(action, active);
+      await rejectAll(action, active, input.vm && action === "disable" ? 503 : 401);
       if (action === "disable") {
-        if (input.rollback) await rejectAll("combined", combined);
+        if (input.rollback) await rejectAll("combined", combined, input.vm ? 503 : 401);
         await rejectAll("enable", active);
         await rejectAll("dormant", dormant);
       }
