@@ -116,12 +116,12 @@ func compareWithModel(ctx context.Context, db *sql.DB) (told []string, err error
 		return nil, fmt.Errorf("read the database to compare it with the model: %w", err)
 	}
 	defer tx.Rollback()
-	unknown, err := unknownVersions(ctx, tx)
+	other, err := otherVersions(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	if len(unknown) != 0 {
-		return []string{"the database was not compared with the model: it has applied migration(s) this binary does not carry: " + strings.Join(unknown, ", ")}, nil
+	if len(other) != 0 {
+		return []string{"the database was not compared with the model: it has applied migration(s) this binary does not carry, or carries with another definition: " + strings.Join(other, ", ")}, nil
 	}
 	actual, err := readShape(ctx, tx)
 	if err != nil {
@@ -139,6 +139,8 @@ func compareWithModel(ctx context.Context, db *sql.DB) (told []string, err error
 		return r.columns != "" && slices.ContainsFunc(strings.Split(r.columns, ","), func(c string) bool { return !named[r.table+"."+c] })
 	}
 	var differs []string
+	// Rows are matched as a set: the same foreign key declared twice constrains
+	// nothing more. A second declaration that says something else is told.
 	compare := func(from, in []shapeRow, word string) {
 		for _, r := range from {
 			i := slices.IndexFunc(in, func(o shapeRow) bool { return o.table == r.table && o.stated == r.stated })
@@ -148,8 +150,11 @@ func compareWithModel(ctx context.Context, db *sql.DB) (told []string, err error
 				told = append(told, line)
 			case i < 0:
 				differs = append(differs, line)
-			case word == "missing" && in[i].unstated != r.unstated:
+			case slices.Contains(in, r):
+			case word == "missing":
 				told = append(told, "differs in table "+r.table+": "+r.stated+": "+r.unstated+" is now "+in[i].unstated)
+			case slices.Contains(from, in[i]):
+				told = append(told, "also in table "+r.table+": "+r.stated+": "+r.unstated)
 			}
 		}
 	}
@@ -161,8 +166,9 @@ func compareWithModel(ctx context.Context, db *sql.DB) (told []string, err error
 	return told, nil
 }
 
-// unknownVersions lists the applied versions this binary does not carry.
-func unknownVersions(ctx context.Context, tx *sql.Tx) ([]string, error) {
+// otherVersions lists the applied versions this binary does not carry, or
+// carries with another definition.
+func otherVersions(ctx context.Context, tx *sql.Tx) ([]string, error) {
 	var present int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, migrationHistoryTable).Scan(&present); err != nil {
 		return nil, fmt.Errorf("read migration history: %w", err)
@@ -170,22 +176,22 @@ func unknownVersions(ctx context.Context, tx *sql.Tx) ([]string, error) {
 	if present == 0 {
 		return nil, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT version FROM `+migrationHistoryTable+` ORDER BY version`)
+	rows, err := tx.QueryContext(ctx, `SELECT version, checksum FROM `+migrationHistoryTable+` ORDER BY version`)
 	if err != nil {
 		return nil, fmt.Errorf("read migration history: %w", err)
 	}
 	defer rows.Close()
-	var unknown []string
+	var other []string
 	for rows.Next() {
-		var version string
-		if err := rows.Scan(&version); err != nil {
+		var version, checksum string
+		if err := rows.Scan(&version, &checksum); err != nil {
 			return nil, fmt.Errorf("read migration history: %w", err)
 		}
-		if !slices.ContainsFunc(generatedMigrations, func(m generatedMigration) bool { return m.ID == version }) {
-			unknown = append(unknown, version)
+		if !slices.ContainsFunc(generatedMigrations, func(m generatedMigration) bool { return m.ID == version && m.Checksum == checksum }) {
+			other = append(other, version)
 		}
 	}
-	return unknown, rows.Err()
+	return other, rows.Err()
 }
 
 func readShape(ctx context.Context, tx *sql.Tx) ([]shapeRow, error) {

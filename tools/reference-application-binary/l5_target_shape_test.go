@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,23 +91,42 @@ func l5Dump(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	rows, err := db.Query(`SELECT coalesce(sql, name) FROM sqlite_master UNION ALL
-		SELECT version || ' ' || checksum || ' ' || applied_at FROM tei_migration_history ORDER BY 1`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
+	read := func(query string) [][]any {
+		rows, err := db.Query(query)
+		if err != nil {
 			t.Fatal(err)
 		}
-		out = append(out, s)
+		defer rows.Close()
+		columns, err := rows.Columns()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out [][]any
+		for rows.Next() {
+			values, into := make([]any, len(columns)), make([]any, len(columns))
+			for i := range values {
+				into[i] = &values[i]
+			}
+			if err := rows.Scan(into...); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, values)
+		}
+		if rows.Err() != nil {
+			t.Fatal(rows.Err())
+		}
+		return out
 	}
-	if rows.Err() != nil {
-		t.Fatal(rows.Err())
+	var out []string
+	for _, object := range read("SELECT type, name, coalesce(sql, '') FROM sqlite_master") {
+		out = append(out, fmt.Sprint(object...))
+		if object[0] == "table" {
+			for _, row := range read(fmt.Sprintf(`SELECT * FROM "%s"`, object[1])) {
+				out = append(out, fmt.Sprintf("%s row %#v", object[1], row))
+			}
+		}
 	}
+	slices.Sort(out)
 	return strings.Join(out, "\n")
 }
 
@@ -162,6 +183,8 @@ func TestL5MigrateComparesTheDatabaseWithTheModel(t *testing.T) {
 		{"foreign key to an added table", all + "CREATE TABLE other (a INTEGER PRIMARY KEY); ALTER TABLE orders ADD COLUMN o INTEGER REFERENCES other (a);", told},
 		{"unmapped table dropped", r(l5ShapeNote, ""), told},
 		{"unmapped table changed", r("body TEXT", "body INTEGER"), told},
+		{"foreign key declared twice", r("REFERENCES orders (order_id)", "REFERENCES orders (order_id) REFERENCES orders (order_id)"), same},
+		{"foreign key declared again with another on-update", r("REFERENCES orders (order_id)", "REFERENCES orders (order_id) REFERENCES orders (order_id) ON UPDATE CASCADE"), told},
 		{"view added", all + "CREATE VIEW v AS SELECT * FROM orders;", same},
 		{"column collation", r("line_number INTEGER NOT NULL", "line_number INTEGER NOT NULL COLLATE NOCASE"), fails},
 	} {
@@ -207,9 +230,10 @@ func TestL5MigrateComparesTheDatabaseWithTheModel(t *testing.T) {
 	}
 }
 
-// A first run that applies versions and then finds a difference says both, and
-// keeps what it applied. A version of a newer binary that arrives between the
-// versions and the comparison leaves the database not compared, not different.
+// A run that applies a version keeps it and the rows there were, whether the
+// comparison then fails, warns, or cannot be made. A history another program
+// changes between the versions and the comparison leaves the database not
+// compared, not different.
 func TestL5MigrateKeepsWhatItAppliedWhenTheComparisonDoesNotPass(t *testing.T) {
 	const second = "20261211_002"
 	old := l5ShapeWorkspace(t, l5ShapeAll)
@@ -222,21 +246,34 @@ func TestL5MigrateKeepsWhatItAppliedWhenTheComparisonDoesNotPass(t *testing.T) {
 		fails               bool
 	}{
 		{"a difference", "DROP INDEX orders_external_idx;", "missing in table orders: index orders_external_idx", true},
+		{"a warning", "CREATE TABLE other (a);", "warning: not in the versions in table other", false},
 		{"an unknown version", "CREATE TRIGGER arrives AFTER INSERT ON tei_migration_history WHEN new.version = '" + second + "' BEGIN INSERT INTO tei_migration_history (version, checksum, applied_at, tool) VALUES ('99999999_999', 'x', 'x', 'x'); END; DROP INDEX orders_external_idx;",
-			"not compared with the model: it has applied migration(s) this binary does not carry: 99999999_999", false},
+			"or carries with another definition: 99999999_999", false},
+		{"another definition", "CREATE TRIGGER rewrites AFTER INSERT ON tei_migration_history WHEN new.version = '" + second + "' BEGIN UPDATE tei_migration_history SET checksum = 'x' WHERE version <> new.version; END; DROP INDEX orders_external_idx;",
+			"not compared with the model: ", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "app.db")
 			if out, err := l5Run(t, oldBinary, path, "migrate"); err != nil {
 				t.Fatal(err, out)
 			}
+			l5Exec(t, path, "INSERT INTO orders (order_id, external_id) VALUES (1, 'synthetic')")
 			l5Exec(t, path, tc.trigger)
+			before := strings.Split(l5Dump(t, path), "\n")
 			out, err := l5Run(t, newerBinary, path, "migrate")
 			if (err != nil) != tc.fails || !strings.Contains(out, "applied "+second) || !strings.Contains(out, tc.want) {
 				t.Fatalf("%v\n%s", err, out)
 			}
-			if !strings.Contains(l5Dump(t, path), second) {
-				t.Fatalf("the history lost %s:\n%s", second, l5Dump(t, path))
+			after := l5Dump(t, path)
+			if !strings.Contains(after, second) {
+				t.Fatalf("the history lost %s:\n%s", second, after)
+			}
+			for _, line := range before {
+				// The last case changes a history row itself.
+				rewritten := tc.name == "another definition" && strings.HasPrefix(line, "tei_migration_history row")
+				if !rewritten && !strings.Contains(after, line) {
+					t.Fatalf("lost %s:\n%s", line, after)
+				}
 			}
 		})
 	}
