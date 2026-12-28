@@ -30,7 +30,7 @@ type ReadPrecondition struct {
 // expected/expectedVersion properties (names, requiredness and x-tei-role),
 // including the transition case where expected is optional because the fixed
 // state is bound by the declaration.
-func readPreconditionsFor(world ir.World, contract OperationContract) []ReadPrecondition {
+func readPreconditionsFor(world ir.World, applicationID core.CanonicalID, contract OperationContract) []ReadPrecondition {
 	switch contract.Kind {
 	case "update":
 	case "save_collection":
@@ -73,9 +73,10 @@ func readPreconditionsFor(world ir.World, contract OperationContract) []ReadPrec
 	}
 	sort.Slice(mutable, func(i, j int) bool { return mutable[i] < mutable[j] })
 	out := []ReadPrecondition{{
-		Name:     DeclaredUpdateExpectedField,
-		Role:     "read-state",
-		Required: contract.Transition == nil,
+		Name: DeclaredUpdateExpectedField,
+		Role: "read-state",
+		// The Host takes a transition with every other item it may change.
+		Required: contract.Transition == nil || len(mutable) != 0 && routeRunsOnHost(world, applicationID, contract),
 		Fields:   mutable,
 	}}
 	return append(out, versionPreconditionsFor(world, contract)...)
