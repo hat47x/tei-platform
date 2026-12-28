@@ -336,7 +336,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 			})
 			continue
 		}
-		if len(bound) > 0 && !bound[core.CanonicalID(attributeID)] && !requiredButNullable(data, mapping, core.CanonicalID(attributeID)) {
+		if len(bound) > 0 && !bound[core.CanonicalID(attributeID)] && !requiredButNullable(world, data, mapping, core.CanonicalID(attributeID)) {
 			continue
 		}
 		field, err := fieldFromMapping(data, mapping, core.CanonicalID(attributeID), true, true)
@@ -527,13 +527,36 @@ func mappingForOperation(world ir.World, applicationID core.CanonicalID, op Oper
 	return semantic.Data{}, operationRoute{}, &ValidationFailure{Stage: StageLoad, Err: fmt.Errorf("operation %s has no persistence mapping reachable for %s", op.ID, dataID)}
 }
 
-// requiredButNullable reports an attribute that must hold a value in a column that
-// would accept none.
-func requiredButNullable(data semantic.Data, mapping persistence.Mapping, attributeID core.CanonicalID) bool {
-	return slices.ContainsFunc(data.Attributes, func(a semantic.Attribute) bool { return a.ID == attributeID && a.Required }) &&
-		slices.ContainsFunc(mapping.Columns, func(c persistence.ColumnMapping) bool {
-			return c.Attribute == attributeID && c.Nullability == persistence.Optional
-		})
+// requiredButNullable reports an attribute that must hold a value, because it is
+// declared required or is part of a key, in a column that would accept none.
+func requiredButNullable(world ir.World, data semantic.Data, mapping persistence.Mapping, attributeID core.CanonicalID) bool {
+	required := IdentifiesRow(world, data.ID, attributeID) ||
+		slices.ContainsFunc(data.Attributes, func(a semantic.Attribute) bool { return a.ID == attributeID && a.Required })
+	return required && slices.ContainsFunc(mapping.Columns, func(c persistence.ColumnMapping) bool {
+		return c.Attribute == attributeID && c.Nullability == persistence.Optional
+	})
+}
+
+// IdentifiesRow reports whether an attribute is part of a key of the Data.
+func IdentifiesRow(world ir.World, data, attribute core.CanonicalID) bool {
+	for _, mapping := range world.Persistence {
+		if mapping.SemanticData == data && slices.Contains(mapping.PrimaryKey, attribute) {
+			return true
+		}
+	}
+	for _, namespace := range world.Semantics {
+		for _, candidate := range namespace.Data {
+			if candidate.ID != data {
+				continue
+			}
+			for _, key := range candidate.CandidateKeys {
+				if slices.Contains(key.Attributes, attribute) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func fieldFromMapping(data semantic.Data, mapping persistence.Mapping, attributeID core.CanonicalID, requiredDefault, requireStored bool) (ContractField, error) {

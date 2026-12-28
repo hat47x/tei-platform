@@ -1701,6 +1701,7 @@ func TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput(t *testing.T) 
 // attributes the record pattern binds, whatever the inputs are called.
 func TestThePublishedCreateRequestNamesWhatTheHostTakes(t *testing.T) {
 	const record, route, note = "shelf-note-record.tei", "add-shelf-note.tei", "shelf-note.tei"
+	const stored = "databases/sales-core/persistence/shelf-note.tei"
 	const memo, taken = "            input memo sales.shelf_note.memo\n", "due memo note_code seen urgent weight"
 	bindings := ""
 	for _, name := range []string{"note_code", "urgent", "due", "weight", "memo", "seen"} {
@@ -1722,14 +1723,25 @@ func TestThePublishedCreateRequestNamesWhatTheHostTakes(t *testing.T) {
 		{"a required item no pattern binds stays", [][3]string{
 			{note, "    attribute writtenBy type std.text\n", "    attribute writtenBy type std.text required\n"},
 		}, taken + " written_by"},
+		{"a candidate key no pattern binds stays", [][3]string{
+			{note, "    attribute writtenBy type std.text\n", "    attribute writtenBy type std.text\n    candidate-key Writer {\n        field sales.shelf_note.written_by\n    }\n"},
+		}, taken + " written_by"},
+		{"a primary key no pattern binds stays", [][3]string{
+			{note, "    attribute noteCode type sales.note_code required\n", "    attribute noteCode type sales.note_code\n"},
+			{stored, "-> note_code storage varchar required", "-> note_code storage varchar optional"},
+			{record, "            input note_code sales.shelf_note.note_code\n", ""},
+		}, taken},
 		{"no pattern binds an input", [][3]string{{record, bindings, ""}, {route, bindings, ""}}, taken + " written_by"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root := shelfNoteWorkspace(t, "")
 			for _, edit := range c.edits {
 				path := filepath.Join(root, "applications", "order-entry", "patterns", edit[0])
-				if edit[0] == note {
+				switch edit[0] {
+				case note:
 					path = filepath.Join(root, "semantic", "sales", note)
+				case stored:
+					path = filepath.Join(root, filepath.FromSlash(stored))
 				}
 				raw, err := os.ReadFile(path)
 				if err != nil {

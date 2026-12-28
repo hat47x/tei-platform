@@ -252,10 +252,10 @@ sequenceDiagram
 | | この節の作成 | Studioのフォーム |
 | --- | --- | --- |
 | 尋ねる項目 | 作成の入力だけ | パターンが束ねた項目。束ねていなければ、保存する列すべて（版の列を除く） |
-| 入力にない必須の属性 | 列が `optional` なら起動しない | 起きない。束ねていなくても尋ねる |
+| 入力にない、必須かキーの属性 | 列が `optional` なら起動しない | 起きない。束ねていなくても尋ねる |
 | 入力にない任意の列 | 送らない。DBの既定値（なければNULL）が入る | 束ねた項目があれば尋ねない。なければ尋ね、空ならNULL（文字は空文字）で、DBの既定値は入らない |
 
-2行目は、必須の項目がフォームと公開文書から黙って消えないためである。束ねた時は `TestThePublishedCreateRequestNamesWhatTheHostTakes`、束ねていない時は `TestAStudioCreateAsksForEveryStoredItem` で確かめている。
+2行目は、必須の項目がフォームと公開文書から黙って消えないためである。キーかどうかは、どちらも `operations.IdentifiesRow` で決める。束ねた時は `TestThePublishedCreateRequestNamesWhatTheHostTakes`、束ねていない時は `TestAStudioCreateAsksForEveryStoredItem` で確かめている。
 
 | 誤った実装 | 起きること | 落とす試験 |
 | --- | --- | --- |
