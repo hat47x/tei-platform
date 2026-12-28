@@ -45,6 +45,9 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("extract model: %w", err)
 	}
+	if ctx.ModelNotCompared != "" {
+		fmt.Fprintf(os.Stderr, "warning: whether the versions make the tables the model states was not checked: %s\n", ctx.ModelNotCompared)
+	}
 
 	generatedAt := time.Now().UTC().Format(time.RFC3339)
 	if ctx.BuildArtifactDigest == "" || ctx.BuildArtifactDigest == "sha256:PLACEHOLDER" {
