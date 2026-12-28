@@ -695,14 +695,14 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				if inCheck == "deadline" {
 					bounded, stop := context.WithTimeout(ctx, 300*time.Millisecond)
 					defer stop()
-					return ask(tx.QueryRowContext(bounded, question+` for update`, subjectID, resourceID))
+					return ask(tx.QueryRowContext(bounded, question+` for share`, subjectID, resourceID))
 				}
 				if inCheck != "" {
 					if _, err := tx.ExecContext(ctx, inCheck); err != nil {
 						return err
 					}
 				}
-				return ask(tx.QueryRowContext(ctx, question+` for update`, subjectID, resourceID))
+				return ask(tx.QueryRowContext(ctx, question+` for share`, subjectID, resourceID))
 			},
 		}, []string{
 			"-workspace", root, "-application", "order_entry",
