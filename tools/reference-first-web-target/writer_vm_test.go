@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -24,6 +25,8 @@ import (
 var syncGuestClock func(int64) error
 
 type vmConfig struct {
+	Upstream, PrivateChannel              string
+	OnlyEdge                              bool
 	Silent                                bool
 	Channel                               string
 	Config                                declaredUpdateStartupConfig
@@ -52,7 +55,11 @@ func TestWriterVMGuest(t *testing.T) {
 		t.Fatal("guest config")
 	}
 	f.Close()
-	for _, addr := range []string{c.Config.Session.Issuer, c.App, "http://127.0.0.1:" + c.Peer, c.Identity, c.Directory, c.Standby, c.Witness} {
+	addresses := []string{c.Config.Session.Issuer, c.App, "http://127.0.0.1:" + c.Peer, c.Identity, c.Directory, c.Standby, c.Witness}
+	if c.Upstream != "" {
+		addresses = []string{c.Identity}
+	}
+	for _, addr := range addresses {
 		u, err := url.Parse(addr)
 		if err != nil || u.Hostname() != "127.0.0.1" {
 			t.Fatal("fixture endpoint")
@@ -84,18 +91,34 @@ func TestWriterVMGuest(t *testing.T) {
 	w := a.continuity
 	boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	state := vmState{Boot: strings.TrimSpace(string(boot))}
-	handler, e := newAuthorityBrowser(c.Config, c.Origin, c.App, c.Peer, true, &identityObserver{
-		authority: func(pair, direct int) {
-			if pair == 200 && direct == 401 {
-				w.mu.Lock()
-				state.Refused++
-				w.mu.Unlock()
-			}
-		},
-		retired: func(bool) {}, checked: func(int, int) {},
-	}, a)
-	if e != nil {
-		t.Fatal("guest browser")
+	var handler http.Handler
+	if c.Upstream != "" {
+		target, e := url.Parse(c.Upstream)
+		if e != nil {
+			t.Fatal("upstream")
+		}
+		proxy := writerGateProxy(target)
+		rewrite := proxy.Rewrite
+		proxy.Rewrite = func(r *httputil.ProxyRequest) {
+			rewrite(r)
+			r.Out.Header.Set("Fixture-Channel", c.PrivateChannel)
+		}
+		handler = proxy
+	} else {
+		var e error
+		handler, e = newAuthorityBrowser(c.Config, c.Origin, c.App, c.Peer, true, &identityObserver{
+			authority: func(pair, direct int) {
+				if pair == 200 && direct == 401 {
+					w.mu.Lock()
+					state.Refused++
+					w.mu.Unlock()
+				}
+			},
+			retired: func(bool) {}, checked: func(int, int) {},
+		}, a)
+		if e != nil {
+			t.Fatal("guest browser")
+		}
 	}
 	inner := handler
 	handler = http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -104,7 +127,7 @@ func TestWriterVMGuest(t *testing.T) {
 		w.mu.Unlock()
 		inner.ServeHTTP(rw, r)
 	})
-	if c.Silent {
+	if c.Silent && !c.OnlyEdge {
 		handler = guardWriterVM(handler, a, c.Config.Session.Issuer)
 	}
 	go http.ListenAndServe(":8091", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -149,6 +172,8 @@ func TestWriterVMGuest(t *testing.T) {
 }
 
 type vmProbe struct {
+	edge                  *vmProbe
+	port                  string
 	silent                bool
 	gate                  vmfence.Gate
 	next                  http.Handler
@@ -190,8 +215,16 @@ func (v *vmProbe) save(t *testing.T) {
 	if !v.silent {
 		v.gate.Fence()
 	}
+	if v.edge != nil {
+		v.edge.save(t)
+	}
 	v.before = v.state(t, "GET")
-	if v.before.PID == 0 || v.before.Ticket < 9 {
+	if v.edge != nil {
+		if v.before.Boot == v.edge.before.Boot || v.before.Calls < 9 || v.before.PID != 0 {
+			t.Fatal("expected independent gate guest")
+		}
+		t.Log("dual: distinct guest boot IDs, independent QMP snapshots")
+	} else if v.before.PID == 0 || v.before.Ticket < 9 {
 		t.Fatal("missing live listener")
 	}
 	v.monitor(t, "savevm")
@@ -214,6 +247,10 @@ func (v *vmProbe) restore(t *testing.T) {
 	got := v.state(t, "GET")
 	if got != v.before {
 		t.Fatal("guest memory not restored")
+	}
+	if v.edge != nil {
+		t.Logf("QEMU gate loadvm: same gate boot, arrivals=%d calls=%d", got.Arrivals, got.Calls)
+		return
 	}
 	t.Logf("QEMU loadvm: same boot, restored listener PID=%d generation=%d ticket=%d lost=%d calls=%d", got.PID, got.Generation, got.Ticket, got.Lost, got.Calls)
 }
@@ -240,6 +277,19 @@ func (v *vmProbe) reopen(t *testing.T) {
 }
 
 func startVM(t *testing.T, c vmConfig) *vmProbe {
+	if os.Getenv("TEI_DUAL_VM") != "1" {
+		return startWriterGuest(t, c)
+	}
+	c.OnlyEdge = true
+	edge := startWriterGuest(t, c)
+	gateConfig := vmConfig{Identity: c.Identity, Upstream: "http://10.0.2.2:" + edge.port, PrivateChannel: edge.channel}
+	gateConfig.Config.Session.Issuer = c.Config.Session.Issuer
+	gate := startWriterGuest(t, gateConfig)
+	gate.edge = edge
+	edge.state(t, "PUT")
+	return gate
+}
+func startWriterGuest(t *testing.T, c vmConfig) *vmProbe {
 	t.Helper()
 	port := func() string {
 		l, e := net.Listen("tcp4", "127.0.0.1:0")
@@ -251,6 +301,7 @@ func startVM(t *testing.T, c vmConfig) *vmProbe {
 	}
 	edge, control := port(), port()
 	v := &vmProbe{dir: t.TempDir(), control: "http://127.0.0.1:" + control}
+	v.port = edge
 	v.silent = os.Getenv("TEI_SILENT_VM") == "1"
 	c.Silent = v.silent
 	c.Channel = browserRandom()
@@ -323,6 +374,9 @@ func (v *vmProbe) assertBlocked(t *testing.T, phase string, before, after vmStat
 // Test-only maintenance after all old-client assertions. No admission,
 // cookie purge, or session replacement. A real interactive login follows.
 func (v *vmProbe) refreshTransport(t *testing.T) {
+	if v.edge != nil {
+		v.edge.refreshTransport(t)
+	}
 	if v.state(t, "POST").PID != 0 || v.state(t, "PUT").Boot != v.before.Boot {
 		t.Fatal("transport refresh failed")
 	}
@@ -360,4 +414,16 @@ func (v *vmProbe) ready(t *testing.T, origin string) {
 		t.Fatal("guest generation reader not ready")
 	}
 	t.Logf("silent: primary current, guest public checks without cookies: %d unavailable, then 3 stable; no admission or refresh", unavailable)
+}
+
+func TestWriterGateConfiguration(t *testing.T) {
+	t.Setenv("TEI_WRITER_IDENTITY_DSN", "unused")
+	for _, addr := range []string{"http://127.0.0.1:8082", "http://127.0.0.1:8090/path", "http://localhost:8081", "https://example.invalid", ""} {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		err := runWriterGate(ctx, []string{"--issuer", "https://issuer.invalid/realm", "--upstream", addr})
+		cancel()
+		if err == nil || !strings.Contains(err.Error(), "distinct private loopback tunnel") {
+			t.Fatal("expected fixed private tunnel validation")
+		}
+	}
 }

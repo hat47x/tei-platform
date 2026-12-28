@@ -4,7 +4,14 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
+	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"time"
 
 	"tei/tools/reference-first-web-target/vmfence"
 )
@@ -26,7 +33,8 @@ func (auth *writerAuthority) incarnation(ctx context.Context, issuer string) str
  JOIN LATERAL (SELECT generation,seal FROM public.writer_seal
     WHERE issuer=a.issuer AND subject='' ORDER BY generation DESC LIMIT 1) c
  ON (c.generation,c.seal)=(a.generation,a.seal)
- WHERE a.issuer=$1 AND NOT pg_is_in_recovery()
+ CROSS JOIN public.writer_cut_number n
+ WHERE n.is_called AND a.cut_number=n.last_value AND a.issuer=$1 AND NOT pg_is_in_recovery()
  AND a.origin=current_setting('cluster_name')||':'||left(pg_walfile_name(pg_current_wal_insert_lsn()),8)
  AND (SELECT count(*) FROM pg_catalog.pg_trigger
  WHERE tgenabled IN ('O','A') AND tgfoid='public.rotate_writer_incarnation()'::regprocedure
@@ -37,4 +45,38 @@ func (auth *writerAuthority) incarnation(ctx context.Context, issuer string) str
 		return ""
 	}
 	return id
+}
+
+// The public origin belongs to the OIDC issuer registration. Only the
+// private destination changes. Never reuse a restored proxy connection.
+func writerGateProxy(target *url.URL) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		r.SetURL(target)
+		r.Out.Host = r.In.Host
+
+	}, Transport: &http.Transport{DisableKeepAlives: true}}
+}
+
+// Use a private tunnel to a strict oidc-browser. This process needs only
+// the generation reader, never the application's verifier or its CSRF key.
+func runWriterGate(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("vm-gate", flag.ContinueOnError)
+	issuer := fs.String("issuer", "", "same issuer as the private OIDC browser")
+	upstream := fs.String("upstream", "", "loopback HTTP origin of the private tunnel")
+	addr := fs.String("listen", "127.0.0.1:8082", "loopback gate listener")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	host, _, err := net.SplitHostPort(*addr)
+	target, bad := url.Parse(*upstream)
+	dsn := os.Getenv("TEI_WRITER_IDENTITY_DSN")
+	if err != nil || host != "127.0.0.1" || fs.NArg() != 0 || dsn == "" || !browserURL(*issuer, true) ||
+		bad != nil || !browserURL(*upstream, false) || target.Scheme != "http" || target.Hostname() != "127.0.0.1" || target.Port() == "" || target.Host == *addr {
+		return errors.New("expected fixed identity endpoint, issuer and distinct private loopback tunnel")
+	}
+	handler := guardWriterVM(writerGateProxy(target), &writerAuthority{identity: dsn}, *issuer)
+	srv := &http.Server{Addr: *addr, Handler: handler, ReadTimeout: 15 * time.Second, WriteTimeout: 50 * time.Second, IdleTimeout: time.Minute}
+	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
+	defer stop()
+	return srv.ListenAndServe()
 }

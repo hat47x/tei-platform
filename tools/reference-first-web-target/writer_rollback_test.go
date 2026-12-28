@@ -65,11 +65,22 @@ func (p *writerProbe) rewind(t *testing.T, phase string, reject func(string)) {
 
 func (p *writerProbe) rejectStale(t *testing.T, phase string, reject func(string)) {
 	if p.vm != nil {
+		var edge vmState
+		if p.vm.edge != nil {
+			edge = p.vm.edge.state(t, "GET")
+		}
 		before := p.vm.state(t, "GET")
 		reject(phase)
 		after := p.vm.state(t, "GET")
 		if p.vm.silent {
 			p.vm.assertBlocked(t, phase, before, after)
+			if p.vm.edge != nil {
+				edge.Sample++
+				if p.vm.edge.state(t, "GET") != edge {
+					t.Fatal("request reached separate edge")
+				}
+				t.Logf("dual %s: independent edge arrivals unchanged", phase)
+			}
 		} else if phase == "logout" {
 			if after.Refused-before.Refused != 3 {
 				t.Fatal("expected guest authority refusals")

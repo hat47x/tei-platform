@@ -28,6 +28,9 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 	}
 	if db == "identity" {
 		args = append(args, "-t", "public.writer_seal")
+		if os.Getenv("TEI_DUAL_VM") == "1" {
+			args = append(args, "-t", "public.writer_incarnation")
+		}
 	}
 	if load {
 		args = []string{"exec", os.Getenv(key), "pg_restore", "-1", "--clean", "--if-exists", "-U", "postgres", "-d", db, filename}
@@ -46,6 +49,10 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	silent := p.vm != nil && p.vm.silent
 	anchor := func() string {
 		return fixtureSQL(t, "TEI_IDENTITY_FIXTURE", "identity", "select generation,incarnation from writer_incarnation")
+	}
+	dual := silent && p.vm.edge != nil
+	numbers := func() string {
+		return fixtureSQL(t, "TEI_IDENTITY_FIXTURE", "identity", "select cut_number,last_value from writer_incarnation cross join writer_cut_number")
 	}
 	var original, cut string
 	if silent {
@@ -108,16 +115,34 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 			t.Fatal("all three restore images must agree on the enabled account")
 		}
 		if p.vm != nil {
-			p.vm.restore(t)
-			if fmt.Sprint(p.vm.before.Generation) != strings.Split(old, "|")[0] {
+			first := p.vm
+			if dual {
+				first = p.vm.edge
+			}
+			first.restore(t)
+			if fmt.Sprint(first.before.Generation) != strings.Split(old, "|")[0] {
 				t.Fatal("wrong restored generation")
 			}
 			if silent {
-				if anchor() != cut || p.authorities.primary.incarnation(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) != "" {
+				expected := cut
+				if dual {
+					expected = original
+					var row, high int64
+					if n, _ := fmt.Sscanf(numbers(), "%d|%d", &row, &high); n != 2 || row <= 0 || high <= row {
+						t.Fatal("cut counter rollback not reproduced")
+					}
+					t.Logf("dual: restored original incarnation and all seals, row=%d sequence=%d", row, high)
+				}
+				if anchor() != expected || p.authorities.primary.incarnation(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) != "" {
 					t.Fatal("external cut lost")
 				}
-				t.Log("silent: guest gate and OIDC restored together, revocation generation survived three logical restores")
+				if !dual {
+					t.Log("silent: guest gate and OIDC restored together, revocation generation survived three logical restores")
+				}
 				p.rejectStale(t, "disable", reject)
+				if dual {
+					p.vm.restore(t)
+				}
 				p.rejectStale(t, "combined", reject)
 			} else {
 				reject("disable")
@@ -190,6 +215,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		p.rejectStale(t, "enable", reject)
 	} else {
 		reject("enable")
+	}
+	if dual {
+		p.vm.edge.restore(t)
 	}
 	p.rejectStale(t, "dormant", reject)
 	if silent {
