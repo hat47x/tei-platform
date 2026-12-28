@@ -578,7 +578,7 @@ the decisions wait for each other: sales.a -> sales.b; a decision in a cycle can
   入力の `derivationNotUsed` と、HTMLの「宣言した規則から導かなかった入力」に出ます。同じ名前の項目も
   無ければ、その決定は当てません（§8.6）。
   - SQLが入力の値を返し、規則が読む項目の一部を返していない（`examples/regulation-governance` はこの形です）。
-  - 規則が別のDataの項目か、関係の全行を読む。
+  - 規則が別のDataの項目か、関係の全行を読む。どちらなのかと、その規則の名前が理由に出ます。
   - 前段の決定が、その入力に答えを渡す（`after … takes`）。このときは前段の答えを使います。
 - 前段の決定（`after`）の表に書いた `derives` は、後段を決めるときには使いません。
 

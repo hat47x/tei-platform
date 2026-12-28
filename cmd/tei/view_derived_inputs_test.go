@@ -3,6 +3,7 @@ package main
 import (
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -120,6 +121,32 @@ func TestViewDerivedInputsNeverReplacesADeclaredDerivationSilently(t *testing.T)
 	values, _, notUsed := derive(t, without(period(map[string]any{"exception_in_period": false}), "evaluated_on"))
 	if values != nil || notUsed != "the Query does not return governance.exception.evaluated_on, which its rules read" {
 		t.Errorf("values=%v notUsed=%q", values, notUsed)
+	}
+	// A rule that needs more than the row is not used, and the read says whether
+	// it needs another Data or every row: the two are repaired differently.
+	namespaces := slices.Clone(loaded.World.Semantics)
+	namespaces[0].Validations = append(slices.Clone(namespaces[0].Validations),
+		semantic.Validation{ID: "governance.other_data", Kind: semantic.ValidationNotAfter, Attribute: "governance.approval.approved_on", Compared: "governance.approval.revoked_on"},
+		semantic.Validation{ID: "governance.every_row", Kind: semantic.ValidationRelationUnique, Attribute: prefix + "valid_from", Relation: relation.ID})
+	extended := loaded
+	extended.World.Semantics = namespaces
+	detail, err := validationread.NewDetail(namespaces, relation, target, []driver.ContractQueryRow{{Attributes: period(nil)}}, validationeval.CoverageComplete)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rule, want := range map[core.CanonicalID]string{
+		"governance.other_data": "rule governance.other_data reads governance.approval.approved_on, which is not an item of governance.exception",
+		"governance.every_row":  "rule governance.every_row reads every row of governance.regulation.exceptions",
+	} {
+		one := table
+		one.Derivations = slices.Clone(table.Derivations)
+		for index := range one.Derivations {
+			one.Derivations[index].Rules = []core.CanonicalID{rule}
+		}
+		values, _, notUsed, err := viewDerivedInputs(extended, detail, one, nil)
+		if err != nil || len(values) != 0 || notUsed["exception_in_period"] != want {
+			t.Errorf("%s: values=%v notUsed=%q err=%v, want %q", rule, values, notUsed["exception_in_period"], err, want)
+		}
 	}
 	// Without a row nothing was read or derived, so no source is claimed.
 	empty, err := validationread.NewDetail(loaded.World.Semantics, relation, target, nil, validationeval.CoverageComplete)

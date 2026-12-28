@@ -959,15 +959,15 @@ func viewDerivedInputs(loaded workspace.Result, detail *validationread.Detail, t
 			notUsed[derivation.Input] = fmt.Sprintf("the earlier decision %s supplies it", from)
 			continue
 		}
-		reads, ofTheseRows := viewRuleItems(loaded.World, detail, derivation.Rules)
-		if !ofTheseRows {
-			notUsed[derivation.Input] = fmt.Sprintf("its rules read more than one row of %s", detail.TargetData())
+		reads, notOfOneRow := viewRuleItems(loaded.World, detail, derivation.Rules)
+		if notOfOneRow != "" {
+			notUsed[derivation.Input] = notOfOneRow
 			continue
 		}
-		if item, hasItem := viewDecisionItem(loaded.World, detail, derivation.Input); hasItem && detail.FetchedItem(item) {
+		if item, hasItem := viewDecisionItem(loaded.World, detail, derivation.Input); hasItem && viewReadReturned(detail, item) {
 			var lacking []string
 			for _, read := range reads {
-				if !detail.FetchedItem(read) && !slices.Contains(lacking, string(read)) {
+				if !viewReadReturned(detail, read) && !slices.Contains(lacking, string(read)) {
 					lacking = append(lacking, string(read))
 				}
 			}
@@ -1023,9 +1023,24 @@ func viewDerivedInputs(loaded workspace.Result, detail *validationread.Detail, t
 	return values, reports, notUsed, nil
 }
 
-// viewRuleItems returns the items the rules read. It reports false when a rule is
-// not about one record, or reads an item of another Data.
-func viewRuleItems(world ir.World, detail *validationread.Detail, ruleIDs []core.CanonicalID) ([]core.CanonicalID, bool) {
+// viewReadReturned reports whether the read returned an item for every row. An
+// item the Data declares but the Query did not return is held and not returned.
+func viewReadReturned(detail *validationread.Detail, item core.CanonicalID) bool {
+	for index := range detail.Len() {
+		row, err := detail.Row(index)
+		if err != nil {
+			return false
+		}
+		if reading, err := row.ReadPresence(item); err != nil || reading.State == validationeval.ValueNotFetched {
+			return false
+		}
+	}
+	return true
+}
+
+// viewRuleItems returns the items the rules read of one row. When a rule needs
+// more than that row, it returns the reason instead.
+func viewRuleItems(world ir.World, detail *validationread.Detail, ruleIDs []core.CanonicalID) ([]core.CanonicalID, string) {
 	var read []core.CanonicalID
 	rules := map[core.CanonicalID]semantic.Validation{}
 	var operators []semantic.Operator
@@ -1037,13 +1052,16 @@ func viewRuleItems(world ir.World, detail *validationread.Detail, ruleIDs []core
 	}
 	for _, id := range ruleIDs {
 		reads, err := semantic.ProjectRuleDirectReads(rules[id], operators)
-		if err != nil || reads.Relation != "" {
-			return nil, false
+		if err != nil {
+			return nil, fmt.Sprintf("what rule %s reads is not established: %v", id, err)
+		}
+		if reads.Relation != "" {
+			return nil, fmt.Sprintf("rule %s reads every row of %s", id, reads.Relation)
 		}
 		items := []core.CanonicalID{reads.Attribute, reads.Compared}
 		for _, input := range reads.Inputs {
 			if input.OfEachRow {
-				return nil, false
+				return nil, fmt.Sprintf("rule %s reads %s of every row", id, input.Attribute)
 			}
 			items = append(items, input.Attribute)
 		}
@@ -1052,12 +1070,12 @@ func viewRuleItems(world ir.World, detail *validationread.Detail, ruleIDs []core
 				continue
 			}
 			if !detail.HoldsItem(item) {
-				return nil, false
+				return nil, fmt.Sprintf("rule %s reads %s, which is not an item of %s", id, item, detail.TargetData())
 			}
 			read = append(read, item)
 		}
 	}
-	return read, true
+	return read, ""
 }
 
 // viewDecisionInputOf states the one source an applied input was read from. A

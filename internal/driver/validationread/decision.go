@@ -155,17 +155,6 @@ func (d *Detail) HoldsItem(attribute core.CanonicalID) bool {
 	return known
 }
 
-// FetchedItem reports whether the read returned an item for every row. An item
-// the Data declares but the Query did not return is held and not fetched.
-func (d *Detail) FetchedItem(attribute core.CanonicalID) bool {
-	for _, row := range d.rows {
-		if _, held := row.Attributes[attribute]; !held {
-			return false
-		}
-	}
-	return true
-}
-
 // OrderedDecisionRead is what applying one decision after its stated
 // predecessors to the rows of a Detail established.
 type OrderedDecisionRead struct {

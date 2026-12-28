@@ -97,13 +97,17 @@ func TestOrderedDecisionPageRendersRealPostgresReadWithoutClaimingUnapplied(t *t
 		}
 	}
 
-	// Order 1002: its line has quantity 7, which the earlier decision does not
-	// answer. The JSON read states the row undecided; the page renders the same
-	// read, and an undecided row is not an unapplied decision.
+	// Order 1002: line 4 (quantity 3) is band 1. Line 5 (quantity 12) is outside
+	// the earlier decision, and an undecided row is not an unapplied decision.
 	page1002 := readOrderLinesHTMLWithDecisions(t, binary, workspaceRoot, "1002")
 	if strings.Contains(page1002, "当てなかった決定") {
 		t.Fatalf("the page claims a decision went unapplied for order 1002, but the undecided row is the decision being applied:\n%s",
 			excerptForTest(page1002, "当てなかった決定"))
+	}
+	for line, want := range map[string]string{"4": rate10, "5": noBand} {
+		if section := pageRowForTest(t, page1002, line); !strings.Contains(section, want) {
+			t.Errorf("order 1002, line %s: want %s in:\n%s", line, want, section)
+		}
 	}
 
 	// A SQL NULL quantity is undecided through the JSON read (§90.4). The page
