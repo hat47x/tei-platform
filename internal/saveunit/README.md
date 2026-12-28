@@ -30,7 +30,7 @@
 
 - 親エンティティが子エンティティより先に処理される
 - 循環依存（Cycle）は `PlanResult.Cycles` で検出され、保存は拒否される
-- 行の識別キーは `EncodeKey` が属性と値の組から作る `EntityChange.Key` で表し、親子の紐付けに使う。値に `/` や `=` が含まれても組は崩れない。表示には `KeyText` を使う。どの属性がキーかは `operations.RecordKey` が決める
+- 行の識別キーは `EncodeKey` が属性と値の組から作る `EntityChange.Key` で表し、親子の紐付けに使う。値に `/` や `=` が含まれても組は崩れない。値は文字列のまま比べるので、呼ぶ側が書き方をそろえて渡す（`1` と `01` は別のキーになる。規則は[属性操作契約 §3.5](../../plan/design/ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)）。表示には `KeyText` を使う。どの属性がキーかは `operations.RecordKey` が決める
 
 ## 部分更新のセマンティクス
 
@@ -75,17 +75,16 @@ type Transaction interface {
 
 ## 楽観的排他制御
 
-フック機構を利用して楽観的排他を実現できる。
+読んだ後に他の書込みがあったかは、`EntityChange` の事前条件で確かめる。`PostgresStore` は書込みと同じ文の条件で比べるので、確認と書込みの間に他の更新は入らない。試験用の `MemoryStoreAdapter` は事前条件を比べない。
 
-```go
-hook := HookFunc(func(ctx context.Context, input HookInput) HookResult {
-    snap, _ := store.ReadSnapshot([]EntityKey{{Data: "sales.order", Key: "order=ORD-1"}})
-    if row, ok := snap[EntityKey{...}]; ok && row["sales.order.status"] != nil && *row["sales.order.status"] == "closed" {
-        return HookResult{Allow: false, Message: "concurrent modification detected"}
-    }
-    return HookResult{Allow: true}
-})
-```
+| 事前条件 | 比べるもの | 使う場面 |
+|---|---|---|
+| `ExpectedVersion` | 永続化マッピングが宣言した版の列 | 途中の変更をすべて競合にする（値が元に戻っていても）。宣言したデータの更新・削除では必須 |
+| `ExpectedState`・`ExpectedNullState` | 名指した列の値・NULL | 名指した値が読んだときと同じなら書いてよい |
+
+列の条件と拒否コードは「参照実装: PostgresStore」、標準の保存を含む経路ごとの版の進み方は[標準CRUDの設計 §2.1](../../plan/design/DERIVED_CRUD_OPERATION_DESIGN_2026-11.md#21-同時更新の守り方版を宣言したデータ)にある。
+
+フックで保存済みの値を読んで拒否することもできるが、読取りと書込みが別の文になり、その間の更新を防げない。同時更新の守りには使わず、業務の状態による拒否に使う。
 
 ## Data Provider との統合
 
@@ -132,7 +131,7 @@ type Store interface {
 3. 複合キーを WHERE 句として使用。更新・削除のキーが2行以上に一致したら（事前条件で1行に絞られた場合も）、宣言したキーが実表で一意でないので `SAVE_PG_KEY_NOT_UNIQUE` で拒否し、単位全体を戻す
 4. 外部キー制約に応じた `ON DELETE CASCADE/RESTRICT` の処理
 5. 制約違反・一意性違反を `SaveError` として報告
-6. 楽観的排他用の `generation` カラムまたはタイムスタンプの検査
+6. `ExpectedVersion`・`ExpectedState`・`ExpectedNullState` を書込みと同じ文の条件で比べる。比べられない事前条件は、無視せず拒否する
 
 ## テスト
 

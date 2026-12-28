@@ -4,12 +4,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -18,6 +21,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -239,6 +243,77 @@ func TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGenerated
 	}
 	if got := normalStartSnapshot(t, db); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("generated transition old source changed the database: %v", got)
+	}
+	t.Run("an approval that also changes the day", func(t *testing.T) { theApprovalThatAlsoChangesTheDay(t, db, cli) })
+}
+
+// theApprovalThatAlsoChangesTheDay: a transition may take other changeable items.
+// Its published request, its Host and its row are held to DERIVED_CRUD_OPERATION_DESIGN
+// section 2.1; the state itself is never sent.
+func theApprovalThatAlsoChangesTheDay(t *testing.T, db *sql.DB, cli string) {
+	root := detailGuardWorkspace(t, false, false)
+	status, day := "            input status sales.order.status\n", "            input ordered_on sales.order.ordered_on\n"
+	for path, edits := range map[string][]string{
+		"semantic/sales/order-approval-actions.tei":                     {"    input status sales.order_status\n", "    input ordered_on std.date\n"},
+		"applications/order-entry/patterns/order-transition-record.tei": {status, day},
+		"applications/order-entry/patterns/approve-order-reference.tei": {status, day},
+		"databases/sales-core/contracts/order.tei":                      {"    write sales.order.status\n", "    write sales.order.ordered_on\n"},
+	} {
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), edits[0]) != 1 {
+			t.Fatalf("%s does not hold %q exactly once", path, edits[0])
+		}
+		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), edits[0], edits[0]+edits[1], 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	required, admits, _ := publishedRequest(t, root, "public.orders", normalStartTransitionOperation)
+	if got := strings.Join(required, " "); got != "expected expectedVersion order_id ordered_on" || admits("status", "approved") {
+		t.Fatalf("the document requires %q and admits a status: %v", got, admits("status", "approved"))
+	}
+	host := buildGuardWiring(t, root, normalStartTransitionOperation, normalStartTransitionAction, db, nil)
+	server := httptest.NewServer(host.wiring.Handler)
+	t.Cleanup(server.Close)
+	chain := startDetailGuardApp(t, detailGuardBuild{cli: cli}.generate(t, root), detailGuardHost{address: strings.TrimPrefix(server.URL, "http://")})
+
+	detailGuardExec(t, db, `update public.orders set status = 'draft', row_version = 1, ordered_on = '2026-11-05' where order_id = 1001`)
+	row := func() (state string) {
+		t.Helper()
+		if err := db.QueryRow(`select status || ' ' || to_char(ordered_on, 'YYYY-MM-DD') || ' v' || row_version from public.orders where order_id = 1001`).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	type object = map[string]any
+	for _, c := range []struct {
+		name           string
+		change         object
+		status         int
+		code, conflict string
+		row            string
+	}{
+		{"the day left out with its value", object{"ordered_on": nil, "expected": nil}, http.StatusBadRequest, "INVALID_COMMAND_INPUT", "", "draft 2026-11-05 v1"},
+		{"the value that was read left out", object{"expected": nil}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", "", "draft 2026-11-05 v1"},
+		{"the state sent as well", object{"status": "approved"}, http.StatusBadRequest, "INVALID_REQUEST", "", "draft 2026-11-05 v1"},
+		{"an old version", object{"expectedVersion": "0"}, http.StatusConflict, "SAVE_EXPECTED_STATE_CONFLICT", "row-version", "draft 2026-11-05 v1"},
+		{"a false day", object{"expected": object{"ordered_on": "2026-11-04"}}, http.StatusConflict, "SAVE_EXPECTED_STATE_CONFLICT", "expected-state", "draft 2026-11-05 v1"},
+		{"as published", nil, http.StatusOK, "", "", "approved 2026-11-06 v2"},
+		{"approved already", object{"expectedVersion": "2", "expected": object{"ordered_on": "2026-11-06"}}, http.StatusConflict, "SAVE_EXPECTED_STATE_CONFLICT", "expected-state", "approved 2026-11-06 v2"},
+	} {
+		body := object{"order_id": "1001", "expectedVersion": "1", "ordered_on": "2026-11-06", "expected": object{"ordered_on": "2026-11-05"}}
+		for name, value := range c.change {
+			if body[name] = value; value == nil {
+				delete(body, name)
+			}
+		}
+		code, answer := host.send(t, chain.appURL, body)
+		if code != c.status || answer.Code != c.code || answer.Conflict != c.conflict || row() != c.row {
+			t.Errorf("%s: %d %+v, the row holds %q; want %d %s %s, %q", c.name, code, answer, row(), c.status, c.code, c.conflict, c.row)
+		}
 	}
 }
 
@@ -1116,4 +1191,177 @@ func TestTheDeclaredDetailGuardComparesDaysAndMoments(t *testing.T) {
 			detailGuardApplied(t, independent, before, code, answer)
 		})
 	}
+}
+
+// The detail comparison and the permission check inside the save, in one request.
+func TestTheDetailGuardAndThePermissionCheckShareOneSave(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	independent := guardIndependentDB(t)
+	build := buildDetailGuardBinaries(t)
+	root := detailGuardWorkspace(t, true, false)
+	app := build.generate(t, root)
+
+	dsn, err := url.Parse(os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal("TEI_TEST_POSTGRES_DSN is not a URL")
+	}
+	query := dsn.Query()
+	query.Set("application_name", "guard-confirm-host")
+	dsn.RawQuery = query.Encode()
+	host := build.hostCommand(t, root, dsn.String())
+	t.Setenv("TEI_WEB_READ_PG_DSN", dsn.String())
+
+	var asked atomic.Int64
+	var level atomic.Value
+	answer := func() error { return nil }
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- runCombinedWebTargetWithHost(ctx, webHostWiring{
+			hostEffect: func(context.Context, string, string) error { return nil },
+			confirmEffect: func(ctx context.Context, tx *sql.Tx, _, _ string) error {
+				asked.Add(1)
+				var got string
+				if err := tx.QueryRowContext(ctx, `show transaction_isolation`).Scan(&got); err != nil {
+					return err
+				}
+				level.Store(got)
+				return answer()
+			},
+		}, host.cmd.Args[1:])
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("the Host did not stop")
+		}
+	})
+	waitHTTPWithStderr(t, "http://"+host.address+"/healthz", 25*time.Second, &bytes.Buffer{})
+
+	address := freeLoopbackAddress(t)
+	cmd := exec.Command(app, "-serve")
+	cmd.Env = append(os.Environ(), "TEI_TARGET_ADDR="+address,
+		"TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"), "TEI_TARGET_HOST_URL=http://"+host.address)
+	stderr := &bytes.Buffer{}
+	cmd.Stderr = stderr
+	startDetailGuardProcess(t, cmd, address, stderr)
+	chain := detailGuardChain{appURL: "http://" + address, hostURL: "http://" + host.address, host: host}
+
+	shown := func(t *testing.T) []byte {
+		t.Helper()
+		var body map[string]any
+		if err := json.Unmarshal(chain.guardedBody(t), &body); err != nil {
+			t.Fatal(err)
+		}
+		body["workspaceRevision"] = host.wiring.revision
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	const drop = `delete from public.order_lines where order_line_id=1`
+	allow := func() error { return nil }
+	revoke := func() error { return errHostEffectDenied }
+	broken := func() error { return errors.New("driver text") }
+	for _, c := range []struct {
+		name    string
+		answer  func() error
+		changed bool
+		status  int
+		code    string
+	}{
+		{"allowed and unchanged", allow, false, http.StatusOK, ""},
+		{"allowed and a line changed", allow, true, http.StatusConflict, "SAVE_DETAIL_DIGEST_CONFLICT"},
+		{"revoked", revoke, false, http.StatusForbidden, "COMMAND_UNAUTHORIZED"},
+		{"revoked and a line changed", revoke, true, http.StatusForbidden, "COMMAND_UNAUTHORIZED"},
+		{"unreadable permission", broken, false, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			detailGuardReset(t, db)
+			body := shown(t)
+			if c.changed {
+				detailGuardExec(t, db, drop)
+			}
+			before := guardRows(t, independent)
+			answer = c.answer
+			asked.Store(0)
+			code, got := chain.submit(t, chain.hostURL, body)
+			if code != c.status || got.Code != c.code || strings.Contains(got.Message, "driver") {
+				t.Fatalf("status=%d answer=%+v, want %d %s", code, got, c.status, c.code)
+			}
+			if asked.Load() != 1 || level.Load() != "read committed" {
+				t.Fatalf("asked %d times at %v, want once at read committed", asked.Load(), level.Load())
+			}
+			if c.status == http.StatusOK {
+				detailGuardApplied(t, independent, before, code, got)
+				return
+			}
+			detailGuardUnchanged(t, independent, before)
+		})
+	}
+
+	t.Run("allowed while a writer holds the header", func(t *testing.T) {
+		detailGuardReset(t, db)
+		body := shown(t)
+		answer = allow
+		before := guardRows(t, independent)
+		writer, err := independent.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = writer.Rollback() }()
+		var pid int
+		if err := writer.QueryRow(`select pg_backend_pid() from public.orders where order_id=1001 for update`).Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Exec(drop); err != nil {
+			t.Fatal(err)
+		}
+		var code int
+		var got webcomposition.DeclaredUpdateAnswer
+		var sent error
+		finished := make(chan struct{})
+		go func() { defer close(finished); code, got, sent = chain.post(t, chain.hostURL, body) }()
+		waitBlockedBy(t, db, pid, finished)
+		if err := writer.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		<-finished
+		if sent != nil {
+			t.Fatal(sent)
+		}
+		detailGuardConflicted(t, code, got)
+		want := guardCopyRows(before)
+		delete(want, "line|1")
+		detailGuardUnchanged(t, independent, want)
+	})
+
+	t.Run("isolation raised while the Host runs", func(t *testing.T) {
+		detailGuardReset(t, db)
+		body := shown(t)
+		answer = allow
+		var database string
+		if err := db.QueryRow(`select quote_ident(current_database())`).Scan(&database); err != nil {
+			t.Fatal(err)
+		}
+		const reconnect = `select pg_terminate_backend(pid) from pg_stat_activity where application_name='guard-confirm-host'`
+		t.Cleanup(func() { _, _ = db.Exec(`alter database ` + database + ` reset default_transaction_isolation`) })
+		detailGuardExec(t, db, `alter database `+database+` set default_transaction_isolation='repeatable read'`, reconnect)
+		before := guardRows(t, independent)
+		asked.Store(0)
+		last := ""
+		for attempt := 0; attempt < 5 && last != "ENVIRONMENT_PREREQUISITE_MISMATCH"; attempt++ {
+			code, got := chain.submit(t, chain.hostURL, body)
+			t.Logf("attempt %d: %d %+v", attempt, code, got)
+			last = got.Code
+			detailGuardUnchanged(t, independent, before)
+		}
+		if last != "ENVIRONMENT_PREREQUISITE_MISMATCH" || asked.Load() != 0 {
+			t.Fatalf("last code %q, asked %d times; want the isolation named before the permission is asked", last, asked.Load())
+		}
+	})
 }

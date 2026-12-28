@@ -42,12 +42,40 @@ go run ./tools/reference-application-binary/cmd/tei-application-binary \
 - `parent` か `based-on` のある版
 - 生成器の読み方がTEI本体と食い違う版（SQLの行が `database` や `recovery` で始まる、手順の見出しの空白が2つ、`migrations/<版>/migration.tei` 以外の場所にある、など）
 - Applicationが使わない `database` の版、または版の `database` が2つ以上あるWorkspace
+- `BEGIN` や `COMMIT` など、トランザクションを自分で区切る文がある版
+- `ATTACH` で別のDBファイルを開く版
+- `ownership` が `external-observed` の `database` の版
 
 `tei plan-migration -provider sqlite -write-version` が書く版には `based-on`（計画したときのDBの状態）が付くので、この入口では使えません。`based-on` を確かめてSQLiteの版を適用するコマンドは、まだTEIにありません（`tei migration-apply` はPostgreSQL用です）。行を消しても安全にはならず、DBが計画時と違うことに気づけなくなるだけです。空のDBを新しく作るときは、`tei desired-schema -provider sqlite -format sql` が出すSQLを見て版を書きます。既存のDBを、計画時の状態と照合して変える手段は、SQLiteにはまだありません。
 
+生成器は、SQLiteの版をメモリ上の空のDBに順に流し、できた表をモデル（`persist` の宣言）と比べます。列・型・NULLの可否・主キー・索引・外部キーのどれかが違えば、足りない変更を挙げて止まります。版を足すか、モデルを直してください。モデルに無い表と列、モデルに書けない既定値と `ON UPDATE` は、違いに数えず、標準エラーの `warning:` で1つずつ知らせます（SQLiteが自分で作る `sqlite_sequence` などは除きます）。比べられないとき（版が流れない、1分で終わらない、作るデータが256 MBを超える、など）は止まらず、標準エラーの `warning:` と、標準出力のJSONの `modelNotCompared` で理由を知らせます。この項目があるアプリは、モデルとの一致を確かめていません。
+
+`modelNotCompared` が無くても、次のことは確かめていません。
+
+- `CHECK`、トリガー、生成列であること、外部キーの `DEFERRABLE`、`STRICT`、`WITHOUT ROWID`、`AUTOINCREMENT`、列の `COLLATE` の違い（索引の照合順序の違いは、比べられなかったと知らせます）。どれも、違っていても知らせません。
+- 生成したアプリの登録と照会が動くこと。このモードの登録と照会は、モデルではなく固定のSQL（`orders` の `id`・`amount` などの列）を使います。モデルどおりの表でも、列の名前が合わなければ失敗します。固定のSQLに合わせた版は、`persist` の宣言が別の列を求めているWorkspaceでは、違いとして断られます。
+
 SQLiteの手順がない版は生成を止めません。生成した `migrate` が、その版を示して断ります。版はフォルダー名の順に適用します。
 
-`migrate` が適用後に確かめるのは、版に書いた表と列ができたことだけです。モデルにある列を版に書き忘れても、警告なしに適用済みになります。適用した後のDBを `tei db-introspect -provider sqlite` で観測し、`tei plan-migration -provider sqlite` で比べると見つかります。出たSQLは確認に使うだけで、そのまま流さないでください。
+`migrate` は、DBが次の状態なら、1つも実行せずに止まります。
+
+| DBの状態 | 直し方 |
+| --- | --- |
+| 適用済みの版の内容が、アプリの持つ版と違う | 適用済みの版を元に戻し、変更は新しい版に書く |
+| 履歴に、アプリが持たない版がある | その版を含むSourceから作ったアプリを使う |
+| 適用済みの版より前に、未適用の版がある | どのDBにも適用していない版なら、名前を適用済みの版より後のものに変える |
+| 表やビューがあるのに、履歴が空 | 空のDBから始める。既存のDBを引き継ぐ手段はまだない |
+| 未適用の版に、データや表を消すか上書きする文、または分類できない文がある | 内容を確かめ、`migrate -allow-destructive <版>` で名指しする。版が複数あれば繰り返す |
+
+最後の行の名指しは、その実行だけに効きます。空のDBから始めるときも、省けるのは最初の版だけです。2つ目からの版には要ります。足りない版が1つでもあれば、最初の版も適用しません。トリガーを作る文にも名指しが要ります。判定は版に書かれた文だけを見るので、DBにすでにあるトリガーや `ON CONFLICT REPLACE` が、普通の `INSERT` で行を消すことまでは分かりません。
+
+開発やCIで作った、ほかに誰も使わない空のDBなら、`migrate -exclusive` で全部の版の名指しを省けます。省いたことは、履歴の `exclusive` と `consent_omitted` の列に残ります。
+
+- 専有しているかは確かめません。ほかのプログラムが使うDBで付けると、途中で書かれた行を後の版が消すことがあります。
+- 版が1つでも適用済みか、履歴の無い表があるDBでは、付けても名指しを省けません。途中で失敗した後の再実行も同じです。最初の版が失敗したときだけは、もう一度 `-exclusive` で流せます。
+- 前の生成アプリが作った履歴の表には、`-exclusive` を付けなくても、次に版を適用するときに2列が足されます。前からある行は変わらず、2列は空（不明）です。
+
+`migrate` が適用後に確かめるのは、版に書いた表と列ができたことだけです。適用先のDBの型や制約が、モデルと違っていても気づきません。適用した後のDBを `tei db-introspect -provider sqlite` で観測し、`tei plan-migration -provider sqlite` で比べると見つかります。出たSQLは確認に使うだけで、そのまま流さないでください。
 
 ## `-validations` モード（Validationの規則の門）
 
