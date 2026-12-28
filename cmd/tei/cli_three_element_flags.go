@@ -37,6 +37,7 @@ type threeElementMergeArgs struct {
 	theirs                  string
 	expectedBaseFingerprint string
 	inputs                  string
+	gate                    bool
 }
 
 // threeElementMergeCurrentnessArgs is the grammar of
@@ -119,6 +120,7 @@ func threeElementMergeFlagSet(command string, a *threeElementMergeArgs) *flag.Fl
 		"fingerprint of the base version the caller read; a moved base is refused")
 	fs.StringVar(&a.inputs, "inputs", "",
 		"directory holding base.json / ours.json / theirs.json; resolves the three sides instead of -base/-ours/-theirs")
+	fs.BoolVar(&a.gate, "gate", false, "exit 3 for structural errors in a conflict-free merged model")
 	return fs
 }
 

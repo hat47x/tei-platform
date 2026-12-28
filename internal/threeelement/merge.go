@@ -172,9 +172,9 @@ type MergeResult struct {
 	// It is reported separately from Conflicts because it describes the inputs,
 	// not the disagreement.
 	AmbiguousIdentities []AmbiguousIdentity `json:"ambiguousIdentities,omitempty"`
-	// InputProblems names each side whose model does not pass Validate. The
-	// merge still runs, because a reviewer may need to see how a broken
-	// document would combine; it does not claim the inputs are sound.
+	// InputProblems names each input side or the merged model that does not
+	// pass Validate. The merge still runs so a reviewer can inspect the
+	// proposal; the conflict status does not establish structural validity.
 	InputProblems   []DiffInputProblem `json:"inputProblems,omitempty"`
 	Merged          ThreeElementModel  `json:"merged"`
 	AuthorityLimits []string           `json:"authorityLimits,omitempty"`
@@ -303,6 +303,7 @@ func MergeModels(base, ours, theirs ThreeElementModel) MergeResult {
 		res.Status = MergeStatusConflicted
 	}
 	res.Merged.ModelFingerprint = ModelFingerprint(res.Merged)
+	res.InputProblems = append(res.InputProblems, diffInputProblems(res.Merged, "merged")...)
 	return res
 }
 
