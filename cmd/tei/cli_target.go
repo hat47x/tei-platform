@@ -105,7 +105,7 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.StringVar(&args.reader, "reader", "", "declared Contract Query SQL realization the application reads rows with; omit when only one fits")
 	fs.StringVar(&args.detailReader, "detail-reader", "", "optional second declared reader exposed under /detail; requires -reader")
 	fs.StringVar(&args.writer, "writer", "", "explicit PostgreSQL update target: environment/alias/mapping; requires exactly one -operation")
-	fs.Var(&args.operations, "operation", "derived update or create operation (for example order_entry.update.sales.order_line) whose declared http-api route the application serves; repeatable to serve several declared operations from one generated application; requires -reader")
+	fs.Var(&args.operations, "operation", "derived update operation (for example order_entry.update.sales.order_line) whose declared http-api route the application serves; repeatable to serve several declared operations from one generated application; requires -reader")
 	fs.Var(&args.detailInputs, "detail-input", "detail reader input bound to a list-row Attribute as input=attribute; repeatable with -detail-reader")
 	fs.StringVar(&args.initialFilterPattern, "initial-filter-pattern", "", "application browse pattern whose Filter initial values seed the primary list screen; requires -reader")
 	fs.BoolVar(&args.atomic, "atomic", false, "replace the whole generated-only directory; unlisted files may be removed and the destination can briefly be absent")

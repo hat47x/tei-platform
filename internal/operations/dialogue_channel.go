@@ -179,7 +179,7 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 	if err != nil {
 		return DialogueChannel{}, err
 	}
-	form := formForContract(world, applicationID, contract)
+	form := formForContract(world, contract)
 	out := DialogueChannel{
 		SchemaVersion:     DialogueChannelSchemaVersion,
 		Effect:            dialogueChannelEffectRO,

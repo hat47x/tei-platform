@@ -3,7 +3,6 @@ package targetgen
 import (
 	"bytes"
 	"fmt"
-	"html"
 	"strings"
 )
 
@@ -580,10 +579,6 @@ func operationScreenSpecs(operations []Operation, reader *Reader) []operationScr
 	}
 	var out []operationScreenSpec
 	for _, operation := range operations {
-		if operation.Create {
-			// A create starts from no row; the page links to its entry page.
-			continue
-		}
 		if operation.DetailRelation != "" {
 			// The row this screen selects does not show the detail set the
 			// operation compares; only the guarded header section offers it.
@@ -823,13 +818,6 @@ func writeScreenHandler(b *bytes.Buffer, reader *Reader, rules []Rule, screenPat
 	templateSource := screenHTML
 	if screenPath != "/" {
 		templateSource = strings.Replace(templateSource, `action="/"`, `action="`+screenPath+`"`, 1)
-	} else {
-		for _, operation := range operations {
-			if operation.Create {
-				const search = `{{if .Inputs}}<form class="search"`
-				templateSource = mustReplaceOnce(templateSource, search, `<p class="create"><a href="`+html.EscapeString(operation.Route)+`">New: `+html.EscapeString(operation.ID)+"</a></p>\n"+search)
-			}
-		}
 	}
 	if guard != nil {
 		var err error

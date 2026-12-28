@@ -3,7 +3,6 @@ package operations
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
@@ -305,17 +304,6 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	}
 
 	versionAttribute := operationVersionAttribute(world, core.CanonicalID(operation.Target))
-	// A create offers only what the record pattern running it binds, because its
-	// Host takes nothing else; the database fills the other columns. A required item
-	// that would be left NULL stays: no Host starts with it unbound, so the document
-	// and the Studio form must not drop it without a word.
-	bound := map[core.CanonicalID]bool{}
-	if operation.Kind == "create" {
-		_, bindings, _ := recordPatternRunning(world, applicationID, core.CanonicalID(operation.ID), APIOperationRef{Target: core.CanonicalID(operation.Target), Binding: operation.Binding})
-		for _, binding := range bindings {
-			bound[binding.Attribute] = true
-		}
-	}
 	for _, attributeID := range operation.Inputs {
 		if operation.Kind == "create" && core.CanonicalID(attributeID) == versionAttribute {
 			// The first business version is owned by the store (it starts at 1).
@@ -334,9 +322,6 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 				Required:  true,
 				Role:      "detail-set",
 			})
-			continue
-		}
-		if len(bound) > 0 && !bound[core.CanonicalID(attributeID)] && !requiredButNullable(data, mapping, core.CanonicalID(attributeID)) {
 			continue
 		}
 		field, err := fieldFromMapping(data, mapping, core.CanonicalID(attributeID), true, true)
@@ -525,27 +510,6 @@ func mappingForOperation(world ir.World, applicationID core.CanonicalID, op Oper
 		return semantic.Data{}, operationRoute{}, &ValidationFailure{Stage: StageLoad, Err: fmt.Errorf("operation %s: %s", op.ID, routeGap(dataID, op.Kind, paths).Detail)}
 	}
 	return semantic.Data{}, operationRoute{}, &ValidationFailure{Stage: StageLoad, Err: fmt.Errorf("operation %s has no persistence mapping reachable for %s", op.ID, dataID)}
-}
-
-// requiredButNullable reports an attribute that must hold a value, because it is
-// declared required or is part of a key, in a column that would accept none.
-func requiredButNullable(data semantic.Data, mapping persistence.Mapping, attributeID core.CanonicalID) bool {
-	required := slices.Contains(keyAttributes(data, mapping), attributeID) ||
-		slices.ContainsFunc(data.Attributes, func(a semantic.Attribute) bool { return a.ID == attributeID && a.Required })
-	return required && slices.ContainsFunc(mapping.Columns, func(c persistence.ColumnMapping) bool {
-		return c.Attribute == attributeID && c.Nullability == persistence.Optional
-	})
-}
-
-// keyAttributes are the attributes of every key of a row this mapping stores.
-// Another Database may map the same Data by another primary key; that one names no
-// row of this table.
-func keyAttributes(data semantic.Data, mapping persistence.Mapping) []core.CanonicalID {
-	out := slices.Clone(mapping.PrimaryKey)
-	for _, key := range data.CandidateKeys {
-		out = append(out, key.Attributes...)
-	}
-	return out
 }
 
 func fieldFromMapping(data semantic.Data, mapping persistence.Mapping, attributeID core.CanonicalID, requiredDefault, requireStored bool) (ContractField, error) {

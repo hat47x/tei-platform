@@ -12,6 +12,7 @@ import (
 	"tei/internal/applicationview"
 	"tei/internal/command"
 	"tei/internal/core"
+	"tei/internal/ir"
 	"tei/internal/semantic"
 )
 
@@ -26,8 +27,6 @@ import (
 // without an offset is completed, with the time zone the application declares.
 type DeclaredCreateHandler struct {
 	Application, Pattern, Capability core.CanonicalID
-	// Keys are operations.DeclaredCreate.Keys: an empty one is refused.
-	Keys []core.CanonicalID
 	// Invoker must carry the durable executor and the current Authorizer.
 	Invoker command.Invoker
 }
@@ -83,7 +82,7 @@ func (h DeclaredCreateHandler) inputs(body map[string]json.RawMessage) (inputs m
 		if json.Unmarshal(body[name], &value) != nil || value == nil {
 			return nil, "INVALID_REQUEST", "the page value of " + name + " is missing or is not a string"
 		}
-		if *value == "" && slices.Contains(h.Keys, input.Attribute) {
+		if *value == "" && IdentifiesRow(h.Invoker.World, view.Commands[i].Effect.Data, input.Attribute) {
 			return nil, "KEY_INCOMPLETE", name + " identifies the row and is empty"
 		}
 		// A browser does not hold a read-only item, such as a reference, to required.
@@ -110,4 +109,26 @@ func (h DeclaredCreateHandler) inputs(body map[string]json.RawMessage) (inputs m
 // pageItem is the name the request uses for an attribute.
 func pageItem(attribute core.CanonicalID) string {
 	return string(attribute[strings.LastIndexByte(string(attribute), '.')+1:])
+}
+
+// IdentifiesRow reports whether an attribute is part of a key of the Data.
+func IdentifiesRow(world ir.World, data, attribute core.CanonicalID) bool {
+	for _, mapping := range world.Persistence {
+		if mapping.SemanticData == data && slices.Contains(mapping.PrimaryKey, attribute) {
+			return true
+		}
+	}
+	for _, namespace := range world.Semantics {
+		for _, candidate := range namespace.Data {
+			if candidate.ID != data {
+				continue
+			}
+			for _, key := range candidate.CandidateKeys {
+				if slices.Contains(key.Attributes, attribute) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

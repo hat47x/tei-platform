@@ -119,13 +119,13 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 	if err != nil {
 		return OperationForm{}, err
 	}
-	return formForContract(world, applicationID, contract), nil
+	return formForContract(world, contract), nil
 }
 
 // formForContract is the body BuildOperationForm runs once the contract is
 // derived. It is shared with the dialogue channel so both projections read the
 // same contract value instead of deriving the surface twice.
-func formForContract(world ir.World, applicationID core.CanonicalID, contract OperationContract) OperationForm {
+func formForContract(world ir.World, contract OperationContract) OperationForm {
 	labels, values, types := attributeLabelsAndValues(world)
 	// The declared type of each field resolves to the primitive it denotes, so
 	// an alias gets the same control as the primitive it names. This is the
@@ -153,7 +153,7 @@ func formForContract(world ir.World, applicationID core.CanonicalID, contract Op
 		Binding:              contract.Binding,
 		UpdateScope:          contract.UpdateScope,
 		FixedInputs:          append([]FixedInput(nil), contract.FixedInputs...),
-		ReadPreconditions:    readPreconditionsFor(world, applicationID, contract),
+		ReadPreconditions:    readPreconditionsFor(world, contract),
 		DetailSet:            contract.DetailSet,
 		RelatedUpdateEffects: relatedEffects,
 		AuthorityLimits: []string{
