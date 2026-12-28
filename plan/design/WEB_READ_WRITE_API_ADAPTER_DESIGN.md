@@ -105,7 +105,7 @@ HTTPのETag/If-MatchはTEI上の業務Revisionへ対応付ける候補。副作�
 
 - **状態**：仮決め。Ownerの採択前で、段階1・4・5aは [#9431](https://github.com/hat47x/tei-platform/pull/9431)（未統合）とその修正案にあり、段階2・3・5bの実装はまだない。
 - **根拠**：[図表](https://github.com/hat47x/tei-platform/issues/2611#issuecomment-8085171912)、[生成での確認](https://github.com/hat47x/tei-platform/issues/2611#issuecomment-8086058000)、レビュー（[DSH-09](https://github.com/hat47x/tei-platform/issues/2611#issuecomment-8086793015)、[MIMO-02](https://github.com/hat47x/tei-platform/issues/2611#issuecomment-8086819854)、この節への[DSH-09](https://github.com/hat47x/tei-platform/pull/9478#issuecomment-8088379988)と[MIMO-04](https://github.com/hat47x/tei-platform/pull/9478#issuecomment-8089098385)）。
-- **対象**：書込先を明示した標準更新だけ。一覧・参照・新規作成と、書込先を指定しない構成は変えない。
+- **対象**：書込先を明示した標準更新だけ。一覧・参照・新規作成と、書込先を指定しない構成は変えない。新規作成に書込先を指定すると、生成もHostの起動も断る。Hostが出す新規作成の画面（[#9399](https://github.com/hat47x/tei-platform/pull/9399)）は、接続先を照合せずに保存するので、下の5aと5bで守れることに数えない。
 
 キー・値・版が一致しても、同じDBの行とは限らない。別のDBに同じ行があれば、期待状態の比較は通る。そこで、生成・表示・保存の3か所で確かめる。
 
