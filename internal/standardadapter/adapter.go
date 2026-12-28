@@ -46,6 +46,7 @@ import (
 	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/operations"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 )
@@ -535,6 +536,12 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("build update for %s: %w", mapping.Table, err)
 	}
 	affected, err := a.exec(ctx, statement)
+	if saveunit.IsConcurrentAbort(err) {
+		return capabilityinvoke.BusinessResult{
+			Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
+			Outcome: conflictWord, Payload: map[string]any{"table": mapping.Table, "reason": concurrentAbortReason},
+		}, nil
+	}
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
@@ -699,14 +706,14 @@ func (a *Adapter) exec(ctx context.Context, statement sqlgen.SQL) (int64, error)
 	defer tx.Rollback()
 	result, err := tx.ExecContext(ctx, statement.Statement, statement.Args...)
 	if err != nil {
-		return 0, fmt.Errorf("execute write on %s: %w", statement.Statement, err)
+		return 0, fmt.Errorf("execute write on %s: %w", statement.Statement, failureAtStatement(err))
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
 		return 0, fmt.Errorf("read affected rows: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit write: %w", err)
+		return 0, fmt.Errorf("commit write: %w", failureAtCommit(err))
 	}
 	return affected, nil
 }

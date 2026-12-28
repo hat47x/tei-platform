@@ -369,6 +369,10 @@ func invocationAnswer(err error) (int, DeclaredUpdateAnswer) {
 		return http.StatusServiceUnavailable, DeclaredUpdateAnswer{Status: "rejected", Code: "ENVIRONMENT_PREREQUISITE_MISMATCH", Message: "default_transaction_isolation"}
 	default:
 		status := http.StatusBadRequest
+		if code == "COMMAND_RESOURCE_CONFLICT" {
+			// The database ended the save for another transaction.
+			status = http.StatusConflict
+		}
 		if code == "COMMAND_UNAUTHORIZED" {
 			// The authorizer's reason names the rule's action and resource, so
 			// it is not repeated to the caller.

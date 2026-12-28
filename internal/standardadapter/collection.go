@@ -41,8 +41,10 @@ import (
 	"tei/internal/database/blankpadded"
 	"tei/internal/database/persistence"
 	"tei/internal/detaildigest"
+	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/receiptjournal"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 )
@@ -97,8 +99,30 @@ func NewCollection(world ir.World, writer *sql.DB, dialect Dialect, database cor
 //
 // A digest mismatch is the declared `conflict` business answer, not an error:
 // the save did not run and the caller's read is stale. A statement failure is
-// an error whose effect is unknown.
-func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.CanonicalID, input any) (capabilityinvoke.BusinessResult, error) {
+// an error whose failure contract says whether the database refused it. A save
+// the database ended because of a concurrent one is the same `conflict` answer:
+// nothing is stored, and the caller reads again before deciding. A
+// COMMIT whose reply is lost stays unclassified and effect-unknown at the
+// entrances.
+func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.CanonicalID, input any) (result capabilityinvoke.BusinessResult, err error) {
+	var updatedWord, conflictWord core.LocalName // set before the write transaction opens
+	defer func() {
+		if err == nil {
+			return
+		}
+		if conflictWord != "" && saveunit.IsConcurrentAbort(err) {
+			result, err = capabilityinvoke.BusinessResult{
+				Capability: capability, Mode: capabilityinvoke.ResultOutcome,
+				Outcome: conflictWord, Payload: map[string]any{"reason": concurrentAbortReason},
+			}, nil
+			return
+		}
+		var commit *commitFailure
+		if errors.As(err, &commit) {
+			return
+		}
+		err = failureAtStatement(err)
+	}()
 	if c == nil || c.Writer == nil || c.Dialect == nil {
 		return capabilityinvoke.BusinessResult{}, errors.New("collection adapter is not composed")
 	}
@@ -193,7 +217,7 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 	}
 
 	words := c.OutcomeWords.withDefaults()
-	declaration, updatedWord, conflictWord, err := c.outcomeWords(declaration, words)
+	declaration, updatedWord, conflictWord, err = c.outcomeWords(declaration, words)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
@@ -320,7 +344,7 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return capabilityinvoke.BusinessResult{}, fmt.Errorf("commit the save: %w", err)
+		return capabilityinvoke.BusinessResult{}, &commitFailure{err: failureAtCommit(err)}
 	}
 	payload := map[string]any{"table": detailMapping.Table, "rows": len(rows)}
 	if receiptRequired {
@@ -1283,6 +1307,17 @@ type CollectionInputError struct {
 }
 
 func (e *CollectionInputError) Error() string { return e.Code + ": " + e.Message }
+
+// The request itself is wrong and nothing was written, so it is a business
+// rejection the caller corrects.
+var _ failure.Failure = (*CollectionInputError)(nil)
+
+func (e *CollectionInputError) FailureCode() string            { return e.Code }
+func (e *CollectionInputError) FailureMessage() string         { return e.Message }
+func (e *CollectionInputError) FailureCause() error            { return nil }
+func (e *CollectionInputError) Kind() failure.Kind             { return failure.BusinessRejection }
+func (e *CollectionInputError) Retryable() failure.RetryPolicy { return failure.NotRetryable }
+func (e *CollectionInputError) HasEffectUnknown() bool         { return false }
 
 // digestColumnOf is the canonical-view of one declared column.
 func digestColumnOf(column persistence.ColumnMapping) detaildigest.Column {
