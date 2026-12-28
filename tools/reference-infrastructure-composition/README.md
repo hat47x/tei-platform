@@ -87,6 +87,8 @@ go run ./tools/reference-infrastructure-composition invoke \
 
 `invoke`は、環境が選んだプラグインの定義から`runtime process`のコマンドと引数を読み、そのプロセスを一度だけ起動して`serve`形式の要求を一つ送ります。**環境が選んだプラグインが群の単位（対象・生成器・取込み器）である場合、`capability-candidate`の投影からdispatch metadata（contractId/version/fingerprint・provider identity・operation・request/result schema・payload digest）を作り、要求へ添えて送ります。hostはoperationが候補の宣言するoperation集合と一致しなければ`CAPABILITY_OPERATION_NOT_PROJECTED`で送信前に拒否します（`describe`はプロトコル発見でありContract operationに含めない）。プラグインは受け取った実bytesからpayload digestを再計算し、不一致は`CAPABILITY_PAYLOAD_DIGEST_MISMATCH`、operation不一致は`CAPABILITY_OPERATION_MISMATCH`で拒否します。echoは未知fieldを拒否し、全field（非主張リストを含む）を比較し、欠落・差分は`CAPABILITY_ECHO_MISSING`/`CAPABILITY_ECHO_MISMATCH`です。digestの正規化は「objectを`UseNumber`で読み、重複keyは最後の出現、`encoding/json`でcompact」であり、payload digestは要求objectの`capability.payloadSha256`を空にしたbytesを覆います。**このechoが言うのはidentity metadataが輸送中に変わらなかったことだけであり、Conformance Evidence・実行権限・意味の受理ではありません。選択は`internal/plugin`の解決結果で確認し、`runtime builtin`のプラグインや、`sandbox required`を宣言していないプロセスは拒否します。応答の`ok:false`はプラグインのコードをそのまま返し、このツールが新しい拒否コードを作りません。**この参照輸送はプロセスのsandboxを適用・検証せず、実行権限・Grantも扱いません。** `sandbox required`の確認はOS隔離の適用ではなく、失敗時のstderrは先頭行の短縮であってredactionではありません。 一度の起動で一往復だけを行い、再試行しません。`-workdir`を省略すると、起動元の現在ディレクトリでプロセスを開始します。
 
+`TestSelectedPluginsHandOffTheTypedPlan` は、参照 Workspace が選んだ二つの論理プラグインを別々の子プロセスとして呼びます。`targets` の `plan` 応答に入っていた Plan を作り直さず、`generators` の `generate` に渡します。シートの Web 台数を 2 から 5 に変えると、返された雛形の Web 台数も 2 から 5 に変わり、バッチは 1 のままであることを確認します。二つのプラグインは同じ `serve` 実装を使います。この試験は製品 Lock の照合、実行権限の付与、生成物の配備を行いません。
+
 ### 任意Capabilityの候補を導出する（`capability-candidate`）
 
 ```bash
