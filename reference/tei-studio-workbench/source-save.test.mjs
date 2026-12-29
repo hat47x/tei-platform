@@ -64,7 +64,9 @@ test("the save client sends only IDs and fingerprints, and checks the envelope",
   const plan = await client.plan("workspace-1", "d", "d.a", "sha256:" + "c".repeat(64), true);
   assert.equal(plan.ok, true);
   const accept = await client.accept("workspace-1", "c", "r");
-  assert.deepEqual(accept, { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host returned an invalid envelope" } });
+  assert.equal(accept.ok, false);
+  assert.equal(accept.failure.code, "INVALID_HOST_RESPONSE");
+  assert.equal(accept.failure.effectUnknown, true);
   const lookup = await client.lookup("workspace-1", "c");
   assert.equal(lookup.failure.code, "REQUIRED_CELL_ACCEPT_REFUSED");
   assert.deepEqual(calls, [
@@ -80,4 +82,25 @@ test("a transport failure on Accept is an unknown outcome, never a refusal", asy
   assert.equal(reply.ok, false);
   assert.equal(reply.failure.effectUnknown, true);
   assert.doesNotMatch(reply.failure.message, /socket/);
+});
+
+test("an answer that says neither saved nor refused is unknown, never a refusal", async () => {
+  let answer;
+  const client = createSourceSaveClient(async () => answer);
+  const saved = { ok: true, value: { state: "accepted", saved: {} } };
+  const notRecorded = { ok: true, value: { state: "not-recorded" } };
+  for (const bad of [null, "", { ok: true }, { ok: false }, { ok: true, value: null },
+    { ok: true, value: { state: "accepted" } }, { ok: true, value: { state: "odd" } }, notRecorded]) {
+    answer = bad;
+    assert.equal((await client.accept("w", "c", "r")).failure.effectUnknown, true, JSON.stringify(bad));
+    if (bad !== notRecorded)
+      assert.equal((await client.lookup("w", "c")).failure.effectUnknown, true, JSON.stringify(bad));
+  }
+  for (const good of [saved, { ok: false, failure: { code: "REQUIRED_CELL_ACCEPT_REFUSED" } }]) {
+    answer = good;
+    assert.deepEqual(await client.accept("w", "c", "r"), good);
+    assert.deepEqual(await client.lookup("w", "c"), good);
+  }
+  answer = notRecorded;
+  assert.deepEqual(await client.lookup("w", "c"), notRecorded);
 });

@@ -86,13 +86,23 @@ export function createSourceSaveClient(callByName: CallByName) {
       return { ok: false, failure: { code: "HOST_TRANSPORT_FAILURE", message: "Wails service is unavailable", effectUnknown: true } };
     }
   }
+  // An answer that says neither what was saved nor why nothing was may follow
+  // a write, so it is unknown rather than a refusal.
+  async function outcome(recorded: boolean, name: string, ...args: unknown[]): Promise<HostReply<RequiredCellAcceptance>> {
+    const reply = await call<RequiredCellAcceptance>(name, ...args);
+    const state = reply.value?.state;
+    const answered = reply.ok
+      ? (state === "accepted" && !!reply.value?.saved) || (recorded && state === "not-recorded")
+      : reply.failure?.code !== "INVALID_HOST_RESPONSE";
+    return answered ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host answered neither saved nor refused", effectUnknown: true } };
+  }
   return Object.freeze({
     plan: (workspaceID: string, dataID: string, attributeID: string, snapshot: string, required: boolean) =>
       call<RequiredCellChange>(SOURCE_SAVE_CALLS.plan, workspaceID, dataID, attributeID, snapshot, required),
     accept: (workspaceID: string, candidateFingerprint: string, reviewFingerprint: string) =>
-      call<RequiredCellAcceptance>(SOURCE_SAVE_CALLS.accept, workspaceID, candidateFingerprint, reviewFingerprint),
+      outcome(false, SOURCE_SAVE_CALLS.accept, workspaceID, candidateFingerprint, reviewFingerprint),
     lookup: (workspaceID: string, candidateFingerprint: string) =>
-      call<RequiredCellAcceptance>(SOURCE_SAVE_CALLS.lookup, workspaceID, candidateFingerprint),
+      outcome(true, SOURCE_SAVE_CALLS.lookup, workspaceID, candidateFingerprint),
   });
 }
 
