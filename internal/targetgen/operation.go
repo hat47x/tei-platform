@@ -284,6 +284,17 @@ var createOperationHandlerSource = func() string {
 	forward = mustReplaceOnce(forward, `	revision, _ := json.Marshal(opRevision)
 	body["workspaceRevision"] = revision
 `, "")
+	// The update answers three 5xx refusals as rejected; a create only the first,
+	// so a create whose permission could not be read stays unknown.
+	forward = mustReplaceOnce(forward, `(host200.Code == "ENVIRONMENT_PREREQUISITE_MISMATCH" || host200.Code == "TARGET_PERMISSION_UNAVAILABLE" || host200.Code == "RECEIPT_UNAVAILABLE")`,
+		`host200.Code == "ENVIRONMENT_PREREQUISITE_MISMATCH"`)
+	forward = mustReplaceOnce(forward, `	// A 5xx does not say that nothing was written, except these three refusals.
+	// The Host answers them before the change, or after it undid the change: the
+	// database's isolation differs, the target permission cannot be read, or there
+	// is no place for the receipt a resumable save needs.
+`, `	// A 5xx does not say that nothing was written, except this one refusal: the
+	// Host answers it before the change, when the database's isolation differs.
+`)
 	return head + createHandlerSource + "func forwardOperation(" + forward + operationPageSource
 }()
 
