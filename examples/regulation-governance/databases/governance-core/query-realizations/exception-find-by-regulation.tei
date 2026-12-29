@@ -19,8 +19,8 @@ contract-query-sql-realization {
         column requested_by -> governance.exception.requested_by
         column approved_by -> governance.exception.approved_by
         column approver_role -> governance.exception.approver_role
-        column exception_granted -> governance.exception.exception_granted
-        column exception_in_period -> governance.exception.exception_in_period
+        column required_role -> governance.exception.required_role
+        column evaluated_on -> governance.exception.evaluated_on
         column exception_scope_matches -> governance.exception.exception_scope_matches
         column subject_kind_matches -> governance.exception.subject_kind_matches
         column org_unit_matches -> governance.exception.org_unit_matches

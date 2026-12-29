@@ -143,6 +143,35 @@ func TestOrderedDecisionIsAppliedToSerializedRows(t *testing.T) {
 		}
 	}
 
+	// has_quantity is no column of the rows: the tables derive it from the rule
+	// "quantity is above zero" (#8141). Quantity 2 and 5 derive true, 0 derives
+	// false. Line 3 has no band, so only the second table stays undecided there.
+	for _, want := range []struct{ line, operator, outcome, answer, derived string }{
+		{"1", "sales.line_charge", "matched", `"charge"`, "true"},
+		{"2", "sales.line_charge", "matched", `"free"`, "false"},
+		{"3", "sales.line_charge", "matched", `"charge"`, "true"},
+		{"1", "sales.band_charge", "matched", `"band-charge"`, "true"},
+		{"2", "sales.band_charge", "matched", `"band-free"`, "false"},
+		{"3", "sales.band_charge", "undecided", "", "true"},
+	} {
+		got := report.Result.DecisionPerRow[want.line][want.operator]
+		if got.Outcome != want.outcome || got.Answer != want.answer {
+			t.Errorf("line %s %s = %s %s, want %s %s", want.line, want.operator, got.Outcome, got.Answer, want.outcome, want.answer)
+		}
+		if len(got.Derived) != 1 || got.Derived[0].Input != "has_quantity" || got.Derived[0].Value != want.derived {
+			t.Errorf("line %s %s: derived = %+v, want has_quantity %s", want.line, want.operator, got.Derived, want.derived)
+		}
+	}
+	for _, table := range report.Result.DecisionTables {
+		if table.Operator != "sales.line_charge" {
+			continue
+		}
+		if len(table.Inputs) != 1 || table.Inputs[0].Item != "" || len(table.Inputs[0].DerivedFrom) != 1 ||
+			table.Inputs[0].DerivedFrom[0] != "sales.order_line.quantity_positive" {
+			t.Errorf("sales.line_charge does not state the rule its input came from: %+v", table.Inputs)
+		}
+	}
+
 	// A SQL NULL quantity is a different reason from an uncovered one, and both
 	// decisions state their own: the earlier decision reads the value and says it
 	// has none, while the later decision says the fed input was not read (§90.4).
@@ -185,6 +214,13 @@ func TestOrderedDecisionIsAppliedToSerializedRows(t *testing.T) {
 	if !namesBandWhenNull {
 		t.Fatalf("line 3 later decision: unread = %v, want it to name band", nullLater.Unread)
 	}
+	// No quantity is neither above zero nor not: the derived input stays open and
+	// names the rule, instead of answering "free".
+	nullCharge := nullReport.Result.DecisionPerRow["3"]["sales.line_charge"]
+	if nullCharge.Outcome != "undecided" || len(nullCharge.Derived) != 1 ||
+		!strings.Contains(nullCharge.Derived[0].Undecided, "sales.order_line.quantity_positive") {
+		t.Fatalf("line 3 derived decision = %+v, want undecided by sales.order_line.quantity_positive", nullCharge)
+	}
 }
 
 // writeOrderedDecisionSources adds the two decisions to the copied Workspace:
@@ -199,7 +235,12 @@ func writeOrderedDecisionSources(t *testing.T, root string) {
 		"  takes quantity: number\n\n" +
 		"operator sales.final_rate:\n" +
 		"  takes quantity: number\n" +
+		"  takes band: number\n\n" +
+		"operator sales.line_charge:\n" +
+		"  takes has_quantity: truth\n\n" +
+		"operator sales.band_charge:\n" +
 		"  takes band: number\n" +
+		"  takes has_quantity: truth\n" +
 		"```\n\n" +
 		"<!-- tei: decision of sales.quantity_band unique -->\n" +
 		"| quantity | answer |\n" +
@@ -209,7 +250,17 @@ func writeOrderedDecisionSources(t *testing.T, root string) {
 		"| quantity | band | answer |\n" +
 		"| --- | --- | --- |\n" +
 		"| 0 .. | 0 ..< 2 | 10 |\n" +
-		"| 0 .. | 2 .. | 20 |\n"
+		"| 0 .. | 2 .. | 20 |\n\n" +
+		"<!-- tei: decision of sales.line_charge unique derives has_quantity from sales.order_line.quantity_positive -->\n" +
+		"| has_quantity | answer |\n" +
+		"| --- | --- |\n" +
+		"| true | \"charge\" |\n" +
+		"| false | \"free\" |\n\n" +
+		"<!-- tei: decision of sales.band_charge unique after sales.quantity_band takes band derives has_quantity from sales.order_line.quantity_positive -->\n" +
+		"| band | has_quantity | answer |\n" +
+		"| --- | --- | --- |\n" +
+		"| 0 ..< 2 | true | \"band-charge\" |\n" +
+		"| 0 ..< 2 | false | \"band-free\" |\n"
 	path := filepath.Join(root, "semantic", "sales", "ordered-decisions.tei.md")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
