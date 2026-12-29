@@ -200,6 +200,31 @@ test("a save can be sent again only when its result is known", async () => {
   }
 });
 
+test("a form is not shown again while its save is in flight; after the answer it is", async () => {
+  const {h, form} = await saveForm();
+  const viewForm = h.element("view-operation-form");
+  assert.equal(viewForm.disabled, false, "the form can be shown while no save runs");
+  form.emit("submit", {preventDefault() {}});
+  assert.equal(h.calls.length, 2);
+  assert.equal(viewForm.disabled, true, "showing the form again is held while the save runs");
+  await viewForm.emit("click")[0];
+  assert.equal(h.calls.length, 2, "no form was asked for while the save runs");
+  assert.equal(h.form(), form, "the in-flight form stays shown");
+  h.calls[1].resolve({ok: false, failure: {code: "DERIVED_OPERATION_EXECUTION_FAILED", message: "x", effectUnknown: true}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(viewForm.disabled, false, "after the answer the form can be shown again");
+  const shownAgain = viewForm.emit("click")[0];
+  assert.equal(h.calls.length, 3);
+  assert.equal(h.calls[2].method, "main.StudioBridge.ViewOperationForm");
+  h.calls[2].resolve(success(plan()));
+  await shownAgain;
+  const redisplayed = h.form();
+  assert.ok(redisplayed && redisplayed !== form, "a new form is shown");
+  assert.ok(redisplayed.querySelector("[data-execute-operation]"), "the new form has its run button");
+  assert.equal(redisplayed.saveHeld, undefined, "the new form is not held");
+  assert.equal(form.saveHeld, true, "the old form stays held");
+});
+
 test("text the declared type cannot hold is kept out, and only a changed value can be saved after it", async () => {
   const raw = plan();
   raw.fields[0].typing = "^[0-9\u{1F600}]{0,2}$";

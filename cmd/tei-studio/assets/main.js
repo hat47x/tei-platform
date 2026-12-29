@@ -45,6 +45,10 @@ const operationsState = document.querySelector("#operations-state");
 const operationsOutput = document.querySelector("#operations-output");
 const operationLaneScope = createPreviewScope();
 let operationLaneBusy = false;
+// A save whose answer has not arrived yet keeps the operation lane from
+// rendering another form. Showing the form again while it runs would put an
+// enabled form beside the held one, so the same operation could be sent twice.
+let derivedOperationInFlight = false;
 
 function display(label, response) {
   state.textContent = response.ok ? label + "：Operation応答（診断の有無は結果を参照）"
@@ -208,7 +212,7 @@ function updateOperationButtons() {
 // carry, and a projection whose plan reports a problem is shown as a problem
 // instead of being rendered as if it were complete.
 function updateOperationsButtons() {
-  const disabled = !selectedID() || operationLaneBusy;
+  const disabled = !selectedID() || operationLaneBusy || derivedOperationInFlight;
   viewOperationSurfaceButton.disabled = disabled;
   viewApplicationScreenButton.disabled = disabled;
   viewOperationFormButton.disabled = disabled || !operationIDInput.value.trim();
@@ -635,13 +639,21 @@ async function runDerivedOperation(output, plan, form) {
   if (button) button.disabled = true;
   if (result) result.textContent = "実行中…";
 
-  const response = await callOperation(
-    OPERATION_CALLS.execute,
-    selectedID(),
-    applicationInput.value.trim(),
-    plan.operation,
-    inputs,
-  );
+  derivedOperationInFlight = true;
+  updateOperationsButtons();
+  let response;
+  try {
+    response = await callOperation(
+      OPERATION_CALLS.execute,
+      selectedID(),
+      applicationInput.value.trim(),
+      plan.operation,
+      inputs,
+    );
+  } finally {
+    derivedOperationInFlight = false;
+    updateOperationsButtons();
+  }
   const planned = planDerivedRun(response);
   // A second click after an unknown result could save twice, so the button stays
   // off until the form is shown again. A reply that cannot be read is unknown too.
@@ -714,7 +726,7 @@ async function callOperation(methodName, ...args) {
 }
 async function runOperations(label, action, plan) {
   const id = selectedID();
-  if (!id || operationLaneBusy) return;
+  if (!id || operationLaneBusy || derivedOperationInFlight) return;
   operationLaneBusy = true;
   updateOperationsButtons();
   operationsState.textContent = "実行中…";
