@@ -350,6 +350,15 @@ if [[ -n "$peer" ]]; then
 fi
 echo "Disposable Keycloak is ready for authorization code + PKCE (S256), RS256"
 if [[ -n "$standby" ]]; then configure_authorities; fi
+if [[ ${TEI_OUTBOARD_VM:-} == 1 ]]; then
+    # Verify both UserInfo routes are serving refusals before timing real logins.
+    for endpoint in "$port" "$admin"; do
+        status=$(curl --noproxy '*' -sS --max-time 60 -H "Host: 127.0.0.1:$port" -o /dev/null -w '%{http_code}' \
+            "http://127.0.0.1:$endpoint/realms/writer/protocol/openid-connect/userinfo")
+        [[ $status == 401 ]] || { echo "unexpected anonymous UserInfo status $status"; exit 1; }
+    done
+    echo "Both UserInfo endpoints rejected anonymous requests"
+fi
 bash run-writer-pair.sh
 if [[ -n "$peer" ]]; then
     joined || { echo "Keycloak cluster changed during test" >&2; exit 1; }

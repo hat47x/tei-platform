@@ -111,13 +111,20 @@ func TestWriterVMGuest(t *testing.T) {
 		var e error
 		handler, e = newAuthorityBrowser(c.Config, c.Origin, c.App, c.Peer, true, &identityObserver{
 			authority: func(pair, direct int) {
+				if pair == 503 || direct == 503 {
+					t.Logf("unavailable identity check pair=%d direct=%d", pair, direct)
+				}
 				if pair == 200 && direct == 401 {
 					w.mu.Lock()
 					state.Refused++
 					w.mu.Unlock()
 				}
 			},
-			retired: func(bool) {}, checked: func(int, int) {},
+			retired: func(bool) {}, checked: func(a, b int) {
+				if a == 503 || b == 503 {
+					t.Logf("unavailable member check first=%d second=%d", a, b)
+				}
+			},
 		}, a)
 		if e != nil {
 			t.Fatal("guest browser")
@@ -326,6 +333,26 @@ func startWriterGuest(t *testing.T, c vmConfig) *vmProbe {
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	t.Cleanup(func() {
+		// Report only bounded numeric diagnostics. Guest logs can contain private data.
+		if t.Failed() {
+			if raw, err := os.ReadFile(v.dir + "/console"); err == nil {
+				for _, line := range strings.Split(string(raw), "\n") {
+					for _, label := range []string{"unavailable identity check pair=", "unavailable member check first="} {
+						if _, rest, ok := strings.Cut(line, label); ok {
+							parts := strings.Fields(rest)
+							if len(parts) == 2 {
+								a, errA := strconv.Atoi(parts[0])
+								_, rhs, found := strings.Cut(parts[1], "=")
+								b, errB := strconv.Atoi(rhs)
+								if found && errA == nil && errB == nil {
+									t.Logf("guest %s%d other=%d", label, a, b)
+								}
+							}
+						}
+					}
+				}
+			}
+		}
 		// Stop via the private monitor first, including when QEMU has a launcher.
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
