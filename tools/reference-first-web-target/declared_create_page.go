@@ -79,6 +79,8 @@ func withDeclaredCreatePage(
 	if err != nil {
 		return nil, err
 	}
+	allKeys := slices.Clone(create.Keys)
+	slices.Sort(allKeys)
 	keys, err := json.Marshal(keyItems)
 	if err != nil {
 		return nil, err
@@ -102,7 +104,7 @@ func withDeclaredCreatePage(
 		http.SetCookie(w, issued.Cookie)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = fmt.Fprintf(w, "%s<script>const csrfToken=%s,keyItems=%s;%s</script></body>%s", head, token, keys, declaredCreateScript, tail)
+		_, _ = fmt.Fprintf(w, "%s<script>const csrfToken=%s,keyItems=%s,keyCount=%d;%s</script></body>%s", head, token, keys, len(slices.Compact(allKeys)), declaredCreateScript, tail)
 	}), nil
 }
 
@@ -156,8 +158,10 @@ button.addEventListener("click", async () => {
   button.disabled = true;
   // The values as sent: the boxes can be edited after the answer.
   const sent = keyItems.map(([name, label]) => [label, body[name.split(".").pop()]])
-    .filter(([, value]) => value).map(([label, value]) => label + "＝" + value).join("、");
-  const clue = sent && "（送った値：" + sent + "）";
+    .filter(([, value]) => value).map(([label, value]) => label + "＝" + value);
+  // A key the database fills, or one left empty, is not here.
+  const clue = sent.length ? "（送った値：" + sent.join("、") + "）同じ値の行があっても、今の送信が書いたとは限りません。" +
+    (sent.length < keyCount ? "送っていないキーの項目があるため、この値だけでは行を特定できないことがあります。" : "") : "";
   show("sending", "送信中です。");
   let result = null;
   try {
