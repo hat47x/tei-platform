@@ -1,0 +1,60 @@
+package command
+
+import (
+	"context"
+	"testing"
+
+	"tei/internal/core"
+	"tei/internal/semantic"
+)
+
+// A period split by a closing day is chosen by the business date, so the date a
+// change supplies must be the one the stored row has. Otherwise a row in the
+// closed half is changed by naming a date in the open half (#6058).
+func TestAClosedHalfIsNotOpenedByNamingAnotherDate(t *testing.T) {
+	for _, kind := range []semantic.DataEffectKind{semantic.DataEffectUpdate, semantic.DataEffectDelete} {
+		world := splitPeriodWorld(20)
+		world.Semantics[0].Capabilities[0].Effect.Kind = kind
+		world.Semantics[0].Periods[0].ClosedRejects = []string{string(kind)}
+		store := NewMemoryStore()
+		key := recordKeyFields(map[string]string{"order": "ORD-1"}, []string{"order"})
+		seeded := map[core.CanonicalID]string{"sales.order.order_id": "ORD-1", "sales.order.order_date": "2026-05-10"}
+		if err := store.ApplyRecord(&semantic.DataEffect{Kind: semantic.DataEffectCreate, Data: "sales.order"}, key,
+			map[string]string{"order": "ORD-1", "order_date": "2026-05-10"}, seeded); err != nil {
+			t.Fatal(err)
+		}
+		invoker := Invoker{
+			Authorizer: ReferenceAuthorizer{},
+			World:      world,
+			Executor:   ReferenceDataExecutor{World: world, Store: store, KeyFields: []string{"order"}},
+			Periods:    halfState{closed: map[string]bool{"sales.period#1": true}},
+		}
+		stored := func() string {
+			record, _ := store.Get("sales.order", key)
+			return record["order_date"]
+		}
+
+		_, err := invoker.Invoke(context.Background(), splitRequest("2026-05-25"))
+		if err == nil || stored() != "2026-05-10" {
+			t.Fatalf("%s: a date in the open half changed a row of the closed half: err=%v stored=%q", kind, err, stored())
+		}
+		if code := executionCode(t, err); code != "COMMAND_RESOURCE_CONFLICT" {
+			t.Fatalf("%s: code=%s", kind, code)
+		}
+
+		// Stating the stored date as what was read does not move the row out either.
+		moved := splitRequest("2026-05-25")
+		read := "2026-05-10"
+		moved.ExpectedState = map[string]*string{"order_date": &read}
+		_, err = invoker.Invoke(context.Background(), moved)
+		if code := executionCode(t, err); code != "COMMAND_PERIOD_CLOSED" {
+			t.Fatalf("%s: code=%s", kind, code)
+		}
+
+		// With the half open, the stored date still has to be named.
+		invoker.Periods = halfState{closed: map[string]bool{}}
+		if _, err := invoker.Invoke(context.Background(), splitRequest("2026-05-10")); err != nil {
+			t.Fatalf("%s: the stored date was refused: %v", kind, err)
+		}
+	}
+}
