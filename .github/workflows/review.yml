@@ -15,14 +15,13 @@ jobs:
           set +e
           G=./tools/reference-application-binary/cmd/tei-application-binary
           w=reference/workspace
-          gen() { go run $G -workspace $w -application order_entry "${@:2}" -out /tmp/$1 >/tmp/$1.json 2>/tmp/$1.err; echo "count $1 exit=$? $(head -c 300 /tmp/$1.err)"; grep -E '"(sourceRevision|modelRevision|artifactDigest|generator|toolchain)"' /tmp/$1.json | sed "s/^ */count $1 /"; }
-          cat_rev() { echo "count $1 catalog $(go run ./cmd/tei model catalog -workspace $w -format json 2>/dev/null | grep -m1 modelRevision)"; }
+          gen() { go run $G -workspace $w -application order_entry "${@:2}" -out /tmp/$1 >/tmp/$1.out 2>/tmp/$1.err; echo "count $1 exit=$? $(head -c 300 /tmp/$1.err)"; }
+          show() { echo "count $1 manifest $(jq -c 'del(.files)' /tmp/$1/manifest.json)"; echo "count $1 receipt $(jq -c . /tmp/$1/receipt.json)"; }
+          cat_rev() { echo "count $1 catalog $(go run ./cmd/tei model catalog -workspace $w -json 2>&1 | grep -o '"modelRevision": *"[^"]*"' | head -1)"; }
           F="-function order_entry.recent_orders -target postgres"
-          gen a $F; gen a2 $F
-          find /tmp/a -maxdepth 3 -type f | sed 's/^/count file /'
-          B=$(sed -n 's/.*"binaryPath": *"\([^"]*\)".*/\1/p' /tmp/a.json); echo "count prov $($B provenance | tr -d '\n ')"
-          echo "count goversion $(go version -m $B | grep -E 'vcs|-trimpath|tei' | tr '\n\t' '  ')"
+          gen a $F; show a; gen a2 $F; show a2
+          echo "count prov $(/tmp/a/bin/app provenance | tr -d '\n ')"
+          echo "count goversion $(go version -m /tmp/a/bin/app | grep -E 'vcs|trimpath' | tr '\n\t' '  ')"
           cat_rev clean
           echo "# local note" >> $w/applications/order-entry/queries/recent_orders.tei
-          gen dirty $F; cat_rev dirty
-          echo "count git $(git status --porcelain | tr '\n' ' ')"
+          gen dirty $F; show dirty; cat_rev dirty
