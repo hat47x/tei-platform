@@ -63,8 +63,8 @@ test('historical Workbench pins and exact PR1 candidate reject unknown revisions
   const viewRecipes = WORKBENCH_PINS[18];
   const designView = WORKBENCH_PINS[19];
   const recipesSection = WORKBENCH_PINS[20];
-  // The settings-table section (at(-2)) and the recipes v7-fields pin (at(-1))
-  // are qualified in the later block by their heads.
+  // The settings-table section and the recipes v7-fields pin are qualified in
+  // the later block by their heads.
   assert.equal(viewRecipes.head, WORKBENCH_VIEW_RECIPES_HEAD);
   // The ViewRecipes pin re-pins only the client source; every other blob is the
   // one the GraphProjection pin held.
