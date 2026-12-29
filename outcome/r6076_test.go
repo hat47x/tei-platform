@@ -38,7 +38,7 @@ func TestReview6076OlderBinary(t *testing.T) {
 		if c.data != "" {
 			l5Exec(t, dsn, c.data)
 		}
-		say("old query", old, "query", "order_entry.recent_orders", "2026-01-01")
+		say("old query", old, "query", "order_entry.recent_orders", "10")
 		say("old migrate again", old, "migrate")
 	}
 }
