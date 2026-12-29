@@ -144,6 +144,10 @@ func TestTheDeclaredUpdateInputValidationKeepsTheExistingResponseCodes(t *testin
 	reject("unreadable version", versioned,
 		`{"order_id":"1001","note":"changed","expected":{"note":"old"},"expectedVersion":"abc","workspaceRevision":"rev"}`,
 		http.StatusBadRequest, "INVALID_COMMAND_INPUT", "")
+	unreadable := map[string]json.RawMessage{"order_id": []byte(`"1001"`), "note": []byte(`"changed"`), "expected": []byte(`{"note":"old"}`), "expectedVersion": []byte(`"abc"`), "workspaceRevision": []byte(`"rev"`)}
+	if _, _, refusal := ValidateDeclaredUpdateRequest(versioned, "rev", unreadable); refusal == nil || !strings.Contains(refusal.Message, "business version") || strings.Contains(refusal.Message, "abc") {
+		t.Fatalf("unreadable version: %+v, want the reason without the value", refusal)
+	}
 	reject("overflowing version", versioned,
 		`{"order_id":"1001","note":"changed","expected":{"note":"old"},"expectedVersion":"9223372036854775808","workspaceRevision":"rev"}`,
 		http.StatusBadRequest, "INVALID_COMMAND_INPUT", "")

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"text/template"
@@ -45,6 +46,16 @@ type GenerationContext struct {
 	// subcommand uses the checksum to detect a definition that moved under it
 	// and the table list to compare the real schema after applying.
 	MigrationViews []MigrationView
+	// ModelNotCompared says why the SQLite versions could not be compared with
+	// the model. It is empty when they match, and when there is none.
+	ModelNotCompared string
+	// ModelUnstated lists what the SQLite versions make and the model does not
+	// state. It stops nothing.
+	ModelUnstated []string
+	// ModelShape and ModelShapeQuery are what the generated migrate compares its
+	// database with. ModelShape is nil when there is nothing to compare with.
+	ModelShape      *ModelShape
+	ModelShapeQuery string
 }
 
 // MigrationView is one migration as the generated code sees it.
@@ -175,7 +186,12 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	if err != nil {
 		return nil, fmt.Errorf("source revision: %w", err)
 	}
-	if err := refuseUnsupportedMigrations(workspaceRoot, applicationID, world.Migrations); err != nil {
+	loaded, err := workspace.Load(workspaceRoot)
+	if err != nil {
+		return nil, err
+	}
+	database, err := refuseUnsupportedMigrations(loaded.World, applicationID, world.Migrations)
+	if err != nil {
 		return nil, err
 	}
 
@@ -194,11 +210,21 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	ctx.Queries = extractQueries(world, app)
 	ctx.Commands, ctx.CommandTypes = extractCommands(app)
 	ctx.Validations = extractValidations(app)
+	ctx.ModelShapeQuery = modelShapeQuery
 	ctx.Databases = world.Databases
 	ctx.Migrations = world.Migrations
 	ctx.MigrationViews, err = migrationViews(world.Migrations)
 	if err != nil {
 		return nil, err
+	}
+	// A version of another dialect stops the generated migrate before it runs any.
+	if database != "" && !slices.ContainsFunc(ctx.MigrationViews, func(v MigrationView) bool {
+		return v.Dialect != string(environment.ProviderSQLite) || v.MixedDialects
+	}) {
+		ctx.ModelUnstated, ctx.ModelShape, ctx.ModelNotCompared, err = refuseVersionsThatMissTheModel(loaded.World, database, ctx.MigrationViews, versionsRunLimit)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	prov := map[string]any{
