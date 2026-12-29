@@ -546,7 +546,7 @@ the decisions wait for each other: sales.a -> sales.b; a decision in a cycle can
 まだ返さず、[#8141](https://github.com/hat47x/tei-platform/issues/8141) が扱います。
 短絡した規則は「宣言はされているが読まれなかった」ことがあり、**ページが述べる
 一覧は宣言であって評価の全量ではありません**。
-実DBの行を読む `tei view -environment` は、この宣言を使いません（§13.7）。
+実DBの行を読む `tei view -environment` も、同じ宣言から行ごとに導きます（§13.7）。
 
 ### 13.7 事実の導出を宣言する（`derives`）
 
@@ -569,11 +569,17 @@ the decisions wait for each other: sales.a -> sales.b; a decision in a cycle can
   残します。既定値で埋めません。
 - 宣言の読み取り・解決と `tei decide -record` による記録からの導出は
   [#8141](https://github.com/hat47x/tei-platform/issues/8141)（PR #8206）で実装済みです。
-- **`tei view -environment` は `derives` を使いません。** 入力と同じ名前の項目を、読んだ行から
-  そのまま読みます。導く計算は Contract Query のSQLに書きます。SQLがその項目を返さなければ、
-  元の規則がすべて成り立つ行でも、表は `undecided`（`not read`）と答えます。
-  同じ判断が規則とSQLの二か所にあるので、アプリケーションに `uses validation` で元の規則も
-  宣言し、行ごとの規則の答えとSQLが返した値が一致することを確かめます。
+- **`tei view -environment` も、読んだ行から同じ導出をします。** 導く計算をContract QueryのSQLに
+  もう一度書く必要はありません。規則を判定できない行では、入力は決まらないままです。
+  JSONの `decisionPerRow` の `derived` と、HTMLの各行の理由に、導いた値か、決まらなかった理由が出ます。
+- **規則が読む項目と、入力と同じ名前の項目の両方をSQLが返すときは、二つの値が一致する行だけ決まります。**
+  食い違う行と、SQLの値がNULLの行は決まりません。SQLの側だけが見ている条件を、黙って外さないためです。
+- **同じ名前の項目の値は、規則の代わりにしません。** 規則が読む項目をSQLが返さなければ、その入力は未決です。
+- 規則が別のDataの項目か、関係の全行を読むときは、`view` では導けません。同じ名前の項目がある入力は未決にし、
+  どちらなのかと規則の名前を理由に出します。同じ名前の項目も無ければ、その決定は当てません（§8.6）。
+- 前段の決定がその入力に答えを渡す（`after … takes`）ときは、前段の答えを使います。導かなかった理由は、JSONの
+  `decisionTables` の入力の `derivationNotUsed` と、HTMLの「宣言した規則から導かなかった入力」に出ます。
+- 前段の決定（`after`）の表に書いた `derives` は、後段を決めるときには使いません。
 
 ### 13.8 順序つきの決定を試す
 
@@ -665,6 +671,8 @@ sales.final_rate	undecided (not read: band)
   "governance.exception.valid_to": "2026-06-30",
   "governance.exception.approved_on": "2026-03-15",
   "governance.exception.approved_by": "suzuki",
+  "governance.exception.approver_role": "sales-manager",
+  "governance.exception.required_role": "sales-manager",
   "governance.exception.requested_by": "sato",
   "governance.exception.evaluated_on": "2026-05-01",
   "governance.exception.revoked_on": ""
@@ -683,12 +691,14 @@ tei decide -workspace examples/regulation-governance \
 `exception-covers` です（`cmd/tei/cli_decide_record_test.go`）。取消日は取得済みで値がない場合に
 空文字を明示し、キー欠落（未取得）とは区別します。取消日が承認より前、または評価時点
 以前なら承認事実の導出は不成立です。申請者・承認者が取得済みで値がない場合も不成立であり、
-未取得は判定不能のままです（他の規則で不成立が確定する場合を除く）。要求role等を
-含むSQL経路との全述語の意味一致は #8412 の未完了受入であり、実運用の認可を示す例ではありません。
+未取得は判定不能のままです（他の規則で不成立が確定する場合を除く）。承認role（`approver_role`）は、
+統制が要求するrole（`required_role`）と一致しなければ不成立です。要求roleは統制から読んだ値を渡します。
+渡さなければ判定不能のままです。実運用の認可を示す例ではありません。
 
 **`-format markdown` を付けると、どの入力が・どの規則から導かれたかがページに出ます。**
 上の記録で旧版の `tei` を走らせた出力の一部です。現在の宣言では
-`governance.exception.approved_by_is_stated` の直後に `governance.exception.requested_by_is_stated` が加わります。
+`governance.exception.approved_by_is_stated` の直後に `governance.exception.requested_by_is_stated` が、
+`governance.exception.requester_differs_from_approver` の直後に承認roleの2規則が加わります。
 
 ```
 ## 導出した入力
@@ -733,8 +743,9 @@ tei decide -workspace examples/regulation-governance \
 
 ### 13.11 評価時点を運ぶ属性（#8221・Owner判断D）
 
-期間の内外のように「いま」を要する事実は、**評価時点を運ぶ非永続の属性**を Data に
-宣言し（persistence の列を持たない）、記録の属性として渡します。新しいフラグ・
+期間の内外のように「いま」を要する事実は、**評価時点を運ぶ属性**を Data に
+宣言し（値は保存しない）、記録の属性として渡します。実DBの行では、Contract Queryが入力の値を
+同じ属性で返します（persistence の列は、その値を「読んだ」と扱うための宣言です）。新しいフラグ・
 新しい状態・暗黙の時計は作りません。
 
 - `examples/regulation-governance` では `governance.exception.evaluated_on`
