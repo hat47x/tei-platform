@@ -50,7 +50,7 @@ func aliasWorld() ir.World {
 //
 // The expectations are written from the TYPE DEFINITION, not from the
 // implementation: an alias of std.integer is a number, so the screen must
-// offer a number input, the API must publish an integer, and the spoken
+// offer a number input, the API must publish the digits of an integer, and the spoken
 // channel must refuse a non-number.
 func TestEveryChannelReadsTheSameTypeDefinition(t *testing.T) {
 	world := aliasWorld()
@@ -68,7 +68,7 @@ func TestEveryChannelReadsTheSameTypeDefinition(t *testing.T) {
 		t.Errorf("the screen renders the integer alias %s as %q, want number", attempts.Type, attempts.Control)
 	}
 
-	// The API: the same alias publishes an integer, not an unresolved string.
+	// The API: the same alias publishes an integer's digits, not an unresolved string.
 	// The API is the projection that already resolved aliases; it is asserted
 	// here so the three entries are pinned to ONE world.
 	api, err := BuildOperationAPI(world, app, operation)
@@ -154,5 +154,5 @@ func apiPublishesInteger(t *testing.T, api OperationAPI, property string) bool {
 	if !ok {
 		t.Fatalf("the API request schema has no %s property: %v", property, properties)
 	}
-	return jsonTypeOf(schema) == "integer"
+	return jsonTypeOf(schema) == "string" && patternOf(schema) == `^([+-]?[0-9]+)$`
 }

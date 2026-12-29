@@ -45,6 +45,12 @@ type DerivedUndecidedReason struct {
 // caller that fills only what it read leaves the rest to the caller's values or
 // to the decision's undecided answer.
 func DeriveInputs(loaded Result, table DecisionTable, record Record) (map[string]string, []DerivedInput, error) {
+	return DeriveInputsFrom(loaded, table, RecordSource{Values: record})
+}
+
+// DeriveInputsFrom is DeriveInputs over any reader of one record, so a row read
+// from a database is judged by the same derivation as a record in a file.
+func DeriveInputsFrom(loaded Result, table DecisionTable, source validationeval.StatefulSource) (map[string]string, []DerivedInput, error) {
 	if len(table.Derivations) == 0 {
 		return nil, nil, nil
 	}
@@ -82,7 +88,7 @@ func DeriveInputs(loaded Result, table DecisionTable, record Record) (map[string
 			if !declared {
 				return nil, nil, fmt.Errorf("the derivation of input %s names rule %s, but no source declares that rule", derivation.Input, ruleID)
 			}
-			decision, err := validationeval.Decide(rule, RecordSource{Values: record}, operators)
+			decision, err := validationeval.Decide(rule, source, operators)
 			if err != nil {
 				// An observed evaluation error is not a missing value.
 				// Return it before a later false can hide it.
