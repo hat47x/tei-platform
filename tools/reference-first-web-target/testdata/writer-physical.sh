@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Private to this test. Only touch a newly created physical fixture.
 set -euo pipefail
-if [[ ${2:-identity} == witness ]]; then
+if [[ ${2:-identity} == proof ]]; then
+    db=${TEI_PROOF_FIXTURE:?}
+    label=proof
+elif [[ ${2:-identity} == witness ]]; then
     db=${TEI_WITNESS_FIXTURE:?}
     label=witness
 else
@@ -17,7 +20,7 @@ case "$1" in
     save|rewind|recover) ;;
     *) exit 2 ;;
 esac
-if [[ $label == witness ]]; then
+if [[ $label != isolated ]]; then
     if [[ "$1" == save ]]; then
         # Keep the boot admitted during the nine logins, including its approval.
         docker exec -u postgres "$db" sh -ec '

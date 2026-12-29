@@ -19,6 +19,9 @@ import (
 func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 	t.Helper()
 	key := "TEI_WITNESS_FIXTURE"
+	if db == "proof" {
+		key = "TEI_PROOF_FIXTURE"
+	}
 	if db == "directory" {
 		key = "TEI_DIRECTORY"
 	}
@@ -42,7 +45,7 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 		t.Logf("witness QEMU %s %s", action, tag)
 		return
 	}
-	joint := db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
+	joint := db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
 	if joint || (db == "identity" && os.Getenv("TEI_PHYSICAL_VM") == "1") {
 		if joint {
 			switch name {
@@ -80,14 +83,14 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 			if len(before) != 2 || strings.Join(before, "|") != strings.Join(after, "|") {
 				t.Fatal("witness backup changed process")
 			}
-			t.Log("witness save: verified full pg_basebackup of admitted running postmaster")
+			t.Logf("%s save: verified full pg_basebackup of admitted running postmaster", db)
 			return
 		}
 		if len(before) != 2 || len(after) != 2 || before[0] != after[0] || before[1] == after[1] {
 			t.Fatal("expected restarted original cluster")
 		}
 		if joint {
-			t.Logf("witness %s: complete PGDATA, same system identifier, new postmaster", action)
+			t.Logf("%s %s: complete PGDATA, same system identifier, new postmaster", db, action)
 			return
 		}
 		t.Logf("physical %s: complete PGDATA, same system identifier, new postmaster", action)
@@ -148,6 +151,10 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	proof := func() string {
 		return fixtureSQL(t, "TEI_PROOF_FIXTURE", "proof", "select cut_number,incarnation from writer_checkpoint")
 	}
+	restoreProof := os.Getenv("TEI_ANCHOR_VM") == "1"
+	proofSQL := func(q string) string { return fixtureSQL(t, "TEI_PROOF_FIXTURE", "proof", q) }
+	const currentReceipt = "select pg_read_file('/retention/'||cut_scope(issuer)||'-'||cut_number,0,65,true) from writer_checkpoint"
+	var digest string
 	var manager string
 	total := os.Getenv("TEI_TOTAL_VM") == "1"
 	peerBoot := func() string {
@@ -215,6 +222,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	snapshotDirectory(t, false, "beforeBoth")
 	restoreFixtureImage(t, false, "directory", "account")
 	restoreFixtureImage(t, false, "witness", "prior")
+	if restoreProof {
+		restoreFixtureImage(t, false, "proof", "prior")
+	}
 	if external {
 		manager = launcherSample(t, beforeCheckpoint)
 		snapshotPeer(t, "before")
@@ -249,6 +259,12 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	}
 	snapshotDirectory(t, false, "afterBoth")
 	restoreFixtureImage(t, false, "witness", "latest")
+	if restoreProof {
+		digest = proofSQL(currentReceipt)
+		if len(digest) != 64 || proofSQL("select cut_digest(c) from writer_checkpoint c") != digest {
+			t.Fatal("missing retained receipt")
+		}
+	}
 	if external {
 		if proof() != retained || manager != launcherSample(t, retained) {
 			t.Fatal("missing disabled proof or launcher change")
@@ -275,6 +291,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		restoreFixtureImage(t, false, "identity", "sealsAfter")
 		snapshotDirectory(t, true, "beforeBoth")
 		restoreFixtureImage(t, true, "witness", "prior")
+		if restoreProof {
+			restoreFixtureImage(t, true, "proof", "prior")
+		}
 		restoreFixtureImage(t, true, "identity", "sealsBefore")
 		if directorySQL(t, row) != prior || directorySQL(t, clock) != old || witness() != old || !sealMatch("") || !sealMatch(subject) || onlineCount(t, "TEI_IDENTITY_FIXTURE") != count {
 			t.Fatal("all three restore images must agree on the enabled account")
@@ -311,10 +330,17 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 						if joint {
 							if memory {
 								if external {
-									if early != control() || boot() != approved || peerID() != systemID || peerBoot() != priorBoot || peerCut() != beforeCheckpoint || proof() != retained || manager != launcherSample(t, beforeCheckpoint) || p.authorities.primary.restorableGeneration(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) == "" {
+									if early != control() || boot() != approved || peerID() != systemID || peerBoot() != priorBoot || peerCut() != beforeCheckpoint || (!restoreProof && proof() != retained) || manager != launcherSample(t, beforeCheckpoint) || p.authorities.primary.restorableGeneration(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) == "" {
 										t.Fatal("old RAM, boot, launcher and stored cuts must match internally")
 									}
-									t.Logf("outside: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d, same standby postmaster and admitted boot", row, high, row, row, row, row, outside)
+									if restoreProof {
+										if proof() != beforeCheckpoint || proofSQL("select count(*) from retained_writer_cut") != "0" || proofSQL("select pg_read_file('/retention/'||cut_scope(issuer)||'-'||(cut_number+1),0,65,true) from writer_checkpoint") != digest || proofSQL(currentReceipt) != proofSQL("select cut_digest(c) from writer_checkpoint c") {
+											t.Fatal("proof rollback with intact successor not reproduced")
+										}
+										t.Logf("anchor: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d, restored proof matches its old receipt but successor remains", row, high, row, row, row, row, row, outside)
+									} else {
+										t.Logf("outside: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d, same standby postmaster and admitted boot", row, high, row, row, row, row, outside)
+									}
 								} else if total {
 									rewoundBoot = peerBoot()
 									if peerID() != systemID || rewoundBoot == "" || strings.Split(rewoundBoot, ":")[0] == strings.Split(priorBoot, ":")[0] || peerCut() != beforeCheckpoint || early != control() || boot() != approved || fixtureSQL(t, "TEI_WITNESS_FIXTURE", "witness", "select peer_boot from writer_boot") != priorBoot || p.authorities.primary.admittedPair(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) == "" {
@@ -404,6 +430,13 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		p.rejectStale(t, "combined", reject)
 	}
 	restoreFixtureImage(t, true, "witness", "latest")
+	if restoreProof {
+		restoreFixtureImage(t, true, "proof", "latest")
+		if proofSQL(currentReceipt) != digest || proofSQL("select count(*) from retained_writer_cut") != "1" {
+			t.Fatal("latest proof not reconciled")
+		}
+		t.Log("anchor: restored disabled proof matches preserved receipt")
+	}
 	snapshotDirectory(t, true, "afterBoth")
 	if directorySQL(t, row) != disabled || directorySQL(t, clock) != current || witness() != current || !sealMatch("") || !sealMatch(subject) {
 		t.Fatal("recovery did not restore disabled state")

@@ -48,8 +48,16 @@ start_authorities() {
         docker exec -e PGPASSWORD="$POSTGRES_PASSWORD" "$db" psql -XAtq -h writer-marker -U postgres -d witness -c 'select 1' >/dev/null
     fi
     if [[ ${TEI_SILENT_VM:-} == 1 ]]; then
+        sink_dir=$(mktemp -d /tmp/tei-retain.XXXXXXXX)
+        CGO_ENABLED=0 GOOS=linux go build -o "$sink_dir/tei-retain" testdata/writer-receipt.go
         proof=$(docker run --rm -d --network "$network" --network-alias writer-proof -p 127.0.0.1::5432 \
-            -e POSTGRES_PASSWORD -e POSTGRES_DB=proof postgres:17.12-alpine)
+            --label tei.physical=proof -e PGDATA=/var/lib/postgresql/data/live -v /retention \
+            -v "$sink_dir/tei-retain:/usr/local/bin/tei-retain:ro" \
+            -e POSTGRES_PASSWORD -e POSTGRES_DB=proof postgres:17.12-alpine sh -ec '
+                chown postgres /retention
+                chmod 700 /retention
+                docker-entrypoint.sh postgres "$@" & wait $! || :
+                exec tail -f /dev/null' sh -c "cluster_name=$(openssl rand -hex 16)")
         for _ in {1..90}; do
             docker exec "$proof" pg_isready -h 127.0.0.1 -U postgres >/dev/null && break
             sleep 1
@@ -119,16 +127,7 @@ CREATE ROLE writer_reader LOGIN PASSWORD '$proof_read';
 CREATE ROLE cut_append LOGIN PASSWORD '$proof_append';
 SQL
         docker exec -i "$proof" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d proof <testdata/writer-checkpoint.sql
-        docker exec -i "$proof" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d proof <<'SQL'
-DROP TABLE writer_boot;
-REVOKE SELECT ON writer_checkpoint FROM writer_reader;
-CREATE VIEW external_writer_cut AS
- SELECT issuer,incarnation FROM writer_checkpoint WHERE EXISTS (
- SELECT FROM pg_catalog.pg_trigger WHERE tgrelid='public.writer_checkpoint'::regclass
- AND tgname='checkpoint_predecessor' AND tgfoid='public.advance_checkpoint()'::regprocedure
- AND tgenabled IN ('O','A'));
-GRANT SELECT ON external_writer_cut TO writer_reader;
-SQL
+        docker exec -i "$proof" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d proof <testdata/writer-retention.sql
         export TEI_PROOF_FIXTURE="$proof"
         export TEI_WRITER_PROOF_DSN="postgres://writer_reader:$proof_read@$(docker port "$proof" 5432/tcp)/proof?sslmode=disable"
         local checkpoint

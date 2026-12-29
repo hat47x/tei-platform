@@ -54,6 +54,7 @@ if [ -e /primary ]; then
     nonce=$(tr -d - </proc/sys/kernel/random/uuid)
     gosu postgres pg_ctl -D /data -o "-c cluster_name=$nonce -c listen_addresses=* -c wal_receiver_timeout=4s -c wal_retrieve_retry_interval=500ms -c jit=off" -w start
     boot=$(cat /proc/sys/kernel/random/boot_id)
+    until gosu postgres psql -XAtq -d identity -c "select to_regclass('public.writer_incarnation') is not null" | grep -qx t; do sleep 1; done
     high=0
     while :; do
         n=$(gosu postgres psql -XAtq -d identity -c 'select cut_number from writer_incarnation where pg_is_in_recovery()' 2>/dev/null || :)
