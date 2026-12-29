@@ -1052,6 +1052,11 @@ func TestTargetRefusesAnOperationThatTakesARow(t *testing.T) {
 			guardedShelfEdit(t, root, "semantic/sales/shelf-note.tei", "    output sales.shelf_note\n", "    input shelf_note sales.shelf_note\n    output sales.shelf_note\n")
 			return root
 		}, noteOperation, "shelf_note: a request to the declared route cannot carry this row input"},
+		"create with another data's row": {func(t *testing.T) string {
+			root := shelfNoteWorkspace(t, "")
+			guardedShelfEdit(t, root, "semantic/sales/shelf-note.tei", "    output sales.shelf_note\n", "    input line sales.order_line\n    output sales.shelf_note\n")
+			return root
+		}, noteOperation, "line: a request to the declared route cannot carry this row input"},
 		"update": {func(t *testing.T) string {
 			root := normalStartWorkspace(t)
 			// With input bindings the update derivation already refuses this.
