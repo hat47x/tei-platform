@@ -11,6 +11,7 @@ import (
 
 	"tei/internal/application"
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/ir"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
@@ -354,7 +355,8 @@ func apiForContract(world ir.World, applicationID core.CanonicalID, contract Ope
 	// external caller reaches it. When it does, the route, verb and body format
 	// stop being not-derived, and the secret name becomes the document's
 	// security statement — the value stays in the environment that declares it.
-	if bound := httpBindingForCapability(world, applicationID, contract.Binding, routeBasis(contract.Basis, contract.OverriddenBy)); bound != nil {
+	bound := httpBindingForCapability(world, applicationID, contract.Binding, routeBasis(contract.Basis, contract.OverriddenBy))
+	if bound != nil {
 		out.XTeiTransport = APITransport{
 			Binding:  bound.Entry,
 			Reason:   "the interaction command of the pattern that drives this capability declares this route, verb and body format",
@@ -509,16 +511,48 @@ func apiForContract(world ir.World, applicationID core.CanonicalID, contract Ope
 	if err != nil {
 		return OperationAPI{}, err
 	}
-	out.Unresolved = append(out.Unresolved, responseGaps...)
+
+	// A create or update reaches TEI's Host when a record pattern runs it. A route
+	// declared without one is served by a counterparty, from these JSON types.
+	generated := (contract.Kind == "create" || contract.Kind == "update") && (bound == nil || routeRunsOnHost(world, applicationID, contract))
+	if generated {
+		writeAsEntranceText(world, types, requestProperties, contract.Kind == "create")
+	}
+	responseSchema := apiObjectSchema(responseProperties, nil)
+	answersWhatHappened := generated && bound != nil
+	if answersWhatHappened {
+		responseSchema = hostAnswerSchema()
+		answer := out.Paths[bound.Route][bound.Method].Responses["default"].(map[string]any)
+		answer["description"] = "what happened to the row; the row itself is not returned"
+		if contract.Kind == "create" {
+			// The caller of a create may reach the Host itself, which refuses a
+			// session, a missing proof or a permission in plain text.
+			answer["content"].(map[string]any)["text/plain"] = map[string]any{"schema": map[string]any{"type": "string"}}
+		}
+	} else {
+		out.Unresolved = append(out.Unresolved, responseGaps...)
+	}
+	if generated && bound != nil && len(mutableInputNames) != 0 {
+		// The Command requires every input its Capability declares, so an item that
+		// keeps its value is sent as well, with the value that was read.
+		sort.Strings(mutableInputNames)
+		requestProperties[DeclaredUpdateExpectedField].(map[string]any)["required"] = mutableInputNames
+		requestRequired = dedupeStrings(append(append(requestRequired, DeclaredUpdateExpectedField), mutableInputNames...))
+		sort.Strings(requestRequired)
+	}
 
 	requestName := contract.Operation + apiRequestSchemaSuffix
 	responseName := contract.Operation + apiResponseSchemaSuffix
-	out.Components.Schemas[requestName] = apiObjectSchema(requestProperties, requestRequired)
-	out.Components.Schemas[responseName] = apiObjectSchema(responseProperties, nil)
+	requestSchema := apiObjectSchema(requestProperties, requestRequired)
+	if generated && contract.Kind == "update" {
+		requestSchema["description"] = "the request sent to the generated application, whose route adds " + DeclaredUpdateWorkspaceRevisionField + " before the Host"
+	}
+	out.Components.Schemas[requestName] = requestSchema
+	out.Components.Schemas[responseName] = responseSchema
 
 	for _, outcome := range contract.Outcomes {
 		entry := APIOutcome{Name: outcome.Name, Payload: outcome.Payload}
-		if outcome.Payload == target {
+		if outcome.Payload == target && !answersWhatHappened {
 			entry.Ref = "#/components/schemas/" + responseName
 		}
 		out.XTeiOutcomes = append(out.XTeiOutcomes, entry)
@@ -814,6 +848,91 @@ func apiSchemaFor(
 	return schema, gap
 }
 
+// routeRunsOnHost reports whether TEI's Host serves the declared route of an
+// operation: a record pattern runs it.
+func routeRunsOnHost(world ir.World, applicationID core.CanonicalID, contract OperationContract) bool {
+	if httpBindingForCapability(world, applicationID, contract.Binding, routeBasis(contract.Basis, contract.OverriddenBy)) == nil {
+		return false
+	}
+	_, _, err := recordPatternRunning(world, applicationID, core.CanonicalID(contract.Operation), APIOperationRef{Target: core.CanonicalID(contract.Target), Binding: contract.Binding})
+	return err == nil
+}
+
+// hostAnswerSchema is the answer TEI's Host and the generated application give to
+// a declared create or update (DeclaredUpdateAnswer of the Host).
+func hostAnswerSchema() map[string]any {
+	text := map[string]any{"type": "string"}
+	return apiObjectSchema(map[string]any{
+		"status": map[string]any{
+			"type": "string", "enum": []string{"applied", "rejected", "unknown"},
+			"description": "applied: the row holds the values that were sent; rejected: this request stored nothing; unknown: read the row before deciding, do not resend",
+		},
+		"code":     text,
+		"conflict": map[string]any{"type": "string", "enum": []string{"missing", "row-version", "expected-state", "workspace-revision"}},
+		"message":  text,
+	}, []string{"status"})
+}
+
+// writeAsEntranceText states the properties of a request as TEI's Host reads
+// them (attribute contract §3.2): every value is JSON text in the spelling
+// CheckInputValue takes, and a create may send "" only where that check takes it.
+func writeAsEntranceText(world ir.World, types map[core.CanonicalID]semantic.Type, properties map[string]any, create bool) {
+	attributes := semanticAttributeIndex(world)
+	for _, property := range properties {
+		schema := property.(map[string]any)
+		text := func(key string) string {
+			value, _ := schema[key].(string)
+			return value
+		}
+		primitive, ok := primitiveOf(core.CanonicalID(text("x-tei-type")), types)
+		if !ok {
+			continue
+		}
+		attribute, storage := core.CanonicalID(text("x-tei-attribute")), text("x-tei-storage")
+		empty := false
+		if column := InputColumn(world, attribute, storage, text("x-tei-column")); create && column != nil {
+			_, refusal := CheckInputValue(primitive, column, attributes[attribute].Required, "")
+			empty = refusal == nil
+			if !empty && plainStringPrimitive(primitive) {
+				schema["minLength"] = 1
+			}
+		}
+		// The column of an identifier may be an integer; its JSON is text either way.
+		kind := storageOfPrimitive(primitive)
+		if kind == "" {
+			kind = persistence.StorageType(storage)
+		}
+		spelling := ""
+		switch {
+		case primitive == "std.time":
+			spelling = `([01]?[0-9]|2[0-3]):[0-5][0-9]`
+		case kind == persistence.StorageInt64:
+			spelling = `[+-]?[0-9]+`
+		case kind == persistence.StorageDecimal:
+			spelling = `[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)`
+		case kind == persistence.StorageBoolean:
+			spelling = `true|false`
+		}
+		if spelling != "" {
+			schema["type"] = "string"
+			schema["pattern"] = "^(" + spelling + ")$"
+			if empty {
+				schema["pattern"] = "^(" + spelling + ")?$"
+			}
+			delete(schema, "format")
+			if value, ok := schema["default"]; ok {
+				schema["default"] = fmt.Sprint(value)
+			}
+		} else if format := text("format"); empty && format != "" {
+			schema["anyOf"] = []any{map[string]any{"format": format}, map[string]any{"maxLength": 0}}
+			delete(schema, "format")
+		}
+		if values, ok := schema["enum"].([]any); ok && empty {
+			schema["enum"] = append(values, "")
+		}
+	}
+}
+
 // plainStringPrimitive reports whether the primitive's JSON form is a bare
 // string, which is where `maxLength` can be stated without changing the type.
 func plainStringPrimitive(primitive core.CanonicalID) bool {
@@ -882,7 +1001,8 @@ func primitiveOf(typeID core.CanonicalID, types map[core.CanonicalID]semantic.Ty
 	}
 }
 
-// primitiveSchema is the wire form of one TEI primitive. Decimals and money are
+// primitiveSchema is the wire form of one TEI primitive in a response and on a
+// declared route. Decimals and money are
 // strings because TEI passes decimals as text: a JSON number would let a producer
 // round a value the contract never said could be rounded.
 func primitiveSchema(primitive core.CanonicalID) map[string]any {
