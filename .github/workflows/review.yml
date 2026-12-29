@@ -2,12 +2,12 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  readme:
+  rollback:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "490264cc5fe4baf5ecd3453fa4d7b397b07077be", fetch-depth: 0}
+        with: {ref: "ef44ae4e0579ef5045e2abcaf50f3e802d44f7fb", fetch-depth: 0}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {path: _r}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
@@ -15,9 +15,8 @@ jobs:
       - shell: bash
         run: |
           set +e
-          git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit ef44ae4e0579ef5045e2abcaf50f3e802d44f7fb
           echo "count TREE $(git rev-parse HEAD^{tree})"
           D=tools/reference-application-binary
-          cp _r/outcome/r9468_test.go $D/
-          (cd $D && go test -count=1 -v -run '^TestReview9468' .) >/tmp/t 2>&1; echo "count TEST exit=$?"
+          cp _r/outcome/r6076_test.go $D/
+          (cd $D && go test -count=1 -v -run '^TestReview6076' .) >/tmp/t 2>&1; echo "count TEST exit=$?"
           grep -E 'SAYS|FAIL|_test.go' /tmp/t | sed 's/^ */count /' | cut -c1-600
