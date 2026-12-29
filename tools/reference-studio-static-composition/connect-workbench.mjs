@@ -265,7 +265,7 @@ export const WORKBENCH_UNKNOWN_ANSWER_CLOSURE = Object.freeze({
 // composition pin stays immutable; the new source and its regression tests
 // are named explicitly rather than permitting an arbitrary checkout.
 // Supersedes the unmerged #8911 candidate after the secret-mark type review.
-export const WORKBENCH_SETTINGS_SCOPE_HEAD = 'd2a2796b1c3e2508881d489e15eac3eebc89775b';
+export const WORKBENCH_SETTINGS_SCOPE_HEAD = 'f8ea030c65cd319d43134359764caa4f0dacddb2';
 export const WORKBENCH_SETTINGS_SCOPE_MAIN_BLOB = '4e47309f07d024778f6a3442dd78c89b33ed0e37';
 export const WORKBENCH_SETTINGS_SCOPE_CLOSURE = Object.freeze({
   ...WORKBENCH_UNKNOWN_ANSWER_CLOSURE,
