@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"strings"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -120,6 +121,24 @@ func TestTheAdapterWritesAgainstRealPostgres(t *testing.T) {
 	}
 	if fullName != "Ada Lovelace" {
 		t.Fatalf("a refused duplicate changed the row: %q", fullName)
+	}
+
+	// A stated version this mapping cannot compare is refused before any
+	// statement: xmin shows that the row was not even rewritten.
+	var before, after string
+	const rowState = `SELECT concat_ws('/', xmin, full_name, score) FROM public.adapter_students WHERE student_id = 1`
+	if err := reader.QueryRowContext(ctx, rowState).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adapter.Invoke(ctx, "school.student.save", map[string]any{
+		"school.student.student_id": int64(1),
+		"school.student.score":      int64(97),
+		"expectedVersion":           "3",
+	}); err == nil || !strings.Contains(err.Error(), "declares no version") {
+		t.Fatalf("a version that is not compared was accepted: %v", err)
+	}
+	if err := reader.QueryRowContext(ctx, rowState).Scan(&after); err != nil || after != before {
+		t.Fatalf("the refused update changed the row: %q -> %q (%v)", before, after, err)
 	}
 
 	// update with expected state: a stale caller is refused and the row keeps the
