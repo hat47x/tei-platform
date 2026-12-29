@@ -45,6 +45,8 @@ func TestARowInputIsReportedForADeclaredCreateToo(t *testing.T) {
 	}{
 		"attributes":         {[]semantic.Parameter{{Name: "order_id", Type: "std.code"}}, true, nil},
 		"the row and a memo": {[]semantic.Parameter{{Name: "order", Type: "sales.order"}, {Name: "memo", Type: "std.text"}}, true, []string{"order"}},
+		"the row only":       {[]semantic.Parameter{{Name: "order", Type: "sales.order"}}, true, []string{"order"}},
+		"another data's row": {[]semantic.Parameter{{Name: "customer", Type: "sales.customer"}}, true, []string{"customer"}},
 		"both rows":          {[]semantic.Parameter{{Name: "order", Type: "sales.order"}, {Name: "customer", Type: "sales.customer"}}, true, []string{"customer", "order"}},
 		// Another Host runs this route, so nothing is said about its request.
 		"another host's route": {[]semantic.Parameter{{Name: "order", Type: "sales.order"}}, false, nil},
