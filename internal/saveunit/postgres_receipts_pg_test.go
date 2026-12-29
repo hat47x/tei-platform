@@ -3,6 +3,7 @@ package saveunit_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -137,9 +138,120 @@ func TestPostgresRecordsAConfirmedResult(t *testing.T) {
 		t.Fatalf("an unknown operation: found=%t err=%v", found, err)
 	}
 
+	// 4. A resumable attempt needs the nullable bytea column and a request. The
+	// table made above has no such column until a deployment adds it.
+	resumable := func(step, want string, request []byte) {
+		t.Helper()
+		bound, err := recorder.ForResumableAttempt(ctx, "op-resume", "worker-1", 1, request)
+		var refused *saveunit.SaveError
+		if want == "" {
+			if err != nil || bound == nil {
+				t.Fatalf("%s: store=%v err=%v, want a bound store", step, bound, err)
+			}
+		} else if bound != nil || !errors.As(err, &refused) || refused.Code != want {
+			t.Fatalf("%s: store=%v err=%v, want %s and no store", step, bound, err, want)
+		}
+	}
+	alter := func(statement string) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, `ALTER TABLE public.sl_receipts `+statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	request := []byte(`{"id":"1"}`)
+	resumable("no column", "SAVE_RECEIPT_UNAVAILABLE", request)
+	alter(`ADD COLUMN resume_request text`)
+	resumable("a column of another type", "SAVE_RECEIPT_UNAVAILABLE", request)
+	alter(`DROP COLUMN resume_request`)
+	resumable("a dropped column", "SAVE_RECEIPT_UNAVAILABLE", request)
+	alter(`ADD COLUMN resume_request bytea`)
+	resumable("no request", "SAVE_RECEIPT_UNAVAILABLE", nil)
+	resumable("the column and a request", "", request)
+	// The receipt recorded before the column existed holds no request to resume.
+	if owner, held, err := recorder.ResumeRequest(ctx, receipt.OperationID, 1<<16); err != nil || owner != "" || held != nil {
+		t.Fatalf("an earlier receipt offered a request: owner=%q request=%q err=%v", owner, held, err)
+	}
+
 	// A store without a receipt table cannot carry the capability at all, so the
 	// Saver refuses before writing instead of failing after the commit.
 	if _, err := store.WithReceipts(""); err == nil {
 		t.Fatal("a store accepted the capability without a table")
+	}
+
+	t.Run("pending attempts", func(t *testing.T) { checkPendingReceiptPages(t, db, recorder) })
+}
+
+func checkPendingReceiptPages(t *testing.T, db *sql.DB, journal *saveunit.ReceiptableStore) {
+	ctx := context.Background()
+	const owner = "session-independent-owner"
+	if _, err := db.Exec(`ALTER TABLE public.sl_receipts ADD COLUMN IF NOT EXISTS resume_request bytea`); err != nil {
+		t.Fatal(err)
+	}
+	material := []byte("input")
+	if _, err := journal.ForResumableAttempt(ctx, "v1", "attempt", 1, material); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := journal.ForPendingAttempt(ctx, "v2", "attempt", 1, material, owner); err == nil {
+		t.Fatal("accepted a pending save without the column")
+	}
+	if _, err := db.Exec(`ALTER TABLE public.sl_receipts ADD COLUMN pending_owner text`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := journal.ForPendingAttempt(ctx, "v2", "attempt", 1, material, owner); err != nil {
+		t.Fatal(err)
+	}
+
+	// All candidates have the same timestamp. The 101 newest candidates
+	// are denied and must not hide the 101 visible attempts behind them.
+	if _, err := db.Exec(`INSERT INTO public.sl_receipts
+		(operation_id,owner,generation,application,pattern,applied,resume_request,pending_owner)
+		SELECT lpad(i::text,3,'0'),'attempt',1,'orders','edit','[]'::jsonb,$1,$2
+		FROM generate_series(1,202) AS i`, material, owner); err != nil {
+		t.Fatal(err)
+	}
+	allowed := func(id string) (bool, error) { return id <= "101", nil }
+	ids, err := journal.PendingAttempts(ctx, owner, allowed)
+	if err != nil || len(ids) != 100 || ids[0] != "101" || ids[99] != "002" {
+		t.Fatalf("first page: %v err=%v", ids, err)
+	}
+	for i := 1; i < len(ids); i++ {
+		if ids[i-1] <= ids[i] {
+			t.Fatal("IDs missing or repeated", ids)
+		}
+	}
+	if other, err := journal.PendingAttempts(ctx, "another owner", allowed); err != nil || other == nil || len(other) != 0 {
+		t.Fatalf("other owner: %v err=%v", other, err)
+	}
+	receipt, found, err := journal.LookupReceipt(ctx, "101")
+	if err != nil || !found {
+		t.Fatal("lost receipt during discovery", err)
+	}
+	if ok, err := journal.AcknowledgeReceipt(ctx, receipt, []byte("changed"), owner); err != nil || ok {
+		t.Fatal("accepted changed request", err)
+	}
+	if ok, err := journal.AcknowledgeReceipt(ctx, receipt, material, "another owner"); err != nil || ok {
+		t.Fatal("accepted wrong index", err)
+	}
+	var before, after string
+	readVersion := func(out *string) {
+		if err := db.QueryRow(`SELECT ctid::text FROM public.sl_receipts WHERE operation_id='101'`).Scan(out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, version := range []*string{&before, &after} {
+		if ok, err := journal.AcknowledgeReceipt(ctx, receipt, material, owner); err != nil || !ok {
+			t.Fatal("acknowledgment failed", err)
+		}
+		readVersion(version)
+	}
+	if before != after {
+		t.Fatal("acknowledgment retry rewrote the row")
+	}
+	ids, err = journal.PendingAttempts(ctx, owner, allowed)
+	if err != nil || len(ids) != 100 || ids[0] != "100" || ids[99] != "001" {
+		t.Fatalf("after acknowledgment: %v err=%v", ids, err)
+	}
+	if binding, raw, err := journal.ResumeRequest(ctx, "101", 100); err != nil || binding != "attempt" || string(raw) != "input" {
+		t.Fatal("acknowledgment removed the original receipt", err)
 	}
 }
