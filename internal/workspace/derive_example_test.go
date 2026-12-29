@@ -44,12 +44,14 @@ func TestDeriveInputsAgainstTheRegulationExample(t *testing.T) {
 		t.Fatalf("in_period rules = %v, want the two period rules", periodDerivation.Rules)
 	}
 	record := Record{
-		"governance.exception.revoked_on":   "",
-		"governance.exception.approved_on":  "2026-03-15",
-		"governance.exception.approved_by":  "suzuki",
-		"governance.exception.requested_by": "sato",
-		"governance.exception.valid_from":   "2026-04-01",
-		"governance.exception.evaluated_on": "2026-05-01",
+		"governance.exception.revoked_on":    "",
+		"governance.exception.approved_on":   "2026-03-15",
+		"governance.exception.approved_by":   "suzuki",
+		"governance.exception.approver_role": "sales-manager",
+		"governance.exception.required_role": "sales-manager",
+		"governance.exception.requested_by":  "sato",
+		"governance.exception.valid_from":    "2026-04-01",
+		"governance.exception.evaluated_on":  "2026-05-01",
 	}
 	values, derived, err := DeriveInputs(loaded, table, record)
 	if err != nil {
@@ -73,12 +75,14 @@ func TestDeriveInputsAgainstTheRegulationExample(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			record := Record{
-				"governance.exception.revoked_on":   "",
-				"governance.exception.approved_on":  tt.approved,
-				"governance.exception.approved_by":  "suzuki",
-				"governance.exception.requested_by": "sato",
-				"governance.exception.valid_from":   tt.start,
-				"governance.exception.evaluated_on": tt.evaluated,
+				"governance.exception.revoked_on":    "",
+				"governance.exception.approved_on":   tt.approved,
+				"governance.exception.approved_by":   "suzuki",
+				"governance.exception.approver_role": "sales-manager",
+				"governance.exception.required_role": "sales-manager",
+				"governance.exception.requested_by":  "sato",
+				"governance.exception.valid_from":    tt.start,
+				"governance.exception.evaluated_on":  tt.evaluated,
 			}
 			values, derived, err := DeriveInputs(loaded, table, record)
 			if err != nil {
@@ -104,11 +108,13 @@ func TestDeriveInputsAgainstTheRegulationExample(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			record := Record{
-				"governance.exception.approved_on":  "2026-03-15",
-				"governance.exception.approved_by":  "suzuki",
-				"governance.exception.requested_by": "sato",
-				"governance.exception.valid_from":   "2026-04-01",
-				"governance.exception.evaluated_on": "2026-05-01",
+				"governance.exception.approved_on":   "2026-03-15",
+				"governance.exception.approved_by":   "suzuki",
+				"governance.exception.approver_role": "sales-manager",
+				"governance.exception.required_role": "sales-manager",
+				"governance.exception.requested_by":  "sato",
+				"governance.exception.valid_from":    "2026-04-01",
+				"governance.exception.evaluated_on":  "2026-05-01",
 			}
 			if !tc.unread {
 				record["governance.exception.revoked_on"] = tc.revoked
@@ -132,14 +138,56 @@ func TestDeriveInputsAgainstTheRegulationExample(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			record := Record{
-				"governance.exception.revoked_on":   "",
-				"governance.exception.approved_on":  "2026-03-15",
-				"governance.exception.approved_by":  "suzuki",
-				"governance.exception.valid_from":   "2026-04-01",
-				"governance.exception.evaluated_on": "2026-05-01",
+				"governance.exception.revoked_on":    "",
+				"governance.exception.approved_on":   "2026-03-15",
+				"governance.exception.approved_by":   "suzuki",
+				"governance.exception.approver_role": "sales-manager",
+				"governance.exception.required_role": "sales-manager",
+				"governance.exception.valid_from":    "2026-04-01",
+				"governance.exception.evaluated_on":  "2026-05-01",
 			}
 			if !tc.unread {
 				record["governance.exception.requested_by"] = ""
+			}
+			values, derived, err := DeriveInputs(loaded, table, record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := values["exception_granted"]; got != tc.want {
+				t.Fatalf("exception_granted = %q, want %q (%+v)", got, tc.want, derived)
+			}
+		})
+	}
+
+	// The role the approval was given in has to be the one the control asks for.
+	// A control nobody could name leaves the fact open; a requester who approved
+	// their own exception refutes it whatever the role is (#8412).
+	for _, tc := range []struct {
+		name, role, required, requester, want string
+		unread                                string
+	}{
+		{"role-matches", "sales-manager", "sales-manager", "sato", "true", ""},
+		{"role-differs", "sales-clerk", "sales-manager", "sato", "false", ""},
+		{"role-empty", "", "sales-manager", "sato", "false", ""},
+		{"role-empty-without-control", "", "", "sato", "false", ""},
+		{"role-unread", "", "sales-manager", "sato", "", "approver_role"},
+		{"no-control", "sales-manager", "", "sato", "", ""},
+		{"control-unread", "sales-manager", "", "sato", "", "required_role"},
+		{"no-control-but-same-person", "sales-manager", "", "suzuki", "false", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := Record{
+				"governance.exception.approved_on":   "2026-03-15",
+				"governance.exception.approved_by":   "suzuki",
+				"governance.exception.approver_role": tc.role,
+				"governance.exception.required_role": tc.required,
+				"governance.exception.requested_by":  tc.requester,
+				"governance.exception.revoked_on":    "",
+				"governance.exception.valid_from":    "2026-04-01",
+				"governance.exception.evaluated_on":  "2026-05-01",
+			}
+			if tc.unread != "" {
+				delete(record, core.CanonicalID("governance.exception."+tc.unread))
 			}
 			values, derived, err := DeriveInputs(loaded, table, record)
 			if err != nil {
@@ -173,13 +221,15 @@ func TestDeriveInputsAgainstTheRegulationExample(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			record := Record{
-				"governance.exception.approved_on":  "2026-03-15",
-				"governance.exception.approved_by":  "suzuki",
-				"governance.exception.requested_by": "sato",
-				"governance.exception.revoked_on":   "",
-				"governance.exception.valid_from":   tc.from,
-				"governance.exception.valid_to":     tc.to,
-				"governance.exception.evaluated_on": tc.asOf,
+				"governance.exception.approved_on":   "2026-03-15",
+				"governance.exception.approved_by":   "suzuki",
+				"governance.exception.approver_role": "sales-manager",
+				"governance.exception.required_role": "sales-manager",
+				"governance.exception.requested_by":  "sato",
+				"governance.exception.revoked_on":    "",
+				"governance.exception.valid_from":    tc.from,
+				"governance.exception.valid_to":      tc.to,
+				"governance.exception.evaluated_on":  tc.asOf,
 			}
 			if tc.unread != "" {
 				delete(record, core.CanonicalID("governance.exception."+tc.unread))
