@@ -1,4 +1,3 @@
-internal/operations/plugin_plan_recheck_test.go
 package command
 
 import (
