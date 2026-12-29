@@ -12,6 +12,10 @@ start_authorities() {
         exec postgres -D "$PGDATA" -c "cluster_name=$NODE_ID"')
     directory=$(docker run --rm -d --network "$network" -p 127.0.0.1::5432 \
         -e POSTGRES_PASSWORD -e POSTGRES_DB=directory postgres:17.12-alpine)
+    if [[ ${TEI_MEMORY_VM:-} == 1 ]]; then
+        source testdata/writer-memory.sh
+        start_memory_witness
+    else
     local -a witness_args=(-c "cluster_name=$(openssl rand -hex 16)") witness_supervisor=()
     if [[ ${TEI_JOINT_VM:-} == 1 ]]; then
         witness_supervisor=(-e PGDATA=/var/lib/postgresql/data/live --label tei.physical=witness)
@@ -19,6 +23,7 @@ start_authorities() {
     fi
     witness=$(docker run --rm -d "${witness_supervisor[@]}" --network "$network" -p 127.0.0.1::5432 --network-alias writer-marker \
         -e POSTGRES_PASSWORD -e POSTGRES_DB=witness postgres:17.12-alpine "${witness_args[@]}")
+    fi
     for node in "$directory" "$standby" "$witness"; do
         for _ in {1..90}; do
             docker exec "$node" pg_isready -h 127.0.0.1 -U postgres >/dev/null && break
@@ -164,6 +169,10 @@ INSERT INTO directory_account (issuer,subject,enabled) VALUES
  ('$TEI_OIDC_ISSUER','$TEI_OIDC_EDITOR_SUB',true),('$TEI_OIDC_ISSUER','$TEI_OIDC_VIEWER_SUB',true);
 GRANT SELECT ON directory_clock,directory_account TO writer_reader;
 SQL
+    if [[ ${TEI_MEMORY_VM:-} == 1 ]]; then
+        docker exec -i "$witness" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d witness <testdata/writer-controller.sql
+        docker exec "$db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d identity -c "ALTER SYSTEM SET synchronous_standby_names='*'" -c "ALTER SYSTEM SET synchronous_commit='remote_apply'" -c "select pg_reload_conf()"
+    fi
     export TEI_WITNESS_FIXTURE="$witness" TEI_STANDBY="$standby" TEI_DIRECTORY="$directory"
     export TEI_WRITER_IDENTITY_DSN="postgres://writer_reader:$reader@$(docker port "$db" 5432/tcp)/identity?sslmode=disable"
     export TEI_WRITER_DIRECTORY_DSN="postgres://writer_reader:$reader@$(docker port "$directory" 5432/tcp)/directory?sslmode=disable"

@@ -36,23 +36,30 @@ export TEI_OIDC_EDITOR_PASSWORD TEI_OIDC_VIEWER_PASSWORD TEI_OIDC_REDIRECT_URI
 image=$(docker build --quiet ./keycloak)
 unset TEI_OIDC_ADMIN_PORT TEI_WRITER_NODE TEI_PARTITION_NODE TEI_PARTITION_PEER TEI_PARTITION_TC TEI_LIVE_MERGE TEI_AUTHORITY_PORT TEI_PERSISTENT TEI_IDENTITY_FIXTURE
 unset TEI_STANDBY TEI_DIRECTORY TEI_WRITER_IDENTITY_DSN TEI_WRITER_DIRECTORY_DSN TEI_REPLAY_DSN
-unset TEI_JOINT_VM TEI_PHYSICAL_VM TEI_DUAL_VM TEI_SILENT_VM TEI_VM TEI_PROMOTION TEI_ROLLBACK TEI_RESTORE TEI_EPOCH TEI_WRITER_WITNESS_DSN TEI_WRITER_PEER_DSN
+unset TEI_MEMORY_DIR TEI_MEMORY_VM TEI_JOINT_VM TEI_PHYSICAL_VM TEI_DUAL_VM TEI_SILENT_VM TEI_VM TEI_PROMOTION TEI_ROLLBACK TEI_RESTORE TEI_EPOCH TEI_WRITER_WITNESS_DSN TEI_WRITER_PEER_DSN
 jdbc=jdbc:postgresql://identity-db:5432/identity
-witness= standby= directory= publish=()
+memory_dir= witness= standby= directory= publish=()
 network= db= cid= peer= authority=
 cleanup() {
     if [[ -n "${TEI_WRITER_NODE:-}${TEI_PARTITION_NODE:-}" ]]; then docker unpause "$cid" >/dev/null 2>&1 || true; fi
     for id in "$directory" "$witness" "$standby" "$authority" "$peer" "$cid" "$db"; do
         if [[ -n "$id" ]]; then docker rm -fv "$id" >/dev/null 2>&1 || true; fi
     done
+    if [[ -n "$memory_dir" && -d "$memory_dir" && "$memory_dir" == /tmp/tei-witness.???????? ]]; then
+        rm -rf -- "$memory_dir"
+    fi
     if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null; fi
 }
 trap cleanup EXIT
-if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm]" >&2; exit 2; fi
+if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm]" >&2; exit 2; fi
 case "${1:-}" in
     "") cid=$(docker create --rm -p 127.0.0.1::8080 "$image" \
             start-dev --cache=local --import-realm) ;;
-    --two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm)
+    --two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm)
+        if [[ "$1" == --memory-vm ]]; then
+            export TEI_MEMORY_VM=1
+            set -- --joint-vm
+        fi
         if [[ "$1" == --joint-vm ]]; then
             export TEI_JOINT_VM=1
             set -- --physical-vm
@@ -194,7 +201,7 @@ PY
             authority=$(create_node management-fixture)
         fi
         unset POSTGRES_PASSWORD ;;
-    *) echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm]" >&2; exit 2 ;;
 esac
 # Stream a per-run realm into the disposable container. Never write credentials
 # to the checkout or pass them on the Docker command line.

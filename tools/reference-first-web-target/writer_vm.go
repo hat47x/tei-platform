@@ -11,6 +11,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"tei/tools/reference-first-web-target/vmfence"
@@ -27,6 +28,25 @@ func guardWriterVM(next http.Handler, auth *writerAuthority, issuer string) http
 }
 
 func (auth *writerAuthority) incarnation(ctx context.Context, issuer string) string {
+	pair := auth.admittedPair(ctx, issuer)
+	if pair == "" || auth.peer == "" || auth.peer == auth.identity || auth.peer == auth.witness {
+		return ""
+	}
+	// The independent physical standby must retain the last synchronously
+	// applied cut outside the primary, witness and controller restore domain.
+	id, _, valid := strings.Cut(pair, "/")
+	if !valid {
+		return ""
+	}
+	var ok bool
+	if !authorityRead(ctx, auth.peer, `SELECT pg_is_in_recovery() AND incarnation=$2::uuid
+ FROM public.writer_incarnation WHERE issuer=$1`, &ok, issuer, id) || !ok {
+		return ""
+	}
+	return pair
+}
+
+func (auth *writerAuthority) admittedPair(ctx context.Context, issuer string) string {
 	id := auth.localIncarnation(ctx, issuer)
 	if id == "" || auth.witness == "" || auth.witness == auth.identity {
 		return ""
@@ -96,11 +116,12 @@ func runWriterGate(ctx context.Context, args []string) error {
 	target, bad := url.Parse(*upstream)
 	dsn := os.Getenv("TEI_WRITER_IDENTITY_DSN")
 	witness := os.Getenv("TEI_WRITER_WITNESS_DSN")
-	if err != nil || host != "127.0.0.1" || fs.NArg() != 0 || dsn == "" || witness == "" || witness == dsn || !browserURL(*issuer, true) ||
+	peer := os.Getenv("TEI_WRITER_PEER_DSN")
+	if err != nil || host != "127.0.0.1" || fs.NArg() != 0 || dsn == "" || witness == "" || witness == dsn || peer == "" || peer == dsn || peer == witness || !browserURL(*issuer, true) ||
 		bad != nil || !browserURL(*upstream, false) || target.Scheme != "http" || target.Hostname() != "127.0.0.1" || target.Port() == "" || target.Host == *addr {
 		return errors.New("expected fixed identity endpoint, issuer and distinct private loopback tunnel")
 	}
-	handler := guardWriterVM(writerGateProxy(target), &writerAuthority{identity: dsn, witness: witness}, *issuer)
+	handler := guardWriterVM(writerGateProxy(target), &writerAuthority{identity: dsn, witness: witness, peer: peer}, *issuer)
 	srv := &http.Server{Addr: *addr, Handler: handler, ReadTimeout: 15 * time.Second, WriteTimeout: 50 * time.Second, IdleTimeout: time.Minute}
 	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
 	defer stop()

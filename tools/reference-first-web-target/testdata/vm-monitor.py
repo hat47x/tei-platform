@@ -3,7 +3,10 @@ import json
 import socket
 import sys
 
-directory, action = sys.argv[1:]
+directory, action, *tags = sys.argv[1:]
+if tags not in ([],["before"],["latest"]):
+    raise ValueError("unexpected image")
+tag = tags[0] if tags else "before"
 if action not in ("savevm", "loadvm", "quit"):
     raise ValueError("unexpected action")
 with socket.socket(socket.AF_UNIX) as sock:
@@ -24,7 +27,7 @@ with socket.socket(socket.AF_UNIX) as sock:
     if action == "quit":
         execute("quit")
         sys.exit(0)
-    if execute("human-monitor-command", **{"command-line": action + " before"}):
+    if execute("human-monitor-command", **{"command-line": action + " " + tag}):
         raise RuntimeError("snapshot command failed")
     if not execute("query-status")["running"]:
         raise RuntimeError("guest not running")

@@ -21,6 +21,23 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 	if db == "identity" {
 		key = "TEI_IDENTITY_FIXTURE"
 	}
+	if db == "witness" && os.Getenv("TEI_MEMORY_VM") == "1" {
+		tag := "before"
+		if name == "latest" {
+			tag = "latest"
+		} else if name != "prior" {
+			t.Fatal("unknown memory image")
+		}
+		action := "savevm"
+		if load {
+			action = "loadvm"
+		}
+		if exec.CommandContext(t.Context(), "python3", "testdata/vm-monitor.py", os.Getenv("TEI_MEMORY_DIR"), action, tag).Run() != nil {
+			t.Fatalf("witness %s %s failed", action, tag)
+		}
+		t.Logf("witness QEMU %s %s", action, tag)
+		return
+	}
 	joint := db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
 	if joint || (db == "identity" && os.Getenv("TEI_PHYSICAL_VM") == "1") {
 		if joint {
@@ -116,10 +133,24 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	boot := func() string {
 		return fixtureSQL(t, "TEI_WITNESS_FIXTURE", "witness", "select boot,boot=current_setting('cluster_name'),started=pg_postmaster_start_time() from writer_boot")
 	}
+	memory := os.Getenv("TEI_MEMORY_VM") == "1"
+	control := func() string {
+		return fixtureSQL(t, "TEI_WITNESS_FIXTURE", "witness", "select pid,backend_start,pg_postmaster_start_time(),application_name from controller_state")
+	}
+	peerCut := func() string {
+		return fixtureSQL(t, "TEI_STANDBY", "identity", "select cut_number,incarnation from writer_incarnation where pg_is_in_recovery()")
+	}
+	var early, late string
 	var baseline, retained, approved, beforeCheckpoint string
 	if joint {
 		approved = boot()
 		beforeCheckpoint = checkpoint()
+		if memory {
+			early = control()
+			if !strings.HasSuffix(early, "|approved:"+strings.Replace(beforeCheckpoint, "|", ":", 1)) || peerCut() != beforeCheckpoint {
+				t.Fatal("missing pre-cut controller or standby")
+			}
+		}
 		if !strings.HasSuffix(approved, "|t|t") || p.authorities.primary.incarnation(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) == "" {
 			t.Fatal("no admitted witness before backup")
 		}
@@ -159,6 +190,14 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		cut = anchor()
 		if physical {
 			retained = checkpoint()
+			if memory {
+				standbyAt(t, false)
+				late = control()
+				if !strings.HasSuffix(late, "|approved:"+strings.Replace(retained, "|", ":", 1)) || strings.Split(early, "|approved:")[0] != strings.Split(late, "|approved:")[0] || peerCut() != retained || fixtureSQL(t, "TEI_IDENTITY_FIXTURE", "identity", "select current_setting('synchronous_commit'),sync_state from pg_stat_replication") != "remote_apply|sync" {
+					t.Fatal("expected synchronous disabled cut and same controller")
+				}
+				t.Log("memory: same controller advanced, synchronous standby applied disabled cut")
+			}
 			if !strings.HasSuffix(retained, "|"+strings.Split(cut, "|")[1]) {
 				t.Fatal("missing committed external checkpoint")
 			}
@@ -223,10 +262,17 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 							t.Fatal("old primary alone must appear valid")
 						}
 						if joint {
-							if boot() != strings.TrimSuffix(approved, "|t|t")+"|f|f" || beforeCheckpoint != fmt.Sprintf("%d|%s", row, strings.Split(original, "|")[1]) {
+							if memory {
+								if early != control() || boot() != approved || peerCut() != retained || p.authorities.primary.admittedPair(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) == "" {
+									t.Fatal("missing simultaneous memory rollback or retained standby")
+								}
+								t.Logf("memory: same postmaster and controller PID/start, old pair admitted, row=%d sequence=%d witness=%d controller=%d standby=%d", row, high, row, row, outside)
+							} else if boot() != strings.TrimSuffix(approved, "|t|t")+"|f|f" || beforeCheckpoint != fmt.Sprintf("%d|%s", row, strings.Split(original, "|")[1]) {
 								t.Fatal("restored cut or approval not reproduced")
 							}
-							t.Logf("joint: row=%d sequence=%d witness=%d disabled=%d, both old identifiers match, boot and start differ", row, high, row, outside)
+							if !memory {
+								t.Logf("joint: row=%d sequence=%d witness=%d disabled=%d, both old identifiers match, boot and start differ", row, high, row, outside)
+							}
 						} else {
 							t.Logf("physical: old primary alone matches, row=%d sequence=%d independent=%d", row, high, outside)
 						}
@@ -302,7 +348,12 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	if directorySQL(t, row) != disabled || directorySQL(t, clock) != current || witness() != current || !sealMatch("") || !sealMatch(subject) {
 		t.Fatal("recovery did not restore disabled state")
 	}
-	if joint {
+	if memory {
+		if control() != late || boot() != approved || peerCut() != checkpoint() || checkpoint() != retained || anchor() != cut || p.authorities.primary.incarnation(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) == "" {
+			t.Fatal("unverified recovered cut")
+		}
+		t.Log("memory: recovered disabled controller and postmaster match retained standby")
+	} else if joint {
 		// Test controller retained the disabled cut independently of both images.
 		// Never derive approval from agreement between the two restored copies.
 		if checkpoint() != retained || anchor() != cut || boot() != strings.TrimSuffix(approved, "|t|t")+"|f|f" || p.authorities.primary.incarnation(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) != "" {

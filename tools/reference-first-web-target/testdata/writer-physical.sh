@@ -41,7 +41,25 @@ docker exec -u postgres "$db" sh -ec '
     pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null
     test ! -f "$PGDATA/postmaster.pid"
 '
-if [[ $label == isolated && "$1" == rewind ]]; then docker pause "$standby" >/dev/null; fi
+if [[ $label == isolated && "$1" == rewind ]]; then
+    if [[ ${TEI_MEMORY_VM:-} == 1 ]]; then
+        # Keep the standby readable but detach its WAL receiver from the old image.
+        docker exec -u postgres "$standby" sh -ec '
+            cd "$PGDATA"
+            test ! -e saved.auto
+            cp postgresql.auto.conf saved.auto
+            printf "primary_conninfo = \047\047\n" >>postgresql.auto.conf
+            pg_ctl reload
+        '
+        for _ in {1..60}; do
+            [[ $(docker exec -u postgres "$standby" psql -XAt -d identity -c "select count(*) from pg_stat_wal_receiver") == 0 ]] && break
+            sleep 1
+        done
+        [[ $(docker exec -u postgres "$standby" psql -XAt -d identity -c "select length(current_setting('primary_conninfo'))") == 0 ]]
+    else
+        docker pause "$standby" >/dev/null
+    fi
+fi
 docker exec -u postgres "$db" sh -ec '
     cd /var/lib/postgresql/data
     umask 077
@@ -64,4 +82,10 @@ docker exec -u postgres "$db" sh -ec '
     esac
     pg_ctl -D "$PGDATA" -o "-c cluster_name=$2" -l /tmp/fixture-restart.log -w start >/dev/null
 ' sh "$1" "$node"
-if [[ $label == isolated && "$1" == recover ]]; then docker unpause "$standby" >/dev/null; fi
+if [[ $label == isolated && "$1" == recover ]]; then
+    if [[ ${TEI_MEMORY_VM:-} == 1 ]]; then
+        docker exec -u postgres "$standby" sh -ec 'cd "$PGDATA"; mv saved.auto postgresql.auto.conf; pg_ctl reload'
+    else
+        docker unpause "$standby" >/dev/null
+    fi
+fi
