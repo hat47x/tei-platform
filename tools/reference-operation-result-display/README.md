@@ -101,6 +101,11 @@ as an unknown result until it is listed. The generated screen applies the same
 rules and also reads a non-string `status`/`code`/`conflict` as unknown; the
 shared table `testdata/declared_update_answers.json` holds both to them.
 
+The list of refusals that stay rejected on a 5xx is the update route's. The
+generated create route keeps only `ENVIRONMENT_PREREQUISITE_MISMATCH`: a create
+answered `503 TARGET_PERMISSION_UNAVAILABLE` or `503 RECEIPT_UNAVAILABLE` is
+`502 HOST_OUTCOME_UNKNOWN`, the answer it gave before the update listed those two.
+
 One difference is deliberate. A browser may repeat a POST when a reused
 connection closes before the answer, and the page then sees only the second
 answer. So the generated screen keeps the category, but shows the write as
@@ -114,11 +119,14 @@ committed), then answers the browser `421 Misdirected Request` with
 `Connection: close`. Chromium's transport transparently retries the POST once;
 the page script still makes one POST fetch call. A Host
 `403 COMMAND_UNAUTHORIZED` on that retry reaches the page as `known-rejection`
-with write `not-established`; a Host `503 TARGET_PERMISSION_UNAVAILABLE` is
-mapped by the generated route to its `502 HOST_OUTCOME_UNKNOWN` and displayed
-as `outcome-unknown`. Neither says that the first attempt wrote nothing, and
-both refuse a resend. The test observes two POSTs at the HTTP hop, the two
-Host answers above, and the DB row written exactly once.
+with write `not-established`, and so does a Host
+`503 TARGET_PERMISSION_UNAVAILABLE`: the Host says it refused the retry before
+the change. A `503` that does not say so (no body, an unlisted code, or a
+conflict beside the code) is mapped by the generated route to its
+`502 HOST_OUTCOME_UNKNOWN` and displayed as `outcome-unknown`. None of these
+says that the first attempt wrote nothing, and all refuse a resend. The test
+observes two POSTs at the HTTP hop, the Host's answers above (for the last, a
+`503` without a body), and the DB row written exactly once.
 
 When the separate GET after an applied answer succeeds and still carries the
 generated screen for the same complete key, the page shows that reread instead

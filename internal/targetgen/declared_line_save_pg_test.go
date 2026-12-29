@@ -423,9 +423,9 @@ func snapshotLines(t *testing.T, db *sql.DB) []string {
 	return out
 }
 
-func startDeclaredApp(t *testing.T, root, hostURL string) string {
+func startDeclaredApp(t *testing.T, root, hostURL string, writer ...string) string {
 	t.Helper()
-	app, err := targetgen.Generate(targetgen.Options{Root: root, ReaderID: "sales_core/sales_core.order_line/find_by_order/sql/postgres", OperationID: "order_entry.update.sales.order_line"})
+	app, err := targetgen.Generate(targetgen.Options{Root: root, ReaderID: "sales_core/sales_core.order_line/find_by_order/sql/postgres", OperationID: "order_entry.update.sales.order_line", Writer: strings.Join(writer, "")})
 	if err != nil {
 		t.Fatalf("generate the application: %v", err)
 	}
