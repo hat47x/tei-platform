@@ -225,6 +225,65 @@ test("a form is not shown again while its save is in flight; after the answer it
   assert.equal(form.saveHeld, true, "the old form stays held");
 });
 
+test("a save is not started while the form is being read", async () => {
+  const {h, form} = await saveForm();
+  const viewForm = h.element("view-operation-form");
+  // Begin showing the form again; the read has not answered yet.
+  const reading = viewForm.emit("click")[0];
+  assert.equal(h.calls.length, 2);
+  assert.equal(h.calls[1].method, "main.StudioBridge.ViewOperationForm");
+  form.emit("submit", {preventDefault() {}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.calls.length, 2, "no save while the display read is pending");
+  assert.equal(form.saveHeld, undefined, "the save did not start");
+  h.calls[1].resolve(success(plan()));
+  await reading;
+  assert.notEqual(h.form(), form, "the read's answer is shown after the read");
+  assert.equal(viewForm.disabled, false);
+});
+
+test("two forms on one screen keep the lane held until both saves answer", async () => {
+  const h = await boot();
+  const shown = h.element("view-application-screen").emit("click")[0];
+  assert.equal(h.calls[0].method, "main.StudioBridge.ViewApplicationScreen");
+  const formA = {...plan(), target: "sales.course"};
+  const formB = {...plan(), operation: "roster.save_collection.school.course2", target: "sales.course"};
+  const raw = {
+    application: "order_entry", effect: "read-only", navigation: [], unplaced: [],
+    authorityLimits: ["screen-is-composed-from-operation-forms-only", "screen-is-not-execution-authority", "placement-does-not-create-an-operation"],
+    screens: [{target: "sales.course", kind: "collection", title: "enrol", operations: [
+      {id: formA.operation, kind: "save_collection", binding: "roster.course_roster", form: formA},
+      {id: formB.operation, kind: "save_collection", binding: "roster.course_roster2", form: formB},
+    ]}],
+  };
+  h.calls[0].resolve(success(raw));
+  await shown;
+  const forms = [];
+  const walk = node => {
+    if (!node) return;
+    if (node.tag === "form") forms.push(node);
+    for (const child of node.children || []) walk(child);
+  };
+  for (const child of h.element("operations-output").children) walk(child);
+  assert.equal(forms.length, 2, "both forms are shown");
+  forms[0].emit("submit", {preventDefault() {}});
+  forms[1].emit("submit", {preventDefault() {}});
+  assert.equal(h.calls.length, 3, "each form sends its own operation");
+  const viewForm = h.element("view-operation-form");
+  assert.equal(viewForm.disabled, true, "the lane is held while the saves run");
+  // The second form's answer arrives first; the first form's save still runs.
+  h.calls[2].resolve(success({operation: formB.operation, binding: "roster.course_roster2", outcome: "saved"}));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(viewForm.disabled, true, "the first answer does not release the lane");
+  assert.equal(h.calls.length, 3, "the lane is not shown again while a save still runs");
+  h.calls[1].resolve(success({operation: formA.operation, binding: "roster.course_roster", outcome: "saved"}));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(viewForm.disabled, false, "the lane is released after both answers");
+  const said = forms.map(form => form.querySelector("[data-execute-result]").textContent);
+  assert.ok(said[0].includes("roster.course_roster"), "the first form keeps its answer: " + said[0]);
+  assert.ok(said[1].includes("roster.course_roster2"), "the second form keeps its answer: " + said[1]);
+});
+
 test("text the declared type cannot hold is kept out, and only a changed value can be saved after it", async () => {
   const raw = plan();
   raw.fields[0].typing = "^[0-9\u{1F600}]{0,2}$";

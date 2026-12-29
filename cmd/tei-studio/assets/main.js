@@ -45,10 +45,11 @@ const operationsState = document.querySelector("#operations-state");
 const operationsOutput = document.querySelector("#operations-output");
 const operationLaneScope = createPreviewScope();
 let operationLaneBusy = false;
-// A save whose answer has not arrived yet keeps the operation lane from
-// rendering another form. Showing the form again while it runs would put an
-// enabled form beside the held one, so the same operation could be sent twice.
-let derivedOperationInFlight = false;
+// Saves whose answers have not arrived yet keep the operation lane from
+// rendering another form. Showing the form again while they run would put an
+// enabled form beside the held ones, so the same operation could be sent twice.
+// The lane stays held until the last answer, not the first.
+let derivedOperationsInFlight = 0;
 
 function display(label, response) {
   state.textContent = response.ok ? label + "：Operation応答（診断の有無は結果を参照）"
@@ -212,7 +213,7 @@ function updateOperationButtons() {
 // carry, and a projection whose plan reports a problem is shown as a problem
 // instead of being rendered as if it were complete.
 function updateOperationsButtons() {
-  const disabled = !selectedID() || operationLaneBusy || derivedOperationInFlight;
+  const disabled = !selectedID() || operationLaneBusy || derivedOperationsInFlight > 0;
   viewOperationSurfaceButton.disabled = disabled;
   viewApplicationScreenButton.disabled = disabled;
   viewOperationFormButton.disabled = disabled || !operationIDInput.value.trim();
@@ -590,6 +591,10 @@ async function runDerivedOperation(output, plan, form) {
   // A disabled button does not stop requestSubmit(), so the form itself refuses
   // a second send while one is running or its result is unknown.
   if (form.saveHeld) return;
+  // A display request still being read keeps the old form on screen. A save
+  // started from it would be interrupted when the read's answer replaces the
+  // form and its result, so the lane waits for the read to finish first.
+  if (operationLaneBusy) return;
   const inputs = {};
   for (const input of form.querySelectorAll("input[data-attribute]")) {
     inputs[input.getAttribute("data-attribute")] = input.value;
@@ -639,7 +644,7 @@ async function runDerivedOperation(output, plan, form) {
   if (button) button.disabled = true;
   if (result) result.textContent = "実行中…";
 
-  derivedOperationInFlight = true;
+  derivedOperationsInFlight += 1;
   updateOperationsButtons();
   let response;
   try {
@@ -651,7 +656,7 @@ async function runDerivedOperation(output, plan, form) {
       inputs,
     );
   } finally {
-    derivedOperationInFlight = false;
+    derivedOperationsInFlight -= 1;
     updateOperationsButtons();
   }
   const planned = planDerivedRun(response);
@@ -726,7 +731,7 @@ async function callOperation(methodName, ...args) {
 }
 async function runOperations(label, action, plan) {
   const id = selectedID();
-  if (!id || operationLaneBusy || derivedOperationInFlight) return;
+  if (!id || operationLaneBusy || derivedOperationsInFlight > 0) return;
   operationLaneBusy = true;
   updateOperationsButtons();
   operationsState.textContent = "実行中…";
