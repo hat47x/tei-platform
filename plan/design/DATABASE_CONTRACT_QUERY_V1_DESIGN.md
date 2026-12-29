@@ -79,7 +79,7 @@ contract-query-sql-realization {
 
 省略できることは、signatureの入力に一度だけ書きます（`input to type std.date optional`）。実現の対応には繰り返しません。
 
-`optional`が保証するのは、呼ぶ側が省略できることと、生成アプリ（画面、`/read`、`-read`）が指定なし・空欄をNULLとして実現へ渡すことまでです。NULLのときに「その条件で絞り込まない」ことは、SQLやcallableが満たす業務上の約束で、TEIは検査しません。期待する行を別に用意して試験します。
+`optional`を書いた入力は、実現へNULLを渡せます。生成アプリ（画面、`/read`、`-read`）は、指定なし・空欄をNULLにします。製品の実行経路（`MapRuntimeParameters`）は今も全入力のkeyを要求し、省略ではなく明示のNULLだけを受け付けます（欠落とNULLを混ぜない。[入力不在と明示NULL](DATABASE_QUERY_INPUT_NULLABILITY_2026-10.md) §10）。NULLのときに「その条件で絞り込まない」ことは、SQLやcallableが満たす業務上の約束で、TEIは検査しません。期待する行を別に用意して試験します。
 
 ### 方言SQLの書き方（PostgreSQL）
 
