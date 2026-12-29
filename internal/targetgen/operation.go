@@ -267,19 +267,50 @@ func suffixOperationSource(source, suffix string) []byte {
 }
 
 // createOperationHandlerSource is the update's route without what only an update
-// has (key, changeable inputs, read state, revision): the one attempt and the
-// reading of the Host's answer stay the same text.
+// has (key, changeable inputs, read state, revision, lookup): the one attempt and
+// the reading of the Host's answer stay the same text.
 var createOperationHandlerSource = func() string {
-	head, rest, _ := strings.Cut(operationHandlerSource, "\tallowed := map[string]bool{")
-	const send = "\tpayload, err := json.Marshal(body)\n"
-	_, tail, found := strings.Cut(rest, send)
-	if !found {
+	head, _, found := strings.Cut(operationHandlerSource, "func operationHandler(w")
+	_, forward, sends := strings.Cut(operationHandlerSource, "func forwardOperation(")
+	if !found || !sends {
 		panic("the declared update route has no part that sends the request")
 	}
-	return mustReplaceOnce(head+send+tail,
-		"\tif r.Method != http.MethodPost {\n\t\tw.Header().Set(\"Allow\", http.MethodPost)\n",
-		"\tif r.Method == http.MethodGet {\n\t\toperationPage(w, r)\n\t\treturn\n\t}\n\tif r.Method != http.MethodPost {\n\t\tw.Header().Set(\"Allow\", \"GET, POST\")\n") + operationPageSource
+	head = mustReplaceOnce(head, `		if opResumable {
+			mux.HandleFunc(opRoute+"/result", func(w http.ResponseWriter, r *http.Request) {
+				operationHandlerFor(w, r, true)
+			})
+		}
+`, "")
+	forward = mustReplaceOnce(forward, `	revision, _ := json.Marshal(opRevision)
+	body["workspaceRevision"] = revision
+`, "")
+	return head + createHandlerSource + "func forwardOperation(" + forward + operationPageSource
 }()
+
+const createHandlerSource = `func operationHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		operationPage(w, r)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, POST")
+		answer(w, http.StatusMethodNotAllowed, operationAnswer{Status: "rejected", Code: "METHOD_NOT_ALLOWED"})
+		return
+	}
+	host := strings.TrimRight(os.Getenv("TEI_TARGET_HOST_URL"), "/")
+	if host == "" {
+		answer(w, http.StatusServiceUnavailable, operationAnswer{Status: "rejected", Code: "HOST_NOT_CONFIGURED", Message: "no Host authenticates and authorizes the change, so no write starts"})
+		return
+	}
+	var body map[string]json.RawMessage
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
+		answer(w, http.StatusBadRequest, operationAnswer{Status: "rejected", Code: "INVALID_REQUEST", Message: err.Error()})
+		return
+	}
+	forwardOperation(w, r, host, opRoute, "", false, body)
+}
+
+`
 
 const operationPageSource = `
 // operationPage relays the Host's entry page, with the cookie that lets the page
