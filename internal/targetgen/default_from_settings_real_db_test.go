@@ -517,10 +517,35 @@ func defaultFromOptionalBound(t *testing.T) {
 			t.Fatalf("%s: R-701 expected %t, got %d: %s", tc.path, tc.upperRows, status, page)
 		}
 	}
-	for _, path := range []string{"/read?from=" + defaultFromBeforeDay + "&to=", "/read?from=" + defaultFromBeforeDay} {
-		if body, status := getScreen(t, "http://"+addr+path); status != http.StatusOK {
-			t.Fatalf("%s answered %d: %s", path, status, body)
-		}
+	read := func(query string) (string, int) { return getScreen(t, "http://"+addr+"/read?"+query) }
+	lower := "from=" + defaultFromBeforeDay
+	omitted, omittedStatus := read(lower)
+	blank, blankStatus := read(lower + "&to=")
+	bounded, boundedStatus := read(lower + "&to=" + defaultFromBoundaryDay)
+	if omittedStatus != http.StatusOK || blankStatus != http.StatusOK || boundedStatus != http.StatusOK ||
+		omitted != blank || omitted == bounded {
+		t.Fatalf("/read: omitted %d %q, blank %d %q, stated %d %q", omittedStatus, omitted, blankStatus, blank, boundedStatus, bounded)
+	}
+	if body, status := read("to=" + defaultFromBoundaryDay); status == http.StatusOK {
+		t.Fatalf("/read accepted a missing required input: %s", body)
+	}
+
+	// The command line goes through the same reading function.
+	binary := defaultFromBinary(t, app)
+	cli := func(pairs ...string) (string, error) {
+		run := exec.Command(binary, append([]string{"-read"}, pairs...)...)
+		run.Env = append(os.Environ(), "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+		output, err := run.Output()
+		return string(output), err
+	}
+	cliOmitted, errOmitted := cli(lower)
+	cliBlank, errBlank := cli(lower, "to=")
+	cliBounded, errBounded := cli(lower, "to="+defaultFromBoundaryDay)
+	if errOmitted != nil || errBlank != nil || errBounded != nil || cliOmitted != cliBlank || cliOmitted == cliBounded {
+		t.Fatalf("-read: omitted %q %v, blank %q %v, stated %q %v", cliOmitted, errOmitted, cliBlank, errBlank, cliBounded, errBounded)
+	}
+	if output, err := cli("to=" + defaultFromBoundaryDay); err == nil {
+		t.Fatalf("-read accepted a missing required input: %s", output)
 	}
 }
 

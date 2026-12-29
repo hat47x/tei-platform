@@ -77,7 +77,9 @@ contract-query-sql-realization {
 
 ### 省略できる入力
 
-省略できることは、signatureの入力に一度だけ書きます（`input to type std.date optional`）。実現の対応には繰り返しません。意味はDBに依らず、「呼ぶ側が指定しなければ、その条件で絞り込まない」です。生成アプリは、空欄も指定なしとして扱い、NULLを渡します。
+省略できることは、signatureの入力に一度だけ書きます（`input to type std.date optional`）。実現の対応には繰り返しません。
+
+`optional`が保証するのは、呼ぶ側が省略できることと、生成アプリ（画面、`/read`、`-read`）が指定なし・空欄をNULLとして実現へ渡すことまでです。NULLのときに「その条件で絞り込まない」ことは、SQLやcallableが満たす業務上の約束で、TEIは検査しません。期待する行を別に用意して試験します。
 
 ### 方言SQLの書き方（PostgreSQL）
 
