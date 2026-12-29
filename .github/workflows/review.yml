@@ -13,6 +13,6 @@ jobs:
       - shell: bash
         run: |
           set +e
-          git show origin/review/02-7154-20261224:outcome/r6076_compat_test.go > internal/database/reconcile/r6076_compat_test.go
-          go test -count=1 -v -run '^TestReview6076' ./internal/database/reconcile >/tmp/t 2>&1; echo "count TEST exit=$?"
+          git show origin/review/02-7154-20261224:outcome/r2482_index_test.go > internal/workspace/r2482_index_test.go
+          go test -count=1 -v -run '^TestReview2482' ./internal/workspace >/tmp/t 2>&1; echo "count TEST exit=$?"
           grep -E 'SAYS|FAIL|_test.go' /tmp/t | sed 's/^ */count /' | cut -c1-600
