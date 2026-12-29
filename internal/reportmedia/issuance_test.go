@@ -222,3 +222,47 @@ func TestLatestIgnoresRedeliveryAndReadsTheOffset(t *testing.T) {
 	add(reportmedia.IssuanceRedelivery, "a", "2026-12-06T03:00:00Z", &first)
 	inForce(revised)
 }
+
+// One moment that is not RFC 3339 cannot be placed among instants, so the chain
+// does not pick a winner that would depend on the order of its records.
+func TestLatestDoesNotOrderMixedMoments(t *testing.T) {
+	var issuances []reportmedia.Issuance
+	for _, at := range []string{"2026-12-06T10:30:00+09:00", "2026-12-06T02:00:00Z", "2026-12-06T06:00:00"} {
+		issuance, err := reportmedia.NewIssuance(reportmedia.IssuanceInitial, "sales.monthly-invoice", "pdf", []byte("a"), at, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		issuances = append(issuances, issuance)
+	}
+	a, b, c := issuances[0], issuances[1], issuances[2]
+	for _, order := range [][]reportmedia.Issuance{{a, b, c}, {a, c, b}, {b, a, c}, {b, c, a}, {c, a, b}, {c, b, a}} {
+		chain := reportmedia.IssuanceChain{Report: "sales.monthly-invoice", Issues: order}
+		if latest, ok := chain.Latest("pdf"); ok {
+			t.Fatalf("mixed moments were ordered: %s", latest.IssuedAt)
+		}
+		if got, ok := chain.ByID(c.ID); !ok || got != c {
+			t.Fatalf("by id = %+v ok=%v", got, ok)
+		}
+	}
+	// Records that are all in the older form keep being ordered as text.
+	older := reportmedia.IssuanceChain{Issues: []reportmedia.Issuance{c}}
+	if latest, ok := older.Latest("pdf"); !ok || latest.ID != c.ID {
+		t.Fatalf("older form = %+v ok=%v", latest, ok)
+	}
+}
+
+// Two issues at one instant: the one recorded later is in force.
+func TestLatestTakesTheLaterRecordAtOneInstant(t *testing.T) {
+	first, err := reportmedia.NewIssuance(reportmedia.IssuanceInitial, "sales.monthly-invoice", "pdf", []byte("a"), "2026-12-06T02:00:00Z", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := reportmedia.NewIssuance(reportmedia.IssuanceRevision, "sales.monthly-invoice", "pdf", []byte("b"), "2026-12-06T11:00:00+09:00", &first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain := reportmedia.IssuanceChain{Issues: []reportmedia.Issuance{first, second}}
+	if latest, ok := chain.Latest("pdf"); !ok || latest.ID != second.ID {
+		t.Fatalf("latest = %+v ok=%v", latest, ok)
+	}
+}

@@ -199,33 +199,33 @@ func (c *IssuanceChain) Append(issuance Issuance) error {
 }
 
 // Latest returns the issuance that is currently in force for a medium, and
-// whether one exists. A report issued as XLSX and as PDF has one in force for
-// each; the chain does not answer for the other. A redelivery hands an issue
-// over again, so it never changes which one is in force.
+// whether one can be told. A report issued as XLSX and as PDF has one in force
+// for each; the chain does not answer for the other. A redelivery hands an
+// issue over again, so it never changes which one is in force.
+//
+// Moments are compared as instants, so an offset does not reorder them, and the
+// later record wins at one instant. Records that are all in another form keep
+// being compared as text. A mix of the two has no order that holds across the
+// chain, so it is not answered.
 func (c IssuanceChain) Latest(media string) (Issuance, bool) {
 	var latest Issuance
-	found := false
+	var latestAt time.Time
+	found, instants := false, false
 	for _, issuance := range c.Issues {
 		if issuance.Media != media || issuance.Kind == IssuanceRedelivery {
 			continue
 		}
-		if !found || !issuedBefore(issuance.IssuedAt, latest.IssuedAt) {
-			latest = issuance
-			found = true
+		at, err := time.Parse(time.RFC3339, issuance.IssuedAt)
+		isInstant := err == nil
+		if found && isInstant != instants {
+			return Issuance{}, false
+		}
+		older := isInstant && at.Before(latestAt) || !isInstant && issuance.IssuedAt < latest.IssuedAt
+		if !found || !older {
+			latest, latestAt, found, instants = issuance, at, true, isInstant
 		}
 	}
 	return latest, found
-}
-
-// issuedBefore compares two moments of issue as instants, so an offset does not
-// reorder them. A moment that is not RFC 3339 is compared as text.
-func issuedBefore(a, b string) bool {
-	at, errA := time.Parse(time.RFC3339, a)
-	bt, errB := time.Parse(time.RFC3339, b)
-	if errA != nil || errB != nil {
-		return a < b
-	}
-	return at.Before(bt)
 }
 
 // ByID returns one recorded issuance.
