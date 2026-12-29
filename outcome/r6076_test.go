@@ -13,7 +13,7 @@ func TestReview6076OlderBinary(t *testing.T) {
 		ws := l5SQLiteWorkspace(t)
 		os.WriteFile(filepath.Join(ws, "applications", "order-entry", "queries", "recent_orders.sql"), []byte("SELECT o.order_id, o.customer_id, o.ordered_at, o.status, o.total_amount FROM orders AS o WHERE o.ordered_at >= :from ORDER BY o.ordered_at DESC\n"), 0o644)
 		m := filepath.Join(ws, "databases", "sales-core", "migrations")
-		l5WriteMigration(t, m, l5MigrationID, `CREATE TABLE orders (order_id INTEGER PRIMARY KEY, customer_id INTEGER, ordered_at TEXT, status TEXT, total_amount INTEGER);`)
+		l5WriteMigration(t, m, l5MigrationID, `CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, amount INTEGER, currency TEXT, created_at TEXT);`)
 		if later != "" {
 			l5WriteMigration(t, m, "20261211_002", later)
 		}
@@ -22,8 +22,8 @@ func TestReview6076OlderBinary(t *testing.T) {
 	old := l5Build(t, workspace(""))
 	for _, c := range []struct{ name, later, data string }{
 		{"no newer version", "", ""},
-		{"new value, columns kept", `ALTER TABLE orders ADD COLUMN note TEXT;`, `UPDATE orders SET status = 'held'`},
-		{"column renamed", `ALTER TABLE orders RENAME COLUMN total_amount TO total;`, ""},
+		{"new value, columns kept", `ALTER TABLE orders ADD COLUMN note TEXT;`, `UPDATE orders SET currency = 'POINT'`},
+		{"column renamed", `ALTER TABLE orders RENAME COLUMN amount TO total;`, ""},
 	} {
 		dsn := filepath.Join(t.TempDir(), "app.db")
 		say := func(step, bin string, args ...string) {
@@ -31,7 +31,7 @@ func TestReview6076OlderBinary(t *testing.T) {
 			t.Logf("SAYS %s | %s | ok=%v | %s", c.name, step, err == nil, strings.Join(strings.Fields(out), " "))
 		}
 		say("old migrate", old, "migrate")
-		l5Exec(t, dsn, "INSERT INTO orders VALUES (1, 1, '2026-12-29', 'open', 10)")
+		l5Exec(t, dsn, "INSERT INTO orders VALUES (1, 1, 10, 'JPY', '2026-12-29')")
 		if c.later != "" {
 			say("new migrate", l5Build(t, workspace(c.later)), "migrate", "--allow-destructive", "20261211_002")
 		}
