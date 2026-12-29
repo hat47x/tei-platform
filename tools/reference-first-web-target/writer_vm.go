@@ -32,19 +32,25 @@ func (auth *writerAuthority) incarnation(ctx context.Context, issuer string) str
 	if pair == "" || auth.peer == "" || auth.peer == auth.identity || auth.peer == auth.witness {
 		return ""
 	}
-	// The independent physical standby must retain the last synchronously
-	// applied cut outside the primary, witness and controller restore domain.
-	id, _, valid := strings.Cut(pair, "/")
-	if !valid {
+	// A physical restore can rewind every stored cut, including the standby.
+	// Also require its live postmaster to be the explicitly admitted one.
+	id, rest, valid := strings.Cut(pair, "/")
+	_, expected, bound := strings.Cut(rest, "/")
+	if !valid || !bound || expected == "" {
 		return ""
 	}
-	var ok bool
-	if !authorityRead(ctx, auth.peer, `SELECT pg_is_in_recovery() AND incarnation=$2::uuid
- FROM public.writer_incarnation WHERE issuer=$1`, &ok, issuer, id) || !ok {
+	var live string
+	if !authorityRead(ctx, auth.peer, `SELECT `+standbyBootSQL+`
+ FROM public.writer_incarnation WHERE issuer=$1 AND pg_is_in_recovery()
+ AND incarnation=$2::uuid`, &live, issuer, id) || live != expected {
 		return ""
 	}
 	return pair
 }
+
+// cluster_name is a fresh launch nonce supplied outside PGDATA. Time alone
+// is insufficient: a guest clock can also move backwards.
+const standbyBootSQL = `current_setting('cluster_name')||':'||extract(epoch from pg_postmaster_start_time())::text`
 
 func (auth *writerAuthority) admittedPair(ctx context.Context, issuer string) string {
 	id := auth.localIncarnation(ctx, issuer)
@@ -54,7 +60,7 @@ func (auth *writerAuthority) admittedPair(ctx context.Context, issuer string) st
 	// A restored pair can agree on an obsolete cut. Require a separately
 	// admitted postmaster, and bind both login and session to this boot.
 	var boot string
-	if !authorityRead(ctx, auth.witness, `SELECT b.boot
+	if !authorityRead(ctx, auth.witness, `SELECT b.boot||'/'||b.peer_boot
  FROM public.writer_checkpoint c CROSS JOIN public.writer_boot b
  WHERE c.issuer=$1 AND c.incarnation=$2::uuid
  AND b.boot=current_setting('cluster_name') AND b.started=pg_postmaster_start_time()

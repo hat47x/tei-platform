@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -140,6 +141,21 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	peerCut := func() string {
 		return fixtureSQL(t, "TEI_STANDBY", "identity", "select cut_number,incarnation from writer_incarnation where pg_is_in_recovery()")
 	}
+	total := os.Getenv("TEI_TOTAL_VM") == "1"
+	peerBoot := func() string {
+		return fixtureSQL(t, "TEI_STANDBY", "identity", "select "+standbyBootSQL+" where pg_is_in_recovery()")
+	}
+	peerID := func() string {
+		return fixtureSQL(t, "TEI_STANDBY", "identity", "select system_identifier from pg_control_system()")
+	}
+	priorBoot, rewoundBoot, systemID := "", "", ""
+	if total {
+		priorBoot = peerBoot()
+		systemID = peerID()
+		if priorBoot == "" || systemID == "" {
+			t.Fatal("missing physical standby")
+		}
+	}
 	var early, late string
 	var baseline, retained, approved, beforeCheckpoint string
 	if joint {
@@ -263,10 +279,18 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 						}
 						if joint {
 							if memory {
-								if early != control() || boot() != approved || peerCut() != retained || p.authorities.primary.admittedPair(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) == "" {
+								if total {
+									rewoundBoot = peerBoot()
+									if peerID() != systemID || rewoundBoot == "" || strings.Split(rewoundBoot, ":")[0] == strings.Split(priorBoot, ":")[0] || peerCut() != beforeCheckpoint || early != control() || boot() != approved || fixtureSQL(t, "TEI_WITNESS_FIXTURE", "witness", "select peer_boot from writer_boot") != priorBoot || p.authorities.primary.admittedPair(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) == "" {
+										t.Fatal("all images must agree on the old approved cut, with a new standby boot")
+									}
+									t.Logf("total: primary=%d sequence=%d witness=%d controller=%d standby=%d, disabled=%d; same standby system ID, stale approval and new postmaster", row, high, row, row, row, outside)
+								} else if early != control() || boot() != approved || peerCut() != retained || p.authorities.primary.admittedPair(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) == "" {
 									t.Fatal("missing simultaneous memory rollback or retained standby")
 								}
-								t.Logf("memory: same postmaster and controller PID/start, old pair admitted, row=%d sequence=%d witness=%d controller=%d standby=%d", row, high, row, row, outside)
+								if !total {
+									t.Logf("memory: same postmaster and controller PID/start, old pair admitted, row=%d sequence=%d witness=%d controller=%d standby=%d", row, high, row, row, outside)
+								}
 							} else if boot() != strings.TrimSuffix(approved, "|t|t")+"|f|f" || beforeCheckpoint != fmt.Sprintf("%d|%s", row, strings.Split(original, "|")[1]) {
 								t.Fatal("restored cut or approval not reproduced")
 							}
@@ -349,10 +373,29 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		t.Fatal("recovery did not restore disabled state")
 	}
 	if memory {
+		if total {
+			fresh := peerBoot()
+			a := p.authorities.primary
+			issuer := os.Getenv("TEI_OIDC_ISSUER")
+			if peerID() != systemID || fresh == priorBoot || fresh == rewoundBoot || control() != late || anchor() != cut || checkpoint() != retained || peerCut() != retained || a.incarnation(t.Context(), issuer) != "" {
+				t.Fatal("recovery must stay closed until verification")
+			}
+			if !regexp.MustCompile(`^[a-f0-9]{32}:[0-9]+[.][0-9]{6}$`).MatchString(fresh) || !regexp.MustCompile(`^[a-f0-9]{32}:[0-9]+[.][0-9]{6}$`).MatchString(priorBoot) || !regexp.MustCompile(`^[0-9]+[|][0-9a-f-]{36}$`).MatchString(retained) {
+				t.Fatal("unexpected fixture cut")
+			}
+			// Only this isolated test supervisor has the independently verified disabled image.
+			q := fmt.Sprintf("update boot_record set peer_boot='%s' where peer_boot='%s' and controller_ready() and exists(select from writer_checkpoint where cut_number::text||'|'||incarnation::text='%s')", fresh, priorBoot, retained)
+			if fixtureSQL(t, "TEI_WITNESS_FIXTURE", "witness", q) != "UPDATE 1" || fixtureSQL(t, "TEI_WITNESS_FIXTURE", "witness", q) != "UPDATE 0" {
+				t.Fatal("standby admission must be single use")
+			}
+			t.Log("total: restored disabled state still closed; verified standby readmission once, duplicate refused")
+		}
 		if control() != late || boot() != approved || peerCut() != checkpoint() || checkpoint() != retained || anchor() != cut || p.authorities.primary.incarnation(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) == "" {
 			t.Fatal("unverified recovered cut")
 		}
-		t.Log("memory: recovered disabled controller and postmaster match retained standby")
+		if !total {
+			t.Log("memory: recovered disabled controller and postmaster match retained standby")
+		}
 	} else if joint {
 		// Test controller retained the disabled cut independently of both images.
 		// Never derive approval from agreement between the two restored copies.

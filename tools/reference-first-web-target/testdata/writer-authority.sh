@@ -5,10 +5,18 @@ start_authorities() {
     docker exec -e SUBNET="$subnet" "$db" sh -ec '
         echo "host replication postgres $SUBNET scram-sha-256" >> "$PGDATA/pg_hba.conf"
         psql -U postgres -d identity -c "select pg_reload_conf()" >/dev/null'
+    local -a peer_args=()
+    if [[ ${TEI_TOTAL_VM:-} == 1 ]]; then
+        peer_args=(-e PGDATA=/var/lib/postgresql/data/live --label tei.physical=standby)
+    fi
     standby=$(PGPASSWORD="$POSTGRES_PASSWORD" docker run --rm -d --network "$network" \
-        --label tei.writer-db=identity-peer --network-alias identity-next --user postgres -e PGPASSWORD -e NODE_ID="$(openssl rand -hex 16)" -p 127.0.0.1::5432 postgres:17.12-alpine sh -ec '
+        "${peer_args[@]}" --label tei.writer-db=identity-peer --network-alias identity-next --user postgres -e PGPASSWORD -e NODE_ID="$(openssl rand -hex 16)" -p 127.0.0.1::5432 postgres:17.12-alpine sh -ec '
         pg_basebackup -h identity-db -U postgres -D "$PGDATA" -X stream -R
         chmod 700 "$PGDATA"
+        if [ "$PGDATA" = /var/lib/postgresql/data/live ]; then
+            postgres -D "$PGDATA" -c "cluster_name=$NODE_ID" & wait $! || :
+            exec tail -f /dev/null
+        fi
         exec postgres -D "$PGDATA" -c "cluster_name=$NODE_ID"')
     directory=$(docker run --rm -d --network "$network" -p 127.0.0.1::5432 \
         -e POSTGRES_PASSWORD -e POSTGRES_DB=directory postgres:17.12-alpine)
@@ -96,6 +104,10 @@ SQL
 CREATE ROLE cut_append LOGIN PASSWORD '$checkpoint';
 SQL
         docker exec -i "$witness" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d witness < testdata/writer-checkpoint.sql
+        local peer_boot
+        peer_boot=$(docker exec "$standby" psql -XAt -U postgres -d identity -c "select current_setting('cluster_name')||':'||extract(epoch from pg_postmaster_start_time())::text where pg_is_in_recovery()")
+        [[ $peer_boot =~ ^[a-f0-9]{32}:[0-9]+[.][0-9]{6}$ ]]
+        docker exec "$witness" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d witness -c "update writer_boot set peer_boot='$peer_boot' where peer_boot is null"
         docker exec -i "$db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d identity <<SQL
 CREATE EXTENSION postgres_fdw;
 CREATE SERVER checkpoint_server FOREIGN DATA WRAPPER postgres_fdw

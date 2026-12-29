@@ -41,7 +41,44 @@ docker exec -u postgres "$db" sh -ec '
     pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null
     test ! -f "$PGDATA/postmaster.pid"
 '
-if [[ $label == isolated && "$1" == rewind ]]; then
+if [[ $label == isolated && ${TEI_TOTAL_VM:-} == 1 ]]; then
+    [[ $(docker inspect -f '{{index .Config.Labels "tei.physical"}}' "$standby") == standby ]]
+    docker exec -u postgres "$standby" sh -ec '
+        test "$PGDATA" = /var/lib/postgresql/data/live
+        test "$(realpath "$PGDATA")" = "$PGDATA"
+        test -f "$PGDATA/standby.signal"
+    '
+    if [[ "$1" == save ]]; then
+        # Freeze all standby processes during the volume copy. Its current
+        # postmaster and original approvals stay live until the real rewind.
+        docker pause "$standby" >/dev/null
+        trap 'docker unpause "$standby" >/dev/null' EXIT
+        docker run --rm --network none --user postgres --volumes-from "$standby" postgres:17.12-alpine sh -ec '
+            cd /var/lib/postgresql/data
+            test ! -e before
+            cp -R live before
+            cmp live/global/pg_control before/global/pg_control
+            test -f before/standby.signal
+            rm -f before/postmaster.pid
+        '
+        docker unpause "$standby" >/dev/null
+        trap - EXIT
+    else
+        docker exec -u postgres "$standby" pg_ctl -D /var/lib/postgresql/data/live -m fast -w stop >/dev/null
+        docker exec -u postgres "$standby" sh -ec '
+            cd /var/lib/postgresql/data
+            if [ "$1" = rewind ]; then
+                test ! -e latest && test -f before/standby.signal
+                mv live latest
+                mv before live
+            else
+                test ! -e rewound && test -f latest/standby.signal
+                mv live rewound
+                mv latest live
+            fi
+        ' sh "$1"
+    fi
+elif [[ $label == isolated && "$1" == rewind ]]; then
     if [[ ${TEI_MEMORY_VM:-} == 1 ]]; then
         # Keep the standby readable but detach its WAL receiver from the old image.
         docker exec -u postgres "$standby" sh -ec '
@@ -82,7 +119,14 @@ docker exec -u postgres "$db" sh -ec '
     esac
     pg_ctl -D "$PGDATA" -o "-c cluster_name=$2" -l /tmp/fixture-restart.log -w start >/dev/null
 ' sh "$1" "$node"
-if [[ $label == isolated && "$1" == recover ]]; then
+if [[ $label == isolated && ${TEI_TOTAL_VM:-} == 1 ]]; then
+    if [[ "$1" != save ]]; then
+        # The old image must not receive WAL from a diverging primary.
+        options="-c cluster_name=$(openssl rand -hex 16)"
+        if [[ "$1" == rewind ]]; then options+=" -c primary_conninfo="; fi
+        docker exec -u postgres "$standby" pg_ctl -D /var/lib/postgresql/data/live -o "$options" -l /tmp/peer.log -w start >/dev/null
+    fi
+elif [[ $label == isolated && "$1" == recover ]]; then
     if [[ ${TEI_MEMORY_VM:-} == 1 ]]; then
         docker exec -u postgres "$standby" sh -ec 'cd "$PGDATA"; mv saved.auto postgresql.auto.conf; pg_ctl reload'
     else

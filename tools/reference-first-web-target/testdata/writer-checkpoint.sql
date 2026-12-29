@@ -4,7 +4,9 @@ BEGIN;
 -- Provision once on a new witness. Never execute on restart or restore.
 CREATE TABLE public.writer_boot (
  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
- boot text NOT NULL CHECK (boot ~ '^[0-9a-f]{32}$'), started timestamptz NOT NULL
+ boot text NOT NULL CHECK (boot ~ '^[0-9a-f]{32}$'), started timestamptz NOT NULL,
+ -- NULL keeps admission closed until initial provisioning.
+ peer_boot text CHECK (peer_boot ~ '^[0-9a-f]{32}:[0-9]+[.][0-9]{6}$')
 );
 INSERT INTO public.writer_boot (boot,started)
  VALUES (current_setting('cluster_name'),pg_postmaster_start_time());
