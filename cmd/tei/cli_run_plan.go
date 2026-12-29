@@ -178,6 +178,15 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		return resultInvalidArgument(out, "run-plan", "run-plan requires -run-plan (a declared ID, or its short name)")
 	}
 
+	// Refused before anything is read: parseRunPlanInputs builds a map, so the
+	// later value of a repeated name would silently win.
+	if err := repeatedRunPlanInput("-input", inputs.Inputs); err != nil {
+		return resultInvalidArgument(out, "run-plan", err.Error())
+	}
+	if err := repeatedRunPlanInput("-operation-input", inputs.OperationInputs); err != nil {
+		return resultInvalidArgument(out, "run-plan", err.Error())
+	}
+
 	loaded, err := workspace.Load(inputs.Workspace)
 	if err != nil {
 		return resultLoadFailure(out, "run-plan", err)
@@ -768,9 +777,23 @@ func runPlanSummaries(world ir.World) []runPlanSummary {
 	return out
 }
 
-// parseRunPlanInputs reads the repeatable `name=value` pairs that identify a
-// run. A pair without a name, or a name given twice, is refused: a misspelling
-// would otherwise build a different run key and report success.
+// repeatedRunPlanInput refuses a name given twice to one repeatable flag, even
+// with the same value: the caller may have meant a list, which this is not.
+func repeatedRunPlanInput(flagName string, pairs []string) error {
+	seen := make(map[string]bool, len(pairs))
+	for _, pair := range pairs {
+		name, _, _ := strings.Cut(pair, "=")
+		if name != "" && seen[name] {
+			return fmt.Errorf("%s gives %q more than once; each name takes one value", flagName, name)
+		}
+		seen[name] = true
+	}
+	return nil
+}
+
+// parseRunPlanInputs reads the repeatable `name=value` pairs of -input and
+// -operation-input. Repeated names are refused earlier, by
+// repeatedRunPlanInput.
 func parseRunPlanInputs(pairs []string) map[string]string {
 	values := make(map[string]string, len(pairs))
 	for _, pair := range pairs {
