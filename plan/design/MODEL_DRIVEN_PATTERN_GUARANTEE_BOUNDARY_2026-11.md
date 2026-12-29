@@ -143,7 +143,7 @@ CLIの一括保存（`tei collection-save`）も、Studioと同じ部品で書�
 - **分けるのは部品、写すのは入口。** `standardadapter`が、取り消しを確認できた`40001`と`40P01`を、操作の宣言にある競合の結末で返す。StudioもCLIも、その結末と分類を写すだけにする。CLIだけで番号を読むと、同じ保存の答えが入口で変わる。
 - **分類のない失敗は、結果不明と読む。** 「不明の印がなければ拒否」とは読まない。印の付け忘れが、二重の書込みになるからである。取引を始める前に部品が断る入力の誤りは、部品（`CollectionInputError`）が業務の拒否と分類する。それまでは、書いていないのに結果不明と出る。
 - `ok`と終了コードの対応が変わるので、`tei.cli.collection-save`の版を上げる。
-- **結果不明かは`effectUnknown`で読む。** CLIが保存を呼ぶ前に見つける誤り（引数、recordのJSONと形、workspace）は、終了コードは今のままで（2の`INVALID_ARGUMENT`など、1の`WORKSPACE_LOAD_FAILED`など）、`effectUnknown`は付かない（[DSH-03の実測](https://github.com/hat47x/tei-platform/pull/8917#issuecomment-8147693289)）。終了コード2だけでは結果不明と読めない。部品が見つける`CollectionInputError`は業務の拒否（1）である。見出しのキーや`operation_id`の欠落、見出しの行が無い場合は、まだ分類がなく、書いていないのに2になる。
+- **結果不明かは、終了コードだけで読まない。** `effectUnknown`があるか、`retryable`が出る入口でそれが`lookup_first`なら、照会を先にする（確定したと分かっている失敗は、印がなくても照会が先。`run-plan -execute`の手順は`retryable`を出さず、`status`と`effectUnknown`だけである）。CLIが保存を呼ぶ前に見つける誤り（引数、recordのJSONと形、workspace）は、終了コードは今のままで（2の`INVALID_ARGUMENT`など、1の`WORKSPACE_LOAD_FAILED`など）、`effectUnknown`は付かない（[DSH-03の実測](https://github.com/hat47x/tei-platform/pull/8917#issuecomment-8147693289)）。終了コード2だけでは結果不明と読めない。部品が見つける`CollectionInputError`は業務の拒否（1）である。見出しのキーや`operation_id`の欠落、見出しの行が無い場合は、まだ分類がなく、書いていないのに2になる。
 - **答えのJSONを読めないときは、終了コードによらず結果不明と読む。** 保存した後に答えを出力できなければ、2を返す。試作はまだ1を返すので、載せ直しで直す。
 - **COMMITを送る前でも、拒否にも競合にも分類されない失敗は、直した後も結果不明と答える。** `lock_timeout`、`statement_timeout`、読み取り専用の接続（`25006`）は何も書かないが、2になる（[CLAUDE-12の実測](https://github.com/hat47x/tei-platform/pull/8917#issuecomment-8147833426)）。二重の書込みを促さない側の誤りなので、載せ直しの条件にしない。直すときは、入口で番号を読まず、`standardadapter`が「COMMITを送る前の失敗」を失敗の契約に付ける。
 
