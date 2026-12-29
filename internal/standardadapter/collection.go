@@ -174,6 +174,9 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
+	if err := refuseUncomparedVersion(parentMapping, values); err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
 	if _, err := versionColumnOf(detailMapping); err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
