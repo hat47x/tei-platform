@@ -72,7 +72,7 @@ type Transaction interface {
 - `Saver.Save` は `UnitOfWorkTx.Begin` でトランザクションを開始する
 - 適用中にエラーが発生した場合、`Rollback` を実行し、変更を破棄する
 - すべての変更が正常に適用された後、`Commit` で確定する
-- `Commit` がエラーを返し、取り消されたことを確かめられないときは、`SAVE_TRANSACTION_COMMIT_FAILED` を結果不明（`EffectUnknown`）として返す。保存されたかもしれないので、送り直す前に行を読んで確かめる
+- `Commit` がエラーを返し、取り消されたことを確かめられないときは、`SAVE_TRANSACTION_COMMIT_FAILED` を結果不明（`EffectUnknown`）として返す。保存されたかもしれないので、送り直す前に行を読んで確かめる（今は `Commit` のエラーをすべてこう返す。DBが確定を断ったと分かるものを分けるのは #9512）
 - `PostgresStore` の `UnitOfWork` と `ReadCommittedUnitOfWork` には、取引の最初に実行する確認を渡せる。確認がエラーを返すと、何も書かずにロールバックする。確認と保存を同じ取引で行う場合（保存の直前の権限確認など）に使う
 
 ## 楽観的排他制御
