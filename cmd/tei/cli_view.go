@@ -627,6 +627,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 				return fail("INVALID_ARGUMENT", err.Error(), 2)
 			}
 			if err != nil {
+				report.Coverage = "unestablished"
 				return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
 			}
 			report.OK = true
@@ -654,12 +655,14 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 				return fail("INVALID_ARGUMENT", err.Error(), 2)
 			}
 			if err != nil {
+				report.Coverage = "unestablished"
 				return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
 			}
 			if *format == "html" {
 				code, err := writeLookupProposalHTML(out, loaded.World, proposal, values, typed)
 				if code == 1 {
-					return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+					// The read succeeded; only the page could not be drawn.
+					return fail("VIEW_FAILED", err.Error(), 1)
 				}
 				return code, err
 			}

@@ -125,6 +125,27 @@ func TestDestinationRuntimeViewRequiresExplicitInputsAndConnection(t *testing.T)
 	}
 }
 
+// The reference and lookup reads have failure paths of their own.
+func TestFailedReferenceAndLookupReadsEstablishNoCoverage(t *testing.T) {
+	t.Setenv("TEI_VIEW_PG_DSN", "")
+	root := lookupOutputFixture(t)
+	for _, pattern := range []string{"sale_entry.customer_reference", "sale_entry.order_record"} {
+		var out bytes.Buffer
+		exit, err := runViewCommand([]string{"-workspace", root, "-application", "sale_entry", "-pattern", pattern,
+			"-environment", "development", "-format", "json", "-input", "sale.order.customer_id=C-1"}, &out)
+		var result struct {
+			Coverage string `json:"coverage"`
+			Error    struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if decode := json.Unmarshal(out.Bytes(), &result); decode != nil || err != nil || exit != 1 ||
+			result.Error.Code != "VIEW_EXECUTION_FAILED" || result.Coverage != "unestablished" {
+			t.Errorf("%s: exit=%d err=%v decode=%v out=%s", pattern, exit, err, decode, out.String())
+		}
+	}
+}
+
 func TestDestinationRuntimeViewDoesNotSilentlyChangeStaticOrCommandViews(t *testing.T) {
 	root := filepath.Join("..", "..", "reference", "workspace")
 	for _, tc := range []struct {
