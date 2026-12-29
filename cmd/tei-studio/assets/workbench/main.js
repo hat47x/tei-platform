@@ -19520,6 +19520,11 @@ var SOURCE_SAVE_CALLS = Object.freeze({
   accept: "main.StudioBridge.AcceptRequiredCellChange",
   lookup: "main.StudioBridge.LookupRequiredCellChange"
 });
+var RETRY_POLICIES = ["retryable", "not_retryable", "lookup_first"];
+var SAVED_TEXT = ["dataId", "attributeId", "sourcePath", "sourceFingerprint", "modelRevision", "snapshotFingerprint"];
+function savedIn(saved, workspaceID) {
+  return !!saved && saved.workspaceId === workspaceID && typeof saved.required === "boolean" && SAVED_TEXT.every((key2) => typeof saved[key2] === "string" && saved[key2] !== "");
+}
 function envelope(result) {
   const r = result;
   if (r === null || typeof r !== "object" || typeof r.ok !== "boolean" || r.ok && !Object.hasOwn(r, "value") || !r.ok && (!r.failure || typeof r.failure.code !== "string"))
@@ -19535,10 +19540,10 @@ function createSourceSaveClient(callByName) {
       return { ok: false, failure: { code: "HOST_TRANSPORT_FAILURE", message: "Wails service is unavailable", effectUnknown: true } };
     }
   }
-  async function outcome(recorded, name2, ...args) {
-    const reply = await call(name2, ...args);
-    const state = reply.value?.state;
-    const answered = reply.ok ? state === "accepted" && !!reply.value?.saved || recorded && state === "not-recorded" : reply.failure?.code !== "INVALID_HOST_RESPONSE";
+  async function outcome(recorded, name2, workspaceID, candidate, ...rest) {
+    const reply = await call(name2, workspaceID, candidate, ...rest);
+    const value = reply.value;
+    const answered = reply.ok ? value?.candidateFingerprint === candidate && (value.state === "accepted" && savedIn(value.saved, workspaceID) || recorded && value.state === "not-recorded") : reply.failure?.effectUnknown === true || RETRY_POLICIES.includes(reply.failure?.retryable ?? "");
     return answered ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host answered neither saved nor refused", effectUnknown: true } };
   }
   return Object.freeze({

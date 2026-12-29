@@ -64,6 +64,14 @@ export type RequiredCellAcceptance = {
   saved?: SavedSource;
 };
 
+const RETRY_POLICIES = ["retryable", "not_retryable", "lookup_first"];
+const SAVED_TEXT = ["dataId", "attributeId", "sourcePath", "sourceFingerprint", "modelRevision", "snapshotFingerprint"] as const;
+
+function savedIn(saved: SavedSource | undefined, workspaceID: string): boolean {
+  return !!saved && saved.workspaceId === workspaceID && typeof saved.required === "boolean" &&
+    SAVED_TEXT.every((key) => typeof saved[key] === "string" && saved[key] !== "");
+}
+
 type CallByName = (name: string, ...args: unknown[]) => Promise<unknown>;
 
 function envelope<T>(result: unknown): HostReply<T> {
@@ -86,14 +94,15 @@ export function createSourceSaveClient(callByName: CallByName) {
       return { ok: false, failure: { code: "HOST_TRANSPORT_FAILURE", message: "Wails service is unavailable", effectUnknown: true } };
     }
   }
-  // An answer that says neither what was saved nor why nothing was may follow
-  // a write, so it is unknown rather than a refusal.
-  async function outcome(recorded: boolean, name: string, ...args: unknown[]): Promise<HostReply<RequiredCellAcceptance>> {
-    const reply = await call<RequiredCellAcceptance>(name, ...args);
-    const state = reply.value?.state;
+  // Only a complete answer about this candidate, or a Host failure that says
+  // how to retry, settles anything. Everything else may follow a write.
+  async function outcome(recorded: boolean, name: string, workspaceID: string, candidate: string, ...rest: unknown[]): Promise<HostReply<RequiredCellAcceptance>> {
+    const reply = await call<RequiredCellAcceptance>(name, workspaceID, candidate, ...rest);
+    const value = reply.value;
     const answered = reply.ok
-      ? (state === "accepted" && !!reply.value?.saved) || (recorded && state === "not-recorded")
-      : reply.failure?.code !== "INVALID_HOST_RESPONSE";
+      ? value?.candidateFingerprint === candidate &&
+        ((value.state === "accepted" && savedIn(value.saved, workspaceID)) || (recorded && value.state === "not-recorded"))
+      : reply.failure?.effectUnknown === true || RETRY_POLICIES.includes(reply.failure?.retryable ?? "");
     return answered ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host answered neither saved nor refused", effectUnknown: true } };
   }
   return Object.freeze({

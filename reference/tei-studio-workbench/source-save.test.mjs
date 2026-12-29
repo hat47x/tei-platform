@@ -55,7 +55,7 @@ test("the save client sends only IDs and fingerprints, and checks the envelope",
   const replies = [
     { ok: true, value: { candidateFingerprint: "c" } },
     { ok: true }, // ok without value is not a valid envelope
-    { ok: false, failure: { code: "REQUIRED_CELL_ACCEPT_REFUSED" } },
+    { ok: false, failure: { code: "REQUIRED_CELL_ACCEPT_REFUSED", retryable: "not_retryable" } },
   ];
   const client = createSourceSaveClient(async (name, ...args) => {
     calls.push([name, ...args]);
@@ -84,19 +84,31 @@ test("a transport failure on Accept is an unknown outcome, never a refusal", asy
   assert.doesNotMatch(reply.failure.message, /socket/);
 });
 
-test("an answer that says neither saved nor refused is unknown, never a refusal", async () => {
+test("only a complete answer about this candidate settles it", async () => {
   let answer;
   const client = createSourceSaveClient(async () => answer);
-  const saved = { ok: true, value: { state: "accepted", saved: {} } };
-  const notRecorded = { ok: true, value: { state: "not-recorded" } };
-  for (const bad of [null, "", { ok: true }, { ok: false }, { ok: true, value: null },
-    { ok: true, value: { state: "accepted" } }, { ok: true, value: { state: "odd" } }, notRecorded]) {
+  const saved = { workspaceId: "w", dataId: "d", attributeId: "d.a", required: true,
+    sourcePath: "p", sourceFingerprint: "f", modelRevision: "m", snapshotFingerprint: "s" };
+  const value = (more) => ({ ok: true, value: { state: "accepted", candidateFingerprint: "c", saved, ...more } });
+  const notRecorded = { ok: true, value: { state: "not-recorded", candidateFingerprint: "c" } };
+  const unsettled = [null, "", { ok: true }, { ok: false }, { ok: true, value: null },
+    value({ state: "odd" }), value({ saved: undefined }), value({ saved: {} }), value({ saved: true }),
+    value({ saved: { ...saved, sourceFingerprint: "" } }), value({ saved: { ...saved, required: "true" } }),
+    value({ saved: { ...saved, workspaceId: "other" } }), value({ candidateFingerprint: "other" }),
+    value({ candidateFingerprint: undefined }),
+    { ok: true, value: { state: "not-recorded", candidateFingerprint: "other" } },
+    { ok: false, failure: { code: "SOMETHING_NEW" } },
+    { ok: false, failure: { code: "SOMETHING_NEW", retryable: "soon" } }];
+  for (const bad of [...unsettled, notRecorded]) {
     answer = bad;
     assert.equal((await client.accept("w", "c", "r")).failure.effectUnknown, true, JSON.stringify(bad));
-    if (bad !== notRecorded)
-      assert.equal((await client.lookup("w", "c")).failure.effectUnknown, true, JSON.stringify(bad));
   }
-  for (const good of [saved, { ok: false, failure: { code: "REQUIRED_CELL_ACCEPT_REFUSED" } }]) {
+  for (const bad of unsettled) {
+    answer = bad;
+    assert.equal((await client.lookup("w", "c")).failure.effectUnknown, true, JSON.stringify(bad));
+  }
+  for (const good of [value({}), { ok: false, failure: { code: "REQUIRED_CELL_ACCEPT_REFUSED", retryable: "not_retryable" } },
+    { ok: false, failure: { code: "REQUIRED_CELL_OUTCOME_UNKNOWN", retryable: "lookup_first", effectUnknown: true } }]) {
     answer = good;
     assert.deepEqual(await client.accept("w", "c", "r"), good);
     assert.deepEqual(await client.lookup("w", "c"), good);

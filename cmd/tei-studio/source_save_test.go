@@ -466,6 +466,23 @@ func TestStudioLookupSaysNotRecordedBeforeAnyAccept(t *testing.T) {
 	f.unchanged(t, root)
 }
 
+// "not recorded" while an Accept is still running would read as "not saved".
+func TestStudioLookupDuringAnAcceptIsUnknown(t *testing.T) {
+	root := copyDefinition(t)
+	f := newSaveFixture(t, []string{root}, writeGrant(t, root, nil))
+	plan := mustPlan(t, f, "workspace-1")
+	var during RequiredCellAcceptanceResponse
+	acceptCandidate = func(root string, candidate []byte, review string) (sharedacceptance.Decision, error) {
+		during = f.bridge.LookupRequiredCellChange("workspace-1", plan.CandidateFingerprint)
+		return sharedacceptance.Accept(root, candidate, review)
+	}
+	t.Cleanup(func() { acceptCandidate = sharedacceptance.Accept })
+	f.bridge.AcceptRequiredCellChange("workspace-1", plan.CandidateFingerprint, plan.ReviewFingerprint)
+	if during.OK || during.Failure == nil || !during.Failure.EffectUnknown {
+		t.Fatalf("lookup during Accept: %+v %+v", during.Value, during.Failure)
+	}
+}
+
 // The grant is a file an operator writes by hand (the CI driver writes it as
 // literal JSON), so its schema identifier is a contract: the exact v0 name is
 // read, and a file naming any other version is refused rather than guessed at.

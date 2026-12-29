@@ -423,6 +423,8 @@ func (s *studioSourceSave) accept(p *pendingChange) (*RequiredCellAcceptance, *s
 func (s *studioSourceSave) Lookup(workspaceID, candidateFingerprint string) RequiredCellAcceptanceResponse {
 	s.mu.Lock()
 	p, ok := s.pending[pendingKey{workspaceID, candidateFingerprint}]
+	// Read before the ledger: an Accept still running may record it afterwards.
+	accepting := ok && p.state == pendingAccepting
 	s.mu.Unlock()
 	if !ok {
 		return acceptFailure(rejection(codeCandidateUnknown,
@@ -431,6 +433,10 @@ func (s *studioSourceSave) Lookup(workspaceID, candidateFingerprint string) Requ
 	record, found, err := sharedacceptance.LookupDecision(p.root, candidateFingerprint)
 	if err != nil {
 		return acceptFailure(technical("REQUIRED_CELL_LOOKUP_FAILED", "the Decision ledger could not be read"))
+	}
+	if !found && accepting {
+		return acceptFailure(lookupFirst(codeOutcomeUnknown,
+			"the Accept of this candidate is still running; look it up again"))
 	}
 	if !found {
 		return RequiredCellAcceptanceResponse{OK: true, Value: &RequiredCellAcceptance{
