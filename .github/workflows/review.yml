@@ -2,7 +2,7 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  trace:
+  compat:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -13,15 +13,6 @@ jobs:
       - shell: bash
         run: |
           set +e
-          G=./tools/reference-application-binary/cmd/tei-application-binary
-          w=reference/workspace
-          gen() { go run $G -workspace $w -application order_entry "${@:2}" -out /tmp/$1 >/tmp/$1.out 2>/tmp/$1.err; echo "count $1 exit=$? $(head -c 300 /tmp/$1.err)"; }
-          show() { echo "count $1 manifest $(jq -c 'del(.files)' /tmp/$1/manifest.json)"; echo "count $1 receipt $(jq -c . /tmp/$1/receipt.json)"; }
-          cat_rev() { echo "count $1 catalog $(go run ./cmd/tei model catalog -workspace $w -json 2>&1 | grep -o '"modelRevision": *"[^"]*"' | head -1)"; }
-          F="-function order_entry.recent_orders -target postgres"
-          gen a $F; show a; gen a2 $F; show a2
-          echo "count prov $(/tmp/a/bin/app provenance | tr -d '\n ')"
-          echo "count goversion $(go version -m /tmp/a/bin/app | grep -E 'vcs|trimpath' | tr '\n\t' '  ')"
-          cat_rev clean
-          echo "# local note" >> $w/applications/order-entry/queries/recent_orders.tei
-          gen dirty $F; show dirty; cat_rev dirty
+          git show origin/review/02-7154-20261224:outcome/r6076_compat_test.go > internal/database/reconcile/r6076_compat_test.go
+          go test -count=1 -v -run '^TestReview6076' ./internal/database/reconcile >/tmp/t 2>&1; echo "count TEST exit=$?"
+          grep -E 'SAYS|FAIL|_test.go' /tmp/t | sed 's/^ */count /' | cut -c1-600
