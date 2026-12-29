@@ -26,7 +26,7 @@ func TestDecisionNotAppliedNamesAFeedFromAnEarlierDecision(t *testing.T) {
 			{Operator: core.MustCanonicalID("sales.rate"), Takes: "band"},
 		},
 	}
-	reason := decisionNotAppliedReason(core.MustCanonicalID("order_line"), table, "band")
+	reason := decisionNotAppliedReason(core.MustCanonicalID("order_line"), table, "band", nil)
 	// The reason names the input, the earlier decision, and that no read of
 	// these rows can supply it.
 	for _, want := range []string{
@@ -52,7 +52,7 @@ func TestDecisionNotAppliedNamesAMissingRowItem(t *testing.T) {
 		Operator: "sales.final_rate",
 		File:     "semantic/sales/decisions.tei.md",
 	}
-	reason := decisionNotAppliedReason(core.MustCanonicalID("order_line"), table, "band")
+	reason := decisionNotAppliedReason(core.MustCanonicalID("order_line"), table, "band", nil)
 	for _, want := range []string{"order_line", "band", "do not carry the input"} {
 		if !strings.Contains(reason, want) {
 			t.Fatalf("reason = %q, want it to contain %q", reason, want)
@@ -75,7 +75,7 @@ func TestDecisionNotAppliedNamesTheDecisionThatFeedsTheInput(t *testing.T) {
 			{Operator: core.MustCanonicalID("sales.rate"), Takes: "band"},
 		},
 	}
-	reason := decisionNotAppliedReason(core.MustCanonicalID("order_line"), table, "band")
+	reason := decisionNotAppliedReason(core.MustCanonicalID("order_line"), table, "band", nil)
 	if !strings.Contains(reason, "sales.rate") {
 		t.Fatalf("reason = %q, want the decision that feeds band (sales.rate)", reason)
 	}

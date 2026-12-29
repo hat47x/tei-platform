@@ -55,13 +55,15 @@ func TestDecideRecordDerivesTheTruthInput(t *testing.T) {
 
 	t.Run("approved record inside the period covers the obligation", func(t *testing.T) {
 		report := decide(t, writeRecord("approved.json", map[string]string{
-			"governance.exception.valid_from":   "2026-04-01",
-			"governance.exception.valid_to":     "2026-06-30",
-			"governance.exception.revoked_on":   "",
-			"governance.exception.approved_on":  "2026-03-15",
-			"governance.exception.approved_by":  "suzuki",
-			"governance.exception.requested_by": "sato",
-			"governance.exception.evaluated_on": "2026-05-01",
+			"governance.exception.valid_from":    "2026-04-01",
+			"governance.exception.valid_to":      "2026-06-30",
+			"governance.exception.revoked_on":    "",
+			"governance.exception.approved_on":   "2026-03-15",
+			"governance.exception.approved_by":   "suzuki",
+			"governance.exception.approver_role": "sales-manager",
+			"governance.exception.required_role": "sales-manager",
+			"governance.exception.requested_by":  "sato",
+			"governance.exception.evaluated_on":  "2026-05-01",
 		}))
 		if got := unquoteDecisionText(report.Answer); got != "exception-covers" {
 			t.Fatalf("answer = %q, want exception-covers", got)
@@ -70,13 +72,15 @@ func TestDecideRecordDerivesTheTruthInput(t *testing.T) {
 
 	t.Run("approval on the first day of the period covers", func(t *testing.T) {
 		report := decide(t, writeRecord("approvalday.json", map[string]string{
-			"governance.exception.valid_from":   "2026-04-01",
-			"governance.exception.valid_to":     "2026-06-30",
-			"governance.exception.revoked_on":   "",
-			"governance.exception.approved_on":  "2026-04-01",
-			"governance.exception.approved_by":  "suzuki",
-			"governance.exception.requested_by": "sato",
-			"governance.exception.evaluated_on": "2026-04-01",
+			"governance.exception.valid_from":    "2026-04-01",
+			"governance.exception.valid_to":      "2026-06-30",
+			"governance.exception.revoked_on":    "",
+			"governance.exception.approved_on":   "2026-04-01",
+			"governance.exception.approved_by":   "suzuki",
+			"governance.exception.approver_role": "sales-manager",
+			"governance.exception.required_role": "sales-manager",
+			"governance.exception.requested_by":  "sato",
+			"governance.exception.evaluated_on":  "2026-04-01",
 		}))
 		if got := unquoteDecisionText(report.Answer); got != "exception-covers" {
 			t.Fatalf("answer = %q, want exception-covers", got)
@@ -85,13 +89,15 @@ func TestDecideRecordDerivesTheTruthInput(t *testing.T) {
 
 	t.Run("approval after the period start requires the control", func(t *testing.T) {
 		report := decide(t, writeRecord("lateapproval.json", map[string]string{
-			"governance.exception.valid_from":   "2026-04-01",
-			"governance.exception.valid_to":     "2026-06-30",
-			"governance.exception.revoked_on":   "",
-			"governance.exception.approved_on":  "2026-04-02",
-			"governance.exception.approved_by":  "suzuki",
-			"governance.exception.requested_by": "sato",
-			"governance.exception.evaluated_on": "2026-05-01",
+			"governance.exception.valid_from":    "2026-04-01",
+			"governance.exception.valid_to":      "2026-06-30",
+			"governance.exception.revoked_on":    "",
+			"governance.exception.approved_on":   "2026-04-02",
+			"governance.exception.approved_by":   "suzuki",
+			"governance.exception.approver_role": "sales-manager",
+			"governance.exception.required_role": "sales-manager",
+			"governance.exception.requested_by":  "sato",
+			"governance.exception.evaluated_on":  "2026-05-01",
 		}))
 		if got := unquoteDecisionText(report.Answer); got != "control-required" {
 			t.Fatalf("answer = %q, want control-required", got)
@@ -100,13 +106,15 @@ func TestDecideRecordDerivesTheTruthInput(t *testing.T) {
 
 	t.Run("the last day of the period still covers", func(t *testing.T) {
 		report := decide(t, writeRecord("lastday.json", map[string]string{
-			"governance.exception.valid_from":   "2026-04-01",
-			"governance.exception.valid_to":     "2026-06-30",
-			"governance.exception.revoked_on":   "",
-			"governance.exception.approved_on":  "2026-03-15",
-			"governance.exception.approved_by":  "suzuki",
-			"governance.exception.requested_by": "sato",
-			"governance.exception.evaluated_on": "2026-06-30",
+			"governance.exception.valid_from":    "2026-04-01",
+			"governance.exception.valid_to":      "2026-06-30",
+			"governance.exception.revoked_on":    "",
+			"governance.exception.approved_on":   "2026-03-15",
+			"governance.exception.approved_by":   "suzuki",
+			"governance.exception.approver_role": "sales-manager",
+			"governance.exception.required_role": "sales-manager",
+			"governance.exception.requested_by":  "sato",
+			"governance.exception.evaluated_on":  "2026-06-30",
 		}))
 		if got := unquoteDecisionText(report.Answer); got != "exception-covers" {
 			t.Fatalf("answer = %q, want exception-covers", got)
@@ -115,13 +123,15 @@ func TestDecideRecordDerivesTheTruthInput(t *testing.T) {
 
 	t.Run("an evaluation point after the period requires the control", func(t *testing.T) {
 		report := decide(t, writeRecord("afterperiod.json", map[string]string{
-			"governance.exception.valid_from":   "2026-04-01",
-			"governance.exception.valid_to":     "2026-06-30",
-			"governance.exception.revoked_on":   "",
-			"governance.exception.approved_on":  "2026-03-15",
-			"governance.exception.approved_by":  "suzuki",
-			"governance.exception.requested_by": "sato",
-			"governance.exception.evaluated_on": "2026-07-01",
+			"governance.exception.valid_from":    "2026-04-01",
+			"governance.exception.valid_to":      "2026-06-30",
+			"governance.exception.revoked_on":    "",
+			"governance.exception.approved_on":   "2026-03-15",
+			"governance.exception.approved_by":   "suzuki",
+			"governance.exception.approver_role": "sales-manager",
+			"governance.exception.required_role": "sales-manager",
+			"governance.exception.requested_by":  "sato",
+			"governance.exception.evaluated_on":  "2026-07-01",
 		}))
 		if got := unquoteDecisionText(report.Answer); got != "control-required" {
 			t.Fatalf("answer = %q, want control-required", got)
@@ -130,12 +140,14 @@ func TestDecideRecordDerivesTheTruthInput(t *testing.T) {
 
 	t.Run("an unread evaluation point keeps the answer undecided", func(t *testing.T) {
 		report := decide(t, writeRecord("noasof.json", map[string]string{
-			"governance.exception.valid_from":   "2026-04-01",
-			"governance.exception.valid_to":     "2026-06-30",
-			"governance.exception.revoked_on":   "",
-			"governance.exception.approved_on":  "2026-03-15",
-			"governance.exception.approved_by":  "suzuki",
-			"governance.exception.requested_by": "sato",
+			"governance.exception.valid_from":    "2026-04-01",
+			"governance.exception.valid_to":      "2026-06-30",
+			"governance.exception.revoked_on":    "",
+			"governance.exception.approved_on":   "2026-03-15",
+			"governance.exception.approved_by":   "suzuki",
+			"governance.exception.approver_role": "sales-manager",
+			"governance.exception.required_role": "sales-manager",
+			"governance.exception.requested_by":  "sato",
 		}))
 		if report.Outcome != "undecided" || report.Answer != "" {
 			t.Fatalf("outcome=%q answer=%q, want undecided with no answer", report.Outcome, report.Answer)
@@ -152,12 +164,14 @@ func TestDecideRecordDerivesTheTruthInput(t *testing.T) {
 		// match a row on an undecided input: the answer stays undecided instead
 		// of being read as the false-side row.
 		report := decide(t, writeRecord("mixed.json", map[string]string{
-			"governance.exception.valid_from":   "2026-04-01",
-			"governance.exception.valid_to":     "2026-06-30",
-			"governance.exception.revoked_on":   "",
-			"governance.exception.approved_on":  "2026-03-15",
-			"governance.exception.approved_by":  "suzuki",
-			"governance.exception.requested_by": "suzuki",
+			"governance.exception.valid_from":    "2026-04-01",
+			"governance.exception.valid_to":      "2026-06-30",
+			"governance.exception.revoked_on":    "",
+			"governance.exception.approved_on":   "2026-03-15",
+			"governance.exception.approved_by":   "suzuki",
+			"governance.exception.approver_role": "sales-manager",
+			"governance.exception.required_role": "sales-manager",
+			"governance.exception.requested_by":  "suzuki",
 		}))
 		if report.Outcome != "undecided" || report.Answer != "" {
 			t.Fatalf("outcome=%q answer=%q, want undecided with no answer", report.Outcome, report.Answer)
@@ -166,13 +180,15 @@ func TestDecideRecordDerivesTheTruthInput(t *testing.T) {
 
 	t.Run("an empty approval makes the derived input false", func(t *testing.T) {
 		report := decide(t, writeRecord("null.json", map[string]string{
-			"governance.exception.valid_from":   "2026-04-01",
-			"governance.exception.valid_to":     "2026-06-30",
-			"governance.exception.revoked_on":   "",
-			"governance.exception.approved_on":  "",
-			"governance.exception.approved_by":  "suzuki",
-			"governance.exception.requested_by": "sato",
-			"governance.exception.evaluated_on": "2026-05-01",
+			"governance.exception.valid_from":    "2026-04-01",
+			"governance.exception.valid_to":      "2026-06-30",
+			"governance.exception.revoked_on":    "",
+			"governance.exception.approved_on":   "",
+			"governance.exception.approved_by":   "suzuki",
+			"governance.exception.approver_role": "sales-manager",
+			"governance.exception.required_role": "sales-manager",
+			"governance.exception.requested_by":  "sato",
+			"governance.exception.evaluated_on":  "2026-05-01",
 		}))
 		if got := unquoteDecisionText(report.Answer); got != "control-required" {
 			t.Fatalf("answer = %q, want control-required", got)
@@ -181,12 +197,14 @@ func TestDecideRecordDerivesTheTruthInput(t *testing.T) {
 
 	t.Run("an unread approval keeps the answer undecided", func(t *testing.T) {
 		report := decide(t, writeRecord("unread.json", map[string]string{
-			"governance.exception.valid_from":   "2026-04-01",
-			"governance.exception.valid_to":     "2026-06-30",
-			"governance.exception.revoked_on":   "",
-			"governance.exception.approved_by":  "suzuki",
-			"governance.exception.requested_by": "sato",
-			"governance.exception.evaluated_on": "2026-05-01",
+			"governance.exception.valid_from":    "2026-04-01",
+			"governance.exception.valid_to":      "2026-06-30",
+			"governance.exception.revoked_on":    "",
+			"governance.exception.approved_by":   "suzuki",
+			"governance.exception.approver_role": "sales-manager",
+			"governance.exception.required_role": "sales-manager",
+			"governance.exception.requested_by":  "sato",
+			"governance.exception.evaluated_on":  "2026-05-01",
 		}))
 		if report.Outcome != "undecided" || report.Answer != "" {
 			t.Fatalf("outcome=%q answer=%q, want undecided with no answer", report.Outcome, report.Answer)
@@ -195,13 +213,15 @@ func TestDecideRecordDerivesTheTruthInput(t *testing.T) {
 
 	t.Run("the same person deriving and approving is refused by the rule", func(t *testing.T) {
 		report := decide(t, writeRecord("sod.json", map[string]string{
-			"governance.exception.valid_from":   "2026-04-01",
-			"governance.exception.valid_to":     "2026-06-30",
-			"governance.exception.revoked_on":   "",
-			"governance.exception.approved_on":  "2026-03-15",
-			"governance.exception.approved_by":  "suzuki",
-			"governance.exception.requested_by": "suzuki",
-			"governance.exception.evaluated_on": "2026-05-01",
+			"governance.exception.valid_from":    "2026-04-01",
+			"governance.exception.valid_to":      "2026-06-30",
+			"governance.exception.revoked_on":    "",
+			"governance.exception.approved_on":   "2026-03-15",
+			"governance.exception.approved_by":   "suzuki",
+			"governance.exception.approver_role": "sales-manager",
+			"governance.exception.required_role": "sales-manager",
+			"governance.exception.requested_by":  "suzuki",
+			"governance.exception.evaluated_on":  "2026-05-01",
 		}))
 		if got := unquoteDecisionText(report.Answer); got != "control-required" {
 			t.Fatalf("answer = %q, want control-required", got)
@@ -219,12 +239,14 @@ func TestDecideRecordDerivesTheTruthInput(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			record := map[string]string{
-				"governance.exception.valid_from":   "2026-04-01",
-				"governance.exception.valid_to":     "2026-06-30",
-				"governance.exception.approved_on":  "2026-03-15",
-				"governance.exception.approved_by":  "suzuki",
-				"governance.exception.requested_by": "sato",
-				"governance.exception.evaluated_on": "2026-05-01",
+				"governance.exception.valid_from":    "2026-04-01",
+				"governance.exception.valid_to":      "2026-06-30",
+				"governance.exception.approved_on":   "2026-03-15",
+				"governance.exception.approved_by":   "suzuki",
+				"governance.exception.approver_role": "sales-manager",
+				"governance.exception.required_role": "sales-manager",
+				"governance.exception.requested_by":  "sato",
+				"governance.exception.evaluated_on":  "2026-05-01",
 			}
 			if !tc.unread {
 				record["governance.exception.revoked_on"] = tc.revoked
@@ -244,12 +266,14 @@ func TestDecideRecordDerivesTheTruthInput(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			record := map[string]string{
-				"governance.exception.valid_from":   "2026-04-01",
-				"governance.exception.valid_to":     "2026-06-30",
-				"governance.exception.revoked_on":   "",
-				"governance.exception.approved_on":  "2026-03-15",
-				"governance.exception.approved_by":  "suzuki",
-				"governance.exception.evaluated_on": "2026-05-01",
+				"governance.exception.valid_from":    "2026-04-01",
+				"governance.exception.valid_to":      "2026-06-30",
+				"governance.exception.revoked_on":    "",
+				"governance.exception.approved_on":   "2026-03-15",
+				"governance.exception.approved_by":   "suzuki",
+				"governance.exception.approver_role": "sales-manager",
+				"governance.exception.required_role": "sales-manager",
+				"governance.exception.evaluated_on":  "2026-05-01",
 			}
 			if !tc.unread {
 				record["governance.exception.requested_by"] = ""
