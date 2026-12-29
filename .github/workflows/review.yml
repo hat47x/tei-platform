@@ -7,22 +7,17 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "dffebaf4c3eba3bba1f1c7d2453fdebbd2fcf1fa", fetch-depth: 0}
+        with: {ref: "bd54ca85a7a1959ab719d01c694e505d7875f839", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit 094f398bdff6a5ffa513db5d94f13e58307f935f
+          git -c user.name=r -c user.email=r@example.invalid merge -q --no-edit 4f05036fcd896da7af800274c9ad24d827c2a4fa
           echo "count TREE $(git rev-parse HEAD^{tree})"
-          D=tools/reference-application-binary; F=$D/internal/appgen/build.go
-          t(){ (cd $D && go test -count=1 -run '^TestBuildModuleKeepsItsCacheWhereItsCallerSays$' -v ./internal/appgen) >/tmp/t 2>&1; x=$?; echo "count TEST $1 exit=$x $(grep -m1 -E 'build_cache_test.go:[0-9]+' /tmp/t | cut -c1-220)"; git checkout -q -- $F; }
-          m(){ python3 -c 'import sys;p,a,b=sys.argv[1:];s=open(p).read();assert s.count(a)==1,a;open(p,"w").write(s.replace(a,b))' $F "$1" "$2" || echo "count BADMUTANT $1"; }
-          t as-is
-          m 'goCache = filepath.Join(sharedRoot, "gocache")' '_ = 0'; t shared-gocache-stays-in-sourceDir
-          m 'if !filepath.IsAbs(sharedRoot) {' 'sharedRoot, _ = filepath.Abs(sharedRoot); if false {'; t relative-made-absolute
-          m 'if !filepath.IsAbs(sharedRoot) {' 'if os.MkdirAll(sharedRoot, 0o755); !filepath.IsAbs(sharedRoot) {'; t creates-then-refuses
-          go build -o /tmp/cli ./$D/cmd/tei-application-binary; cd $D; mkdir /tmp/T /tmp/shared
-          run(){ n=$1; TMPDIR=/tmp/T TEI_APPGEN_SHARED_BUILD_CACHE=$2 /tmp/cli -workspace $GITHUB_WORKSPACE/reference/workspace -application order_entry -binary /tmp/$n >/tmp/o 2>/tmp/e; x=$?; echo "count RUN $n exit=$x TMP=$(ls -A /tmp/T | wc -l) $(tail -c 200 /tmp/e | tr '\n' ' ')"; }
-          run relative relcache; echo "count RELDIR $(ls -d relcache 2>/dev/null || echo none)"
-          run absolute /tmp/shared; echo "count SHARED MB=$(du -sm /tmp/shared | cut -f1) bin=$(test -x /tmp/absolute && echo yes)"
+          D=tools/reference-application-binary
+          t(){ (cd $D && TMPDIR=/tmp/T go test -count=1 -v -run '^(TestBuildCreatesRunnableBinary|TestBuildPerformance)$' .) >/tmp/t 2>&1; x=$?; echo "count TEST $1 exit=$x $(grep -E -- '--- (PASS|FAIL|SKIP)|[Bb]uild (time|took|completed)|Build:' /tmp/t | tr -s ' ' | tr '\n' ' ' | cut -c1-400) TMP=$(ls -A /tmp/T | wc -l)"; }
+          mkdir /tmp/T
+          t with-the-line
+          sed -i '/t.Setenv(appgen.SharedBuildCacheEnv, "")/d' $D/generator_test.go; echo "count REMOVED $(git diff --numstat | tr '\t' ' ')"
+          t without-the-line
