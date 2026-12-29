@@ -416,6 +416,7 @@ func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
 		}
 	}
 	const update, create = "ledger.update.sales.order", "ledger.create.sales.order"
+	explicitNull := struct{}{} // the request names the version and gives it null
 	for _, c := range []struct {
 		name, root, operation string
 		version               any
@@ -431,7 +432,10 @@ func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
 		{"a create has no version to compare", versioned, create, nil, ""},
 		// Not the version check: a version is no input of a create.
 		{"a create that names a version", versioned, create, "abc", "INVALID_COMMAND_INPUT"},
-		{"no declared version", standardCRDWorkspace(t), update, "abc", ""},
+		{"no declared version", standardCRDWorkspace(t), update, "3", "INVALID_ARGUMENT"},
+		{"no declared version, empty", standardCRDWorkspace(t), update, "", "INVALID_ARGUMENT"},
+		{"no declared version, a number", standardCRDWorkspace(t), update, 3, "INVALID_ARGUMENT"},
+		{"no declared version, null", standardCRDWorkspace(t), update, explicitNull, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			host, err := NewReadOnly([]string{c.root})
@@ -444,7 +448,9 @@ func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
 			if c.operation == create {
 				inputs["sales.order.status"] = "open"
 			}
-			if c.version != nil {
+			if c.version == explicitNull {
+				inputs["expectedVersion"] = nil
+			} else if c.version != nil {
 				inputs["expectedVersion"] = c.version
 			}
 			r := host.ExecuteDerivedOperation("workspace-1", "ledger", c.operation, inputs)
@@ -454,6 +460,10 @@ func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
 			want := Failure{Code: "DERIVED_OPERATION_EXECUTION_FAILED", Kind: "technical_failure", Retryable: "lookup_first", EffectUnknown: true}
 			if c.refused != "" {
 				want = Failure{Code: c.refused, Kind: "business_rejection", Retryable: "not_retryable"}
+			}
+			// The refusal does not repeat what was sent (#8350).
+			if text, ok := c.version.(string); ok && c.refused != "" && text != "" && text != "3" && strings.Contains(r.Failure.Message, text) {
+				t.Fatalf("the answer repeats %q: %s", text, r.Failure.Message)
 			}
 			if f := r.Failure; f.Code != want.Code || f.Kind != want.Kind || f.Retryable != want.Retryable || f.EffectUnknown != want.EffectUnknown {
 				t.Fatalf("failure=%+v, want %+v", *f, want)
