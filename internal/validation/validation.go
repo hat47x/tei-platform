@@ -98,6 +98,7 @@ func Validate(w ir.World) []Diagnostic {
 	out = append(out, validatePackageConformance(w)...)
 	out = append(out, validateQueryResultMappings(w)...)
 	out = append(out, validateQueryInputs(w)...)
+	out = append(out, validateQueryOrderNulls(w)...)
 	out = append(out, validateSemanticBusinessValidations(w)...)
 	out = append(out, validateSemanticBusinessRules(w)...)
 	// A declared initial value must be one the declared type allows and fit the

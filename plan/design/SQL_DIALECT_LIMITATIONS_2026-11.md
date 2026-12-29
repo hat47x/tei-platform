@@ -58,6 +58,16 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 **制約違反の分類を拡張結果コードへ直した（2026-12-12 実測）**: SQLite の4分類器（`IsUniqueViolation`/`IsForeignKeyViolation`/`IsNullViolation`/`IsCheckViolation`）は、コードではなく**メッセージの部分一致**で判定しており、しかも4つとも汎用句 `constraint failed` に一致していた。実測（modernc.org/sqlite 3.46.0）では、FOREIGN KEY 違反・NOT NULL 違反・CHECK 違反も**「一意違反」と判定**され、呼出し側 `internal/standardadapter` がそれを業務の重複結末語（`duplicate`）へ写していた——壊れた参照や欠けた値が「重複キー」として返る、誤った業務結果である。拡張結果コードで判別する形へ変えた（主キー重複 1555・UNIQUE 2067・FK 787・NOT NULL 1299・CHECK 275。重複は主キーと UNIQUE の2コードを同じ答えとして受ける）。コードを持たないエラーだけ、各違反の**固有句**（"unique constraint failed" 等）で判定し、汎用句は認めない。**PostgreSQL（SQLSTATE）と SQLite（拡張コード）が同じ4種の違反を同じ1種だけと判定することを実測で固定**した（`TestCrossDBConstraintClassificationAgrees`）。**外部キー強制は接続ごとの設定**であることも実測した——`PRAGMA foreign_keys` は既定で 0 で、`?_pragma=foreign_keys(1)` を付けない接続では参照違反が起きない（`TestAForeignKeyViolationIsNotTheDuplicateOutcome` が前提として確認する）。
 `RETURNING` は adapter が版を判定せずに生成する。SQLite 3.35.0 未満を扱う場合は、呼出し側が版を確認するか native SQL realization を使う。
 
+## 4a. 問合せの並びのNULL指定と文字列の順（#5800）
+
+`tei validate`は、`sql postgres`と`sql sqlite`の問合せで、NULLになり得る並びのキーに`NULLS FIRST`／`NULLS LAST`がなければ`ORDER_NULLS_UNSPECIFIED`のエラーにする。NULLにならないと扱うのは、Persistence Mappingが`required`と宣言し、外部結合でNULLを補う側にない列と、NULL以外の定数だけである。式と集合操作の並びはNULLになり得るものとして扱う。並びの名前は出力列名を先に解決する。出どころを決められない列（副問合せ・CTE・Mappingの無い表が関わる）と、`ROLLUP`／`CUBE`で集計した問合せの列も同じである。表のschema修飾が片側だけのときは、SQLが無修飾なら同名のMappingが一つだけの場合に、Mappingが無修飾ならSQLが既定schema（`public`／`main`）の場合に、同じ表とみなす。
+
+次は未対応である。
+
+- 構文解析が読み切れないSQL（`::`による型変換、ウィンドウ関数など）は検査せず、`ORDER BY`があれば`ORDER_NULLS_UNVERIFIED`の警告を出す。
+- `sql generic`と、NULLS指定を構文として持たない方言は検査しない。
+- 文字列の並びを符号位置の順にする照合順序（PostgreSQLの`COLLATE "C"`、SQLiteの`BINARY`）は、SQLへ自動では書き出さない。PostgreSQLの並びはデータベースの照合順序に従う。`sql`の本文は利用者が書いたまま実行し、Relation Queryの生成器は利用者の入口につながっていない。
+
 ## 4b. SQLite の Desired 物理実現（`persistence.RealizeDesired`）
 
 `internal/database/providers/sqlite/realization_policy.go` が実装する。PostgreSQL／Oracle と同じ `persistence.PhysicalRealizationPolicy` であり、`tei desired-schema -provider sqlite` が通る。**SQLite は動的型付けであり、宣言型は「型アフィニティ」であって値の制約ではない。** 判断はすべて「その宣言で DB に何を強制できるか」で決めている。
