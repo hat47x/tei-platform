@@ -32,9 +32,16 @@ func TestViewDerivedInputsNeverReplacesADeclaredDerivationSilently(t *testing.T)
 	var relation semantic.Relation
 	var target semantic.Data
 	for _, namespace := range loaded.World.Semantics {
-		for _, data := range namespace.Data {
+		for index := range namespace.Data {
+			data := &namespace.Data[index]
 			if data.ID == "governance.exception" {
-				target = data
+				// The example's Query returns no item named as the input, so this
+				// test adds one to the Data to state what such a Query is read as.
+				data.Attributes = append(data.Attributes, semantic.Attribute{
+					ID: "governance.exception.exception_in_period", Symbol: "exception_in_period", TypeRef: "std.boolean"})
+			}
+			if data.ID == "governance.exception" {
+				target = *data
 			}
 			for _, candidate := range data.Relations {
 				if candidate.Target == "governance.exception" {
