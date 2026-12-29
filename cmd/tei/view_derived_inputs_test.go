@@ -32,9 +32,16 @@ func TestViewDerivedInputsNeverReplacesADeclaredDerivationSilently(t *testing.T)
 	var relation semantic.Relation
 	var target semantic.Data
 	for _, namespace := range loaded.World.Semantics {
-		for _, data := range namespace.Data {
+		for index := range namespace.Data {
+			data := &namespace.Data[index]
 			if data.ID == "governance.exception" {
-				target = data
+				// The example's Query returns no item named as the input, so this
+				// test adds one to the Data to state what such a Query is read as.
+				data.Attributes = append(data.Attributes, semantic.Attribute{
+					ID: "governance.exception.exception_in_period", Symbol: "exception_in_period", TypeRef: "std.boolean"})
+			}
+			if data.ID == "governance.exception" {
+				target = *data
 			}
 			for _, candidate := range data.Relations {
 				if candidate.Target == "governance.exception" {
@@ -116,14 +123,15 @@ func TestViewDerivedInputsNeverReplacesADeclaredDerivationSilently(t *testing.T)
 		})
 	}
 
-	// The Query returns the input but not every item the rules read: the item is
-	// read, and the read says which item kept the declared rules from being used.
-	values, _, notUsed := derive(t, without(period(map[string]any{"exception_in_period": false}), "evaluated_on"))
-	if values != nil || notUsed != "the Query does not return governance.exception.evaluated_on, which its rules read" {
-		t.Errorf("values=%v notUsed=%q", values, notUsed)
+	// The Query returns the input but not every item the rules read: the value it
+	// returns does not stand in, and the input is undecided.
+	values, reports, notUsed := derive(t, without(period(map[string]any{"exception_in_period": false}), "evaluated_on"))
+	if notUsed != "" || len(values) != 1 || values[0].State != decisiontable.DecisionValueNotFetched ||
+		len(reports) != 1 || reports[0].Value != "" || !strings.Contains(reports[0].Undecided, "is undecided") {
+		t.Errorf("values=%v reports=%+v notUsed=%q", values, reports, notUsed)
 	}
-	// A rule that needs more than the row is not used, and the read says whether
-	// it needs another Data or every row: the two are repaired differently.
+	// A rule that needs more than the row leaves the input undecided, and the
+	// read says whether it needs another Data or every row: the two are repaired differently.
 	namespaces := slices.Clone(loaded.World.Semantics)
 	namespaces[0].Validations = append(slices.Clone(namespaces[0].Validations),
 		semantic.Validation{ID: "governance.other_data", Kind: semantic.ValidationNotAfter, Attribute: "governance.approval.approved_on", Compared: "governance.approval.revoked_on"},
@@ -143,9 +151,16 @@ func TestViewDerivedInputsNeverReplacesADeclaredDerivationSilently(t *testing.T)
 		for index := range one.Derivations {
 			one.Derivations[index].Rules = []core.CanonicalID{rule}
 		}
-		values, _, notUsed, err := viewDerivedInputs(extended, detail, one, nil)
-		if err != nil || len(values) != 0 || notUsed["exception_in_period"] != want {
-			t.Errorf("%s: values=%v notUsed=%q err=%v, want %q", rule, values, notUsed["exception_in_period"], err, want)
+		values, reports, notUsed, err := viewDerivedInputs(extended, detail, one, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Only the input an item is named after is decided about here; the other
+		// stays with the caller.
+		of := values["exception_in_period"]
+		if len(values) != 1 || len(of) != 1 || of[0].State != decisiontable.DecisionValueNotFetched ||
+			len(reports[0]) != 1 || reports[0][0].Undecided != want || notUsed["exception_in_period"] != "" || notUsed["exception_granted"] != want {
+			t.Errorf("%s: values=%v reports=%+v notUsed=%v, want %q", rule, values, reports, notUsed, want)
 		}
 	}
 	// Without a row nothing was read or derived, so no source is claimed.
@@ -156,8 +171,9 @@ func TestViewDerivedInputsNeverReplacesADeclaredDerivationSilently(t *testing.T)
 	if input := viewDecisionInputOf(empty, table, "exception_in_period", nil, nil); input.Item != "" || input.DerivedFrom != nil {
 		t.Errorf("a read of no row states a source: %+v", input)
 	}
+	const fedBy = "the earlier decision sales.a supplies it"
 	read := destinationReadFixture()
-	read.DecisionTables = []destinationDecisionTable{{Operator: "governance.exception_coverage", Inputs: []destinationDecisionInput{{Name: "exception_in_period", DerivationNotUsed: notUsed}}}}
+	read.DecisionTables = []destinationDecisionTable{{Operator: "governance.exception_coverage", Inputs: []destinationDecisionInput{{Name: "exception_in_period", DerivationNotUsed: fedBy}}}}
 	read.DecisionPerRow = map[string]map[string]destinationDecisionAnswer{`["1001"]`: {
 		"sales.a": {Outcome: "matched", Rows: []int{1}, Derived: []decisionDerivedReport{{Input: "x", Rules: []string{"sales.r1", "sales.r2"}, Value: "true"}}},
 		"sales.b": {Outcome: "undecided", Unread: []string{"band", "y"}, Derived: []decisionDerivedReport{{Input: "y", Undecided: "rule sales.r3 is undecided"}}},
@@ -169,7 +185,7 @@ func TestViewDerivedInputsNeverReplacesADeclaredDerivationSilently(t *testing.T)
 	for _, want := range []string{
 		"<td>rows 1; x = true by sales.r1, sales.r2</td>",
 		"<td>not read: band; y not derived: rule sales.r3 is undecided</td>",
-		"<li><code>governance.exception_coverage</code> の <code>exception_in_period</code>: " + notUsed + "</li>",
+		"<li><code>governance.exception_coverage</code> の <code>exception_in_period</code>: " + fedBy + "</li>",
 	} {
 		if !strings.Contains(page.String(), want) {
 			t.Errorf("the page does not say %s", want)

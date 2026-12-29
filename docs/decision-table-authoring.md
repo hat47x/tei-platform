@@ -573,12 +573,11 @@ the decisions wait for each other: sales.a -> sales.b; a decision in a cycle can
   JSONの `decisionPerRow` の `derived` と、HTMLの各行の理由に、導いた値か、決まらなかった理由が出ます。
 - **規則が読む項目と、入力と同じ名前の項目の両方をSQLが返すときは、二つの値が一致する行だけ決まります。**
   食い違う行と、SQLの値がNULLの行は決まりません。SQLの側だけが見ている条件を、黙って外さないためです。
-- 次の場合は規則から導かず、入力と同じ名前の項目を行から読みます。その理由は、JSONの `decisionTables` の
-  入力の `derivationNotUsed` と、HTMLの「宣言した規則から導かなかった入力」に出ます。同じ名前の項目も
-  無ければ、その決定は当てません（§8.6）。
-  - SQLが入力の値を返し、規則が読む項目の一部を返していない（`examples/regulation-governance` はこの形です）。
-  - 規則が別のDataの項目か、関係の全行を読む。どちらなのかと、その規則の名前が理由に出ます。
-  - 前段の決定が、その入力に答えを渡す（`after … takes`）。このときは前段の答えを使います。
+- **同じ名前の項目の値は、規則の代わりにしません。** 規則が読む項目をSQLが返さなければ、その入力は未決です。
+- 規則が別のDataの項目か、関係の全行を読むときは、`view` では導けません。同じ名前の項目がある入力は未決にし、
+  どちらなのかと規則の名前を理由に出します。同じ名前の項目も無ければ、その決定は当てません（§8.6）。
+- 前段の決定がその入力に答えを渡す（`after … takes`）ときは、前段の答えを使います。導かなかった理由は、JSONの
+  `decisionTables` の入力の `derivationNotUsed` と、HTMLの「宣言した規則から導かなかった入力」に出ます。
 - 前段の決定（`after`）の表に書いた `derives` は、後段を決めるときには使いません。
 
 ### 13.8 順序つきの決定を試す
@@ -671,6 +670,8 @@ sales.final_rate	undecided (not read: band)
   "governance.exception.valid_to": "2026-06-30",
   "governance.exception.approved_on": "2026-03-15",
   "governance.exception.approved_by": "suzuki",
+  "governance.exception.approver_role": "sales-manager",
+  "governance.exception.required_role": "sales-manager",
   "governance.exception.requested_by": "sato",
   "governance.exception.evaluated_on": "2026-05-01",
   "governance.exception.revoked_on": ""
@@ -689,12 +690,14 @@ tei decide -workspace examples/regulation-governance \
 `exception-covers` です（`cmd/tei/cli_decide_record_test.go`）。取消日は取得済みで値がない場合に
 空文字を明示し、キー欠落（未取得）とは区別します。取消日が承認より前、または評価時点
 以前なら承認事実の導出は不成立です。申請者・承認者が取得済みで値がない場合も不成立であり、
-未取得は判定不能のままです（他の規則で不成立が確定する場合を除く）。要求role等を
-含むSQL経路との全述語の意味一致は #8412 の未完了受入であり、実運用の認可を示す例ではありません。
+未取得は判定不能のままです（他の規則で不成立が確定する場合を除く）。承認role（`approver_role`）は、
+統制が要求するrole（`required_role`）と一致しなければ不成立です。要求roleは統制から読んだ値を渡します。
+渡さなければ判定不能のままです。実運用の認可を示す例ではありません。
 
 **`-format markdown` を付けると、どの入力が・どの規則から導かれたかがページに出ます。**
 上の記録で旧版の `tei` を走らせた出力の一部です。現在の宣言では
-`governance.exception.approved_by_is_stated` の直後に `governance.exception.requested_by_is_stated` が加わります。
+`governance.exception.approved_by_is_stated` の直後に `governance.exception.requested_by_is_stated` が、
+`governance.exception.requester_differs_from_approver` の直後に承認roleの2規則が加わります。
 
 ```
 ## 導出した入力
@@ -744,8 +747,9 @@ text 形式では、最終判定に残った導出由来の未決理由を補足
 
 ### 13.11 評価時点を運ぶ属性（#8221・Owner判断D）
 
-期間の内外のように「いま」を要する事実は、**評価時点を運ぶ非永続の属性**を Data に
-宣言し（persistence の列を持たない）、記録の属性として渡します。新しいフラグ・
+期間の内外のように「いま」を要する事実は、**評価時点を運ぶ属性**を Data に
+宣言し（値は保存しない）、記録の属性として渡します。実DBの行では、Contract Queryが入力の値を
+同じ属性で返します（persistence の列は、その値を「読んだ」と扱うための宣言です）。新しいフラグ・
 新しい状態・暗黙の時計は作りません。
 
 - `examples/regulation-governance` では `governance.exception.evaluated_on`

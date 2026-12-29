@@ -73,25 +73,13 @@ func readPreconditionsFor(world ir.World, applicationID core.CanonicalID, contra
 		Required: contract.Transition == nil || len(mutable) != 0 && routeRunsOnHost(world, applicationID, contract),
 		Fields:   mutable,
 	}}
-	if attribute := operationVersionAttribute(world, core.CanonicalID(contract.Target)); attribute != "" {
+	if contract.versionAttribute != "" {
 		out = append(out, ReadPrecondition{
 			Name:      DeclaredUpdateExpectedVersionField,
 			Role:      "read-version",
 			Required:  true,
-			Attribute: attribute,
+			Attribute: contract.versionAttribute,
 		})
 	}
 	return out
-}
-
-// operationVersionAttribute is the mapped version attribute of the target, or
-// empty when the mapping declares none. The API and the UI projections use this
-// one answer for whether an update has a business version.
-func operationVersionAttribute(world ir.World, target core.CanonicalID) core.CanonicalID {
-	for _, mapping := range world.Persistence {
-		if mapping.SemanticData == target && mapping.VersionAttribute != "" {
-			return mapping.VersionAttribute
-		}
-	}
-	return ""
 }
