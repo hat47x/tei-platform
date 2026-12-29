@@ -433,6 +433,67 @@ func normalStartHandler(t *testing.T, db *sql.DB, root string) (operations.Decla
 	}}
 }
 
+// publishedAnswer returns a check that a JSON answer is one the document of the
+// operation states. A create may be posted to the Host itself, which also refuses
+// in plain text; the generated application answers in JSON only.
+func publishedAnswer(t *testing.T, root, route, operation string) func(raw string) {
+	t.Helper()
+	api, err := operations.OperationAPIWorkspace(root, "order_entry", operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]any{"schema": api.Components.Schemas[operation+"Output"], "paths": api.Paths})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Schema struct {
+			Required   []string
+			Properties map[string]struct {
+				Type string
+				Enum []string
+			}
+		}
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `json:"$ref"`
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &document); err != nil {
+		t.Fatal(err)
+	}
+	content := document.Paths[route]["post"].Responses["default"].Content
+	if _, plain := content["text/plain"]; plain != (operation == noteOperation) {
+		t.Fatalf("the route %s answers in plain text: %v", route, plain)
+	}
+	if got := content["application/json"].Schema.Ref; got != "#/components/schemas/"+operation+"Output" {
+		t.Fatalf("the route %s answers %q", route, got)
+	}
+	return func(raw string) {
+		t.Helper()
+		var answer map[string]string
+		if err := json.Unmarshal([]byte(raw), &answer); err != nil {
+			t.Errorf("the answer %s is no object of texts: %v", raw, err)
+		}
+		for _, name := range document.Schema.Required {
+			if answer[name] == "" {
+				t.Errorf("the answer %s has no %s, which the document promises", raw, name)
+			}
+		}
+		for name, value := range answer {
+			stated := document.Schema.Properties[name]
+			if stated.Type != "string" || stated.Enum != nil && !slices.Contains(stated.Enum, value) {
+				t.Errorf("the document does not state %s=%q of the answer %s", name, value, raw)
+			}
+		}
+	}
+}
+
 // publishedRequest is what a caller reads to write a request: the items to send
 // and, for each, the values its schema admits and the attribute it writes. That
 // attribute must be the one the persistence declares for the column read back.
@@ -691,6 +752,7 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 	if got := strings.Join(required, " "); got != "expected expectedVersion line_number order_line_id unit_price" {
 		t.Fatalf("the document requires %q; the Host takes a request only with both items, also when one keeps its value", got)
 	}
+	stated := publishedAnswer(t, root, update.Route, normalStartOperationID)
 	type object = map[string]any
 	read := func(price, number string) object { return object{"unit_price": price, "line_number": number} }
 	// send posts what the document asks for, with the reading of the generated
@@ -739,6 +801,7 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 		rawResponse, _ := io.ReadAll(response.Body)
 		var answer webcomposition.DeclaredUpdateAnswer
 		_ = json.Unmarshal(rawResponse, &answer)
+		stated(string(rawResponse))
 		return response.StatusCode, answer, string(rawResponse)
 	}
 	const conflict = "SAVE_EXPECTED_STATE_CONFLICT"
@@ -758,6 +821,7 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 			{"no version", "editor", true, object{"expectedVersion": ""}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", ""},
 			{"an item left out with its value", "editor", true, object{"line_number": omitted, "expected": object{"unit_price": "0"}}, http.StatusBadRequest, "INVALID_COMMAND_INPUT", ""},
 			{"an item left out", "editor", true, object{"line_number": omitted}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", ""},
+			{"no item at all", "editor", true, object{"unit_price": omitted, "line_number": omitted, "expected": object{}}, http.StatusUnprocessableEntity, "NOTHING_TO_SET", ""},
 			{"a version that is no counter", "editor", true, object{"expectedVersion": "x"}, http.StatusBadRequest, "INVALID_COMMAND_INPUT", ""},
 			{"no value that was read", "editor", true, object{"expected": object{}}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", ""},
 			{"a price that cannot be read", "editor", true, object{"expected": read("x", "2")}, http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", ""},
@@ -1047,8 +1111,10 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		}
 		return shelfPost(t, route, sessionKey, csrfIssuer, "editor", body)
 	}
+	stated := publishedAnswer(t, root, noteRoute, noteOperation)
 	refused := func(name string, got shelfAnswer, status int, code, rows string) {
 		t.Helper()
+		stated(got.raw)
 		if got.status != status || got.answer.Status != "rejected" || got.answer.Code != code || strings.Contains(got.raw, "SQLSTATE") {
 			t.Fatalf("%s: status=%d body=%s, want %d %s", name, got.status, got.raw, status, code)
 		}
@@ -1057,6 +1123,11 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		}
 	}
 
+	if response, err := http.Post(route, "application/json", strings.NewReader("{}")); err != nil {
+		t.Fatal(err)
+	} else if response.Body.Close(); response.StatusCode != http.StatusUnauthorized || !strings.HasPrefix(response.Header.Get("Content-Type"), "text/plain") {
+		t.Fatalf("a create without a session: %d %s", response.StatusCode, response.Header.Get("Content-Type"))
+	}
 	if err := os.WriteFile(authzPath, withoutRule, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1075,6 +1146,8 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 	const first = "N-1|t|null|null|[]|null|"
 	if got := send(nil); got.status != http.StatusOK || got.answer.Status != "applied" || stored() != first+"db" {
 		t.Fatalf("create: status=%d body=%s rows=%s", got.status, got.raw, stored())
+	} else {
+		stated(got.raw)
 	}
 	// PostgreSQL repeats the refused key in its error; the Host log must not.
 	var logged bytes.Buffer
