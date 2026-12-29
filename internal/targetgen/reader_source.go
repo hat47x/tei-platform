@@ -18,7 +18,7 @@ import (
 // The SQL is carried verbatim from the Workspace, not rewritten here: the
 // Workspace owns it, and a generator that edited SQL would be a second author
 // of the query. The parameters the SQL declares are passed as the query's
-// arguments in the order the SQL first names them.
+// arguments in the order the SQL first names them, not the declaration order.
 //
 // The connection string is read from the environment at startup, never
 // embedded: a generated file that held a password would be a secret in a
@@ -78,10 +78,20 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	fmt.Fprintf(&b, "// readerDatabase is the Database definition this reader belongs to.\n")
 	fmt.Fprintf(&b, "const readerDatabase = %s\n\n", quote(string(reader.Database)))
 
-	// Inputs in placeholder order, which is the order the SQL first names them
-	// and not necessarily the order the declaration lists them.
-	b.WriteString("// readerInputs names the parameters the SQL takes, in the order it takes them.\n")
+	// Inputs: the query's parameters in declaration order, which the screen
+	// shows. The placeholders are numbered in the order the SQL first names
+	// them, so the arguments follow their own list.
+	b.WriteString("// readerInputs names the parameters the SQL takes, in declaration order.\n")
 	b.WriteString("var readerInputs = []string{")
+	for i, input := range reader.Inputs {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(quote(input.Parameter))
+	}
+	b.WriteString("}\n\n")
+	b.WriteString("// readerArguments names the same parameters in placeholder order ($1, $2, ...).\n")
+	b.WriteString("var readerArguments = []string{")
 	for i, name := range bound.ParameterNames {
 		if i > 0 {
 			b.WriteString(", ")
@@ -308,9 +318,9 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	// The declared SQL already carries PostgreSQL's positional placeholders:
 	// the generator bound them with the product's own binder. Here the
 	// arguments are placed in the order the placeholders take them, which is
-	// the order of readerInputs.
-	args := make([]any, 0, len(readerInputs))
-	for _, parameter := range readerInputs {
+	// the order of readerArguments.
+	args := make([]any, 0, len(readerArguments))
+	for _, parameter := range readerArguments {
 		value, present := values[parameter]
 		if !present || value == nil {
 			if !nullable[parameter] {
@@ -598,7 +608,7 @@ func renameGeneratedIdentifiers(source []byte, names map[string]string) ([]byte,
 // readerIdentifierNames are the top-level names a generated reader file
 // declares. A second reader gets every one of them under its own prefix.
 var readerIdentifierNames = []string{
-	"readerQuery", "readerDSNEnv", "readerID", "readerDatabase", "readerInputs",
+	"readerQuery", "readerDSNEnv", "readerID", "readerDatabase", "readerInputs", "readerArguments",
 	"readerInputInitial", "readerInputInitials", "readerInitialValues", "loadReaderInitialValues",
 	"readerColumns", "readerKeyAttributes", "readerRules", "readerCoverageStatus",
 	"readerCoverageComplete", "readerCoverageBasis", "readerCoverageReason",

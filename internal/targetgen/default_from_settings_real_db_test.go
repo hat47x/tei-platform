@@ -502,6 +502,12 @@ func defaultFromRange(t *testing.T) {
 	if err := waitForServer(addr, 20*time.Second); err != nil {
 		t.Fatalf("the range screen did not answer: %v", err)
 	}
+	// The form keeps the declared order although the SQL names :to first.
+	form, status := getScreen(t, "http://"+addr+"/")
+	from, to := strings.Index(form, `name="from"`), strings.Index(form, `name="to"`)
+	if status != http.StatusOK || from < 0 || to < from {
+		t.Fatalf("the form must list from before to, got %d: %s", status, form)
+	}
 	for _, tc := range []struct{ from, to, included, excluded string }{
 		{defaultFromBeforeDay, defaultFromBoundaryDay, "R-702", "R-701"},
 		{defaultFromBoundaryDay, defaultFromAfterDay, "R-701", "R-702"},
