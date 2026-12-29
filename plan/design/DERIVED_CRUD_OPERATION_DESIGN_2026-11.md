@@ -163,6 +163,8 @@ sequenceDiagram
   `unknown` は、書く前に止まった時も、書き終えた後に答えだけが失われた時も同じである。行を読むまで区別できない。
 
   生成したアプリを通した要求には、いつもJSONで答える。Hostへ直接送った作成は、入口で断る時（セッション、画面の証拠、操作の権限）だけ、文字だけの答えになる。文書は、この2つの形を両方載せる。相手側のサーバーが受ける操作の応答は、これまでどおりデータの項目である。実際の答えとの一致は、上の試験と `TestTheNormalHostStartServesADeclaredCreatePage` が、断る場面も含めて確かめる。
+
+  **行をまとめて受け取る更新は、宣言した経路からは呼べないと公開面に書く。** 要求が述べるのは項目だけで、Commandは入力をすべて求める。そのため、対象のデータそのものを受け取る入力があると（項目の入力と混ざっていても）、この経路の要求はすべて断られる。`operation-api` は `unresolved` に、`operation-form` は `messages` に、理由 `row-input-not-in-request` と入力名を書く。経路の公開と生成は止めず、行をまとめて書ける入口（標準の保存）も変えない。試験は `TestARowInputIsReportedAsNotSendableOnTheDeclaredRoute`。`tei target` の結果には、まだ書いていない。
 - 参照実行（メモリ）は版を比べられないので、版を述べた要求を拒否する。
 - 振る舞いは `internal/standardadapter/declared_version_pg_test.go` が実PostgreSQLで固定する。
 

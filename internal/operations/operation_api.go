@@ -521,6 +521,9 @@ func apiForContract(world ir.World, applicationID core.CanonicalID, contract Ope
 	responseSchema := apiObjectSchema(responseProperties, nil)
 	answersWhatHappened := generated && bound != nil
 	if answersWhatHappened {
+		out.Unresolved = append(out.Unresolved, rowInputGaps(world, contract)...)
+	}
+	if answersWhatHappened {
 		responseSchema = hostAnswerSchema()
 		answer := out.Paths[bound.Route][bound.Method].Responses["default"].(map[string]any)
 		answer["description"] = "what happened to the row; the row itself is not returned"
@@ -856,6 +859,28 @@ func routeRunsOnHost(world ir.World, applicationID core.CanonicalID, contract Op
 	}
 	_, _, err := recordPatternRunning(world, applicationID, core.CanonicalID(contract.Operation), APIOperationRef{Target: core.CanonicalID(contract.Target), Binding: contract.Binding})
 	return err == nil
+}
+
+// rowInputGaps names an input a declared update cannot be sent. The request
+// states attributes only, while the Command requires every input of its
+// Capability, so an input that is the row itself is always missing on the
+// declared route. Other entrances can still run the operation.
+func rowInputGaps(world ir.World, contract OperationContract) []ProjectionGap {
+	capability, ok := capabilityFor(world, core.CanonicalID(contract.Binding))
+	if contract.Kind != "update" || !ok || capability.Effect == nil {
+		return nil
+	}
+	var gaps []ProjectionGap
+	for _, input := range capability.Inputs {
+		if input.Type == capability.Effect.Data {
+			gaps = append(gaps, ProjectionGap{
+				Subject: string(input.Name),
+				Reason:  "row-input-not-in-request",
+				Detail:  "a request to the declared route cannot carry this row input, so that route refuses every request",
+			})
+		}
+	}
+	return gaps
 }
 
 // hostAnswerSchema is the answer TEI's Host and the generated application give to

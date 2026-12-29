@@ -285,6 +285,15 @@ func formForContract(world ir.World, applicationID core.CanonicalID, contract Op
 			Message: fmt.Sprintf("%s [%s]", rule.ID, rule.Kind),
 		})
 	}
+	if contract.Kind == "update" && routeRunsOnHost(world, applicationID, contract) {
+		for _, gap := range rowInputGaps(world, contract) {
+			out.Messages = append(out.Messages, FormMessage{
+				Rule:    core.CanonicalID(contract.Binding),
+				Kind:    gap.Reason,
+				Message: gap.Subject + ": " + gap.Detail,
+			})
+		}
+	}
 	sort.Slice(out.Fields, func(i, j int) bool { return out.Fields[i].Name < out.Fields[j].Name })
 	sort.Slice(out.Actions, func(i, j int) bool { return out.Actions[i].Outcome < out.Actions[j].Outcome })
 	sort.Slice(out.Messages, func(i, j int) bool { return out.Messages[i].Rule < out.Messages[j].Rule })
