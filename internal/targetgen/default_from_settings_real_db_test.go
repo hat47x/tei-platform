@@ -471,6 +471,57 @@ func TestTheListScreenShowsItsSettingsDerivedDefaultAndKeepsExplicitFrom(t *test
 	}
 
 	t.Run("a range binds each input to its own placeholder", defaultFromRange)
+	t.Run("a blank optional bound is no condition", defaultFromOptionalBound)
+}
+
+// defaultFromOptionalBound declares the upper bound optional in the Contract
+// Query. The typed cast is PostgreSQL's requirement and lives in its SQL only.
+func defaultFromOptionalBound(t *testing.T) {
+	root := defaultFromSettingsWorkspace(t)
+	database := filepath.Join(root, "databases", "sales-core")
+	replaceOnce(t, filepath.Join(database, "contracts", "order.tei"),
+		"input from type std.date", "input from type std.date\n        input to type std.date optional")
+	replaceOnce(t, filepath.Join(database, "query-realizations", "order-find-open.tei"),
+		"input from -> from", "input from -> from\n    input to -> to")
+	replaceOnce(t, filepath.Join(database, "query-realizations", "order-find-open.sql"),
+		"o.ordered_on >= :from", "o.ordered_on >= :from AND (:to::date IS NULL OR o.ordered_on < :to::date)")
+	app, err := targetgen.Generate(targetgen.Options{Root: root, ReaderID: "sales_core/sales_core.order/find_open/sql/postgres"})
+	if err != nil {
+		t.Fatalf("generate the optional bound screen: %v", err)
+	}
+	addr := freeAddress(t)
+	command := exec.Command(defaultFromBinary(t, app), "-serve")
+	command.Env = append(os.Environ(), "TEI_TARGET_ADDR="+addr, "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	if err := command.Start(); err != nil {
+		t.Fatalf("start the optional bound screen: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = command.Process.Kill()
+		_, _ = command.Process.Wait()
+	})
+	if err := waitForServer(addr, 20*time.Second); err != nil {
+		t.Fatalf("the optional bound screen did not answer: %v", err)
+	}
+	from := "/?from=" + defaultFromBeforeDay
+	for _, tc := range []struct {
+		path      string
+		upperRows bool
+	}{
+		{from, true},
+		{from + "&to=", true},
+		{from + "&to=" + defaultFromBoundaryDay, false},
+	} {
+		page, status := getScreen(t, "http://"+addr+tc.path)
+		if status != http.StatusOK || !strings.Contains(page, `<td class="key">R-702</td>`) ||
+			strings.Contains(page, `<td class="key">R-701</td>`) != tc.upperRows {
+			t.Fatalf("%s: R-701 expected %t, got %d: %s", tc.path, tc.upperRows, status, page)
+		}
+	}
+	for _, path := range []string{"/read?from=" + defaultFromBeforeDay + "&to=", "/read?from=" + defaultFromBeforeDay} {
+		if body, status := getScreen(t, "http://"+addr+path); status != http.StatusOK {
+			t.Fatalf("%s answered %d: %s", path, status, body)
+		}
+	}
 }
 
 // defaultFromRange reads the half-open range [from, to). The SQL names :to

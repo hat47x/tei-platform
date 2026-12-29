@@ -327,7 +327,13 @@ func readRecord(input io.Reader) (record, error) {
 			b.WriteString("\t\t\t\tvalues[parameter] = given[len(given)-1]\n")
 			b.WriteString("\t\t\t}\n")
 			b.WriteString("\t\t}\n")
-			b.WriteString("\t\tnullable := map[string]bool{}\n")
+			b.WriteString("\t\tnullable := map[string]bool{\n")
+			for _, input := range reader.Inputs {
+				if input.Nullable {
+					fmt.Fprintf(&b, "\t\t\t%s: true,\n", quote(input.Parameter))
+				}
+			}
+			b.WriteString("\t\t}\n")
 			b.WriteString("\t\tctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)\n")
 			b.WriteString("\t\tdefer cancel()\n")
 			b.WriteString("\t\tdb, err := openReader(ctx)\n")
