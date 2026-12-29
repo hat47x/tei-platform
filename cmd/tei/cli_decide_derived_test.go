@@ -15,9 +15,10 @@ import (
 // The Expected values are written here from the example's authored mark and
 // record, before the CLI is run:
 //
-//   - `exception_granted` is derived from eight rules, in the order the mark
+//   - `exception_granted` is derived from ten rules, in the order the mark
 //     writes them (approved_on_is_stated, approved_by_is_stated,
 //     requested_by_is_stated, requester_differs_from_approver,
+//     approver_role_is_stated, approver_role_is_the_required_role,
 //     approved_not_after_valid_from,
 //     approved_not_after_evaluated_on, revocation_not_before_approval,
 //     evaluated_before_revocation).
@@ -38,6 +39,8 @@ var (
 		"governance.exception.approved_by_is_stated",
 		"governance.exception.requested_by_is_stated",
 		"governance.exception.requester_differs_from_approver",
+		"governance.exception.approver_role_is_stated",
+		"governance.exception.approver_role_is_the_required_role",
 		"governance.exception.approved_not_after_valid_from",
 		"governance.exception.approved_not_after_evaluated_on",
 		"governance.exception.revocation_not_before_approval",
@@ -54,12 +57,14 @@ var (
 func writeDerivedRecord(t *testing.T, withRevokedOn bool) string {
 	t.Helper()
 	fields := map[string]string{
-		"governance.exception.valid_from":   "2026-04-01",
-		"governance.exception.valid_to":     "2026-06-30",
-		"governance.exception.approved_on":  "2026-03-15",
-		"governance.exception.approved_by":  "tanaka",
-		"governance.exception.requested_by": "sato",
-		"governance.exception.evaluated_on": "2026-07-01",
+		"governance.exception.valid_from":    "2026-04-01",
+		"governance.exception.valid_to":      "2026-06-30",
+		"governance.exception.approved_on":   "2026-03-15",
+		"governance.exception.approved_by":   "tanaka",
+		"governance.exception.approver_role": "sales-manager",
+		"governance.exception.required_role": "sales-manager",
+		"governance.exception.requested_by":  "sato",
+		"governance.exception.evaluated_on":  "2026-07-01",
 	}
 	if withRevokedOn {
 		fields["governance.exception.revoked_on"] = ""
