@@ -386,21 +386,7 @@ func makeDecisionReport(decision workspace.DecisionTable, inference workspace.De
 		report.Predecessors = append(report.Predecessors, makeDecisionPredecessor(predecessor))
 	}
 	for _, input := range derived {
-		entry := decisionDerivedReport{
-			Input:          input.Input,
-			Rules:          decisionDerivedRuleNames(input.Rules),
-			Value:          input.Value,
-			Undecided:      input.Undecided,
-			EvaluatedRules: decisionDerivedRuleNames(input.EvaluatedRules),
-		}
-		for _, cause := range input.UndecidedReasons {
-			entry.UndecidedReasons = append(entry.UndecidedReasons, decisionDerivedUndecidedReport{
-				Rule:      string(cause.Rule),
-				Reason:    string(cause.Cause.Reason),
-				Attribute: string(cause.Cause.Attribute),
-				Relation:  string(cause.Cause.Relation),
-			})
-		}
+		entry := makeDecisionDerivedReport(input)
 		for _, predecessor := range report.Predecessors {
 			if predecessor.Input == entry.Input {
 				entry.ReplacedByPredecessor = predecessor.Operator
@@ -410,6 +396,27 @@ func makeDecisionReport(decision workspace.DecisionTable, inference workspace.De
 		report.Derived = append(report.Derived, entry)
 	}
 	return report
+}
+
+// makeDecisionDerivedReport reports one derivation. `tei decide -record` and
+// `tei view -environment` both use it.
+func makeDecisionDerivedReport(input workspace.DerivedInput) decisionDerivedReport {
+	entry := decisionDerivedReport{
+		Input:          input.Input,
+		Rules:          decisionDerivedRuleNames(input.Rules),
+		Value:          input.Value,
+		Undecided:      input.Undecided,
+		EvaluatedRules: decisionDerivedRuleNames(input.EvaluatedRules),
+	}
+	for _, cause := range input.UndecidedReasons {
+		entry.UndecidedReasons = append(entry.UndecidedReasons, decisionDerivedUndecidedReport{
+			Rule:      string(cause.Rule),
+			Reason:    string(cause.Cause.Reason),
+			Attribute: string(cause.Cause.Attribute),
+			Relation:  string(cause.Cause.Relation),
+		})
+	}
+	return entry
 }
 
 // decisionDerivedRuleNames writes the declared rule references of one derived

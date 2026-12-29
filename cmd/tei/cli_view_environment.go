@@ -969,11 +969,11 @@ func viewDerivedInputs(loaded workspace.Result, detail *validationread.Detail, t
 		if beyond != "" {
 			for index := range reports {
 				values[derivation.Input][index] = decisiontable.DecisionInputValue{State: decisiontable.DecisionValueNotFetched}
-				reports[index] = append(reports[index], decisionDerivedReport{
+				reports[index] = append(reports[index], makeDecisionDerivedReport(workspace.DerivedInput{
 					Input:     derivation.Input,
-					Rules:     decisionDerivedRuleNames(derivation.Rules),
+					Rules:     derivation.Rules,
 					Undecided: beyond,
-				})
+				}))
 			}
 			continue
 		}
@@ -1014,12 +1014,7 @@ func viewDerivedInputs(loaded workspace.Result, detail *validationread.Detail, t
 				value = decisiontable.DecisionInputValue{State: decisiontable.DecisionValuePresent, Truth: input.Value == "true"}
 			}
 			values[input.Input][index] = value
-			reports[index] = append(reports[index], decisionDerivedReport{
-				Input:     input.Input,
-				Rules:     decisionDerivedRuleNames(input.Rules),
-				Value:     input.Value,
-				Undecided: input.Undecided,
-			})
+			reports[index] = append(reports[index], makeDecisionDerivedReport(input))
 		}
 	}
 	return values, reports, notUsed, nil

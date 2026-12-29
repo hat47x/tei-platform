@@ -495,7 +495,7 @@ $ tei decisions -workspace <workspace> -operator sales.band -format markdown
 
 この表の mark が規則から導出すると宣言した入力です。規則は mark に書いた順です。値は記録ごとに決まるので、このページには出ません（`tei decide` の答えのページに出ます）。
 
-- `exception_granted` の宣言された規則: `governance.exception.approved_on_is_stated`、…（7規則）…
+- `exception_granted` の宣言された規則: `governance.exception.approved_on_is_stated`、…（10規則）…
 - `exception_in_period` の宣言された規則: `governance.exception.valid_from_not_after_evaluated_on`、`governance.exception.evaluated_on_not_after_valid_to`
 ```
 
@@ -569,8 +569,8 @@ the decisions wait for each other: sales.a -> sales.b; a decision in a cycle can
 - 宣言の読み取り・解決と `tei decide -record` による記録からの導出は
   [#8141](https://github.com/hat47x/tei-platform/issues/8141)（PR #8206）で実装済みです。
 - **`tei view -environment` も、読んだ行から同じ導出をします。** 導く計算をContract QueryのSQLに
-  もう一度書く必要はありません。規則を判定できない行では、入力は決まらないままです。
-  JSONの `decisionPerRow` の `derived` と、HTMLの各行の理由に、導いた値か、決まらなかった理由が出ます。
+  もう一度書く必要はありません。規則を判定できない行では、ほかの規則で不成立と決まる場合を除いて、入力は決まらないままです。
+  JSONの `decisionPerRow` の `derived` と、HTMLの各行の理由に、導いた値か、決まらなかった理由が出ます。JSONの `derived` には、実際に評価した規則（`evaluatedRules`）も出ます。規則そのものが未決のときは `undecidedReasons` も出ます。SQLの値との食い違いや、行だけでは判定できない規則が理由のときは、`undecidedReasons` は出ず、理由は `undecided` の文だけに出ます。
 - **規則が読む項目と、入力と同じ名前の項目の両方をSQLが返すときは、二つの値が一致する行だけ決まります。**
   食い違う行と、SQLの値がNULLの行は決まりません。SQLの側だけが見ている条件を、黙って外さないためです。
 - **同じ名前の項目の値は、規則の代わりにしません。** 規則が読む項目をSQLが返さなければ、その入力は未決です。

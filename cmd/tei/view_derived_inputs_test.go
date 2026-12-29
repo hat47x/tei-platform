@@ -113,6 +113,9 @@ func TestViewDerivedInputsNeverReplacesADeclaredDerivationSilently(t *testing.T)
 				if notUsed != "" || len(values) != len(rows) || len(reports) != len(rows) {
 					t.Fatalf("%d rows: values=%v reports=%v notUsed=%q", len(rows), values, reports, notUsed)
 				}
+				if len(reports[0].EvaluatedRules) == 0 {
+					t.Errorf("%d rows: %+v names no evaluated rule", len(rows), reports[0])
+				}
 				if reports[0].Value != test.value || !strings.Contains(reports[0].Undecided, test.undecided) || (test.undecided == "") != (reports[0].Undecided == "") {
 					t.Errorf("%d rows: %+v, want value %q, undecided %q", len(rows), reports[0], test.value, test.undecided)
 				}
@@ -127,7 +130,7 @@ func TestViewDerivedInputsNeverReplacesADeclaredDerivationSilently(t *testing.T)
 	// returns does not stand in, and the input is undecided.
 	values, reports, notUsed := derive(t, without(period(map[string]any{"exception_in_period": false}), "evaluated_on"))
 	if notUsed != "" || len(values) != 1 || values[0].State != decisiontable.DecisionValueNotFetched ||
-		len(reports) != 1 || reports[0].Value != "" || !strings.Contains(reports[0].Undecided, "is undecided") {
+		len(reports) != 1 || reports[0].Value != "" || !strings.Contains(reports[0].Undecided, "is undecided") || len(reports[0].UndecidedReasons) == 0 {
 		t.Errorf("values=%v reports=%+v notUsed=%q", values, reports, notUsed)
 	}
 	// A rule that needs more than the row leaves the input undecided, and the
@@ -159,7 +162,8 @@ func TestViewDerivedInputsNeverReplacesADeclaredDerivationSilently(t *testing.T)
 		// stays with the caller.
 		of := values["exception_in_period"]
 		if len(values) != 1 || len(of) != 1 || of[0].State != decisiontable.DecisionValueNotFetched ||
-			len(reports[0]) != 1 || reports[0][0].Undecided != want || notUsed["exception_in_period"] != "" || notUsed["exception_granted"] != want {
+			len(reports[0]) != 1 || reports[0][0].Undecided != want ||
+			reports[0][0].EvaluatedRules == nil || len(reports[0][0].EvaluatedRules) != 0 || notUsed["exception_in_period"] != "" || notUsed["exception_granted"] != want {
 			t.Errorf("%s: values=%v reports=%+v notUsed=%v, want %q", rule, values, reports, notUsed, want)
 		}
 	}
