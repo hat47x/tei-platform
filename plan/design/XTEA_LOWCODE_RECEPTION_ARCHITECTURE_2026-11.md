@@ -956,7 +956,7 @@ PoC #2521が実装した範囲と、まだ実装していない範囲を分け�
 | 参照Storeの複数段カスケード | 実装済み（キー対応の再帰削除、循環防止） |
 | 参照Storeの削除ロールバック | 実装済み（連鎖先のrestrict、または対象自身の削除が失敗したら、全体を削除前へ戻す。拒否の文言は、restrictを宣言したRelationと削除対象のキーを名指しし、`Relation.Keys`がある場合は参照元のキーも出す。削除の動きは、対象へ向くRelationの`on-delete`だけで決まる） |
 | 実PostgreSQLの削除の拒否 | 実装済み（TEIは対象に1つの`DELETE`を出し、cascadeとrestrictはDBの外部キーが実行する。restrictで拒否すると、先に実行された明細の削除も戻る。答えは`COMMAND_BUSINESS_DENIED`と制約名で、対象のキーは出さない。出荷例の削除は、版も期待値も述べない） |
-| 閉期間の判定に使う業務日付 | 実装済み（締め日で月を分ける期間の更新・削除は、保存済みの行の業務日付が、呼出し側の述べた日付と同じときだけ書く。述べるのは`expected:`の日付、なければ入力の日付で、違えば`COMMAND_RESOURCE_CONFLICT`。日付を変える更新は`expected:`で元の日付を述べる。`ExpectedState`を比べない独自の実行部品と、差し替えた保存処理では守れない。明細など、期間の対象でないDataの行は締めない（[#6058](https://github.com/hat47x/tei-platform/issues/6058)）） |
+| 閉期間の判定に使う業務日付 | 実装済み（締め日で月を分ける期間の更新・削除は、保存済みの行の業務日付が、呼出し側の述べた日付と同じときだけ書く。述べるのは`expected:`の日付、なければ入力の日付で、違えば`COMMAND_RESOURCE_CONFLICT`。日付を変える更新は`expected:`で元の日付を述べる。`ExpectedState`を比べない独自の実行部品と、差し替えた保存処理では守れない。期間の状態は取引の前に一度読むので、判定の後に締める操作との競合は防がない。明細など、期間の対象でないDataの行は締めない（[#6058](https://github.com/hat47x/tei-platform/issues/6058)）） |
 | 参照Storeの必須属性検査 | 実装済み（create時、record commandのbinding経由。command Patternは判定不能としてスキップ） |
 | 参照Storeの値域検査 | 実装済み（create/update時、Typeの`values`と別名解決） |
 | 参照Storeの重複create拒否 | 実装済み（同じキーのcreateを拒否） |

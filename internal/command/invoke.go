@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"tei/internal/applicationview"
 	"tei/internal/core"
@@ -537,14 +536,25 @@ func (i Invoker) requireStoredDate(ctx context.Context, request *Request, plan a
 		return nil
 	}
 	attribute := period.BusinessDate
-	for name, stated := range request.ExpectedState {
-		if name != string(attribute) && !strings.HasSuffix(string(attribute), "."+name) {
-			continue
+	// The same attribute may be stated under its ID and its local name. Resolve
+	// both as the save does, so the answer does not depend on which is read first.
+	attributes := dataAttributes(i.World, plan.Effect.Data)
+	var stated []*string
+	for name, value := range request.ExpectedState {
+		if resolved, ok := expectedAttribute(attributes, name); ok && resolved == attribute {
+			stated = append(stated, value)
 		}
-		if stated == nil {
+	}
+	if len(stated) > 0 {
+		for _, other := range stated[1:] {
+			if (other == nil) != (stated[0] == nil) || (other != nil && *other != *stated[0]) {
+				return &ExecutionError{Code: "INVALID_COMMAND_INPUT", Message: fmt.Sprintf("expected state names %s more than once with different values", attribute)}
+			}
+		}
+		if stated[0] == nil {
 			return i.checkPeriod(ctx, plan, "")
 		}
-		return i.checkPeriod(ctx, plan, *stated)
+		return i.checkPeriod(ctx, plan, *stated[0])
 	}
 	date := businessDate(plan)
 	expected := map[string]*string{string(attribute): &date}

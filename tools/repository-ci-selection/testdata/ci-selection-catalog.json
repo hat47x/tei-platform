@@ -882,6 +882,19 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestASplitPeriodUpdateIsBoundToTheStoredDateInPostgres$|^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$",
+      "tests": [
+        "TestASplitPeriodUpdateIsBoundToTheStoredDateInPostgres",
+        "TestCommandVersionAndStatePreconditionsReachRealPostgres",
+        "TestPostgresDataExecutorAgainstIsolatedPostgres",
+        "TestSpellingsOfOneIntegerKeyNameOneRow",
+        "TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText",
+        "TestThePostgresExecutorAddressesASingleKeyHoldingASlash"
+      ],
+      "package": "internal/command"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestAckReconciliationNamesTheCombinationOfBothRecords$|^TestAggregateOperationIDCannotBeReusedForChangedContent$|^TestAggregateSaveCarriesIdentityAndSurvivesRetry$|^TestAttributeCarriedParentKeyStaysPartialAndWhy$|^TestAuthorityRevocationIsOrderedAgainstTheCommit$|^TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange$|^TestCollectionSaveIsOneTransaction$|^TestCollectionSaveThroughTheGenericSaveUnitStore$|^TestDeclaredDigestInputReachesTheExecutionRoute$|^TestDeclaredReceiptRequirementIsSatisfiedByTheReceiptRoute$|^TestDetailDigestCannotDistinguishHistoryFixesTheVersionLimit$|^TestDetailSetDigestDetectsAConcurrentDetailOnlyChange$|^TestExpectedStateUpdateUnderOtherIsolationLevels$|^TestExternalAcknowledgementIsSeparateFromTheLocalEffect$|^TestHandwrittenNotifyCommitAnswerLossIsNotSuccess$|^TestHandwrittenNotifyPartialFailureRollsBack$|^TestHandwrittenNotifyWithIndependentRead$|^TestRankingNativeSQLThenStandardUpdate$|^TestReParentingThroughTheAttributePathBreaksACompleteClaim$|^TestRelationOwnedParentKeyGetsCompleteCoverage$|^TestRequestRowsSaveThroughTheGenericSaveUnitStore$|^TestRevocationRacingACommitLandsOnOneSideOfIt$|^TestRuleIsNotEnforcedWithoutPhysicalConstraint$|^TestSavedHeaderAndDetailRowsAreReadBackByTheProductCLI$|^TestStaleDetailDigestConflictsBeforeAnyWriteFixesTheOwnerComparison$|^TestStandardMasterMaintenance$|^TestStandardUpdateTwoConcurrentWritersOnlyOneApplies$|^TestUpdateWithoutTheExpectedStateGuardDependsOnIsolation$",
       "tests": [
         "TestAckReconciliationNamesTheCombinationOfBothRecords",
@@ -1068,18 +1081,6 @@
         "TestBothEntrancesAnswerTheSameContractRefusal"
       ],
       "package": "cmd/tei"
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$",
-      "tests": [
-        "TestCommandVersionAndStatePreconditionsReachRealPostgres",
-        "TestPostgresDataExecutorAgainstIsolatedPostgres",
-        "TestSpellingsOfOneIntegerKeyNameOneRow",
-        "TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText",
-        "TestThePostgresExecutorAddressesASingleKeyHoldingASlash"
-      ],
-      "package": "internal/command"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
@@ -1966,6 +1967,7 @@
       "TestARowScopedTypedTextRuleDecidesRealPostgresRows",
       "TestASecondRelationStorageBlockIsRefusedAtLoad",
       "TestASingleRowWriteOwnsTheDeclaredVersion",
+      "TestASplitPeriodUpdateIsBoundToTheStoredDateInPostgres",
       "TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath",
       "TestAStorageEntryWithNoComponentsIsRefusedAtParse",
       "TestATextAndTruthAbsentMappingDecidesRealPostgresRows",

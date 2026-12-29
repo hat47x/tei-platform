@@ -849,10 +849,10 @@ jobs:
           # real database through the generic save mechanism, and the CLI entry
           # that selects this store (-postgres-store). The database name is
           # confirmed before any DDL.
-          # BEGIN generated: ci-selection run "^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$"
-          go test -count=1 -v -timeout 10m -run '^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$' \
+          # BEGIN generated: ci-selection run "^TestASplitPeriodUpdateIsBoundToTheStoredDateInPostgres$|^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$"
+          go test -count=1 -v -timeout 10m -run '^TestASplitPeriodUpdateIsBoundToTheStoredDateInPostgres$|^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$' \
             ./internal/command | tee -a "$log"
-          # END generated: ci-selection run "^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$"
+          # END generated: ci-selection run "^TestASplitPeriodUpdateIsBoundToTheStoredDateInPostgres$|^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$"
           # The foreign key's delete and update actions must be read back from the
           # catalog, compared with the declaration, and a delete-action change
           # must be planned and applied. The update-time action has no
@@ -1311,6 +1311,7 @@ jobs:
             'TestARowScopedTypedTextRuleDecidesRealPostgresRows'
             'TestASecondRelationStorageBlockIsRefusedAtLoad'
             'TestASingleRowWriteOwnsTheDeclaredVersion'
+            'TestASplitPeriodUpdateIsBoundToTheStoredDateInPostgres'
             'TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath'
             'TestAStorageEntryWithNoComponentsIsRefusedAtParse'
             'TestATextAndTruthAbsentMappingDecidesRealPostgresRows'
