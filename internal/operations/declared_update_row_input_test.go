@@ -1,9 +1,14 @@
 package operations
 
 import (
+	"slices"
+	"sort"
+	"strings"
 	"testing"
 
 	"tei/internal/application"
+	"tei/internal/core"
+	"tei/internal/ir"
 	"tei/internal/semantic"
 )
 
@@ -11,55 +16,63 @@ import (
 // takes the row itself is never satisfied there. The published document and the
 // form say so; the same operation with attribute inputs says nothing.
 func TestARowInputIsReportedAsNotSendableOnTheDeclaredRoute(t *testing.T) {
-	const reason = "row-input-not-in-request"
 	for name, tc := range map[string]struct {
 		inputs []semantic.Parameter
-		want   int
+		want   []string
 	}{
-		"attributes":         {[]semantic.Parameter{{Name: "order_id", Type: "std.code"}, {Name: "memo", Type: "std.text"}}, 0},
-		"the row":            {[]semantic.Parameter{{Name: "order", Type: "sales.order"}}, 1},
-		"the row and a memo": {[]semantic.Parameter{{Name: "order", Type: "sales.order"}, {Name: "memo", Type: "std.text"}}, 1},
+		"attributes":         {[]semantic.Parameter{{Name: "order_id", Type: "std.code"}, {Name: "memo", Type: "std.text"}}, nil},
+		"the row":            {[]semantic.Parameter{{Name: "order", Type: "sales.order"}}, []string{"order"}},
+		"the row and a memo": {[]semantic.Parameter{{Name: "order", Type: "sales.order"}, {Name: "memo", Type: "std.text"}}, []string{"order"}},
+		"another data's row": {[]semantic.Parameter{{Name: "order_id", Type: "std.code"}, {Name: "customer", Type: "sales.customer"}}, []string{"customer"}},
+		"both rows":          {[]semantic.Parameter{{Name: "order", Type: "sales.order"}, {Name: "customer", Type: "sales.customer"}}, []string{"customer", "order"}},
+		// A request field of the same name fills the input.
+		"named like a stated attribute": {[]semantic.Parameter{{Name: "order_id", Type: "sales.order"}}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			world := updateInputBindingWorld(tc.inputs, nil)
-			api, err := BuildOperationAPI(world, "order_entry", "order_entry.update.sales.order")
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := 0
-			for _, gap := range api.Unresolved {
-				if gap.Reason == reason && gap.Subject == "order" {
-					got++
-				}
-			}
-			if got != tc.want {
-				t.Fatalf("operation-api: %d, want %d: %v", got, tc.want, api.Unresolved)
-			}
-			form, err := BuildOperationForm(world, "order_entry", "order_entry.update.sales.order")
-			if err != nil {
-				t.Fatal(err)
-			}
-			got = 0
-			for _, message := range form.Messages {
-				if message.Kind == reason {
-					got++
-				}
-			}
-			if got != tc.want {
-				t.Fatalf("operation-form: %d, want %d: %v", got, tc.want, form.Messages)
-			}
+			declareCustomer(&world)
+			assertRowInputGaps(t, world, "order_entry.update.sales.order", tc.want)
 		})
 	}
 }
 
 func TestARowInputIsReportedForADeclaredCreateToo(t *testing.T) {
 	const op = "order_entry.create.sales.order"
-	world := routeBasisOverriddenCreateWorld("/orders/register")
-	// A create reaches the Host only when one record pattern runs it.
-	world.Applications[1].Patterns = append(world.Applications[1].Patterns, application.Pattern{
-		ID: "order_entry.order_record", Kind: application.PatternRecord, Data: "sales.order",
-		Interaction: &application.Interaction{Commands: []application.InteractionCommand{{Capability: "sales.order.register"}}},
-	})
+	for name, tc := range map[string]struct {
+		inputs []semantic.Parameter
+		onHost bool
+		want   []string
+	}{
+		"attributes":         {[]semantic.Parameter{{Name: "order_id", Type: "std.code"}}, true, nil},
+		"the row and a memo": {[]semantic.Parameter{{Name: "order", Type: "sales.order"}, {Name: "memo", Type: "std.text"}}, true, []string{"order"}},
+		"both rows":          {[]semantic.Parameter{{Name: "order", Type: "sales.order"}, {Name: "customer", Type: "sales.customer"}}, true, []string{"customer", "order"}},
+		// Another Host runs this route, so nothing is said about its request.
+		"another host's route": {[]semantic.Parameter{{Name: "order", Type: "sales.order"}}, false, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			world := routeBasisOverriddenCreateWorld("/orders/register")
+			declareCustomer(&world)
+			capabilities := world.Semantics[0].Capabilities
+			capabilities[len(capabilities)-1].Inputs = tc.inputs
+			// A create reaches the Host only when one record pattern runs it.
+			if tc.onHost {
+				world.Applications[1].Patterns = append(world.Applications[1].Patterns, application.Pattern{
+					ID: "order_entry.order_record", Kind: application.PatternRecord, Data: "sales.order",
+					Interaction: &application.Interaction{Commands: []application.InteractionCommand{{Capability: "sales.order.register"}}},
+				})
+			}
+			assertRowInputGaps(t, world, op, tc.want)
+		})
+	}
+}
+
+func declareCustomer(world *ir.World) {
+	world.Semantics[0].Data = append(world.Semantics[0].Data, semantic.Data{ID: "sales.customer"})
+}
+
+// assertRowInputGaps expects both published documents to name the same inputs.
+func assertRowInputGaps(t *testing.T, world ir.World, op core.CanonicalID, want []string) {
+	t.Helper()
 	api, err := BuildOperationAPI(world, "order_entry", op)
 	if err != nil {
 		t.Fatal(err)
@@ -68,14 +81,21 @@ func TestARowInputIsReportedForADeclaredCreateToo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inAPI, inForm := false, false
+	var inAPI, inForm []string
 	for _, gap := range api.Unresolved {
-		inAPI = inAPI || gap.Reason == "row-input-not-in-request" && gap.Subject == "order"
+		if gap.Reason == ReasonRowInputNotInRequest {
+			inAPI = append(inAPI, gap.Subject)
+		}
 	}
 	for _, message := range form.Messages {
-		inForm = inForm || message.Kind == "row-input-not-in-request"
+		if message.Kind == ReasonRowInputNotInRequest {
+			name, _, _ := strings.Cut(message.Message, ":")
+			inForm = append(inForm, name)
+		}
 	}
-	if !inAPI || !inForm {
-		t.Fatalf("operation-api: %t %v; operation-form: %t %v", inAPI, api.Unresolved, inForm, form.Messages)
+	sort.Strings(inAPI)
+	sort.Strings(inForm)
+	if !slices.Equal(inAPI, want) || !slices.Equal(inForm, want) {
+		t.Fatalf("operation-api: %v; operation-form: %v; want %v", inAPI, inForm, want)
 	}
 }

@@ -90,6 +90,13 @@ func deriveOperation(root string, loaded workspace.Result, operationID, writer s
 	if writer == "" {
 		create, err := operations.DeriveDeclaredCreate(world, applicationID, core.CanonicalID(operationID))
 		if err == nil {
+			form, err := operations.BuildOperationForm(world, applicationID, core.CanonicalID(operationID))
+			if err != nil {
+				return Operation{}, err
+			}
+			if err := refuseRowInput(form, operationID); err != nil {
+				return Operation{}, err
+			}
 			return Operation{ID: create.Operation, Route: create.Route, Create: true}, nil
 		}
 		if !errors.Is(err, operations.ErrNotACreate) {
@@ -115,6 +122,9 @@ func deriveOperation(root string, loaded workspace.Result, operationID, writer s
 	}
 	form, err := operations.BuildOperationForm(world, applicationID, core.CanonicalID(operationID))
 	if err != nil {
+		return Operation{}, err
+	}
+	if err := refuseRowInput(form, operationID); err != nil {
 		return Operation{}, err
 	}
 	readState := map[string]bool{}
@@ -191,6 +201,17 @@ func deriveOperation(root string, loaded workspace.Result, operationID, writer s
 		op.TransitionFrom = declared.Transition.From
 	}
 	return op, nil
+}
+
+// refuseRowInput stops before an application is generated for an operation the
+// declared route can never run.
+func refuseRowInput(form operations.OperationForm, operationID string) error {
+	for _, message := range form.Messages {
+		if message.Kind == operations.ReasonRowInputNotInRequest {
+			return fmt.Errorf("operation %s: %s", operationID, message.Message)
+		}
+	}
+	return nil
 }
 
 func quoteList(names []string) string {

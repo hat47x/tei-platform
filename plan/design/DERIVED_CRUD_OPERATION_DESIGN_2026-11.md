@@ -164,7 +164,7 @@ sequenceDiagram
 
   生成したアプリを通した要求には、いつもJSONで答える。Hostへ直接送った作成は、入口で断る時（セッション、画面の証拠、操作の権限）だけ、文字だけの答えになる。文書は、この2つの形を両方載せる。相手側のサーバーが受ける操作の応答は、これまでどおりデータの項目である。実際の答えとの一致は、上の試験と `TestTheNormalHostStartServesADeclaredCreatePage` が、断る場面も含めて確かめる。
 
-  **行をまとめて受け取る作成・更新は、宣言した経路からは呼べないと公開面に書く。** 要求が述べるのは項目だけである。そのため、対象のデータそのものを受け取る入力があると（項目の入力と混ざっていても）、この経路では実行できない。更新は、入力が足りないとして要求をすべて断る。作成は、Hostが起動を断る（手元の合成の3形で確認）。`operation-api` は `unresolved` に、`operation-form` は `messages` に、理由 `row-input-not-in-request` と入力名を書く。経路の公開と生成は止めず、行をまとめて書ける入口（標準の保存）も変えない。試験は `TestARowInputIsReportedAsNotSendableOnTheDeclaredRoute` と `TestARowInputIsReportedForADeclaredCreateToo`。`tei target` の結果にはまだ書いていないので、Hostが起動を断る作成でも、アプリの生成は成功する。
+  **行をまとめて受け取る作成・更新は、宣言した経路からは呼べない。** 要求が述べるのは項目だけである。そのため、宣言したData型を受け取る入力は、対象のData自身でも別のDataでも（項目の入力と混ざっていても）値が届かない。例外は、要求が述べる項目と同じ名前の入力で、その項目の値が入る。`operation-api` は `unresolved` に、`operation-form` は `messages` に、理由 `row-input-not-in-request` と入力名を書き、`tei target` は同じ事実でアプリの生成を断る（仮決め）。警告にしないのは、生成したアプリがこの操作を一度も実行できないからである（更新は要求をすべて断り、作成はHostが起動しない）。更新で入力の結び付けを宣言している場合は、先に更新の導出が断る。経路の公開は止めず、行をまとめて書ける入口（標準の保存）も変えない。試験は `TestARowInputIsReportedAsNotSendableOnTheDeclaredRoute`、`TestARowInputIsReportedForADeclaredCreateToo`、`TestTargetRefusesAnOperationThatTakesARow`。
 - 参照実行（メモリ）は版を比べられないので、版を述べた要求を拒否する。
 - 振る舞いは `internal/standardadapter/declared_version_pg_test.go` が実PostgreSQLで固定する。
 

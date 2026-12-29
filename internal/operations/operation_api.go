@@ -861,21 +861,38 @@ func routeRunsOnHost(world ir.World, applicationID core.CanonicalID, contract Op
 	return err == nil
 }
 
+// ReasonRowInputNotInRequest marks an input that takes a whole row, which the
+// declared route's request cannot carry.
+const ReasonRowInputNotInRequest = "row-input-not-in-request"
+
 // rowInputGaps names an input a declared create or update cannot be sent. The
-// request states attributes only, so the row itself never arrives: an update
-// is refused for the missing input, and the Host does not start with such a
-// create. Other entrances can still run the operation.
+// request states attributes only, so a row of any declared Data never arrives:
+// an update is refused for the missing input, and the Host does not start with
+// such a create. Other entrances can still run the operation.
 func rowInputGaps(world ir.World, contract OperationContract) []ProjectionGap {
 	capability, ok := capabilityFor(world, core.CanonicalID(contract.Binding))
 	if (contract.Kind != "update" && contract.Kind != "create") || !ok || capability.Effect == nil {
 		return nil
 	}
+	rows := map[core.CanonicalID]bool{}
+	for _, namespace := range world.Semantics {
+		for _, data := range namespace.Data {
+			rows[data.ID] = true
+		}
+	}
+	// An input named like an attribute the request states is filled by it.
+	stated := map[core.LocalName]bool{}
+	for _, input := range contract.Inputs {
+		if name, ok := localNameFor(input.Attribute); ok {
+			stated[name] = true
+		}
+	}
 	var gaps []ProjectionGap
 	for _, input := range capability.Inputs {
-		if input.Type == capability.Effect.Data {
+		if rows[input.Type] && !stated[input.Name] {
 			gaps = append(gaps, ProjectionGap{
 				Subject: string(input.Name),
-				Reason:  "row-input-not-in-request",
+				Reason:  ReasonRowInputNotInRequest,
 				Detail:  "a request to the declared route cannot carry this row input, so that route cannot run this operation",
 			})
 		}
