@@ -1099,6 +1099,18 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres$|^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$|^TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues$",
+      "tests": [
+        "TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres",
+        "TestThePostgresExecutorRefusesADuplicateCandidateKey",
+        "TestThePostgresExecutorRefusesAnImmutableChange",
+        "TestThePostgresExecutorRefusesAnOutOfDomainValue",
+        "TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues"
+      ],
+      "package": "internal/command"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestExpectedStateAllowsTheSecondWriterAfterAReRead$|^TestExpectedStateStopsTheSecondWriter$|^TestExpectedStateSurvivesADisconnectedWriter$|^TestExpectedStateThreeWritersFromTheSameRead$|^TestExpectedStateUnderRepeatableReadSurfacesTheConcurrentChange$|^TestExpectedStateUnderSerializableSurfacesTheConcurrentChange$|^TestRepeatableReadReaderSeesTheSnapshotConsistentPast$",
       "tests": [
         "TestExpectedStateAllowsTheSecondWriterAfterAReRead",
@@ -1395,17 +1407,6 @@
         "TestTheDigestReadAnswersForAGuardedCapability",
         "TestTheDigestReadRefusesAnUnguardedCapability"
       ]
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$|^TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues$",
-      "tests": [
-        "TestThePostgresExecutorRefusesADuplicateCandidateKey",
-        "TestThePostgresExecutorRefusesAnImmutableChange",
-        "TestThePostgresExecutorRefusesAnOutOfDomainValue",
-        "TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues"
-      ],
-      "package": "internal/command"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
@@ -2097,6 +2098,7 @@
       "TestEnvironmentDateInputReadsRealPostgresRows/2026-04-01",
       "TestEnvironmentDateInputReadsRealPostgresRows/2026-05-01",
       "TestEnvironmentReportsWhetherTheDeclarationWasChecked",
+      "TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres",
       "TestExistentialPresenceRulesDecidePartialReadsFromPostgres",
       "TestExpectedStateAllowsTheSecondWriterAfterAReRead",
       "TestExpectedStateStopsTheSecondWriter",
@@ -2369,11 +2371,16 @@
       "TestTheNormalHostStartConfirmsThePermissionInsideTheSave",
       "TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates",
       "TestTheNormalHostStartServesADeclaredCreatePage",
+      "TestTheNormalHostStartServesADeclaredCreatePage/from_a_generated_application",
+      "TestTheNormalHostStartServesADeclaredCreatePage/in_a_browser",
+      "TestTheNormalHostStartServesADeclaredCreatePage/the_published_request_is_what_the_Host_takes",
       "TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow",
       "TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched",
       "TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp",
       "TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp",
       "TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp",
+      "TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp/a_refusal_says_why_and_writes_nothing",
+      "TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp/the_published_request_is_what_the_Host_takes",
       "TestTheObservedDeleteActionIsComparedAndChangedByARealPlan",
       "TestTheObservedUpdateActionIsReportedAsUndeclared",
       "TestTheObservedUpdateCascadeIsEnforced",

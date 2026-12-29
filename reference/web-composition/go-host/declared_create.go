@@ -26,6 +26,8 @@ import (
 // without an offset is completed, with the time zone the application declares.
 type DeclaredCreateHandler struct {
 	Application, Pattern, Capability core.CanonicalID
+	// Keys are operations.DeclaredCreate.Keys: an empty one is refused.
+	Keys []core.CanonicalID
 	// Invoker must carry the durable executor and the current Authorizer.
 	Invoker command.Invoker
 }
@@ -45,6 +47,16 @@ func (h DeclaredCreateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	if code != "" {
 		reply(http.StatusUnprocessableEntity, DeclaredUpdateAnswer{Status: "rejected", Code: code, Message: message})
 		return
+	}
+	// The Invoker names a refused value by the command's input, which the caller
+	// did not write, so the refusal is stated here with the page's item.
+	if plan, err := applicationview.BuildCommandPlan(h.Invoker.World, h.Application, h.Pattern, h.Capability, inputs); err == nil && len(plan.Invalid) > 0 {
+		for _, input := range plan.Inputs {
+			if input.Name == plan.Invalid[0].Input {
+				reply(http.StatusBadRequest, DeclaredUpdateAnswer{Status: "rejected", Code: "INVALID_COMMAND_INPUT", Message: pageItem(input.Attribute) + ": " + plan.Invalid[0].Message})
+				return
+			}
+		}
 	}
 	_, err := h.Invoker.Invoke(r.Context(), command.Request{
 		Application: h.Application, Pattern: h.Pattern, Capability: h.Capability, Inputs: inputs,
@@ -66,12 +78,12 @@ func (h DeclaredCreateHandler) inputs(body map[string]json.RawMessage) (inputs m
 	inputs = map[string]string{}
 	placed := map[string]bool{}
 	for _, input := range view.Commands[i].Inputs {
-		name := string(input.Attribute[strings.LastIndexByte(string(input.Attribute), '.')+1:])
+		name := pageItem(input.Attribute)
 		var value *string
 		if json.Unmarshal(body[name], &value) != nil || value == nil {
 			return nil, "INVALID_REQUEST", "the page value of " + name + " is missing or is not a string"
 		}
-		if *value == "" && h.identifies(view.Commands[i].Effect.Data, input.Attribute) {
+		if *value == "" && slices.Contains(h.Keys, input.Attribute) {
 			return nil, "KEY_INCOMPLETE", name + " identifies the row and is empty"
 		}
 		// A browser does not hold a read-only item, such as a reference, to required.
@@ -95,24 +107,7 @@ func (h DeclaredCreateHandler) inputs(body map[string]json.RawMessage) (inputs m
 	return inputs, "", ""
 }
 
-// identifies reports whether an attribute is part of a key of the created Data.
-func (h DeclaredCreateHandler) identifies(data, attribute core.CanonicalID) bool {
-	for _, mapping := range h.Invoker.World.Persistence {
-		if mapping.SemanticData == data && slices.Contains(mapping.PrimaryKey, attribute) {
-			return true
-		}
-	}
-	for _, namespace := range h.Invoker.World.Semantics {
-		for _, candidate := range namespace.Data {
-			if candidate.ID != data {
-				continue
-			}
-			for _, key := range candidate.CandidateKeys {
-				if slices.Contains(key.Attributes, attribute) {
-					return true
-				}
-			}
-		}
-	}
-	return false
+// pageItem is the name the request uses for an attribute.
+func pageItem(attribute core.CanonicalID) string {
+	return string(attribute[strings.LastIndexByte(string(attribute), '.')+1:])
 }

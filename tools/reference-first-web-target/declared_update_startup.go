@@ -540,7 +540,7 @@ func buildDeclaredUpdateWiring(
 				}
 				if creates {
 					webcomposition.DeclaredCreateHandler{
-						Application: create.Application, Pattern: create.Pattern, Capability: create.Capability, Invoker: perTarget,
+						Application: create.Application, Pattern: create.Pattern, Capability: create.Capability, Keys: create.Keys, Invoker: perTarget,
 					}.ServeHTTP(w, r)
 					return
 				}
