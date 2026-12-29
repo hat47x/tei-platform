@@ -33,11 +33,11 @@ func (auth *writerAuthority) incarnation(ctx context.Context, issuer string) str
 		return ""
 	}
 	id, _, _ := strings.Cut(pair, "/")
-	// Pinned read outside all VM and database snapshots, never cached or
+	// Require a live comparison with the authority outside the restore set, never
 	// reconstructed from a restored instance. The view is exclusive to this store.
 	var current bool
 	if !authorityRead(ctx, auth.proof, `SELECT incarnation=$2::uuid AND NOT pg_is_in_recovery()
- FROM public.retained_writer_cut WHERE issuer=$1`, &current, issuer, id) || !current {
+ FROM public.verified_writer_cut WHERE issuer=$1`, &current, issuer, id) || !current {
 		return ""
 	}
 	return pair

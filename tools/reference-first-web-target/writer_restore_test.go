@@ -151,6 +151,10 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	proof := func() string {
 		return fixtureSQL(t, "TEI_PROOF_FIXTURE", "proof", "select cut_number,incarnation from writer_checkpoint")
 	}
+	restoreVolume := os.Getenv("TEI_FENCE_VM") == "1"
+	fence := func() string {
+		return fixtureSQL(t, "TEI_FENCE_FIXTURE", "fence", "select cut_number,incarnation from live_cut")
+	}
 	restoreProof := os.Getenv("TEI_ANCHOR_VM") == "1"
 	proofSQL := func(q string) string { return fixtureSQL(t, "TEI_PROOF_FIXTURE", "proof", q) }
 	const currentReceipt = "select pg_read_file('/retention/'||cut_scope(issuer)||'-'||cut_number,0,65,true) from writer_checkpoint"
@@ -334,10 +338,20 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 										t.Fatal("old RAM, boot, launcher and stored cuts must match internally")
 									}
 									if restoreProof {
-										if proof() != beforeCheckpoint || proofSQL("select count(*) from retained_writer_cut") != "0" || proofSQL("select pg_read_file('/retention/'||cut_scope(issuer)||'-'||(cut_number+1),0,65,true) from writer_checkpoint") != digest || proofSQL(currentReceipt) != proofSQL("select cut_digest(c) from writer_checkpoint c") {
-											t.Fatal("proof rollback with intact successor not reproduced")
+										if restoreVolume {
+											if proof() != beforeCheckpoint || fence() != retained ||
+												proofSQL(currentReceipt) != proofSQL("select cut_digest(c) from writer_checkpoint c") ||
+												proofSQL("select count(*) from retained_writer_cut") != "1" ||
+												proofSQL("select count(*) from verified_writer_cut") != "0" {
+												t.Fatal("expected restored local admission and independent refusal")
+											}
+											t.Logf("fence: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d, local view 1 verified view 0", row, high, row, row, row, row, row, row, outside)
+										} else {
+											if proof() != beforeCheckpoint || proofSQL("select count(*) from retained_writer_cut") != "0" || proofSQL("select pg_read_file('/retention/'||cut_scope(issuer)||'-'||(cut_number+1),0,65,true) from writer_checkpoint") != digest || proofSQL(currentReceipt) != proofSQL("select cut_digest(c) from writer_checkpoint c") {
+												t.Fatal("proof rollback with intact successor not reproduced")
+											}
+											t.Logf("anchor: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d, restored proof matches its old receipt but successor remains", row, high, row, row, row, row, row, outside)
 										}
-										t.Logf("anchor: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d, restored proof matches its old receipt but successor remains", row, high, row, row, row, row, row, outside)
 									} else {
 										t.Logf("outside: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d, same standby postmaster and admitted boot", row, high, row, row, row, row, outside)
 									}
@@ -432,10 +446,14 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	restoreFixtureImage(t, true, "witness", "latest")
 	if restoreProof {
 		restoreFixtureImage(t, true, "proof", "latest")
-		if proofSQL(currentReceipt) != digest || proofSQL("select count(*) from retained_writer_cut") != "1" {
+		if fence() != retained || proofSQL(currentReceipt) != digest || proofSQL("select count(*) from verified_writer_cut") != "1" {
 			t.Fatal("latest proof not reconciled")
 		}
-		t.Log("anchor: restored disabled proof matches preserved receipt")
+		if restoreVolume {
+			t.Log("fence: latest volume and disabled proof match independent cut")
+		} else {
+			t.Log("anchor: restored disabled proof matches preserved receipt")
+		}
 	}
 	snapshotDirectory(t, true, "afterBoth")
 	if directorySQL(t, row) != disabled || directorySQL(t, clock) != current || witness() != current || !sealMatch("") || !sealMatch(subject) {

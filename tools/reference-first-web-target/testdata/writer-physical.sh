@@ -29,7 +29,10 @@ if [[ $label != isolated ]]; then
             test ! -e before
             pg_basebackup -X stream -c fast -D before
             pg_verifybackup before
-        '
+            if [ "$1" = proof ] && [ "$2" = 1 ]; then
+                cp -a /retention receipts-before
+            fi
+        ' sh "$label" "${TEI_FENCE_VM:-0}"
         exit
     fi
     node=$(openssl rand -hex 16)
@@ -44,6 +47,22 @@ docker exec -u postgres "$db" sh -ec '
     pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null
     test ! -f "$PGDATA/postmaster.pid"
 '
+if [[ $label == proof && ${TEI_FENCE_VM:-} == 1 ]]; then
+    # The proof postmaster is stopped. Preserve both complete images.
+    docker exec -u postgres "$db" sh -ec '
+        cd /var/lib/postgresql/data
+        case "$1" in
+          rewind) src=receipts-before; dst=receipts-latest ;;
+          recover) src=receipts-latest; dst=receipts-old ;;
+          *) exit 2 ;;
+        esac
+        test -d "$src" && test ! -e "$dst"
+        mkdir "$dst"
+        mv /retention/* "$dst/"
+        cp -a "$src/." /retention/
+        diff -r "$src" /retention
+    ' sh "$1"
+fi
 if [[ $label == isolated && ${TEI_OUTSIDE_VM:-} == 1 ]]; then
     [[ $(docker inspect -f '{{index .Config.Labels "tei.writer-db"}}' "$standby") == standby ]]
     if [[ "$1" == rewind ]]; then
