@@ -141,16 +141,30 @@ sequenceDiagram
   | --- | --- | --- | --- | --- |
   | ログインしていない | 401 | `HOST_REFUSED`（生成したアプリの答え） | — | ログインし直す |
   | 操作の権限がない、画面から送られた証拠（CSRF）がない | 403 | 同上 | — | 権限を確かめる。版や値の違いは知らせない |
-  | 版か、読んだ値を述べていない。送った項目と、読んだ値の項目が揃わない | 422 | `PRECONDITION_REQUIRED` | — | 読み直して、述べる |
+  | 版か、送った項目の読んだ値を述べていない。読んだ値だけを述べて、その項目を送っていない | 422 | `PRECONDITION_REQUIRED` | — | 読み直して、述べる |
   | 変えられる項目が、読んだ値ごと抜けている。版が整数でない | 400 | `INVALID_COMMAND_INPUT` | — | 変えない項目も、読んだ文字列のまま両方に送る |
   | 読んだ値が、その型として読めない（数の項目に `x`） | 400 | `COMMAND_EXECUTION_FAILED` | — | 同上。入力の誤りなので `INVALID_COMMAND_INPUT` が正しいが、まだ分けていない（比べる値の読み方を直す [#9425](https://github.com/hat47x/tei-platform/pull/9425) の後） |
   | 行がない | 409 | `SAVE_EXPECTED_STATE_CONFLICT` | `missing` | 一覧から選び直す |
   | 版が違う | 409 | 同上 | `row-version` | 読み直してから、改めて決める |
   | 版は同じで、変える項目の読んだ値が違う | 409 | 同上 | `expected-state` | 同上 |
 
+  変える項目を1つも送っていない更新は、生成したアプリが422 `NOTHING_TO_SET` で断る。
+
   要求には、**変えない項目も含めて、変えられる項目をすべて入れる**。Commandは、Capabilityが宣言した入力をすべて求めるためである。公開文書（`operation-api`）も、その項目と、`expected` の中の同じ項目を必須と書く。2項目のうち片方だけ読んだ値が違う時も、両方書かない。成功した要求をもう一度送ると、版が進んでいるので `row-version` で断る。生成したアプリから実PostgreSQLまでを、`TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp` の `a refusal says why and writes nothing` が、この表から手で書いた期待値で確かめる。
 
   状態を変える操作が、ほかの項目も変えられる時（承認と同時に受注日を直すなど）も、その項目は同じ決まりに従う。**状態は、新しい値も読んだ値も要求に入れない。** 移る前と後の状態は宣言から決まるためで、入れた要求は400 `INVALID_REQUEST` で断る。移る前の状態でない行は、版が合っていても `expected-state` で断る。`TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp` の `an approval that also changes the day` で確かめる。
+
+  **答えは、行に何が起きたかだけを返す。書いた後の行は返さない。** 経路を宣言し、TEIのHostが受ける作成と更新は、公開文書（`operation-api`）の応答も同じ形で書く。
+
+  | 項目 | 値 |
+  | --- | --- |
+  | `status`（必ずある） | `applied`＝行は、送った値になっている、`rejected`＝この要求では何も書いていない、`unknown`＝分からないので、行を読んでから決める |
+  | `code`・`message` | 断った理由の符号と説明 |
+  | `conflict` | 行が違っていた時の種類。上の表の3つと、生成元の版が違う時の `workspace-revision` |
+
+  `unknown` は、書く前に止まった時も、書き終えた後に答えだけが失われた時も同じである。行を読むまで区別できない。
+
+  生成したアプリを通した要求には、いつもJSONで答える。Hostへ直接送った作成は、入口で断る時（セッション、画面の証拠、操作の権限）だけ、文字だけの答えになる。文書は、この2つの形を両方載せる。相手側のサーバーが受ける操作の応答は、これまでどおりデータの項目である。実際の答えとの一致は、上の試験と `TestTheNormalHostStartServesADeclaredCreatePage` が、断る場面も含めて確かめる。
 - 参照実行（メモリ）は版を比べられないので、版を述べた要求を拒否する。
 - 版を宣言しない書込先へ `expectedVersion` を述べた更新は、値が空文字でも文字列でなくても、書く前に拒否する。明示の `null` は欠落と同じで、何も述べていないものとして扱う。拒否の文に送られた値は入れない。
 - 振る舞いは `internal/standardadapter/declared_version_pg_test.go` が実PostgreSQLで固定する。
@@ -281,7 +295,27 @@ sequenceDiagram
 - **キーは人が入れる。** 採番はしない（§2のとおり #1129）。同じキーの行があればDBが断る。
 - **空にした任意の項目**は、列の既定値ではなくNULL（文字は空文字）で保存する。人が見た空と、保存した値を変えないためである。作成の入力にない列は送らず、DBの既定値に任せる。
 - **選ぶ項目は、何も選んでいない状態から始める。** 先頭の値が選ばれた状態で出すと、人が選んでいない値を保存するためである。`immutable` の項目も、作成では入力できる。
-- **まだできないこと**：入力中にセッションが切れた時に、「保存していない。ログインし直す」と分けて伝えること、参照先を選ぶ項目がある画面（起動を止める）、明細つきの作成、保存済みかを画面から照会すること、`tei target create` で生成したアプリからの作成。
+- **まだできないこと**：入力中にセッションが切れた時に、「保存していない。ログインし直す」と分けて伝えること、参照先を選ぶ項目がある画面（起動を止める）、明細つきの作成、保存済みかを画面から照会すること、断られた理由ごとに次の行動を分けて案内すること（[#9503](https://github.com/hat47x/tei-platform/issues/9503)）。
+
+**生成したアプリからも、同じ画面で保存できる。** `tei target` の `-operation` に、宣言した作成を渡す。入力画面と値の検査はHostだけが持ち、生成したアプリは中継する。画面を二つ作ると、項目や初期値の扱いが食い違うためである。
+
+```mermaid
+sequenceDiagram
+  actor 人
+  participant 生成 as 生成したアプリ
+  participant 入口 as 入口（Host）
+  人->>生成: 一覧の「New」のリンクを開く
+  生成->>入口: GET（資格情報は変えずに渡す）
+  入口-->>人: 入力画面と合言葉（生成したアプリはそのまま返す）
+  人->>生成: 押す（画面を開いた経路と同じ）
+  生成->>入口: POST（1回だけ。送り直さない）
+  入口-->>生成: 答え
+  生成-->>人: 保存した／断った／分からない
+```
+
+- 生成したアプリは、項目名も必須も調べない。画面もHostが描くので、生成した時とHostの版が違っても、画面と検査は食い違わない。このため、更新と違って、生成した時の版は送らない。
+- Hostの答えの読み方は、更新の中継と同じである。5xxと、読めない答えは「分からない」にする。対象の権限を確かめられない時（503）は、Hostに直接つないだ画面では「受け付けられなかった」、生成したアプリでは「分からない」になる。
+- 書込先の指定（`-writer`）は、作成では使えない。生成の時に断る。
 
 **正しく保存できない定義では、起動しない。** 保存してから気づいても遅く、画面を開いた人には直せないためである。
 
@@ -313,6 +347,7 @@ sequenceDiagram
 | 選ぶ項目を、先頭の値で始める | 選んでいない値を保存する | `TestTheNormalHostStartServesADeclaredCreatePage` |
 | 必須の選ぶ項目が空でも、保存へ進む | 空のまま保存する | `TestDeclaredCreateStoresThePageValuesThroughTheHost`（必須の項目が空の場面） |
 | `immutable` の項目を、作成でも読取り専用にする | 必須なら1件も作れない | `TestTheNormalHostStartServesADeclaredCreatePage` |
+| 生成したアプリが、入力画面を自分で作る | 項目や初期値の扱いが、Hostと食い違う | `TestTheNormalHostStartServesADeclaredCreatePage`（生成したアプリの場面。Hostと同じ場面を流す） |
 | 応答がない時に「保存していない」と答える | 保存済みなのに、もう一度送る | `TestTheNormalHostStartServesADeclaredCreatePage`（実Chromeの場面） |
 | 宣言した初期値を、画面に出さない | 初期値があることを人が知らないまま、空で保存する | `TestTheNormalHostStartServesADeclaredCreatePage`（初期値のまま押す場面） |
 | 初期値を、送信時やHostで補う | 人が空にした項目に、値が入る。項目が欠けた要求も通る | `TestTheNormalHostStartServesADeclaredCreatePage`（初期値を空にする場面と、項目が欠けた場面） |

@@ -511,13 +511,26 @@ func apiForContract(world ir.World, applicationID core.CanonicalID, contract Ope
 	if err != nil {
 		return OperationAPI{}, err
 	}
-	out.Unresolved = append(out.Unresolved, responseGaps...)
 
 	// A create or update reaches TEI's Host when a record pattern runs it. A route
 	// declared without one is served by a counterparty, from these JSON types.
 	generated := (contract.Kind == "create" || contract.Kind == "update") && (bound == nil || routeRunsOnHost(world, applicationID, contract))
 	if generated {
 		writeAsEntranceText(world, types, requestProperties, contract.Kind == "create")
+	}
+	responseSchema := apiObjectSchema(responseProperties, nil)
+	answersWhatHappened := generated && bound != nil
+	if answersWhatHappened {
+		responseSchema = hostAnswerSchema()
+		answer := out.Paths[bound.Route][bound.Method].Responses["default"].(map[string]any)
+		answer["description"] = "what happened to the row; the row itself is not returned"
+		if contract.Kind == "create" {
+			// The caller of a create may reach the Host itself, which refuses a
+			// session, a missing proof or a permission in plain text.
+			answer["content"].(map[string]any)["text/plain"] = map[string]any{"schema": map[string]any{"type": "string"}}
+		}
+	} else {
+		out.Unresolved = append(out.Unresolved, responseGaps...)
 	}
 	if generated && bound != nil && len(mutableInputNames) != 0 {
 		// The Command requires every input its Capability declares, so an item that
@@ -535,11 +548,11 @@ func apiForContract(world ir.World, applicationID core.CanonicalID, contract Ope
 		requestSchema["description"] = "the request sent to the generated application, whose route adds " + DeclaredUpdateWorkspaceRevisionField + " before the Host"
 	}
 	out.Components.Schemas[requestName] = requestSchema
-	out.Components.Schemas[responseName] = apiObjectSchema(responseProperties, nil)
+	out.Components.Schemas[responseName] = responseSchema
 
 	for _, outcome := range contract.Outcomes {
 		entry := APIOutcome{Name: outcome.Name, Payload: outcome.Payload}
-		if outcome.Payload == target {
+		if outcome.Payload == target && !answersWhatHappened {
 			entry.Ref = "#/components/schemas/" + responseName
 		}
 		out.XTeiOutcomes = append(out.XTeiOutcomes, entry)
@@ -839,6 +852,21 @@ func routeRunsOnHost(world ir.World, applicationID core.CanonicalID, contract Op
 	}
 	_, _, err := recordPatternRunning(world, applicationID, core.CanonicalID(contract.Operation), APIOperationRef{Target: core.CanonicalID(contract.Target), Binding: contract.Binding})
 	return err == nil
+}
+
+// hostAnswerSchema is the answer TEI's Host and the generated application give to
+// a declared create or update (DeclaredUpdateAnswer of the Host).
+func hostAnswerSchema() map[string]any {
+	text := map[string]any{"type": "string"}
+	return apiObjectSchema(map[string]any{
+		"status": map[string]any{
+			"type": "string", "enum": []string{"applied", "rejected", "unknown"},
+			"description": "applied: the row holds the values that were sent; rejected: this request stored nothing; unknown: read the row before deciding, do not resend",
+		},
+		"code":     text,
+		"conflict": map[string]any{"type": "string", "enum": []string{"missing", "row-version", "expected-state", "workspace-revision"}},
+		"message":  text,
+	}, []string{"status"})
 }
 
 // writeAsEntranceText states the properties of a request as TEI's Host reads
