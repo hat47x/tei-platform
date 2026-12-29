@@ -18,7 +18,7 @@ import (
 // The SQL is carried verbatim from the Workspace, not rewritten here: the
 // Workspace owns it, and a generator that edited SQL would be a second author
 // of the query. The parameters the SQL declares are passed as the query's
-// arguments in the order the declaration lists them.
+// arguments in the order the SQL first names them.
 //
 // The connection string is read from the environment at startup, never
 // embedded: a generated file that held a password would be a secret in a
@@ -62,7 +62,7 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	}
 	b.WriteString("// readerQuery is the Workspace's declared SQL, with its :name placeholders\n")
 	b.WriteString("// already bound to PostgreSQL's $1, $2, ... by the generator.\n")
-	fmt.Fprintf(&b, "const readerQuery = %s\n\n", quote(bound))
+	fmt.Fprintf(&b, "const readerQuery = %s\n\n", quote(bound.SQL))
 
 	// The connection variable, named so a reader of the program can see what
 	// it has to set, and the reader identity for diagnostics.
@@ -78,14 +78,15 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	fmt.Fprintf(&b, "// readerDatabase is the Database definition this reader belongs to.\n")
 	fmt.Fprintf(&b, "const readerDatabase = %s\n\n", quote(string(reader.Database)))
 
-	// Inputs: the query's parameters in declaration order.
+	// Inputs in placeholder order, which is the order the SQL first names them
+	// and not necessarily the order the declaration lists them.
 	b.WriteString("// readerInputs names the parameters the SQL takes, in the order it takes them.\n")
 	b.WriteString("var readerInputs = []string{")
-	for i, input := range reader.Inputs {
+	for i, name := range bound.ParameterNames {
 		if i > 0 {
 			b.WriteString(", ")
 		}
-		b.WriteString(quote(input.Parameter))
+		b.WriteString(quote(name))
 	}
 	b.WriteString("}\n\n")
 
@@ -307,7 +308,7 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	// The declared SQL already carries PostgreSQL's positional placeholders:
 	// the generator bound them with the product's own binder. Here the
 	// arguments are placed in the order the placeholders take them, which is
-	// the order the declaration lists its inputs.
+	// the order of readerInputs.
 	args := make([]any, 0, len(readerInputs))
 	for _, parameter := range readerInputs {
 		value, present := values[parameter]
@@ -650,7 +651,7 @@ func detailReaderSource(reader Reader, rules []Rule) ([]byte, error) {
 // The binder refuses SQL that uses a parameter it was not given, so a
 // declaration whose inputs do not cover its placeholders is reported here
 // rather than at run time in the generated application.
-func bindDeclaredSQL(reader Reader) (string, error) {
+func bindDeclaredSQL(reader Reader) (postgres.BoundQuery, error) {
 	parameters := map[string]any{}
 	for _, input := range reader.Inputs {
 		// A placeholder value stands in for every input: the binder only
@@ -660,7 +661,7 @@ func bindDeclaredSQL(reader Reader) (string, error) {
 	}
 	bound, err := postgres.BindNamedParameters(reader.Source, parameters)
 	if err != nil {
-		return "", fmt.Errorf("reader %s declares SQL the product cannot bind: %w", reader.ID, err)
+		return postgres.BoundQuery{}, fmt.Errorf("reader %s declares SQL the product cannot bind: %w", reader.ID, err)
 	}
-	return bound.SQL, nil
+	return bound, nil
 }
