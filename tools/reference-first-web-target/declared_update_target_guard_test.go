@@ -1082,7 +1082,7 @@ func TestTargetRefusesAnOperationThatTakesARow(t *testing.T) {
 			if err == nil || !strings.Contains(string(raw), tc.want) {
 				t.Fatalf("tei target: %v\n%s", err, raw)
 			}
-			if _, err := os.Stat(filepath.Join(dest, "go.mod")); err == nil {
+			if _, err := os.Stat(dest); !os.IsNotExist(err) {
 				t.Fatal("an application was generated")
 			}
 		})
