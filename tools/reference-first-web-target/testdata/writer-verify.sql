@@ -11,7 +11,7 @@ CREATE FOREIGN TABLE public.guard_sink (
 ) SERVER guard_write OPTIONS (schema_name 'public', table_name 'writer_checkpoint');
 CREATE FOREIGN TABLE public.guard_source (
  issuer text, previous uuid, incarnation uuid, cut_number bigint, origin text
-) SERVER guard_read OPTIONS (schema_name 'public', table_name 'application_cut');
+) SERVER guard_read OPTIONS (schema_name 'public', table_name 'retained_application_cut');
 CREATE FUNCTION public.forward_cut() RETURNS trigger
  LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 BEGIN
@@ -52,6 +52,6 @@ CREATE FUNCTION public.read_application_cut() RETURNS TABLE(issuer text,incarnat
 $$;
 REVOKE ALL ON FUNCTION public.read_application_cut() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.read_application_cut() TO writer_reader;
-CREATE VIEW public.application_writer_cut AS SELECT * FROM public.read_application_cut();
-GRANT SELECT ON public.application_writer_cut TO writer_reader;
+CREATE VIEW public.retained_application_writer_cut AS SELECT * FROM public.read_application_cut();
+GRANT SELECT ON public.retained_application_writer_cut TO writer_reader;
 COMMIT;
