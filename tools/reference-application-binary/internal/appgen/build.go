@@ -29,14 +29,36 @@ func Build(workspaceRoot, appID, sourceDir, outputPath, platform string) (*Build
 	return BuildModule(sourceDir, outputPath, platform)
 }
 
+// sharedCacheRoot, when set, replaces the private caches of every build in this
+// process. Only a test run sets it; see ShareBuildCaches.
+var sharedCacheRoot string
+
+// ShareBuildCaches makes the builds that follow keep their Go caches under dir,
+// so a test run that builds many generated modules downloads and compiles their
+// dependencies once. An empty dir gives each build its private caches again,
+// which is the default. It returns a function that puts the previous setting
+// back, and must not be called while a build is running.
+func ShareBuildCaches(dir string) (restore func()) {
+	previous := sharedCacheRoot
+	sharedCacheRoot = dir
+	return func() { sharedCacheRoot = previous }
+}
+
+func buildCaches(sourceDir string) (goCache, goModCache string) {
+	root := sourceDir
+	if sharedCacheRoot != "" {
+		root = sharedCacheRoot
+	}
+	return filepath.Join(root, ".gocache"), filepath.Join(root, ".gomodcache")
+}
+
 // BuildModule compiles an already complete generated Go module (its own
 // go.mod included) into a single binary. The caller owns the module contents.
 func BuildModule(sourceDir, outputPath, platform string) (*BuildResult, error) {
 	buildStart := time.Now()
 
-	goCache := filepath.Join(sourceDir, ".gocache")
+	goCache, goModCache := buildCaches(sourceDir)
 	goTmp := filepath.Join(sourceDir, ".gotmp")
-	goModCache := filepath.Join(sourceDir, ".gomodcache")
 	for _, dir := range []string{goCache, goTmp, goModCache} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, fmt.Errorf("mkdir %s: %w", dir, err)
