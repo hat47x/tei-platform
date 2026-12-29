@@ -200,8 +200,9 @@ func (c *IssuanceChain) Append(issuance Issuance) error {
 
 // Latest returns the issuance that is currently in force for a medium, and
 // whether one can be told. A report issued as XLSX and as PDF has one in force
-// for each; the chain does not answer for the other. A redelivery hands an
-// issue over again, so it never changes which one is in force.
+// for each; the chain does not answer for the other. Only an initial issue and
+// a revision can be in force: a redelivery hands an issue over again, and an
+// unknown kind is not an issuance this contract builds.
 //
 // Moments are compared as instants, so an offset does not reorder them, and the
 // later record wins at one instant. Records that are all in another form keep
@@ -212,7 +213,7 @@ func (c IssuanceChain) Latest(media string) (Issuance, bool) {
 	var latestAt time.Time
 	found, instants := false, false
 	for _, issuance := range c.Issues {
-		if issuance.Media != media || issuance.Kind == IssuanceRedelivery {
+		if issuance.Media != media || (issuance.Kind != IssuanceInitial && issuance.Kind != IssuanceRevision) {
 			continue
 		}
 		at, err := time.Parse(time.RFC3339, issuance.IssuedAt)

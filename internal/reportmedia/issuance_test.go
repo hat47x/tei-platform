@@ -266,3 +266,21 @@ func TestLatestTakesTheLaterRecordAtOneInstant(t *testing.T) {
 		t.Fatalf("latest = %+v ok=%v", latest, ok)
 	}
 }
+
+// Only an initial issue and a revision can be in force. A record of another
+// medium, a redelivery or an unknown kind neither wins nor blocks the answer,
+// whatever form its moment has.
+func TestLatestLooksOnlyAtIssuesAndRevisions(t *testing.T) {
+	record := func(kind reportmedia.IssuanceKind, media, id, at string) reportmedia.Issuance {
+		return reportmedia.Issuance{Kind: kind, Media: media, ID: id, IssuedAt: at}
+	}
+	chain := reportmedia.IssuanceChain{Issues: []reportmedia.Issuance{
+		record(reportmedia.IssuanceInitial, "pdf", "first", "2026-12-06T09:00:00Z"),
+		record(reportmedia.IssuanceRedelivery, "pdf", "handed", "2026-12-06 10:00"),
+		record(reportmedia.IssuanceInitial, "xlsx", "sheet", "2026-12-06 11:00"),
+		record("reissue", "pdf", "other", "2026-12-06T12:00:00Z"),
+	}}
+	if latest, ok := chain.Latest("pdf"); !ok || latest.ID != "first" {
+		t.Fatalf("latest = %+v ok=%v", latest, ok)
+	}
+}
