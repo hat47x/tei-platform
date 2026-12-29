@@ -1393,7 +1393,8 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 			}
 			got := regexp.MustCompile(`(?s)<p id="create-answer"[^>]*data-state="([^"]*)"[^>]*>(.*?)</p>`).FindStringSubmatch(string(out))
 			if got == nil || got[1] != tc.state || !strings.Contains(html.UnescapeString(got[2]), tc.says) ||
-				!strings.Contains(html.UnescapeString(got[2]), tc.sent) {
+				!strings.Contains(html.UnescapeString(got[2]), tc.sent) ||
+				(tc.sent == "") == strings.Contains(html.UnescapeString(got[2]), "送った値") {
 				t.Fatalf("%s: the page says %q, want %s %q %q", tc.name, got, tc.state, tc.says, tc.sent)
 			}
 			rows += tc.adds
