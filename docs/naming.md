@@ -54,14 +54,14 @@ TEIの英語展開は一つに定めません。次の表現は競合する正�
 
 ## コンテキスト境界
 
-次の語は、文脈によって指すものが違います。複数の文脈が現れる文では、下の呼び方で区別します。定義はそれぞれの文書が持ち、ここでは書き直しません。コードや外部仕様の識別子は変えません。
+次の語は、文脈によって指すものが違います。複数の文脈が現れる文では、下の呼び方で区別します。定義はここで増やさず、定義や使い方のある文書を指します。コードや外部仕様の識別子は変えません。
 
-| 語 | 区別する呼び方と指すもの | 定義のある文書 |
+| 語 | 区別する呼び方と指すもの | 定義・使い方のある文書 |
 | --- | --- | --- |
-| 版 | **行の版**は保存済みの行の同時更新を検出する値（`expectedVersion`）。**モデル版**は定義の集まりの版（`workspaceRevision`）。**プラグイン定義の版**は配布する拡張機能の版。**移行の版**はDB構造を変える単位 | [行の版](../plan/design/DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)、[モデル版](../plan/design/ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)、[プラグイン定義の版](plugins.md)、[移行の版](adopting-an-existing-database.md) |
-| 適用 | **規程の適用**は条項が対象の記録に掛かること。**移行の適用**はDBへ構造の変更を実行すること | [規程の適用](../plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md)、[移行の適用](adopting-an-existing-database.md) |
-| 受理 | **意味の受理**はその意味でよいというOwnerの判断。要求や事象をシステムが受け取ったことは、意味の受理を示さない | [意味の受理](operation-execution-face.md) |
-| 正本 | **意味の正本**は定義（モデル）。**値の正本**はその値を持つ記録 | [規程の例](../plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md) |
+| 版 | **行の版**は保存する側が行に持つ版（呼出し側は読んだ版を `expectedVersion` で述べる）。**モデル版**は `workspaceRevision`。**プラグイン定義の版**は同梱するプラグイン定義の版（`payload-definition`）。**移行の版**はDBの移行手順を定めるソースの版 | [行の版（§2.1）](../plan/design/DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)、[モデル版](../plan/design/ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)、[プラグインの版](plugins.md)、[移行の版（ADR-0049 §1）](../plan/adr/0049-native-versioned-migration-and-deployment-scope.md) |
+| 適用 | **規程の適用**は条項が対象の記録に掛かること。**移行の適用**はその版に宣言した構造変更・データ移行・検証を実行すること | [規程の適用](../plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md)、[移行の適用（§5.1）](../plan/design/DATA_MODEL_PHYSICAL_DB_ROUNDTRIP_2026-12.md) |
+| 受理 | **意味の受理**は人の判断。要求の受付、ファイルの読取り、構文の解析とは別 | [意味の受理](operation-execution-face.md)、この文書の[作業領域とファイルの識別](#作業領域とファイルの識別) |
+| 正本 | 規程の例では、規則の**意味の正本**はモデル、承認roleの**値の正本**は例外の記録や統制。既存資産では、読み取れたことと正本の管理権限が移ったことは別 | [規程の例](../plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md)、[正本の移管](architecture.md) |
 
 ## 標準の技術名称
 
