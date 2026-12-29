@@ -282,7 +282,8 @@ command境界のAuthorizerで観測しています。
   が **`postgres:16` サービス**で実行され、PR #8054 のRunで
   `--- PASS: TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI`（2.93s、
   SKIPなし）を観測した。あわせて `repository-health` と `regulation-governance` も
-  同じRunで **PASS** した。
+  同じRunで **PASS** した。上の「7つ」は当時の実測である。いまの行別の規則は10本で、
+  承認roleの2本（記載がある、統制の要求roleと一致する）を含む。
 - **実PostgreSQLへの書込み受入**（#8018のS1・S3・S5。このブランチで追加）:
   `TestRegulationGovernanceEffectAgainstRealPostgres` が、fixtureスキーマの
   effect-commit境界とOwnerルーチンを通して例外の付与・失効を実行し、9サブテスト

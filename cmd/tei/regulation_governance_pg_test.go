@@ -233,6 +233,9 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		"EXC-REVERSED": {
 			"governance.exception.valid_from_not_after_valid_to": "not-satisfied",
 		},
+		"EXC-ROLE": {
+			"governance.exception.approver_role_is_the_required_role": "not-satisfied",
+		},
 		"EXC-REVOKE-EARLY": {
 			"governance.exception.revocation_not_before_approval": "not-satisfied",
 		},
@@ -253,6 +256,8 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		"governance.exception.approved_not_after_valid_from",
 		"governance.exception.revocation_not_before_approval",
 		"governance.exception.requester_differs_from_approver",
+		"governance.exception.approver_role_is_stated",
+		"governance.exception.approver_role_is_the_required_role",
 	}
 	if len(report.Result.PerRow) != len(wantKeys) {
 		t.Fatalf("%d rule-answer rows, want %d", len(report.Result.PerRow), len(wantKeys))
@@ -708,12 +713,13 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 			}
 		})
 		for _, tc := range []struct {
-			key, asOf, period, granted string
+			key, asOf, period, granted, outcome string
 		}{
-			{"EXC-UNBOUNDED", "2026-09-20", "false", "true"},
-			{"EXC-UNBOUNDED", "2026-10-01", "", "true"},
-			{"EXC-NO-START", "2026-12-31", "", ""},
-			{"EXC-NO-START", "2027-01-01", "false", ""},
+			{"EXC-UNBOUNDED", "2026-09-20", "false", "true", "matched"},
+			{"EXC-UNBOUNDED", "2026-10-01", "", "true", "undecided"},
+			// A missing start leaves the answer itself open at both dates.
+			{"EXC-NO-START", "2026-12-31", "", "", "undecided"},
+			{"EXC-NO-START", "2027-01-01", "false", "", "undecided"},
 		} {
 			t.Run(tc.key+"/"+tc.asOf, func(t *testing.T) {
 				view := runCLIProcessWithStreams(t, binary,
@@ -746,6 +752,9 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 				}
 				if period, granted := decision.derived("exception_in_period"), decision.derived("exception_granted"); period != tc.period || granted != tc.granted {
 					t.Fatalf("period = %q, granted = %q, want %q and %q", period, granted, tc.period, tc.granted)
+				}
+				if decision.Outcome != tc.outcome {
+					t.Fatalf("coverage outcome = %q, want %q", decision.Outcome, tc.outcome)
 				}
 			})
 		}
