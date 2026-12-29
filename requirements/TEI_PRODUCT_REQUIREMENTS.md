@@ -239,6 +239,8 @@ browse、record、reference、header-detail、command等、業務システムで
 
 標準PatternからCRUD、View、Validation等を導出できる一方、適用できない業務へ無理に当てはめない必要があります。
 
+印刷はPatternの種類ではなく、画面を持つ各Pattern（browse、record、header-detail）の出力投影として扱います。印刷のためのPatternを増やしません。
+
 Application Pattern、View、Target、ORM等の実装都合から、Dataのbusiness identifierやkey構造を逆算してはいけません。特定のRealizationがsurrogate keyや単独keyを必要とする場合も、acceptedなcandidate key、uniqueness、Relation meaningを失わせず、Realization差として追跡できる必要があります。
 
 標準構成の充足は案件に必要な仕事を組み合わせて判断します。基本の参照・更新に加え、必要に応じて添付資産の転送・関連付け・取得、構造条件と全文条件による検索、業務通知、利用者とセッションの管理、同期APIやイベントの入出力を選択できる必要があります。各能力は標準データ構造、Functionの文脈と操作、プラグインの契約へ接続し、すべての案件に同じサービスや実行基盤を必須にしません。
