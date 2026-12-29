@@ -8,9 +8,18 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_PASSWORD: pg, POSTGRES_DB: tei}
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false, fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod}
-      - run: go test ./tools/reference-first-web-target -count=1 -v -run '^TestZZProbeRowTakingProjection$'
+      - run: go test ./internal/targetgen -count=1 -v -run '^TestZZProbeRangeSearch$'
+        env:
+          TEI_TEST_POSTGRES_DSN: postgres://postgres:pg@localhost:5432/tei?sslmode=disable

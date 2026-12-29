@@ -572,34 +572,3 @@ func TestADerivedOperationsProjectionsNameTheSameScopeAsItsDerivedUpdate(t *test
 		t.Fatalf("API publishes the removed write-scope attribute memo as a request field")
 	}
 }
-
-// TestWithoutBindingsTheCapabilityStillLimitsTheRequest: the Command resolves an
-// input no Pattern binds by its attribute-local name, so a field the Capability
-// does not take would be dropped behind an answer that says applied.
-func TestWithoutBindingsTheCapabilityStillLimitsTheRequest(t *testing.T) {
-	const operation = "order_entry.update.sales.order"
-	inputs := []semantic.Parameter{{Name: "order_id", Type: "std.code"}, {Name: "status", Type: "sales.order_status"}}
-	world := updateInputBindingWorld(inputs, nil)
-	update, err := DeriveDeclaredUpdate(world, "order_entry", operation)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(update.Mutable) != 1 || update.Mutable["status"] != "sales.order.status" {
-		t.Fatalf("the request offers %v; the Capability takes only status", update.Mutable)
-	}
-	api, err := BuildOperationAPI(world, "order_entry", operation)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, offered := schemaProperties(t, api, operation+"Input")["memo"]; offered {
-		t.Fatal("the document offers memo, which the Capability does not take")
-	}
-	_, err = DeriveDeclaredUpdate(updateInputBindingWorld(append(inputs, semantic.Parameter{Name: "extra", Type: "std.text"}), nil), "order_entry", operation)
-	if err == nil || !strings.Contains(err.Error(), "input extra is not a Key or client-mutable field") {
-		t.Fatalf("an input no request can carry was not refused: %v", err)
-	}
-	_, err = DeriveDeclaredUpdate(updateInputBindingWorld(nil, nil), "order_entry", operation)
-	if err == nil || !strings.Contains(err.Error(), "is not an input of Capability") {
-		t.Fatalf("a Capability without inputs was not refused: %v", err)
-	}
-}

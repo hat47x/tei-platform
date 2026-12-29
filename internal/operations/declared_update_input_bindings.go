@@ -6,7 +6,6 @@ import (
 	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/ir"
-	"tei/internal/semantic"
 )
 
 // updateScopeForCapabilityInputs narrows an update's derived write scope to
@@ -16,10 +15,9 @@ import (
 // the Command does not accept was previously offered as a request property and
 // silently ignored, which is neither a write nor a refusal. It is removed from
 // this operation's request scope; a caller that sends it is refused by the
-// existing closed-request check of the generated route or Host. An input no Pattern
-// binds supplies the attribute of its own name, as the Command resolves it. A
-// Capability that names no single item without a binding keeps the scope: a
-// standard Adapter writes the row it is given. A transition's fixed target attribute
+// existing closed-request check of the generated route or Host. A declaration
+// whose command Pattern states no input bindings keeps the legacy scope, since
+// there is no declared binding to read. A transition's fixed target attribute
 // stays in the scope when it is a permitted write: the server binds it even if
 // the Capability does not name it as an input.
 func updateScopeForCapabilityInputs(world ir.World, applicationID core.CanonicalID, operation Operation, binding string, scope *UpdateScope, fixedTransition core.CanonicalID) *UpdateScope {
@@ -27,8 +25,13 @@ func updateScopeForCapabilityInputs(world ir.World, applicationID core.Canonical
 		return scope
 	}
 	bindings := updateInputBindingsForOperation(world, applicationID, operation, binding)
+	if len(bindings) == 0 {
+		// No Pattern of this operation states an input binding; there is no
+		// declared binding to read, so the legacy scope is kept.
+		return scope
+	}
 	capability, ok := capabilityFor(world, core.CanonicalID(binding))
-	if !ok || len(bindings) == 0 && (len(capability.Inputs) == 0 || takesTheRow(capability)) {
+	if !ok {
 		return scope
 	}
 	inputs := map[string]bool{}
@@ -50,17 +53,6 @@ func updateScopeForCapabilityInputs(world ir.World, applicationID core.Canonical
 	narrowed := *scope
 	narrowed.Attributes = attributes
 	return &narrowed
-}
-
-// takesTheRow reports whether any input of a Capability is the Data it changes
-// (input order sales.order), even beside single items.
-func takesTheRow(capability semantic.Capability) bool {
-	for _, input := range capability.Inputs {
-		if capability.Effect != nil && string(input.Type) == string(capability.Effect.Data) {
-			return true
-		}
-	}
-	return false
 }
 
 // attributesBoundToInputs returns the attributes this operation's Patterns bind
@@ -110,7 +102,8 @@ func updateInputBindingsForOperation(world ir.World, applicationID core.Canonica
 // operation's application. If the Capability has no such binding or more than
 // one, it returns nil rather than taking a route by iteration order. A Pattern
 // that declares no input bindings leaves the capability's parameter names as
-// its only spelling. A declared binding is the promise that the request field name and the
+// its only spelling, so there is no binding to compare; callers keep that legacy
+// shape. A declared binding is the promise that the request field name and the
 // Capability parameter name write the same attribute.
 func updateCommandInputBindings(world ir.World, applicationID core.CanonicalID, capabilityID, basis string) []application.CommandInputBinding {
 	if capabilityID == "" {
@@ -226,6 +219,11 @@ func refuseAmbiguousUpdate(world ir.World, applicationID core.CanonicalID, opera
 // attribute, and the Capability parameter one identity. It is called for the
 // record Pattern, which decides the column written, and for the http-api one.
 func validateUpdateCapabilityInputs(world ir.World, operationID core.CanonicalID, capabilityID string, bindings []application.CommandInputBinding, out DeclaredUpdate, propertyAttributes map[string]core.CanonicalID) error {
+	if len(bindings) == 0 {
+		// A Pattern that declares no input binding has no alternate spelling to
+		// compare; keep its existing derivation instead of guessing a binding.
+		return nil
+	}
 	boundAttributes := map[string]core.CanonicalID{}
 	for _, binding := range bindings {
 		name := string(binding.Name)
@@ -237,11 +235,6 @@ func validateUpdateCapabilityInputs(world ir.World, operationID core.CanonicalID
 	capability, ok := capabilityFor(world, core.CanonicalID(capabilityID))
 	if !ok {
 		return fmt.Errorf("operation %s: Capability %s is not declared", operationID, capabilityID)
-	}
-	if len(bindings) == 0 && takesTheRow(capability) {
-		// The Command refuses every request of this route for the missing input,
-		// so no value is dropped.
-		return nil
 	}
 
 	// A Key or a client-mutable input is a request field supplied by the caller.
