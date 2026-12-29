@@ -58,7 +58,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader 
 		// These imports are emitted only when a reader exists: a program that
 		// reads a record does not use them, and an unused import is a compile
 		// error.
-		b.WriteString("\t\"context\"\n")
+		b.WriteString("\t\"context\"\n\t\"crypto/sha256\"\n")
 		b.WriteString("\t\"encoding/json\"\n")
 		b.WriteString("\t\"fmt\"\n")
 		b.WriteString("\t\"html/template\"\n")
