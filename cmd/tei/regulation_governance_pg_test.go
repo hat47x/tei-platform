@@ -20,6 +20,26 @@ type governanceDecision struct {
 	Answer  string `json:"answer"`
 }
 
+// governanceDerivedDecision is a governanceDecision with the inputs its rules
+// derived.
+type governanceDerivedDecision struct {
+	governanceDecision
+	Derived []struct {
+		Input string `json:"input"`
+		Value string `json:"value"`
+	} `json:"derived"`
+}
+
+// derived is the value the rules gave an input, empty when they left it open.
+func (d governanceDerivedDecision) derived(input string) string {
+	for _, candidate := range d.Derived {
+		if candidate.Input == input {
+			return candidate.Value
+		}
+	}
+	return "not derived"
+}
+
 // TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI reads the
 // regulation-governance Workspace from a real, disposable PostgreSQL database
 // through the product CLI.
@@ -29,9 +49,9 @@ type governanceDecision struct {
 // `tei view -environment` to read exceptions under one regulation and evaluate
 // the model's rules and decision tables against the rows, then compares the
 // answers with expectations written from testdata/regulation-governance/seed.sql
-// and the model's tables. The facts the decision tables read are derived by the
-// Workspace's Contract Query SQL (see the query-realization comment); the
-// decision tables themselves are the model's meaning.
+// and the model's tables. The approval and period facts are derived by the rules
+// the coverage table names, over the raw values the Contract Query returns; the
+// other facts are the Query's. The decision tables are the model's meaning.
 //
 // A missing DSN skips the test. A skip is not a pass: the workflow that runs
 // this file rejects a skip that names the DSN.
@@ -123,14 +143,23 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 	var report struct {
 		OK     bool `json:"ok"`
 		Result struct {
-			Application        string                                   `json:"application"`
-			Pattern            string                                   `json:"pattern"`
-			Environment        string                                   `json:"environment"`
-			KeyAttributes      []string                                 `json:"keyAttributes"`
-			Coverage           string                                   `json:"coverage"`
-			Rows               []json.RawMessage                        `json:"rows"`
-			PerRow             map[string]map[string]string             `json:"perRow"`
-			DecisionPerRow     map[string]map[string]governanceDecision `json:"decisionPerRow"`
+			Application    string                                   `json:"application"`
+			Pattern        string                                   `json:"pattern"`
+			Environment    string                                   `json:"environment"`
+			KeyAttributes  []string                                 `json:"keyAttributes"`
+			Coverage       string                                   `json:"coverage"`
+			Rows           []json.RawMessage                        `json:"rows"`
+			PerRow         map[string]map[string]string             `json:"perRow"`
+			DecisionPerRow map[string]map[string]governanceDecision `json:"decisionPerRow"`
+			DecisionTables []struct {
+				Operator string `json:"operator"`
+				Inputs   []struct {
+					Name              string   `json:"name"`
+					Item              string   `json:"item"`
+					DerivedFrom       []string `json:"derivedFrom"`
+					DerivationNotUsed string   `json:"derivationNotUsed"`
+				} `json:"inputs"`
+			} `json:"decisionTables"`
 			DecisionNotApplied []struct {
 				Operator string `json:"operator"`
 				Reason   string `json:"reason"`
@@ -204,6 +233,9 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		"EXC-REVERSED": {
 			"governance.exception.valid_from_not_after_valid_to": "not-satisfied",
 		},
+		"EXC-ROLE": {
+			"governance.exception.approver_role_is_the_required_role": "not-satisfied",
+		},
 		"EXC-REVOKE-EARLY": {
 			"governance.exception.revocation_not_before_approval": "not-satisfied",
 		},
@@ -224,6 +256,8 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		"governance.exception.approved_not_after_valid_from",
 		"governance.exception.revocation_not_before_approval",
 		"governance.exception.requester_differs_from_approver",
+		"governance.exception.approver_role_is_stated",
+		"governance.exception.approver_role_is_the_required_role",
 	}
 	if len(report.Result.PerRow) != len(wantKeys) {
 		t.Fatalf("%d rule-answer rows, want %d", len(report.Result.PerRow), len(wantKeys))
@@ -288,6 +322,26 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		t.Fatalf("decisionNotApplied=%+v; want change_reverify naming change_kind", report.Result.DecisionNotApplied)
 	}
 
+	// The approval and the period have one source, the declared rules. The Query
+	// returns no fact of the same name that could answer in their place (#8412).
+	derivedInputs := map[string]int{}
+	for _, table := range report.Result.DecisionTables {
+		for _, input := range table.Inputs {
+			if input.DerivationNotUsed != "" {
+				t.Errorf("%s %s was not derived: %s", table.Operator, input.Name, input.DerivationNotUsed)
+			}
+			if len(input.DerivedFrom) != 0 {
+				if input.Item != "" {
+					t.Errorf("%s %s has two sources: %+v", table.Operator, input.Name, input)
+				}
+				derivedInputs[input.Name] = len(input.DerivedFrom)
+			}
+		}
+	}
+	if want := map[string]int{"exception_granted": 10, "exception_in_period": 2}; !reflect.DeepEqual(derivedInputs, want) {
+		t.Errorf("derived inputs and their rule counts = %v, want %v", derivedInputs, want)
+	}
+
 	// The applicability decision must also be answered on real rows when the
 	// facts are false. The same exceptions are read with org_unit=logistics:
 	// the clause reaching org unit sales no longer matches (row 3 of the
@@ -350,13 +404,14 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		    (exception_id, clause_id, regulation_id, scope_ref, valid_from, valid_to,
 		     approved_on, revoked_on, requested_by, approved_by, approver_role)
 		SELECT v.id, e.clause_id, e.regulation_id, e.scope_ref, e.valid_from, e.valid_to,
-		       e.approved_on, e.revoked_on, v.requester, v.approver, e.approver_role
+		       e.approved_on, e.revoked_on, v.requester, v.approver, v.role
 		FROM public.governance_exceptions e
 		CROSS JOIN (VALUES
-		    ('EXC-NO-REQUESTER', NULL::text, 'tanaka'),
-		    ('EXC-EMPTY-REQUESTER', '', 'tanaka'),
-		    ('EXC-EMPTY-APPROVER', 'sato', '')
-		) AS v(id, requester, approver)
+		    ('EXC-NO-REQUESTER', NULL::text, 'tanaka', 'sales-manager'),
+		    ('EXC-EMPTY-REQUESTER', '', 'tanaka', 'sales-manager'),
+		    ('EXC-EMPTY-APPROVER', 'sato', '', 'sales-manager'),
+		    ('EXC-EMPTY-ROLE', 'sato', 'tanaka', '')
+		) AS v(id, requester, approver, role)
 		WHERE e.exception_id = 'EXC-ACTIVE'
 	`); err != nil {
 		t.Fatalf("cannot seed participant boundary rows: %v", err)
@@ -364,9 +419,8 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 
 	// The fixed December read does not prove the approval or revocation
 	// boundary. Read the same seeded records at adjacent evaluation dates.
-	// Compare both routes on the same seeded records. These records have a
-	// matching approval role; role resolution itself is still outside the
-	// record derivation. Do not copy SQL's derived booleans into -record.
+	// Compare both routes on the same seeded records. The record carries the role
+	// its control asks for, read from the control and not written by hand.
 	for _, tc := range []struct {
 		key, asOf string
 		row       int
@@ -383,6 +437,8 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		{"EXC-NO-REQUESTER", "2026-12-09", 5, "control-required"},
 		{"EXC-EMPTY-REQUESTER", "2026-12-09", 5, "control-required"},
 		{"EXC-EMPTY-APPROVER", "2026-12-09", 5, "control-required"},
+		{"EXC-ROLE", "2026-12-09", 5, "control-required"},
+		{"EXC-EMPTY-ROLE", "2026-12-09", 5, "control-required"},
 	} {
 		t.Run(tc.key+"/"+tc.asOf, func(t *testing.T) {
 			want := governanceDecision{Outcome: "matched", Row: tc.row, Answer: `"` + tc.answer + `"`}
@@ -416,13 +472,16 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 			// Read only raw persisted attributes. A retrieved SQL NULL becomes
 			// an explicit empty value in the existing record contract, not an
 			// omitted (unread) key. The evaluation date is the same caller input.
-			attributes := []string{"valid_from", "valid_to", "approved_on", "revoked_on", "requested_by", "approved_by"}
-			var raw [6]sql.NullString
+			attributes := []string{"valid_from", "valid_to", "approved_on", "revoked_on", "requested_by", "approved_by", "approver_role", "required_role"}
+			var raw [8]sql.NullString
 			if err := db.QueryRow(`
-				SELECT valid_from::text, valid_to::text, approved_on::text,
-				       revoked_on::text, requested_by, approved_by
-				FROM public.governance_exceptions WHERE exception_id = $1
-			`, tc.key).Scan(&raw[0], &raw[1], &raw[2], &raw[3], &raw[4], &raw[5]); err != nil {
+				SELECT e.valid_from::text, e.valid_to::text, e.approved_on::text,
+				       e.revoked_on::text, e.requested_by, e.approved_by, e.approver_role, ctl.approval_role
+				FROM public.governance_exceptions e
+				JOIN public.governance_policies p ON p.clause_id = e.clause_id
+				JOIN public.governance_controls ctl ON ctl.policy_id = p.policy_id
+				WHERE e.exception_id = $1
+			`, tc.key).Scan(&raw[0], &raw[1], &raw[2], &raw[3], &raw[4], &raw[5], &raw[6], &raw[7]); err != nil {
 				t.Fatalf("read raw exception attributes: %v", err)
 			}
 			// Pin the physical value before the record contract maps both
@@ -592,13 +651,9 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 				Result struct {
 					Coverage string `json:"coverage"`
 					Rows     []struct {
-						Key    string `json:"key"`
-						Fields map[string]struct {
-							State string          `json:"state"`
-							Value json.RawMessage `json:"value"`
-						} `json:"fields"`
+						Key string `json:"key"`
 					} `json:"rows"`
-					DecisionPerRow map[string]map[string]governanceDecision `json:"decisionPerRow"`
+					DecisionPerRow map[string]map[string]governanceDerivedDecision `json:"decisionPerRow"`
 				} `json:"result"`
 			}
 			if err := json.Unmarshal([]byte(view.stdout), &observed); err != nil {
@@ -607,10 +662,10 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 			if view.code != 0 || !observed.OK {
 				t.Fatalf("control boundary read failed: code=%d stdout=%s stderr=%s", view.code, view.stdout, view.stderr)
 			}
-			if observed.Result.Coverage != "partial" || len(observed.Result.Rows) != len(wantKeys)+3 ||
-				len(observed.Result.DecisionPerRow) != len(wantKeys)+3 {
+			if observed.Result.Coverage != "partial" || len(observed.Result.Rows) != len(wantKeys)+4 ||
+				len(observed.Result.DecisionPerRow) != len(wantKeys)+4 {
 				t.Fatalf("control boundary coverage=%q rows=%d decision rows=%d; want partial and %d rows",
-					observed.Result.Coverage, len(observed.Result.Rows), len(observed.Result.DecisionPerRow), len(wantKeys)+3)
+					observed.Result.Coverage, len(observed.Result.Rows), len(observed.Result.DecisionPerRow), len(wantKeys)+4)
 			}
 			count := 0
 			for _, row := range observed.Result.Rows {
@@ -618,30 +673,29 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 					continue
 				}
 				count++
-				fact := row.Fields["governance.exception.exception_granted"]
+				want := "true"
 				if tc.withoutControl {
-					if fact.State != "null" {
-						t.Fatalf("unresolved required role yielded a settled granted fact: %+v", fact)
-					}
-				} else if fact.State != "present" || string(fact.Value) != "true" {
-					t.Fatalf("single control fact = %+v, want true", fact)
+					want = ""
+				}
+				if got := observed.Result.DecisionPerRow[row.Key]["governance.exception_coverage"].derived("exception_granted"); got != want {
+					t.Fatalf("granted = %q, want %q", got, want)
 				}
 			}
 			if count != 1 {
 				t.Fatalf("active exception appeared %d times, want exactly once", count)
 			}
-			if got := observed.Result.DecisionPerRow["EXC-ACTIVE"]["governance.exception_coverage"]; got != tc.want {
+			if got := observed.Result.DecisionPerRow["EXC-ACTIVE"]["governance.exception_coverage"].governanceDecision; got != tc.want {
 				t.Fatalf("active exception decision = %+v, want %+v", got, tc.want)
 			}
 			wantRefuted := governanceDecision{Outcome: "matched", Row: 5, Answer: `"control-required"`}
-			if got := observed.Result.DecisionPerRow["EXC-SOD"]["governance.exception_coverage"]; got != wantRefuted {
+			if got := observed.Result.DecisionPerRow["EXC-SOD"]["governance.exception_coverage"].governanceDecision; got != wantRefuted {
 				t.Fatalf("known SoD violation = %+v, want %+v", got, wantRefuted)
 			}
 		})
 	}
 
-	// Test the period fact separately from granted: the missing-start
-	// approval predicate has its own unresolved parity question (#8412).
+	// The two facts are separate. A missing start leaves the approval open, since
+	// "approved before the start" cannot be judged, and does not refute it (#8412).
 	t.Run("period-with-missing-boundary", func(t *testing.T) {
 		if _, err := db.Exec(`
 			INSERT INTO public.governance_exceptions
@@ -659,12 +713,13 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 			}
 		})
 		for _, tc := range []struct {
-			key, asOf, state, value string
+			key, asOf, period, granted, outcome string
 		}{
-			{"EXC-UNBOUNDED", "2026-09-20", "present", "false"},
-			{"EXC-UNBOUNDED", "2026-10-01", "null", ""},
-			{"EXC-NO-START", "2026-12-31", "null", ""},
-			{"EXC-NO-START", "2027-01-01", "present", "false"},
+			{"EXC-UNBOUNDED", "2026-09-20", "false", "true", "matched"},
+			{"EXC-UNBOUNDED", "2026-10-01", "", "true", "undecided"},
+			// A missing start leaves the answer itself open at both dates.
+			{"EXC-NO-START", "2026-12-31", "", "", "undecided"},
+			{"EXC-NO-START", "2027-01-01", "false", "", "undecided"},
 		} {
 			t.Run(tc.key+"/"+tc.asOf, func(t *testing.T) {
 				view := runCLIProcessWithStreams(t, binary,
@@ -682,13 +737,7 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 				var observed struct {
 					OK     bool `json:"ok"`
 					Result struct {
-						Rows []struct {
-							Key    string `json:"key"`
-							Fields map[string]struct {
-								State string          `json:"state"`
-								Value json.RawMessage `json:"value"`
-							} `json:"fields"`
-						} `json:"rows"`
+						DecisionPerRow map[string]map[string]governanceDerivedDecision `json:"decisionPerRow"`
 					} `json:"result"`
 				}
 				if err := json.Unmarshal([]byte(view.stdout), &observed); err != nil {
@@ -697,17 +746,16 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 				if view.code != 0 || !observed.OK {
 					t.Fatalf("period read failed: code=%d stdout=%s stderr=%s", view.code, view.stdout, view.stderr)
 				}
-				for _, row := range observed.Result.Rows {
-					if row.Key != tc.key {
-						continue
-					}
-					fact := row.Fields["governance.exception.exception_in_period"]
-					if fact.State != tc.state || (tc.state == "present" && string(fact.Value) != tc.value) {
-						t.Fatalf("period fact = %+v, want %s %s", fact, tc.state, tc.value)
-					}
-					return
+				decision, found := observed.Result.DecisionPerRow[tc.key]["governance.exception_coverage"]
+				if !found {
+					t.Fatalf("missing row %s", tc.key)
 				}
-				t.Fatalf("missing row %s", tc.key)
+				if period, granted := decision.derived("exception_in_period"), decision.derived("exception_granted"); period != tc.period || granted != tc.granted {
+					t.Fatalf("period = %q, granted = %q, want %q and %q", period, granted, tc.period, tc.granted)
+				}
+				if decision.Outcome != tc.outcome {
+					t.Fatalf("coverage outcome = %q, want %q", decision.Outcome, tc.outcome)
+				}
 			})
 		}
 	})
