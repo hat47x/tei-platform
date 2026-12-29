@@ -10,6 +10,7 @@ import (
 	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/execution"
+	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/runlog"
 	"tei/internal/semantic"
@@ -285,3 +286,36 @@ func (u unknownEffectExecutor) Execute(ctx context.Context, request command.Requ
 	}
 	return command.Result{}, nil
 }
+
+// A commit that is known to have happened, with a required record lost after it,
+// carries no unknown mark. The run must still not call it a refusal: a refused
+// step may be sent again, and that would write the row twice.
+func TestACommittedButUnrecordedStepIsNotCalledARefusal(t *testing.T) {
+	journal := &runJournal{}
+	runner := referenceRunner(t, shopWorld(), &recordingExecutor{err: committedUnrecorded{}}, journal)
+
+	_, results, err := execution.RunPlanThroughCommands(execution.PlanRunRequest{
+		Plan:      submitPlan(),
+		KeyValues: []string{"ORD-1"},
+		Journal:   journal,
+		Commands:  runner.Commands,
+		Invoker:   runner.Invoker,
+		Values:    runner.Values,
+	})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if len(results) != 1 || results[0].Status != "failed" || !results[0].EffectUnknown {
+		t.Fatalf("results=%+v", results)
+	}
+}
+
+type committedUnrecorded struct{}
+
+func (committedUnrecorded) FailureCode() string            { return "COMMITTED_UNRECORDED" }
+func (c committedUnrecorded) FailureMessage() string       { return c.Error() }
+func (committedUnrecorded) FailureCause() error            { return nil }
+func (committedUnrecorded) Error() string                  { return "committed, but the audit record was not stored" }
+func (committedUnrecorded) Kind() failure.Kind             { return failure.TechnicalFailure }
+func (committedUnrecorded) Retryable() failure.RetryPolicy { return failure.LookupFirst }
+func (committedUnrecorded) HasEffectUnknown() bool         { return false }

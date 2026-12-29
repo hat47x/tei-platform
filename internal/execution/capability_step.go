@@ -8,6 +8,7 @@ import (
 	"tei/internal/application"
 	"tei/internal/command"
 	"tei/internal/core"
+	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/runlog"
 	"tei/internal/semantic"
@@ -208,8 +209,9 @@ func (r CapabilityStepRunner) readsFor(operation core.CanonicalID) []ReadValue {
 // result, "rejected" when the boundary refused the call as a business outcome
 // (a closed period, a declined authorization, an invalid input — each already
 // recorded by the boundary), and "failed" otherwise. An execution error that
-// may have applied its effect sets EffectUnknown, so the run records the
-// operation as unresolved instead of repeating a write that may have landed.
+// may have applied its effect, or that asks for a lookup first, sets
+// EffectUnknown, so the run records the operation as unresolved instead of
+// repeating a write that may have landed.
 func (r CapabilityStepRunner) StepFunc() StepFunc {
 	return func(ctx context.Context, operation core.CanonicalID) StepResult {
 		result := StepResult{Operation: string(operation)}
@@ -227,7 +229,9 @@ func (r CapabilityStepRunner) StepFunc() StepFunc {
 		invocation, err := r.invoke(ctx, request)
 		if err != nil {
 			var execErr *command.ExecutionError
-			if asExecutionError(err, &execErr) && execErr.EffectUnknown {
+			// lookup_first without the unknown mark (committed, but a required record
+			// was not stored) is not a refusal either: it must not be repeated.
+			if asExecutionError(err, &execErr) && (execErr.EffectUnknown || execErr.Retryable() == failure.LookupFirst) {
 				result.Status = "failed"
 				result.Detail = err.Error()
 				result.EffectUnknown = true

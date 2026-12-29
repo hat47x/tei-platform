@@ -224,7 +224,7 @@ flowchart TD
 | 何も書かない実行で引き継ぐ | 照会していない保存を、成功と記録する | `TestLifecycleInvokerMarksCommitFailureUnknown`、`TestLifecycleTakeoverLeavesAnUnknownOutcomeUnknown` |
 | 引継ぎが断られたら、前の試行も拒否と記録する | 確定した保存を、未実施と読む | `TestARefusedTakeoverStaysUnknown` |
 | 証明できる部品を包んだ部品も、同じに信用する | 包んだ部品が先に書いた行を、「書いていない」と報告する | `TestOnlyTheAdapterItselfProvesARefusal` |
-| 確定した後に必須の記録が残せなかった失敗を、「再送可」か拒否と答える | 確定した行が、再送で二重になる。または未実施と読む | `TestTheCapstoneKeepsTheCommittedRowWhenTheRequiredAuditRecordCannotBeStored`、`TestAKnownEffectIsNeitherUnknownNorRejected`、`TestAdaptersAgreeOnWhyAnOperationFailed`、`TestTheHostNeverCallsACommittedSaveRefused` |
+| 確定した後に必須の記録が残せなかった失敗を、「再送可」か拒否と答える | 確定した行が、再送で二重になる。または未実施と読む | `TestTheCapstoneKeepsTheCommittedRowWhenTheRequiredAuditRecordCannotBeStored`、`TestAKnownEffectIsNeitherUnknownNorRejected`、`TestAdaptersAgreeOnWhyAnOperationFailed`、`TestTheHostNeverCallsACommittedSaveRefused`、`TestACommittedButUnrecordedStepIsNotCalledARefusal` |
 | 効果不明より先に、拒否の種類を見る | 成否の分からないCOMMITを、拒否と報告する | `TestAnUnknownEffectIsNeverProvenUnwritten` |
 
 ### 2.5 畳む側は分類を落とさない
