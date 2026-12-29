@@ -433,6 +433,67 @@ func normalStartHandler(t *testing.T, db *sql.DB, root string) (operations.Decla
 	}}
 }
 
+// publishedAnswer returns a check that a JSON answer is one the document of the
+// operation states. A create may be posted to the Host itself, which also refuses
+// in plain text; the generated application answers in JSON only.
+func publishedAnswer(t *testing.T, root, route, operation string) func(raw string) {
+	t.Helper()
+	api, err := operations.OperationAPIWorkspace(root, "order_entry", operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]any{"schema": api.Components.Schemas[operation+"Output"], "paths": api.Paths})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Schema struct {
+			Required   []string
+			Properties map[string]struct {
+				Type string
+				Enum []string
+			}
+		}
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `json:"$ref"`
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &document); err != nil {
+		t.Fatal(err)
+	}
+	content := document.Paths[route]["post"].Responses["default"].Content
+	if _, plain := content["text/plain"]; plain != (operation == noteOperation) {
+		t.Fatalf("the route %s answers in plain text: %v", route, plain)
+	}
+	if got := content["application/json"].Schema.Ref; got != "#/components/schemas/"+operation+"Output" {
+		t.Fatalf("the route %s answers %q", route, got)
+	}
+	return func(raw string) {
+		t.Helper()
+		var answer map[string]string
+		if err := json.Unmarshal([]byte(raw), &answer); err != nil {
+			t.Errorf("the answer %s is no object of texts: %v", raw, err)
+		}
+		for _, name := range document.Schema.Required {
+			if answer[name] == "" {
+				t.Errorf("the answer %s has no %s, which the document promises", raw, name)
+			}
+		}
+		for name, value := range answer {
+			stated := document.Schema.Properties[name]
+			if stated.Type != "string" || stated.Enum != nil && !slices.Contains(stated.Enum, value) {
+				t.Errorf("the document does not state %s=%q of the answer %s", name, value, raw)
+			}
+		}
+	}
+}
+
 // publishedRequest is what a caller reads to write a request: the items to send
 // and, for each, the values its schema admits and the attribute it writes. That
 // attribute must be the one the persistence declares for the column read back.
@@ -611,37 +672,16 @@ func aRequiredTextCannotBeEmptied(t *testing.T) {
 	}
 }
 
-func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp(t *testing.T) {
-	t.Run("a required text cannot be emptied", aRequiredTextCannotBeEmptied)
-	t.Run("the published request is what the Host takes", thePublishedUpdateRequestIsWhatTheHostTakes)
-	db := normalStartDB(t)
-	normalStartLineTables(t, db)
-	before := normalStartSnapshot(t, db)
-	root := normalStartWorkspace(t)
-	// A second item, held as an integer, may change as well.
-	guardedShelfEdit(t, root, "databases/sales-core/contracts/order-line.tei", "    write sales.order_line.unit_price\n", "    write sales.order_line.unit_price\n    write sales.order_line.line_number\n")
-	guardedShelfEdit(t, root, "semantic/sales/line-actions.tei", "    input unit_price std.money\n", "    input unit_price std.money\n    input line_number std.integer\n")
-	guardedShelfEdit(t, root, "applications/order-entry/patterns/line-update.tei", "        item sales.order_line.unit_price\n", "        item sales.order_line.unit_price\n        item sales.order_line.line_number\n")
-	for _, pattern := range []string{"line-update.tei", "line-update-http.tei"} {
-		guardedShelfEdit(t, root, "applications/order-entry/patterns/"+pattern, "            input unit_price sales.order_line.unit_price\n", "            input unit_price sales.order_line.unit_price\n            input line_number sales.order_line.line_number\n")
-	}
-	hostURL, update, sessionKey, csrfIssuer := normalStartHostAndServer(t, db, root)
-
-	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
-	cli := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		cli += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", cli, "./cmd/tei")
-	build.Dir = repo
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build the normal CLI: %v\n%s", err, out)
-	}
+// generatedApp generates the application that serves operation with the normal
+// CLI, starts it in front of the Host and returns its address.
+func generatedApp(t *testing.T, root, operation, hostURL string) string {
+	t.Helper()
+	cli := declaredUpdateBuildCLI(t)
 	dest := filepath.Join(t.TempDir(), "app")
 	out, err := exec.Command(cli, "target",
 		"-workspace", root, "-out", dest, "-module", "example.com/normal-start-proof",
 		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
-		"-operation", normalStartOperationID, "-build", "-no-checkout",
+		"-operation", operation, "-build", "-no-checkout",
 	).CombinedOutput()
 	if err != nil {
 		t.Fatalf("normal CLI target -operation: %v\n%s", err, out)
@@ -687,11 +727,32 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 		_, _ = app.Process.Wait()
 	})
 	normalStartWaitHTTP(t, "http://"+appAddress+"/healthz", 20*time.Second)
+	return appAddress
+}
+
+func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp(t *testing.T) {
+	t.Run("a required text cannot be emptied", aRequiredTextCannotBeEmptied)
+	t.Run("the published request is what the Host takes", thePublishedUpdateRequestIsWhatTheHostTakes)
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	before := normalStartSnapshot(t, db)
+	root := normalStartWorkspace(t)
+	// A second item, held as an integer, may change as well.
+	guardedShelfEdit(t, root, "databases/sales-core/contracts/order-line.tei", "    write sales.order_line.unit_price\n", "    write sales.order_line.unit_price\n    write sales.order_line.line_number\n")
+	guardedShelfEdit(t, root, "semantic/sales/line-actions.tei", "    input unit_price std.money\n", "    input unit_price std.money\n    input line_number std.integer\n")
+	guardedShelfEdit(t, root, "applications/order-entry/patterns/line-update.tei", "        item sales.order_line.unit_price\n", "        item sales.order_line.unit_price\n        item sales.order_line.line_number\n")
+	for _, pattern := range []string{"line-update.tei", "line-update-http.tei"} {
+		guardedShelfEdit(t, root, "applications/order-entry/patterns/"+pattern, "            input unit_price sales.order_line.unit_price\n", "            input unit_price sales.order_line.unit_price\n            input line_number sales.order_line.line_number\n")
+	}
+	hostURL, update, sessionKey, csrfIssuer := normalStartHostAndServer(t, db, root)
+
+	appAddress := generatedApp(t, root, normalStartOperationID, hostURL)
 
 	required, _, _ := publishedRequest(t, root, "public.order_lines", normalStartOperationID)
 	if got := strings.Join(required, " "); got != "expected expectedVersion line_number order_line_id unit_price" {
 		t.Fatalf("the document requires %q; the Host takes a request only with both items, also when one keeps its value", got)
 	}
+	stated := publishedAnswer(t, root, update.Route, normalStartOperationID)
 	type object = map[string]any
 	read := func(price, number string) object { return object{"unit_price": price, "line_number": number} }
 	// send posts what the document asks for, with the reading of the generated
@@ -740,6 +801,7 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 		rawResponse, _ := io.ReadAll(response.Body)
 		var answer webcomposition.DeclaredUpdateAnswer
 		_ = json.Unmarshal(rawResponse, &answer)
+		stated(string(rawResponse))
 		return response.StatusCode, answer, string(rawResponse)
 	}
 	const conflict = "SAVE_EXPECTED_STATE_CONFLICT"
@@ -759,6 +821,7 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 			{"no version", "editor", true, object{"expectedVersion": ""}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", ""},
 			{"an item left out with its value", "editor", true, object{"line_number": omitted, "expected": object{"unit_price": "0"}}, http.StatusBadRequest, "INVALID_COMMAND_INPUT", ""},
 			{"an item left out", "editor", true, object{"line_number": omitted}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", ""},
+			{"no item at all", "editor", true, object{"unit_price": omitted, "line_number": omitted, "expected": object{}}, http.StatusUnprocessableEntity, "NOTHING_TO_SET", ""},
 			{"a version that is no counter", "editor", true, object{"expectedVersion": "x"}, http.StatusBadRequest, "INVALID_COMMAND_INPUT", ""},
 			{"no value that was read", "editor", true, object{"expected": object{}}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", ""},
 			{"a price that cannot be read", "editor", true, object{"expected": read("x", "2")}, http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", ""},
@@ -799,7 +862,6 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 		t.Fatalf("the same request again: %d %s", status, raw)
 	}
 	applied(object{"line_number": "7", "expected": read("25", "2"), "expectedVersion": "2"}, "3|1001|7|C-300|5.00|25.00||v3")
-	_ = stderr
 }
 
 const (
@@ -1049,8 +1111,10 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		}
 		return shelfPost(t, route, sessionKey, csrfIssuer, "editor", body)
 	}
+	stated := publishedAnswer(t, root, noteRoute, noteOperation)
 	refused := func(name string, got shelfAnswer, status int, code, rows string) {
 		t.Helper()
+		stated(got.raw)
 		if got.status != status || got.answer.Status != "rejected" || got.answer.Code != code || strings.Contains(got.raw, "SQLSTATE") {
 			t.Fatalf("%s: status=%d body=%s, want %d %s", name, got.status, got.raw, status, code)
 		}
@@ -1059,6 +1123,11 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		}
 	}
 
+	if response, err := http.Post(route, "application/json", strings.NewReader("{}")); err != nil {
+		t.Fatal(err)
+	} else if response.Body.Close(); response.StatusCode != http.StatusUnauthorized || !strings.HasPrefix(response.Header.Get("Content-Type"), "text/plain") {
+		t.Fatalf("a create without a session: %d %s", response.StatusCode, response.Header.Get("Content-Type"))
+	}
 	if err := os.WriteFile(authzPath, withoutRule, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1077,6 +1146,8 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 	const first = "N-1|t|null|null|[]|null|"
 	if got := send(nil); got.status != http.StatusOK || got.answer.Status != "applied" || stored() != first+"db" {
 		t.Fatalf("create: status=%d body=%s rows=%s", got.status, got.raw, stored())
+	} else {
+		stated(got.raw)
 	}
 	// PostgreSQL repeats the refused key in its error; the Host log must not.
 	var logged bytes.Buffer
@@ -1221,7 +1292,7 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		}
 	})
 
-	t.Run("in a browser", func(t *testing.T) {
+	inABrowser := func(t *testing.T, address string) {
 		browser := os.Getenv("TEI_VIEW_BROWSER_BINARY")
 		if browser == "" {
 			t.Skip("TEI_VIEW_BROWSER_BINARY is unset; the page's button was not pressed")
@@ -1296,6 +1367,63 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 				t.Fatalf("%s: the table holds %s, want %s", tc.name, now, rows)
 			}
 		}
+	}
+	t.Run("in a browser", func(t *testing.T) { inABrowser(t, address) })
+	t.Run("from a generated application", func(t *testing.T) {
+		app := generatedApp(t, root, noteOperation, "http://"+address)
+		if raw := string(page(t, "http://"+app+"/", "")); !strings.Contains(raw, `<a href="`+noteRoute+`">New: `+noteOperation+`</a>`) {
+			t.Fatalf("the list page does not lead to the entry page: %s", raw)
+		}
+		if raw := string(page(t, "http://"+app+noteRoute, "")); strings.TrimSpace(raw) != "authentication required" {
+			t.Fatalf("the entry page without a session: %s", raw)
+		}
+		run(`delete from public.shelf_notes`)
+		appRoute := "http://" + app + noteRoute
+		body := map[string]any{"note_code": "G-1", "urgent": "true", "due": "", "weight": "", "memo": "", "seen": ""}
+		refused("a caller without the permission", shelfPost(t, appRoute, sessionKey, csrfIssuer, "viewer", body), http.StatusForbidden, "HOST_REFUSED", "")
+		body["due"] = "2026-02-30"
+		refused("no such day", shelfPost(t, appRoute, sessionKey, csrfIssuer, "editor", body), http.StatusBadRequest, "INVALID_COMMAND_INPUT", "")
+		confirmError = fmt.Errorf("directory offline")
+		body["due"] = ""
+		if got := shelfPost(t, appRoute, sessionKey, csrfIssuer, "editor", body); got.status != http.StatusBadGateway || got.answer.Status != "unknown" || stored() != "" {
+			t.Fatalf("a Host that could not decide: status=%d body=%s rows=%s", got.status, got.raw, stored())
+		}
+		confirmError = nil
+		base := map[string]any{"note_code": "G-1", "urgent": "true", "due": "", "weight": "", "memo": "", "seen": ""}
+		post := func(subject string, change map[string]any) shelfAnswer {
+			t.Helper()
+			sent := map[string]any{}
+			for name, value := range base {
+				sent[name] = value
+			}
+			for name, value := range change {
+				if sent[name] = value; value == omitted {
+					delete(sent, name)
+				}
+			}
+			return shelfPost(t, appRoute, sessionKey, csrfIssuer, subject, sent)
+		}
+		refused("the name of a column the create does not take", post("editor", map[string]any{"written_by": "x"}), http.StatusUnprocessableEntity, "INVALID_REQUEST", "")
+		refused("the attribute name instead of the item", post("editor", map[string]any{"noteCode": "G-1", "note_code": omitted}), http.StatusUnprocessableEntity, "INVALID_REQUEST", "")
+		refused("the full attribute name", post("editor", map[string]any{"sales.shelf_note.memo": "x"}), http.StatusUnprocessableEntity, "INVALID_REQUEST", "")
+		refused("a reserved name", post("editor", map[string]any{"workspaceRevision": "r1"}), http.StatusUnprocessableEntity, "INVALID_REQUEST", "")
+		refused("a required item is missing", post("editor", map[string]any{"urgent": omitted}), http.StatusUnprocessableEntity, "INVALID_REQUEST", "")
+		refused("the key is empty", post("editor", map[string]any{"note_code": ""}), http.StatusUnprocessableEntity, "KEY_INCOMPLETE", "")
+		if err := os.WriteFile(authzPath, withoutRule, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		refused("no rule for this create", post("editor", nil), http.StatusForbidden, "COMMAND_UNAUTHORIZED", "")
+		if err := os.WriteFile(authzPath, granted, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		run(`update public.note_permission set enabled = false`)
+		refused("revoked for this target", post("editor", nil), http.StatusForbidden, "COMMAND_UNAUTHORIZED", "")
+		run(`update public.note_permission set enabled = true`)
+		if got := post("editor", nil); got.status != http.StatusOK || got.answer.Status != "applied" || stored() != "G-1|t|null|null|[]|null|db" {
+			t.Fatalf("the same request with nothing wrong: status=%d body=%s rows=%s", got.status, got.raw, stored())
+		}
+		refused("the same number again", post("editor", nil), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "G-1|t|null|null|[]|null|db")
+		inABrowser(t, app)
 	})
 }
 
