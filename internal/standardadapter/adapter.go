@@ -464,6 +464,9 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
+	if err := refuseUncomparedVersion(mapping, values); err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
 	assignments := map[string]any{}
 	where, err := a.keyConditions(mapping, values)
 	if err != nil {
