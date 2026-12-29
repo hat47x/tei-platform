@@ -232,8 +232,8 @@ func operationSource(op Operation) []byte {
 	if op.Writer != "" {
 		fmt.Fprintf(&b, "const opWriter = %s\n\n", strconv.Quote(op.Writer))
 	}
-	fmt.Fprintf(&b, "const (\n\topOperation = %s\n\topRoute     = %s\n\topVersioned = %t\n\t// opTransitionInput is the server-bound transition input. It is never accepted from the caller.\n\topTransitionInput = %s\n\topTransitionFrom  = %s\n\topTransitionTo    = %s\n\topTransitionToJSON = %s\n\t// opRevision is the Workspace revision this program was generated from.\n\topRevision = %s\n)\n\n",
-		strconv.Quote(op.ID), strconv.Quote(op.Route), op.Versioned,
+	fmt.Fprintf(&b, "const (\n\topOperation = %s\n\topRoute     = %s\n\topVersioned = %t\n\t// opResumable says that a save can be looked up: only with an explicit writer.\n\topResumable = %t\n\t// opTransitionInput is the server-bound transition input. It is never accepted from the caller.\n\topTransitionInput = %s\n\topTransitionFrom  = %s\n\topTransitionTo    = %s\n\topTransitionToJSON = %s\n\t// opRevision is the Workspace revision this program was generated from.\n\topRevision = %s\n)\n\n",
+		strconv.Quote(op.ID), strconv.Quote(op.Route), op.Versioned, op.Writer != "",
 		strconv.Quote(transitionInput), strconv.Quote(transitionFrom), strconv.Quote(transitionTo),
 		strconv.Quote(strconv.Quote(transitionTo)), strconv.Quote(op.Revision))
 	fmt.Fprintf(&b, "var (\n\topKey     = %s\n\topMutable = %s\n)\n\n", quoteList(op.Key), quoteList(op.Mutable))
@@ -257,9 +257,9 @@ func operationSource(op Operation) []byte {
 // revision and the one-attempt forward).
 func suffixOperationSource(source, suffix string) []byte {
 	for _, name := range []string{
-		"operationAnswer", "operationHandler", "operationPage", "opTransitionToJSON",
+		"operationAnswer", "operationHandler", "forwardOperation", "operationPage", "opTransitionToJSON",
 		"opTransitionInput", "opTransitionFrom", "opTransitionTo",
-		"opOperation", "opVersioned", "opRevision", "opMutable", "opRoute", "opKey", "answer",
+		"opOperation", "opResumable", "opVersioned", "opRevision", "opMutable", "opRoute", "opKey", "answer",
 	} {
 		source = strings.ReplaceAll(source, name, name+suffix)
 	}
@@ -267,19 +267,61 @@ func suffixOperationSource(source, suffix string) []byte {
 }
 
 // createOperationHandlerSource is the update's route without what only an update
-// has (key, changeable inputs, read state, revision): the one attempt and the
-// reading of the Host's answer stay the same text.
+// has (key, changeable inputs, read state, revision, lookup): the one attempt and
+// the reading of the Host's answer stay the same text.
 var createOperationHandlerSource = func() string {
-	head, rest, _ := strings.Cut(operationHandlerSource, "\tallowed := map[string]bool{")
-	const send = "\tpayload, err := json.Marshal(body)\n"
-	_, tail, found := strings.Cut(rest, send)
-	if !found {
+	head, _, found := strings.Cut(operationHandlerSource, "func operationHandler(w")
+	_, forward, sends := strings.Cut(operationHandlerSource, "func forwardOperation(")
+	if !found || !sends {
 		panic("the declared update route has no part that sends the request")
 	}
-	return mustReplaceOnce(head+send+tail,
-		"\tif r.Method != http.MethodPost {\n\t\tw.Header().Set(\"Allow\", http.MethodPost)\n",
-		"\tif r.Method == http.MethodGet {\n\t\toperationPage(w, r)\n\t\treturn\n\t}\n\tif r.Method != http.MethodPost {\n\t\tw.Header().Set(\"Allow\", \"GET, POST\")\n") + operationPageSource
+	head = mustReplaceOnce(head, `		if opResumable {
+			mux.HandleFunc(opRoute+"/result", func(w http.ResponseWriter, r *http.Request) {
+				operationHandlerFor(w, r, true)
+			})
+		}
+`, "")
+	forward = mustReplaceOnce(forward, `	revision, _ := json.Marshal(opRevision)
+	body["workspaceRevision"] = revision
+`, "")
+	// The update answers three 5xx refusals as rejected; a create only the first,
+	// so a create whose permission could not be read stays unknown.
+	forward = mustReplaceOnce(forward, `(host200.Code == "ENVIRONMENT_PREREQUISITE_MISMATCH" || host200.Code == "TARGET_PERMISSION_UNAVAILABLE" || host200.Code == "RECEIPT_UNAVAILABLE")`,
+		`host200.Code == "ENVIRONMENT_PREREQUISITE_MISMATCH"`)
+	forward = mustReplaceOnce(forward, `	// A 5xx does not say that nothing was written, except these three refusals.
+	// The Host answers them before the change, or after it undid the change: the
+	// database's isolation differs, the target permission cannot be read, or there
+	// is no place for the receipt a resumable save needs.
+`, `	// A 5xx does not say that nothing was written, except this one refusal: the
+	// Host answers it before the change, when the database's isolation differs.
+`)
+	return head + createHandlerSource + "func forwardOperation(" + forward + operationPageSource
 }()
+
+const createHandlerSource = `func operationHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		operationPage(w, r)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, POST")
+		answer(w, http.StatusMethodNotAllowed, operationAnswer{Status: "rejected", Code: "METHOD_NOT_ALLOWED"})
+		return
+	}
+	host := strings.TrimRight(os.Getenv("TEI_TARGET_HOST_URL"), "/")
+	if host == "" {
+		answer(w, http.StatusServiceUnavailable, operationAnswer{Status: "rejected", Code: "HOST_NOT_CONFIGURED", Message: "no Host authenticates and authorizes the change, so no write starts"})
+		return
+	}
+	var body map[string]json.RawMessage
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
+		answer(w, http.StatusBadRequest, operationAnswer{Status: "rejected", Code: "INVALID_REQUEST", Message: err.Error()})
+		return
+	}
+	forwardOperation(w, r, host, opRoute, "", false, body)
+}
+
+`
 
 const operationPageSource = `
 // operationPage relays the Host's entry page, with the cookie that lets the page
@@ -304,6 +346,11 @@ const operationHandlerSource = `func init() {
 	serveRoutes = func(mux *http.ServeMux) {
 		previous(mux)
 		mux.HandleFunc(opRoute, operationHandler)
+		if opResumable {
+			mux.HandleFunc(opRoute+"/result", func(w http.ResponseWriter, r *http.Request) {
+				operationHandlerFor(w, r, true)
+			})
+		}
 	}
 }
 
@@ -324,19 +371,54 @@ func answer(w http.ResponseWriter, status int, a operationAnswer) {
 }
 
 func operationHandler(w http.ResponseWriter, r *http.Request) {
+	operationHandlerFor(w, r, false)
+}
+
+func operationHandlerFor(w http.ResponseWriter, r *http.Request, lookup bool) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		answer(w, http.StatusMethodNotAllowed, operationAnswer{Status: "rejected", Code: "METHOD_NOT_ALLOWED"})
 		return
 	}
+	// Never send a lookup to the update endpoint (including older Hosts).
+	markers := r.Header.Values("X-Tei-Lookup")
+	if (lookup && (len(markers) != 1 || markers[0] != "1")) || (!lookup && len(markers) != 0) {
+		answer(w, http.StatusBadRequest, operationAnswer{Status: "unknown", Code: "INVALID_LOOKUP_ROUTE"})
+		return
+	}
+	path := opRoute
+	if lookup {
+		path += "/result"
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	attempt := r.Header.Get("X-Tei-Attempt")
 	host := strings.TrimRight(os.Getenv("TEI_TARGET_HOST_URL"), "/")
 	if host == "" {
 		answer(w, http.StatusServiceUnavailable, operationAnswer{Status: "rejected", Code: "HOST_NOT_CONFIGURED", Message: "no Host authenticates and authorizes the change, so no write starts"})
 		return
 	}
 	var body map[string]json.RawMessage
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
-		answer(w, http.StatusBadRequest, operationAnswer{Status: "rejected", Code: "INVALID_REQUEST", Message: err.Error()})
+	requestBytes, readErr := io.ReadAll(io.LimitReader(r.Body, (1<<16)+1))
+	if readErr != nil || len(requestBytes) > 1<<16 || json.Unmarshal(requestBytes, &body) != nil || body == nil {
+		answer(w, http.StatusBadRequest, operationAnswer{Status: "rejected", Code: "INVALID_REQUEST"})
+		return
+	}
+	// Only discovery has no attempt. The Host derives the subject and scope
+	// from its authenticated context. No client-provided filters are accepted.
+	if lookup && len(body) == 1 && string(body["pending"]) == "true" && len(r.Header.Values("X-Tei-Attempt")) == 0 {
+		forwardOperation(w, r, host, path, "", true, body)
+		return
+	}
+	if lookup || len(r.Header.Values("X-Tei-Attempt")) != 0 {
+		if !opResumable || len(r.Header.Values("X-Tei-Attempt")) != 1 || len(attempt) != 32 || strings.Trim(attempt, "0123456789abcdef") != "" {
+			answer(w, http.StatusBadRequest, operationAnswer{Status: "unknown", Code: "INVALID_ATTEMPT"})
+			return
+		}
+	}
+	// A resume carries no editable values. Derive both route and generation
+	// here, then let the Host restore the authenticated receipt material.
+	if lookup && len(body) == 1 && (string(body["resume"]) == "true" || string(body["acknowledge"]) == "true") {
+		forwardOperation(w, r, host, path, attempt, lookup, body)
 		return
 	}
 	allowed := map[string]bool{"expected": true}
@@ -390,6 +472,10 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 		body[opTransitionInput] = json.RawMessage(opTransitionToJSON)
 	}
 	// The generation, not the caller, says which Workspace this program is from.
+	forwardOperation(w, r, host, path, attempt, lookup, body)
+}
+
+func forwardOperation(w http.ResponseWriter, r *http.Request, host, path, attempt string, lookup bool, body map[string]json.RawMessage) {
 	revision, _ := json.Marshal(opRevision)
 	body["workspaceRevision"] = revision
 	payload, err := json.Marshal(body)
@@ -397,7 +483,7 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 		answer(w, http.StatusInternalServerError, operationAnswer{Status: "rejected", Code: "OPERATION_INTERNAL_ERROR", Message: err.Error()})
 		return
 	}
-	forward, err := http.NewRequestWithContext(r.Context(), http.MethodPost, host+opRoute, bytes.NewReader(payload))
+	forward, err := http.NewRequestWithContext(r.Context(), http.MethodPost, host+path, bytes.NewReader(payload))
 	if err != nil {
 		answer(w, http.StatusInternalServerError, operationAnswer{Status: "rejected", Code: "OPERATION_INTERNAL_ERROR", Message: err.Error()})
 		return
@@ -405,7 +491,7 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 	// The caller's credentials travel unchanged; the Host decides who they are.
 	for name, values := range r.Header {
 		switch http.CanonicalHeaderKey(name) {
-		case "Content-Length", "Content-Type", "Host", "Connection", "X-Tei-Writer":
+		case "Content-Length", "Content-Type", "Host", "X-Tei-Lookup", "Connection", "X-Tei-Writer":
 			continue
 		}
 		for _, value := range values {
@@ -413,6 +499,9 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	forward.Header.Set("Content-Type", "application/json")
+	if lookup {
+		forward.Header.Set("X-Tei-Lookup", "1")
+	}
 	unknown := operationAnswer{Status: "unknown", Code: "HOST_OUTCOME_UNKNOWN", Message: "the change may or may not have been applied; read the row before deciding, do not resend"}
 	// One attempt only: a resend after an unknown outcome could apply twice.
 	// Without GetBody the transport cannot replay the POST by itself, which it
@@ -433,6 +522,64 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var host200 operationAnswer
+	if lookup {
+		unavailable := operationAnswer{Status: "unknown", Code: "LOOKUP_UNAVAILABLE"}
+		// A lookup of one attempt goes on: it tells "no receipt" from "no answer".
+		if (attempt == "" || string(body["acknowledge"]) == "true") && (response.StatusCode != http.StatusOK || len(raw) > 1<<20) {
+			answer(w, http.StatusBadGateway, unavailable)
+			return
+		}
+		if attempt == "" {
+			var list struct {
+				Status string ` + "`json:\"status\"`" + `
+				Attempts []string ` + "`json:\"attempts\"`" + `
+			}
+			if json.Unmarshal(raw, &list) != nil || list.Status != "pending" || list.Attempts == nil || len(list.Attempts) > 100 {
+				answer(w, http.StatusBadGateway, unavailable)
+				return
+			}
+			seen := make(map[string]bool)
+			for _, id := range list.Attempts {
+				if len(id) != 32 || strings.Trim(id, "0123456789abcdef") != "" || seen[id] {
+					answer(w, http.StatusBadGateway, unavailable)
+					return
+				}
+				seen[id] = true
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(list)
+			return
+		}
+		if len(body) == 2 && string(body["acknowledge"]) == "true" {
+			if json.Unmarshal(raw, &host200) == nil && host200.Status == "acknowledged" &&
+				len(response.Header.Values("X-Tei-Attempt")) == 1 && response.Header.Get("X-Tei-Attempt") == attempt {
+				w.Header().Set("X-Tei-Attempt", attempt)
+				answer(w, http.StatusOK, operationAnswer{Status:"acknowledged"})
+			} else {
+				answer(w, http.StatusBadGateway, unavailable)
+			}
+			return
+		}
+		// An ordinary applied response or even a valid receipt for a different
+		// attempt cannot confirm this request. Lookup failures never mean a
+		// rejected save and are never retry instructions for the mutation.
+		if response.StatusCode == http.StatusOK && len(raw) <= 1<<20 &&
+			json.Unmarshal(raw, &host200) == nil && host200.Status == "applied" &&
+			host200.Code == "LOOKUP_CONFIRMED" && host200.Conflict == "" &&
+			len(response.Header.Values("X-Tei-Attempt")) == 1 && response.Header.Get("X-Tei-Attempt") == attempt {
+			w.Header().Set("X-Tei-Attempt", attempt)
+			answer(w, http.StatusOK, host200)
+		} else if response.StatusCode == http.StatusConflict && len(raw) <= 1<<20 &&
+			json.Unmarshal(raw, &host200) == nil && host200.Status == "unknown" &&
+			host200.Code == "LOOKUP_NOT_RECORDED" && host200.Conflict == "" {
+			// The Host looked and holds no receipt it can show. That is not proof
+			// that nothing was written, but it is not a failed lookup either.
+			answer(w, http.StatusBadGateway, operationAnswer{Status: "unknown", Code: "LOOKUP_NOT_RECORDED"})
+		} else {
+			answer(w, http.StatusBadGateway, operationAnswer{Status: "unknown", Code: "LOOKUP_UNAVAILABLE"})
+		}
+		return
+	}
 	parsed := len(raw) <= 1<<20 && json.Unmarshal(raw, &host200) == nil && (host200.Status == "applied" || host200.Status == "rejected" || host200.Status == "unknown")
 	// A body that starts as a JSON object is an attempted operation answer
 	// unless it is one complete object without a status. An attempt that cannot
@@ -447,10 +594,13 @@ func operationHandler(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case parsed && host200.Status == "applied" && response.StatusCode == http.StatusOK:
 		answer(w, http.StatusOK, host200)
-	// A 5xx does not say that nothing was written, except this one refusal: the
-	// Host answers it before the change, when the database's isolation differs.
+	// A 5xx does not say that nothing was written, except these three refusals.
+	// The Host answers them before the change, or after it undid the change: the
+	// database's isolation differs, the target permission cannot be read, or there
+	// is no place for the receipt a resumable save needs.
 	case parsed && host200.Status == "rejected" && response.StatusCode >= 400 &&
-		(response.StatusCode < 500 || response.StatusCode == http.StatusServiceUnavailable && host200.Code == "ENVIRONMENT_PREREQUISITE_MISMATCH" && host200.Conflict == ""):
+		(response.StatusCode < 500 || response.StatusCode == http.StatusServiceUnavailable && host200.Conflict == "" &&
+			(host200.Code == "ENVIRONMENT_PREREQUISITE_MISMATCH" || host200.Code == "TARGET_PERMISSION_UNAVAILABLE" || host200.Code == "RECEIPT_UNAVAILABLE")):
 		answer(w, response.StatusCode, host200)
 	case parsed && host200.Status == "unknown":
 		answer(w, http.StatusBadGateway, host200)
