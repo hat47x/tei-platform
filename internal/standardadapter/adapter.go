@@ -647,7 +647,7 @@ func (a *Adapter) updateScopeForCapability(capability, data core.CanonicalID) (*
 	}
 	if len(different) > 0 {
 		return &operations.UpdateScope{Reason: fmt.Sprintf(
-			"the operations bound to capability %s derive different update scopes (ambiguous): %s [%s] vs %s; align the writes of the Database Contracts these applications require",
+			"the operations bound to capability %s derive different update scopes (ambiguous): %s [%s] vs %s; align the writes of the Database Contracts these applications require and the inputs their Patterns bind",
 			capability, firstOperation, scopeAttributesText(first.Attributes), strings.Join(different, ", "))}, nil
 	}
 	if first == nil && len(reasons) > 0 {
