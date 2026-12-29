@@ -31,7 +31,11 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 	if db == "identity" {
 		key = "TEI_IDENTITY_FIXTURE"
 	}
-	if db == "witness" && os.Getenv("TEI_MEMORY_VM") == "1" {
+	if (db == "witness" && os.Getenv("TEI_MEMORY_VM") == "1") || (db == "fence" && os.Getenv("TEI_SURVIVOR_VM") == "1") {
+		dir := os.Getenv("TEI_MEMORY_DIR")
+		if db == "fence" {
+			dir = os.Getenv("TEI_FENCE_DIR")
+		}
 		tag := "before"
 		if name == "latest" {
 			tag = "latest"
@@ -42,10 +46,10 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 		if load {
 			action = "loadvm"
 		}
-		if exec.CommandContext(t.Context(), "python3", "testdata/vm-monitor.py", os.Getenv("TEI_MEMORY_DIR"), action, tag).Run() != nil {
-			t.Fatalf("witness %s %s failed", action, tag)
+		if exec.CommandContext(t.Context(), "python3", "testdata/vm-monitor.py", dir, action, tag).Run() != nil {
+			t.Fatalf("%s %s %s failed", db, action, tag)
 		}
-		t.Logf("witness QEMU %s %s", action, tag)
+		t.Logf("%s QEMU %s %s", db, action, tag)
 		return
 	}
 	joint := db == "fence" || db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
@@ -154,9 +158,17 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	proof := func() string {
 		return fixtureSQL(t, "TEI_PROOF_FIXTURE", "proof", "select cut_number,incarnation from writer_checkpoint")
 	}
+	survivor := os.Getenv("TEI_SURVIVOR_VM") == "1"
+	guard := func() string {
+		return fixtureSQL(t, "TEI_SURVIVOR_FIXTURE", "guard", "select cut_number,incarnation from application_cut")
+	}
+	var process, postmaster string
 	restoreFence := os.Getenv("TEI_OUTBOARD_VM") == "1"
 	fenceSQL := func(q string) string { return fixtureSQL(t, "TEI_FENCE_FIXTURE", "fence", q) }
 	durable := func(number string) string {
+		if survivor {
+			return fenceSQL("select pg_read_file('/retention/'||cut_scope(issuer)||'-'||(" + number + "),0,65,true) from writer_checkpoint")
+		}
 		id := os.Getenv("TEI_VAULT_FIXTURE")
 		if !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(id) {
 			t.Fatal("invalid append fixture")
@@ -249,6 +261,13 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	if restoreProof {
 		restoreFixtureImage(t, false, "proof", "prior")
 		if restoreFence {
+			if survivor {
+				process = processSample(t, beforeCheckpoint, true)
+				postmaster = fenceSQL("select pg_postmaster_start_time()::text")
+				if guard() != beforeCheckpoint || fence() != beforeCheckpoint || process == "" || postmaster == "" {
+					t.Fatal("initial independent cut mismatch")
+				}
+			}
 			restoreFixtureImage(t, false, "fence", "prior")
 		}
 	}
@@ -287,6 +306,12 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	snapshotDirectory(t, false, "afterBoth")
 	restoreFixtureImage(t, false, "witness", "latest")
 	if restoreProof {
+		if survivor {
+			if guard() != retained || processSample(t, retained, true) != process {
+				t.Fatal("revocation not retained")
+			}
+			restoreFixtureImage(t, false, "fence", "latest")
+		}
 		digest = proofSQL(currentReceipt)
 		if restoreFence && (fence() != retained || durable("cut_number") != digest) {
 			t.Fatal("disabled cut not independently retained")
@@ -369,12 +394,22 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 									if restoreProof {
 										if restoreVolume {
 											if restoreFence {
-												if proof() != beforeCheckpoint || fenceSQL("select cut_number,incarnation from writer_checkpoint") != beforeCheckpoint ||
-													proofSQL("select count(*) from retained_writer_cut") != "1" || fenceSQL("select cut_digest(c) from writer_checkpoint c") != durable("cut_number") ||
-													durable("cut_number+1") != digest || fence() != "" || proofSQL("select count(*) from protected_writer_cut") != "0" {
-													t.Fatal("expected all restored cuts to agree but independent receipt to refuse")
+												if survivor {
+													if proof() != beforeCheckpoint || fence() != beforeCheckpoint || guard() != retained ||
+														processSample(t, beforeCheckpoint, true) != process || fenceSQL("select pg_postmaster_start_time()::text") != postmaster ||
+														durable("cut_number+1") != "" || durable("cut_number") != fenceSQL("select cut_digest(c) from writer_checkpoint c") ||
+														proofSQL("select count(*) from protected_writer_cut") != "1" || proofSQL("select count(*) from application_writer_cut") != "0" {
+														t.Fatal("expected restored append process and files to agree but surviving guard to refuse")
+													}
+													t.Logf("survivor: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d append=%d guard=%d, protected view 1 application view 0", row, high, row, row, row, row, row, row, row, row, outside)
+												} else {
+													if proof() != beforeCheckpoint || fenceSQL("select cut_number,incarnation from writer_checkpoint") != beforeCheckpoint ||
+														proofSQL("select count(*) from retained_writer_cut") != "1" || fenceSQL("select cut_digest(c) from writer_checkpoint c") != durable("cut_number") ||
+														durable("cut_number+1") != digest || fence() != "" || proofSQL("select count(*) from protected_writer_cut") != "0" {
+														t.Fatal("expected all restored cuts to agree but independent receipt to refuse")
+													}
+													t.Logf("outboard: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d independent=%d, local view 1 protected view 0", row, high, row, row, row, row, row, row, row, outside)
 												}
-												t.Logf("outboard: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d independent=%d, local view 1 protected view 0", row, high, row, row, row, row, row, row, row, outside)
 											} else {
 												if proof() != beforeCheckpoint || fence() != retained ||
 													proofSQL(currentReceipt) != proofSQL("select cut_digest(c) from writer_checkpoint c") ||
@@ -485,12 +520,15 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	if restoreProof {
 		if restoreFence {
 			restoreFixtureImage(t, true, "fence", "latest")
+			if survivor && (processSample(t, retained, true) != process || guard() != retained || fenceSQL("select pg_postmaster_start_time()::text") != postmaster) {
+				t.Fatal("append VM recovery changed process or cut")
+			}
 			if durable("cut_number") != digest {
 				t.Fatal("latest cut not independently verified")
 			}
 		}
 		restoreFixtureImage(t, true, "proof", "latest")
-		if fence() != retained || proofSQL(currentReceipt) != digest || proofSQL("select count(*) from protected_writer_cut") != "1" {
+		if fence() != retained || proofSQL(currentReceipt) != digest || proofSQL("select count(*) from application_writer_cut") != "1" {
 			t.Fatal("latest proof not reconciled")
 		}
 		if restoreVolume {
@@ -578,7 +616,15 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 // Consume a new serial sample after each restore, never one already in the log.
 func launcherSample(t *testing.T, cut string) string {
 	t.Helper()
-	path := filepath.Join(os.Getenv("TEI_STANDBY_DIR"), "console")
+	return processSample(t, cut, false)
+}
+func processSample(t *testing.T, cut string, appendVM bool) string {
+	t.Helper()
+	dir := os.Getenv("TEI_STANDBY_DIR")
+	if appendVM {
+		dir = os.Getenv("TEI_FENCE_DIR")
+	}
+	path := filepath.Join(dir, "console")
 	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal("standby console unavailable")
@@ -598,6 +644,13 @@ func launcherSample(t *testing.T, cut string) string {
 		seen += string(b)
 		for _, line := range strings.Split(seen, "\n") {
 			fields := strings.Fields(line)
+			if appendVM {
+				if len(fields) == 4 && fields[0] == "append" && fields[3] == expected {
+					t.Logf("live append PID=%s observed files %s", fields[2], expected)
+					return fields[1] + "/" + fields[2]
+				}
+				continue
+			}
 			if len(fields) == 4 && fields[0] == "manager" && fields[2] == "1" && fields[3] == expected {
 				t.Logf("standby live launcher PID=1 observed cut %s", expected)
 				return fields[1]

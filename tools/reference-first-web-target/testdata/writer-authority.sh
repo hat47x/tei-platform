@@ -132,28 +132,49 @@ SQL
         local POSTGRES_PASSWORD
         POSTGRES_PASSWORD=$(openssl rand -hex 32)
         export POSTGRES_PASSWORD
-        # No TCP listener, no shared PGDATA. Only the append process can write.
-        vault=$(docker run --rm -d --network none -v /retention \
-            -v "$sink_dir/tei-retain:/usr/local/bin/tei-retain:ro" postgres:17.12-alpine sh -ec '
-                chown postgres /retention
-                chmod 700 /retention
-                exec gosu postgres /usr/local/bin/tei-retain --serve')
-        export TEI_VAULT_FIXTURE="$vault"
-        local volume
-        volume=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/retention"}}{{.Name}}{{end}}{{end}}' "$vault")
-        [[ $volume =~ ^[a-f0-9]{64}$ ]]
-        fence=$(docker run --rm -d --network "$network" --network-alias writer-fence \
-            --label tei.physical=fence -e PGDATA=/var/lib/postgresql/data/live \
-            -v "$volume:/retention:ro" -v "$sink_dir/tei-retain:/usr/local/bin/tei-retain:ro" \
-            -e TEI_REMOTE_RECEIPT=1 -e POSTGRES_PASSWORD -e POSTGRES_DB=fence postgres:17.12-alpine sh -ec '
-                test -S /retention/append.sock
-                docker-entrypoint.sh postgres "$@" & wait $! || :
-                exec tail -f /dev/null' sh -c "cluster_name=$(openssl rand -hex 16)")
+        if [[ ${TEI_SURVIVOR_VM:-} == 1 ]]; then
+            start_memory_witness fence
+        else
+            # No TCP listener, no shared PGDATA. Only the append process can write.
+            vault=$(docker run --rm -d --network none -v /retention \
+                -v "$sink_dir/tei-retain:/usr/local/bin/tei-retain:ro" postgres:17.12-alpine sh -ec '
+                    chown postgres /retention
+                    chmod 700 /retention
+                    exec gosu postgres /usr/local/bin/tei-retain --serve')
+            export TEI_VAULT_FIXTURE="$vault"
+            local volume
+            volume=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/retention"}}{{.Name}}{{end}}{{end}}' "$vault")
+            [[ $volume =~ ^[a-f0-9]{64}$ ]]
+            fence=$(docker run --rm -d --network "$network" --network-alias writer-fence \
+                --label tei.physical=fence -e PGDATA=/var/lib/postgresql/data/live \
+                -v "$volume:/retention:ro" -v "$sink_dir/tei-retain:/usr/local/bin/tei-retain:ro" \
+                -e TEI_REMOTE_RECEIPT=1 -e POSTGRES_PASSWORD -e POSTGRES_DB=fence postgres:17.12-alpine sh -ec '
+                    test -S /retention/append.sock
+                    docker-entrypoint.sh postgres "$@" & wait $! || :
+                    exec tail -f /dev/null' sh -c "cluster_name=$(openssl rand -hex 16)")
+        fi
         for _ in {1..60}; do
             docker exec "$fence" pg_isready -h 127.0.0.1 -U postgres -d fence >/dev/null && break
             sleep 1
         done
-        local advance observe
+        # The application cluster already survives every identity restore.
+        # Hold only the issuer checkpoint in a separate control database.
+        business_password=$(openssl rand -hex 32)
+        business=$(POSTGRES_PASSWORD="$business_password" docker run --rm -d --network "$network" --network-alias writer-business -p 127.0.0.1::5432 -e POSTGRES_PASSWORD -e POSTGRES_DB=guard postgres:17.12-alpine)
+        export TEI_SURVIVOR_FIXTURE="$business"
+        for _ in {1..60}; do
+            docker exec "$business" pg_isready -h 127.0.0.1 -U postgres -d guard >/dev/null && break
+            sleep 1
+        done
+        local advance observe publish_guard read_guard
+        publish_guard=$(openssl rand -hex 24)
+        read_guard=$(openssl rand -hex 24)
+        docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <<SQL
+CREATE ROLE writer_reader LOGIN PASSWORD '$read_guard';
+CREATE ROLE cut_append LOGIN PASSWORD '$publish_guard';
+SQL
+        docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <testdata/writer-checkpoint.sql
+        docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <testdata/writer-guard.sql
         advance=$(openssl rand -hex 24)
         observe=$(openssl rand -hex 24)
         docker exec -i "$fence" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d fence <<SQL
@@ -165,6 +186,10 @@ SQL
         docker exec -i "$fence" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d fence <testdata/writer-fence.sql
         docker exec -i "$proof" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d proof <<SQL
 CREATE EXTENSION postgres_fdw;
+CREATE SERVER guard_write FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'writer-business', dbname 'guard', connect_timeout '3');
+CREATE SERVER guard_read FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'writer-business', dbname 'guard', connect_timeout '3', keep_connections 'false');
+CREATE USER MAPPING FOR CURRENT_USER SERVER guard_write OPTIONS (user 'cut_append', password '$publish_guard');
+CREATE USER MAPPING FOR CURRENT_USER SERVER guard_read OPTIONS (user 'writer_reader', password '$read_guard');
 CREATE SERVER fence_write FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'writer-fence', dbname 'fence', connect_timeout '3');
 CREATE SERVER fence_read FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'writer-fence', dbname 'fence', connect_timeout '3', keep_connections 'false');
 CREATE USER MAPPING FOR CURRENT_USER SERVER fence_write OPTIONS (user 'cut_append', password '$advance');

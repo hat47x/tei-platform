@@ -35,6 +35,10 @@ func main() {
 const endpoint = "/retention/append.sock"
 
 func serve() {
+	// Pin the writer's original mount before exposing the socket.
+	if os.Chdir("/retention") != nil {
+		return
+	}
 	l, err := net.Listen("unix", endpoint)
 	if err != nil {
 		return
@@ -45,7 +49,7 @@ func serve() {
 		if err != nil {
 			return
 		}
-		if c.SetDeadline(time.Now().Add(3*time.Second)) == nil && appendReceipt("/retention", c) {
+		if c.SetDeadline(time.Now().Add(3*time.Second)) == nil && appendReceipt(".", c) {
 			_, _ = c.Write([]byte{1})
 		}
 		c.Close()

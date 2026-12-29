@@ -3,7 +3,11 @@
 start_memory_witness() {
     local role=${1:-witness} alias=writer-marker restrict=on guest_dir member
     guest_dir=$(mktemp -d /tmp/tei-witness.XXXXXXXX)
-    if [[ $role == standby ]]; then
+    if [[ $role == fence ]]; then
+        fence_dir=$guest_dir
+        export TEI_FENCE_DIR="$guest_dir"
+        alias=writer-fence
+    elif [[ $role == standby ]]; then
         standby_dir=$guest_dir
         export TEI_STANDBY_DIR="$standby_dir"
         alias=identity-next
@@ -28,6 +32,7 @@ start_memory_witness() {
         openssl rand -hex 16 >root/boot-id
         docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$network" >root/subnet
         if [[ $role == standby ]]; then cp primary root/primary; fi
+        if [[ $role == fence ]]; then cp "$sink_dir/tei-retain" root/usr/local/bin/; fi
         cat >root/init <<'BOOT'
 #!/bin/busybox sh
 set -e
@@ -70,10 +75,33 @@ if [ -e /primary ]; then
     done
 fi
 ip route add default via 10.0.2.2
+if [ -x /usr/local/bin/tei-retain ]; then
+    # The writer pins the original directory. Expose a read-only bind to the DB.
+    mkdir /retention
+    chown postgres /retention
+    chmod 700 /retention
+    gosu postgres tei-retain --serve &
+    writer=$!
+    until [ -S /retention/append.sock ]; do kill -0 "$writer"; sleep 0.1; done
+    mount -o bind /retention /retention
+    mount -o remount,bind,ro /retention
+    grep -q ' /retention [^ ]* ro,' /proc/mounts
+    export TEI_REMOTE_RECEIPT=1
+fi
 gosu postgres initdb -D /data --no-sync --auth-local=trust --auth-host=scram-sha-256 --pwfile=/password >/dev/null
 echo 'host all all 10.0.2.0/24 scram-sha-256' >>/data/pg_hba.conf
 echo "host all all $(cat /subnet) scram-sha-256" >>/data/pg_hba.conf
 gosu postgres pg_ctl -D /data -o "-c cluster_name=$(cat /boot-id) -c listen_addresses=* -c shared_buffers=32MB -c jit=off" -w start
+if [ -n "${writer:-}" ]; then
+    gosu postgres createdb fence
+    boot=$(cat /proc/sys/kernel/random/boot_id)
+    while kill -0 "$writer"; do
+        n=$(find /retention -type f | wc -l)
+        echo "append $boot $writer $n"
+        sleep 0.5
+    done
+    exit 1
+fi
 gosu postgres createdb witness
 until gosu postgres psql -XAt -d witness -c "select to_regprocedure('run_controller()') is not null" | grep -qx t; do sleep 1; done
 exec gosu postgres psql -X -d witness -c 'CALL run_controller()'
@@ -99,5 +127,9 @@ BOOT
         -serial file:console -kernel kernel -initrd initrd -append 'console=ttyS0 quiet panic=-1 nokaslr' \
         -drive file=disk,format=qcow2,if=ide -netdev user,id=net,restrict="$restrict",hostfwd=tcp::5432-:5432 \
         -device e1000,netdev=net,romfile=)
-    if [[ $role == standby ]]; then standby=$member; else witness=$member; fi
+    case $role in
+        standby) standby=$member ;;
+        fence) fence=$member ;;
+        *) witness=$member ;;
+    esac
 }

@@ -2,15 +2,22 @@
 # Run from a Linux checkout with Docker, Go, Playwright and Chromium.
 # Each case gets its own pair of databases. No caller's DSN is used.
 set -euo pipefail
-cd "$(dirname "$0")/../.."
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 : "${TEI_PLAYWRIGHT_ROOT:?set to the Playwright installation}"
 : "${TEI_BROWSER_BINARY:?set to the Chromium binary}"
 unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGOPTIONS PGDATABASE TEI_TEST_POSTGRES_DSN
 export PGHOST=127.0.0.1 PGUSER=postgres PGSSLMODE=disable
 pw=$(openssl rand -hex 20)
 marker=$(openssl rand -hex 20)
-cid=$(docker run --rm -d -e POSTGRES_PASSWORD="$pw" -p 127.0.0.1::5432 postgres:17.12-alpine)
-trap 'docker rm -fv "$cid" >/dev/null' EXIT
+if [[ ${BASH_SOURCE[0]} != "$0" && -n ${business:-} ]]; then
+    # Only the parent fixture provisions and removes the application cluster.
+    cid=$business
+    pw=$business_password
+    trap - EXIT
+else
+    cid=$(docker run --rm -d -e POSTGRES_PASSWORD="$pw" -p 127.0.0.1::5432 postgres:17.12-alpine)
+    trap 'docker rm -fv "$cid" >/dev/null' EXIT
+fi
 port=$(docker port "$cid" 5432/tcp | cut -d: -f2)
 export PGPORT="$port" PGPASSWORD="$pw" TEI_TEST_WRITER_PAIR="$marker"
 export TEI_TEST_POSTGRES_CONFIRM_ISOLATED=tei_fixture
@@ -28,11 +35,18 @@ for scenario in "${scenarios[@]}"; do
     for side in a b; do
         db="tei_fixture_${scenario}_$side"
         sql postgres "create database $db"
+        if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
+            sql postgres "revoke connect on database $db from public"
+        fi
         sql "$db" "create table public.writer_pair(token text); insert into public.writer_pair values ('$marker')"
     done
 done
 log=$(mktemp)
-trap 'docker rm -fv "$cid" >/dev/null; rm -f "$log"' EXIT
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
+    trap 'rm -f "$log"' EXIT
+else
+    trap 'docker rm -fv "$cid" >/dev/null; rm -f "$log"' EXIT
+fi
 go test ./tools/reference-first-web-target -run '^TestGeneratedWriterPair$' -v -count=1 -timeout=12m | tee "$log"
 # A skipped subtest leaves the test itself passing.
 if grep -E '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
