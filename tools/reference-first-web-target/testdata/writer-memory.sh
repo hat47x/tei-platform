@@ -16,6 +16,7 @@ start_memory_witness() {
         zstd -dc "$VM_E1000" >root/e1000.ko
         printf '%s\n' "$POSTGRES_PASSWORD" >root/password
         openssl rand -hex 16 >root/boot-id
+        docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$network" >root/subnet
         cat >root/init <<'BOOT'
 #!/bin/busybox sh
 set -e
@@ -33,8 +34,10 @@ insmod /e1000.ko
 ip link set lo up
 ip link set eth0 up
 ip addr add 10.0.2.15/24 dev eth0
+ip route add default via 10.0.2.2
 gosu postgres initdb -D /data --no-sync --auth-local=trust --auth-host=scram-sha-256 --pwfile=/password >/dev/null
 echo 'host all all 10.0.2.0/24 scram-sha-256' >>/data/pg_hba.conf
+echo "host all all $(cat /subnet) scram-sha-256" >>/data/pg_hba.conf
 gosu postgres pg_ctl -D /data -o "-c cluster_name=$(cat /boot-id) -c listen_addresses=* -c shared_buffers=32MB -c jit=off" -w start
 gosu postgres createdb witness
 until gosu postgres psql -XAt -d witness -c "select to_regprocedure('run_controller()') is not null" | grep -qx t; do sleep 1; done
@@ -59,6 +62,6 @@ BOOT
         --library-path /vm/runtime /vm/runtime/qemu -L firmware -bios bios -accel kvm -cpu host -m 1024 -smp 2 \
         -nodefaults -display none -no-reboot -monitor none -qmp unix:qmp,server=on,wait=off \
         -serial file:console -kernel kernel -initrd initrd -append 'console=ttyS0 quiet panic=-1 nokaslr' \
-        -drive file=disk,format=qcow2,if=ide -netdev user,id=net,hostfwd=tcp::5432-:5432 \
+        -drive file=disk,format=qcow2,if=ide -netdev user,id=net,restrict=on,hostfwd=tcp::5432-:5432 \
         -device e1000,netdev=net,romfile=)
 }

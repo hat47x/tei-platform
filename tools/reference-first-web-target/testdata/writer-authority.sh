@@ -31,6 +31,9 @@ start_authorities() {
         done
         docker exec "$node" pg_isready -h 127.0.0.1 -U postgres
     done
+    if [[ ${TEI_MEMORY_VM:-} == 1 ]]; then
+        docker exec -e PGPASSWORD="$POSTGRES_PASSWORD" "$db" psql -XAtq -h writer-marker -U postgres -d witness -c 'select 1' >/dev/null
+    fi
     reader=$(openssl rand -hex 24)
 }
 
