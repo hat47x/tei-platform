@@ -20,7 +20,8 @@ import (
 //   - ① the Delta is built by comparing the base and the resolved model per
 //     identifier. The acceptance boundary's Operation has 14 kinds, so
 //     Function/Business/CRUD/cross-reference changes and Data removals have no
-//     operation. If ANY diff is inexpressible, NO candidate is built and the
+//     operation. If ANY diff is inexpressible or ANY
+//     conflict is left open, NO candidate is built and the
 //     inexpressible identifiers are returned with reasons -- a partial
 //     candidate would let a fraction of the agreed change be accepted.
 //   - ② the caller declares the correspondence explicitly (workspace revision,
@@ -123,8 +124,9 @@ type InexpressibleDiff struct {
 	Reason   string `json:"reason"`
 }
 
-// The closed reasons a diff can be inexpressible. Each names what is missing,
-// so lifting one later is a deliberate extension of the operation vocabulary.
+// The closed reasons no candidate is built. Except for conflict-left-open, which
+// a review settles, each names what is missing, so lifting one later is a
+// deliberate extension of the operation vocabulary.
 const (
 	// InexpressibleReasonConflictLeftOpen: the review has not settled the conflict.
 	InexpressibleReasonConflictLeftOpen = "conflict-left-open"
@@ -162,9 +164,9 @@ const (
 // MapResolutionToCandidate builds an acceptance candidate from a resolved
 // three-element merge, following the Owner decisions ①②③.
 //
-// It returns (candidate, nil inexpressible, nil error) when every diff was
-// expressible, and (zero candidate, the inexpressible list, nil error) when any
-// diff was not -- never a partial candidate. An error means the inputs were
+// It returns (candidate, nil inexpressible, nil error) when no conflict was left
+// open and every diff was expressible, and (zero candidate, the inexpressible
+// list, nil error) otherwise -- never a partial candidate. An error means the inputs were
 // malformed: a bad declaration, a base fingerprint that does not match the
 // proposal, or a resolved model the resolution did not produce.
 func MapResolutionToCandidate(
