@@ -37,7 +37,7 @@ func (auth *writerAuthority) incarnation(ctx context.Context, issuer string) str
 	// reconstructed from a restored instance. The view is exclusive to this store.
 	var current bool
 	if !authorityRead(ctx, auth.proof, `SELECT incarnation=$2::uuid AND NOT pg_is_in_recovery()
- FROM public.verified_writer_cut WHERE issuer=$1`, &current, issuer, id) || !current {
+ FROM public.protected_writer_cut WHERE issuer=$1`, &current, issuer, id) || !current {
 		return ""
 	}
 	return pair

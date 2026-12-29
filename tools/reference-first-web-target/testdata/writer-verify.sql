@@ -5,7 +5,7 @@ CREATE FOREIGN TABLE public.fence_sink (
 ) SERVER fence_write OPTIONS (schema_name 'public', table_name 'writer_checkpoint');
 CREATE FOREIGN TABLE public.fence_source (
  issuer text, previous uuid, incarnation uuid, cut_number bigint, origin text
-) SERVER fence_read OPTIONS (schema_name 'public', table_name 'live_cut');
+) SERVER fence_read OPTIONS (schema_name 'public', table_name 'protected_cut');
 CREATE FUNCTION public.forward_cut() RETURNS trigger
  LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 BEGIN
@@ -33,6 +33,6 @@ CREATE FUNCTION public.read_verified() RETURNS TABLE(issuer text,incarnation uui
 $$;
 REVOKE ALL ON FUNCTION public.read_verified() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.read_verified() TO writer_reader;
-CREATE VIEW public.verified_writer_cut AS SELECT * FROM public.read_verified();
-GRANT SELECT ON public.verified_writer_cut TO writer_reader;
+CREATE VIEW public.protected_writer_cut AS SELECT * FROM public.read_verified();
+GRANT SELECT ON public.protected_writer_cut TO writer_reader;
 COMMIT;

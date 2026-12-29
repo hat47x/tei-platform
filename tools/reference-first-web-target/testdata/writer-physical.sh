@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Private to this test. Only touch a newly created physical fixture.
 set -euo pipefail
-if [[ ${2:-identity} == proof ]]; then
+if [[ ${2:-identity} == fence ]]; then
+    db=${TEI_FENCE_FIXTURE:?}
+    label=fence
+elif [[ ${2:-identity} == proof ]]; then
     db=${TEI_PROOF_FIXTURE:?}
     label=proof
 elif [[ ${2:-identity} == witness ]]; then

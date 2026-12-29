@@ -19,6 +19,9 @@ import (
 func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 	t.Helper()
 	key := "TEI_WITNESS_FIXTURE"
+	if db == "fence" {
+		key = "TEI_FENCE_FIXTURE"
+	}
 	if db == "proof" {
 		key = "TEI_PROOF_FIXTURE"
 	}
@@ -45,7 +48,7 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 		t.Logf("witness QEMU %s %s", action, tag)
 		return
 	}
-	joint := db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
+	joint := db == "fence" || db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
 	if joint || (db == "identity" && os.Getenv("TEI_PHYSICAL_VM") == "1") {
 		if joint {
 			switch name {
@@ -151,9 +154,26 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	proof := func() string {
 		return fixtureSQL(t, "TEI_PROOF_FIXTURE", "proof", "select cut_number,incarnation from writer_checkpoint")
 	}
+	restoreFence := os.Getenv("TEI_OUTBOARD_VM") == "1"
+	fenceSQL := func(q string) string { return fixtureSQL(t, "TEI_FENCE_FIXTURE", "fence", q) }
+	durable := func(number string) string {
+		id := os.Getenv("TEI_VAULT_FIXTURE")
+		if !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(id) {
+			t.Fatal("invalid append fixture")
+		}
+		path := fenceSQL("select '/retention/'||cut_scope(issuer)||'-'||(" + number + ") from writer_checkpoint")
+		if !regexp.MustCompile("^/retention/[a-f0-9]{64}-[1-9][0-9]*$").MatchString(path) {
+			t.Fatal("invalid retained path")
+		}
+		b, err := exec.CommandContext(t.Context(), "docker", "exec", id, "cat", path).Output()
+		if err != nil || len(b) != 64 {
+			t.Fatal("independent receipt missing")
+		}
+		return string(b)
+	}
 	restoreVolume := os.Getenv("TEI_FENCE_VM") == "1"
 	fence := func() string {
-		return fixtureSQL(t, "TEI_FENCE_FIXTURE", "fence", "select cut_number,incarnation from live_cut")
+		return fixtureSQL(t, "TEI_FENCE_FIXTURE", "fence", "select cut_number,incarnation from protected_cut")
 	}
 	restoreProof := os.Getenv("TEI_ANCHOR_VM") == "1"
 	proofSQL := func(q string) string { return fixtureSQL(t, "TEI_PROOF_FIXTURE", "proof", q) }
@@ -228,6 +248,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	restoreFixtureImage(t, false, "witness", "prior")
 	if restoreProof {
 		restoreFixtureImage(t, false, "proof", "prior")
+		if restoreFence {
+			restoreFixtureImage(t, false, "fence", "prior")
+		}
 	}
 	if external {
 		manager = launcherSample(t, beforeCheckpoint)
@@ -265,6 +288,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	restoreFixtureImage(t, false, "witness", "latest")
 	if restoreProof {
 		digest = proofSQL(currentReceipt)
+		if restoreFence && (fence() != retained || durable("cut_number") != digest) {
+			t.Fatal("disabled cut not independently retained")
+		}
 		if len(digest) != 64 || proofSQL("select cut_digest(c) from writer_checkpoint c") != digest {
 			t.Fatal("missing retained receipt")
 		}
@@ -297,6 +323,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		restoreFixtureImage(t, true, "witness", "prior")
 		if restoreProof {
 			restoreFixtureImage(t, true, "proof", "prior")
+			if restoreFence {
+				restoreFixtureImage(t, true, "fence", "prior")
+			}
 		}
 		restoreFixtureImage(t, true, "identity", "sealsBefore")
 		if directorySQL(t, row) != prior || directorySQL(t, clock) != old || witness() != old || !sealMatch("") || !sealMatch(subject) || onlineCount(t, "TEI_IDENTITY_FIXTURE") != count {
@@ -339,13 +368,22 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 									}
 									if restoreProof {
 										if restoreVolume {
-											if proof() != beforeCheckpoint || fence() != retained ||
-												proofSQL(currentReceipt) != proofSQL("select cut_digest(c) from writer_checkpoint c") ||
-												proofSQL("select count(*) from retained_writer_cut") != "1" ||
-												proofSQL("select count(*) from verified_writer_cut") != "0" {
-												t.Fatal("expected restored local admission and independent refusal")
+											if restoreFence {
+												if proof() != beforeCheckpoint || fenceSQL("select cut_number,incarnation from writer_checkpoint") != beforeCheckpoint ||
+													proofSQL("select count(*) from retained_writer_cut") != "1" || fenceSQL("select cut_digest(c) from writer_checkpoint c") != durable("cut_number") ||
+													durable("cut_number+1") != digest || fence() != "" || proofSQL("select count(*) from protected_writer_cut") != "0" {
+													t.Fatal("expected all restored cuts to agree but independent receipt to refuse")
+												}
+												t.Logf("outboard: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d independent=%d, local view 1 protected view 0", row, high, row, row, row, row, row, row, row, outside)
+											} else {
+												if proof() != beforeCheckpoint || fence() != retained ||
+													proofSQL(currentReceipt) != proofSQL("select cut_digest(c) from writer_checkpoint c") ||
+													proofSQL("select count(*) from retained_writer_cut") != "1" ||
+													proofSQL("select count(*) from protected_writer_cut") != "0" {
+													t.Fatal("expected restored local admission and independent refusal")
+												}
+												t.Logf("fence: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d, local view 1 verified view 0", row, high, row, row, row, row, row, row, outside)
 											}
-											t.Logf("fence: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d, local view 1 verified view 0", row, high, row, row, row, row, row, row, outside)
 										} else {
 											if proof() != beforeCheckpoint || proofSQL("select count(*) from retained_writer_cut") != "0" || proofSQL("select pg_read_file('/retention/'||cut_scope(issuer)||'-'||(cut_number+1),0,65,true) from writer_checkpoint") != digest || proofSQL(currentReceipt) != proofSQL("select cut_digest(c) from writer_checkpoint c") {
 												t.Fatal("proof rollback with intact successor not reproduced")
@@ -445,8 +483,14 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	}
 	restoreFixtureImage(t, true, "witness", "latest")
 	if restoreProof {
+		if restoreFence {
+			restoreFixtureImage(t, true, "fence", "latest")
+			if durable("cut_number") != digest {
+				t.Fatal("latest cut not independently verified")
+			}
+		}
 		restoreFixtureImage(t, true, "proof", "latest")
-		if fence() != retained || proofSQL(currentReceipt) != digest || proofSQL("select count(*) from verified_writer_cut") != "1" {
+		if fence() != retained || proofSQL(currentReceipt) != digest || proofSQL("select count(*) from protected_writer_cut") != "1" {
 			t.Fatal("latest proof not reconciled")
 		}
 		if restoreVolume {
