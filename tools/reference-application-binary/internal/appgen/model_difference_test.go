@@ -29,7 +29,7 @@ func TestSchemaAfterEndsAndOpensNoFile(t *testing.T) {
 			limit = versionsRunLimit
 		}
 		started := time.Now()
-		_, err := schemaAfter("sales_core", []MigrationView{{ID: "v1", SchemaSQL: tc.sql}}, limit)
+		_, _, err := schemaAfter("sales_core", []MigrationView{{ID: "v1", SchemaSQL: tc.sql}}, limit)
 		if err == nil || !strings.Contains(err.Error(), "v1") || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: want %q, got %v", tc.name, tc.want, err)
 		}
