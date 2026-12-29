@@ -163,6 +163,25 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	}
 	restoreGuard := os.Getenv("TEI_GUARD_VM") == "1"
 	guardSQL := func(q string) string { return fixtureSQL(t, "TEI_SURVIVOR_FIXTURE", "guard", q) }
+	independent := os.Getenv("TEI_INDEPENDENT_VM") == "1"
+	archiveID := os.Getenv("TEI_GUARD_ARCHIVE")
+	identity := func() string {
+		b, err := exec.CommandContext(t.Context(), "docker", "inspect", "-f", "{{.State.Pid}} {{.State.StartedAt}} {{.RestartCount}}", archiveID).Output()
+		if err != nil || len(b) == 0 {
+			t.Fatal("missing live writer")
+		}
+		return string(b)
+	}
+	matches := func(cut, sum string) bool {
+		scope := guardSQL("select cut_scope(issuer) from writer_checkpoint")
+		cmd := exec.CommandContext(t.Context(), "docker", "exec", "-i", "-u", "postgres", archiveID, "/usr/local/bin/tei-retain", "--check")
+		cmd.Stdin = strings.NewReader(fmt.Sprintf("%s\t%s\t%s\n", scope, strings.Split(cut, "|")[0], sum))
+		return cmd.Run() == nil
+	}
+	var liveWriter string
+	if independent {
+		liveWriter = identity()
+	}
 	var applicationBefore string
 	survivor := os.Getenv("TEI_SURVIVOR_VM") == "1"
 	guard := func() string {
@@ -311,6 +330,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 			restoreFixtureImage(t, false, "fence", "latest")
 		}
 		digest = proofSQL(currentReceipt)
+		if independent && (identity() != liveWriter || !matches(retained, digest) || guardSQL("select count(*) from live_application_cut") != "1") {
+			t.Fatal("latest cut not live")
+		}
 		if restoreGuard && (archiveReceipt(t, "TEI_GUARD_ARCHIVE", guardSQL, "cut_number") != digest || guardSQL("select count(*) from retained_application_cut") != "1") {
 			t.Fatal("missing independent disabled cut")
 		}
@@ -409,7 +431,16 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 													expectedGuard := retained
 													if restoreGuard {
 														expectedGuard = beforeCheckpoint
-														if guardSQL("select count(*) from retained_application_cut") != "0" ||
+														if independent {
+															old := guardSQL("select cut_digest(c) from writer_checkpoint c")
+															if identity() != liveWriter || !matches(retained, digest) || matches(beforeCheckpoint, old) ||
+																archiveReceipt(t, "TEI_GUARD_ARCHIVE", guardSQL, "cut_number") != old ||
+																guardSQL("select count(*) from retained_application_cut") != "1" ||
+																guardSQL("select count(*) from live_application_cut") != "0" {
+																t.Fatal("expected matching old files and live refusal")
+															}
+															t.Log("independent: same writer and old files, retained view 1 live view 0")
+														} else if guardSQL("select count(*) from retained_application_cut") != "0" ||
 															archiveReceipt(t, "TEI_GUARD_ARCHIVE", guardSQL, "cut_number+1") != digest ||
 															archiveReceipt(t, "TEI_GUARD_ARCHIVE", guardSQL, "cut_number") != guardSQL("select cut_digest(c) from writer_checkpoint c") {
 															t.Fatal("expected old local cut and matching independent successor")
@@ -418,10 +449,12 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 													if proof() != beforeCheckpoint || fence() != beforeCheckpoint || guard() != expectedGuard ||
 														processSample(t, beforeCheckpoint, true) != process || fenceSQL("select pg_postmaster_start_time()::text") != postmaster ||
 														durable("cut_number+1") != "" || durable("cut_number") != fenceSQL("select cut_digest(c) from writer_checkpoint c") ||
-														proofSQL("select count(*) from protected_writer_cut") != "1" || proofSQL("select count(*) from retained_application_writer_cut") != "0" {
+														proofSQL("select count(*) from protected_writer_cut") != "1" || proofSQL("select count(*) from live_application_writer_cut") != "0" {
 														t.Fatal("expected restored append process and files to agree but surviving guard to refuse")
 													}
-													if restoreGuard {
+													if independent {
+														t.Logf("independent: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d append=%d guard=%d archive=%d memory=%d, protected view 1 application view 0", row, high, row, row, row, row, row, row, row, row, row, row, outside)
+													} else if restoreGuard {
 														t.Logf("guard: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d append=%d guard=%d archive=%d, protected view 1 application view 0", row, high, row, row, row, row, row, row, row, row, row, outside)
 													} else {
 														t.Logf("survivor: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d append=%d guard=%d, protected view 1 application view 0", row, high, row, row, row, row, row, row, row, row, outside)
@@ -545,6 +578,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		if restoreFence {
 			if restoreGuard {
 				restoreFixtureImage(t, true, "guard", "latest")
+				if independent && (identity() != liveWriter || !matches(retained, digest) || guardSQL("select count(*) from live_application_cut") != "1") {
+					t.Fatal("latest cut not re-established")
+				}
 				if applicationImage(t) != applicationBefore || guardSQL("select count(*) from retained_application_cut") != "1" || archiveReceipt(t, "TEI_GUARD_ARCHIVE", guardSQL, "cut_number") != digest {
 					t.Fatal("application recovery mismatch")
 				}
@@ -559,7 +595,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 			}
 		}
 		restoreFixtureImage(t, true, "proof", "latest")
-		if fence() != retained || proofSQL(currentReceipt) != digest || proofSQL("select count(*) from retained_application_writer_cut") != "1" {
+		if fence() != retained || proofSQL(currentReceipt) != digest || proofSQL("select count(*) from live_application_writer_cut") != "1" {
 			t.Fatal("latest proof not reconciled")
 		}
 		if restoreVolume {

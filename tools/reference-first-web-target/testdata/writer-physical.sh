@@ -1,6 +1,24 @@
 #!/usr/bin/env bash
 # Private to this test. Only touch a newly created physical fixture.
 set -euo pipefail
+archive_image() {
+    local archive=${TEI_GUARD_ARCHIVE:?}
+    [[ $archive =~ ^[a-f0-9]{64}$ && $(docker inspect -f '{{index .Config.Labels "tei.receipt"}}' "$archive") == --watch ]] || exit 1
+    docker exec -u postgres "$archive" sh -ec '
+        case "$1" in
+          save) test ! -e /tmp/before; cp -a /retention /tmp/before; diff -r /tmp/before /retention; exit ;;
+          rewind) src=/tmp/before; dst=/tmp/latest ;;
+          recover) src=/tmp/latest; dst=/tmp/old ;;
+          *) exit 2 ;;
+        esac
+        test -d "$src"; test ! -e "$dst"
+        mkdir "$dst"
+        mv /retention/* "$dst/"
+        cp -a "$src/." /retention/
+        diff -r "$src" /retention
+    ' sh "$1"
+}
+
 if [[ ${2:-identity} == guard ]]; then
     db=${TEI_SURVIVOR_FIXTURE:?}
     label=guard
@@ -39,6 +57,7 @@ if [[ $label != isolated ]]; then
                 cp -a /retention receipts-before
             fi
         ' sh "$label" "${TEI_FENCE_VM:-0}"
+        if [[ $label == guard && ${TEI_INDEPENDENT_VM:-} == 1 ]]; then archive_image save; fi
         exit
     fi
     node=$(openssl rand -hex 16)
@@ -53,6 +72,7 @@ docker exec -u postgres "$db" sh -ec '
     pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null
     test ! -f "$PGDATA/postmaster.pid"
 '
+if [[ $label == guard && ${TEI_INDEPENDENT_VM:-} == 1 ]]; then archive_image "$1"; fi
 if [[ $label == proof && ${TEI_FENCE_VM:-} == 1 ]]; then
     # The proof postmaster is stopped. Preserve both complete images.
     docker exec -u postgres "$db" sh -ec '

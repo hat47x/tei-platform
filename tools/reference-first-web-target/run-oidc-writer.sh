@@ -36,7 +36,7 @@ export TEI_OIDC_EDITOR_PASSWORD TEI_OIDC_VIEWER_PASSWORD TEI_OIDC_REDIRECT_URI
 image=$(docker build --quiet ./keycloak)
 unset TEI_OIDC_ADMIN_PORT TEI_WRITER_NODE TEI_PARTITION_NODE TEI_PARTITION_PEER TEI_PARTITION_TC TEI_LIVE_MERGE TEI_AUTHORITY_PORT TEI_PERSISTENT TEI_IDENTITY_FIXTURE
 unset TEI_STANDBY TEI_DIRECTORY TEI_WRITER_IDENTITY_DSN TEI_WRITER_DIRECTORY_DSN TEI_REPLAY_DSN
-unset TEI_GUARD_VM TEI_GUARD_ARCHIVE TEI_SURVIVOR_VM TEI_FENCE_DIR TEI_SURVIVOR_FIXTURE TEI_OUTBOARD_VM TEI_VAULT_FIXTURE TEI_FENCE_VM TEI_FENCE_FIXTURE TEI_ANCHOR_VM TEI_OUTSIDE_VM TEI_STANDBY_DIR TEI_WRITER_PROOF_DSN TEI_PROOF_FIXTURE TEI_TOTAL_VM TEI_MEMORY_DIR TEI_MEMORY_VM TEI_JOINT_VM TEI_PHYSICAL_VM TEI_DUAL_VM TEI_SILENT_VM TEI_VM TEI_PROMOTION TEI_ROLLBACK TEI_RESTORE TEI_EPOCH TEI_WRITER_WITNESS_DSN TEI_WRITER_PEER_DSN
+unset TEI_INDEPENDENT_VM TEI_GUARD_VM TEI_GUARD_ARCHIVE TEI_SURVIVOR_VM TEI_FENCE_DIR TEI_SURVIVOR_FIXTURE TEI_OUTBOARD_VM TEI_VAULT_FIXTURE TEI_FENCE_VM TEI_FENCE_FIXTURE TEI_ANCHOR_VM TEI_OUTSIDE_VM TEI_STANDBY_DIR TEI_WRITER_PROOF_DSN TEI_PROOF_FIXTURE TEI_TOTAL_VM TEI_MEMORY_DIR TEI_MEMORY_VM TEI_JOINT_VM TEI_PHYSICAL_VM TEI_DUAL_VM TEI_SILENT_VM TEI_VM TEI_PROMOTION TEI_ROLLBACK TEI_RESTORE TEI_EPOCH TEI_WRITER_WITNESS_DSN TEI_WRITER_PEER_DSN
 jdbc=jdbc:postgresql://identity-db:5432/identity
 archive= business= fence_dir= vault= fence= sink_dir= standby_dir= proof= memory_dir= witness= standby= directory= publish=()
 network= db= cid= peer= authority=
@@ -61,11 +61,15 @@ cleanup() {
     if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null; fi
 }
 trap cleanup EXIT
-if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm]" >&2; exit 2; fi
+if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm|--independent-vm]" >&2; exit 2; fi
 case "${1:-}" in
     "") cid=$(docker create --rm -p 127.0.0.1::8080 "$image" \
             start-dev --cache=local --import-realm) ;;
-    --two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm)
+    --two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm|--independent-vm)
+        if [[ "$1" == --independent-vm ]]; then
+            export TEI_INDEPENDENT_VM=1
+            set -- --guard-vm
+        fi
         if [[ "$1" == --guard-vm ]]; then
             export TEI_GUARD_VM=1
             set -- --survivor-vm
@@ -239,7 +243,7 @@ PY
             authority=$(create_node management-fixture)
         fi
         unset POSTGRES_PASSWORD ;;
-    *) echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm|--independent-vm]" >&2; exit 2 ;;
 esac
 # Stream a per-run realm into the disposable container. Never write credentials
 # to the checkout or pass them on the Docker command line.

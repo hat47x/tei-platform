@@ -151,16 +151,18 @@ SQL
             sleep 1
         done
         # Preserve revocations outside both the identity and application images.
-        local archive_volume
-        start_receipt_archive archive archive_volume
+        local archive_volume channel
+        start_receipt_archive archive archive_volume watch
+        channel=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/channel"}}{{.Name}}{{end}}{{end}}' "$archive")
+        [[ $channel =~ ^[a-f0-9]{64}$ ]]
         export TEI_GUARD_ARCHIVE="$archive"
         business_password=$(openssl rand -hex 32)
         business=$(POSTGRES_PASSWORD="$business_password" docker run --rm -d --network "$network" \
             --network-alias writer-business -p 127.0.0.1::5432 --label tei.physical=guard \
-            -e PGDATA=/var/lib/postgresql/data/live -v "$archive_volume:/retention:ro" \
+            -e PGDATA=/var/lib/postgresql/data/live -v "$archive_volume:/retention:ro" -v "$channel:/channel:ro" -e TEI_LIVE_RECEIPT=1 \
             -v "$sink_dir/tei-retain:/usr/local/bin/tei-retain:ro" -e TEI_REMOTE_RECEIPT=1 \
             -e POSTGRES_PASSWORD -e POSTGRES_DB=guard postgres:17.12-alpine sh -ec '
-                test -S /retention/append.sock
+                test -S /channel/live.sock
                 docker-entrypoint.sh postgres "$@" & wait $! || :
                 exec tail -f /dev/null' sh -c "cluster_name=$(openssl rand -hex 16)")
         export TEI_SURVIVOR_FIXTURE="$business"
@@ -308,15 +310,17 @@ SQL
 # Only this network-isolated process has a writable mount of its own volume.
 start_receipt_archive() {
     local -n container_out=$1 volume_out=$2
-    container_out=$(docker run --rm -d --network none -v /retention \
+    local mode=--serve socket=/retention/append.sock
+    if [[ ${3:-} == watch ]]; then mode=--watch; socket=/channel/live.sock; fi
+    container_out=$(docker run --rm -d --label tei.receipt="$mode" --network none -v /retention -v /channel \
         -v "$sink_dir/tei-retain:/usr/local/bin/tei-retain:ro" postgres:17.12-alpine sh -ec '
-            chown postgres /retention
-            chmod 700 /retention
-            exec gosu postgres /usr/local/bin/tei-retain --serve')
+            chown postgres /retention /channel
+            chmod 700 /retention /channel
+            exec gosu postgres /usr/local/bin/tei-retain "$1"' sh "$mode")
     volume_out=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/retention"}}{{.Name}}{{end}}{{end}}' "$container_out")
     [[ $volume_out =~ ^[a-f0-9]{64}$ ]] || return 1
     for _ in {1..30}; do
-        if docker exec "$container_out" test -S /retention/append.sock; then return; fi
+        if docker exec "$container_out" test -S "$socket"; then return; fi
         sleep 1
     done
     return 1

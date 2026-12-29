@@ -12,15 +12,25 @@ import (
 )
 
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "--serve" {
-		serve()
+	if len(os.Args) == 2 && os.Args[1] == "--check" {
+		if !submit(liveEndpoint, true) {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && (os.Args[1] == "--serve" || os.Args[1] == "--watch") {
+		serve(os.Args[1] == "--watch")
 		os.Exit(1)
 	}
 	if len(os.Args) != 1 {
 		os.Exit(1)
 	}
 	if os.Getenv("TEI_REMOTE_RECEIPT") == "1" {
-		if !submit() {
+		addr := endpoint
+		if os.Getenv("TEI_LIVE_RECEIPT") == "1" {
+			addr = liveEndpoint
+		}
+		if !submit(addr, false) {
 			os.Exit(1)
 		}
 		return
@@ -34,12 +44,32 @@ func main() {
 // submit a single fixed-format record but cannot replace or delete files.
 const endpoint = "/retention/append.sock"
 
-func serve() {
+const liveEndpoint = "/channel/live.sock"
+
+type mark struct {
+	number int64
+	digest string
+}
+type frontier map[string]mark
+
+func serve(watch bool) {
 	// Pin the writer's original mount before exposing the socket.
 	if os.Chdir("/retention") != nil {
 		return
 	}
-	l, err := net.Listen("unix", endpoint)
+	addr := endpoint
+	var latest frontier
+	if watch {
+		// Only a new, empty installation can bootstrap. Never reconstruct
+		// the latest generation from files supplied by a restore.
+		entries, err := os.ReadDir(".")
+		if err != nil || len(entries) != 0 {
+			return
+		}
+		latest = make(frontier)
+		addr = liveEndpoint
+	}
+	l, err := net.Listen("unix", addr)
 	if err != nil {
 		return
 	}
@@ -49,15 +79,15 @@ func serve() {
 		if err != nil {
 			return
 		}
-		if c.SetDeadline(time.Now().Add(3*time.Second)) == nil && appendReceipt(".", c) {
+		if c.SetDeadline(time.Now().Add(3*time.Second)) == nil && latest.process(".", c) {
 			_, _ = c.Write([]byte{1})
 		}
 		c.Close()
 	}
 }
 
-func submit() bool {
-	c, err := net.DialTimeout("unix", endpoint, 3*time.Second)
+func submit(addr string, check bool) bool {
+	c, err := net.DialTimeout("unix", addr, 3*time.Second)
 	if err != nil {
 		return false
 	}
@@ -65,6 +95,11 @@ func submit() bool {
 	u, ok := c.(*net.UnixConn)
 	if !ok || u.SetDeadline(time.Now().Add(3*time.Second)) != nil {
 		return false
+	}
+	if check {
+		if _, err = u.Write([]byte("?")); err != nil {
+			return false
+		}
 	}
 	if _, err = io.Copy(u, io.LimitReader(os.Stdin, 160)); err != nil || u.CloseWrite() != nil {
 		return false
@@ -74,10 +109,18 @@ func submit() bool {
 	return err == nil && ack[0] == 1
 }
 
-func appendReceipt(dir string, input io.Reader) bool {
+func appendReceipt(dir string, input io.Reader) bool { return frontier(nil).process(dir, input) }
+
+// One serialized handler for append and observation. Only the exact acknowledged
+// generation and digest can satisfy a check. A check never consumes a slot.
+func (latest frontier) process(dir string, input io.Reader) bool {
 	data, err := io.ReadAll(io.LimitReader(input, 160))
 	if err != nil {
 		return false
+	}
+	check := len(data) > 0 && data[0] == '?'
+	if check {
+		data = data[1:]
 	}
 	fields := regexp.MustCompile(`^([0-9a-f]{64})\t([1-9][0-9]{0,18})\t([0-9a-f]{64})\n$`).FindSubmatch(data)
 	if fields == nil {
@@ -85,6 +128,14 @@ func appendReceipt(dir string, input io.Reader) bool {
 	}
 	n, err := strconv.ParseInt(string(fields[2]), 10, 64)
 	if err != nil || n < 1 {
+		return false
+	}
+	scope := string(fields[1])
+	candidate := mark{n, string(fields[3])}
+	if check {
+		return latest != nil && latest[scope] == candidate
+	}
+	if latest != nil && n-1 != latest[scope].number {
 		return false
 	}
 	root, err := os.OpenRoot(dir)
@@ -107,5 +158,11 @@ func appendReceipt(dir string, input io.Reader) bool {
 		return false
 	}
 	defer d.Close()
-	return d.Sync() == nil
+	if d.Sync() != nil {
+		return false
+	}
+	if latest != nil {
+		latest[scope] = candidate
+	}
+	return true
 }

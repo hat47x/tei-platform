@@ -54,6 +54,13 @@ if [ -e /primary ]; then
     # This launcher and its high-water mark live in the restored RAM.
     ip route add "$(cat /subnet)" via 10.0.2.2
     export PGPASSWORD=$(cat /password)
+    # Wait for guest networking before starting the single physical backup.
+    attempts=0
+    until gosu postgres pg_isready -q -t 1 -h "$(cat /primary)" -U postgres -d identity; do
+        attempts=$((attempts+1))
+        [ "$attempts" -lt 20 ] || exit 1
+        sleep 1
+    done
     gosu postgres pg_basebackup -h "$(cat /primary)" -U postgres -D /data -X stream -R -c fast
     chmod 700 /data
     nonce=$(tr -d - </proc/sys/kernel/random/uuid)
