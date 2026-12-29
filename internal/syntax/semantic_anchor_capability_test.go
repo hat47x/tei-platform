@@ -8,8 +8,7 @@ import (
 // A capability's `input <name> <type>`, `output <type>` and
 // `outcome <name> <type>` name types that are declared elsewhere. The value
 // parser reads them into semantic.Capability.Inputs/Output/Outcomes; the
-// anchor pass used to read past them with skipSemanticCapabilityBody, which
-// discarded the tokens.
+// parser records each token as an anchor while reading it.
 //
 // The anchor records each type token under a kind of its own, the same way an
 // attribute's type reference is recorded under "semantic-attribute-type": as a

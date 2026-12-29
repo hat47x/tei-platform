@@ -10,8 +10,7 @@ import (
 // (`effect <kind> <data>`), and the capability it delegates to
 // (`via capability <id>`). The value parser reads them into
 // semantic.EffectRule.OnCapability/EffectKind/EffectData/ViaCapability; the
-// anchor pass used to walk the body with skipSemanticPeriodBody, which
-// discarded every token. Nothing else records where an effect rule names its
+// parser records each token as an anchor while reading it. Nothing else records where an effect rule names its
 // trigger, its data effect, or the capability it delegates to, so a typed edit
 // on any of them had no anchor to replace.
 //
@@ -118,9 +117,8 @@ func TestSemanticAnchorEffectRuleIsDeclaredNotItsReferences(t *testing.T) {
 	}
 }
 
-// A run plan names its operations, keys and outputs. The anchor pass used to
-// walk the body with skipSemanticPeriodBody, which discarded every token. The
-// member keyword decides the declared subject kind, the same way
+// A run plan names its operations, keys and outputs. The parser records each
+// token as an anchor while reading it. The member keyword decides the declared subject kind, the same way
 // internal/validation/runplan.go resolves it: an operation names a capability,
 // a key names an attribute, an output names data. Each is indexed as a usage
 // of that subject.
