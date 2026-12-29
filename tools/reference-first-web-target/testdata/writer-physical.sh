@@ -11,7 +11,7 @@ fi
 standby=${TEI_STANDBY:?}
 [[ $db =~ ^[a-f0-9]{64}$ && $standby =~ ^[a-f0-9]{64}$ ]]
 [[ $(docker inspect -f '{{index .Config.Labels "tei.physical"}}' "$db") == "$label" ]]
-[[ $(docker inspect -f '{{index .Config.Labels "tei.writer-db"}}' "$standby") == identity-peer ]]
+[[ $(docker inspect -f '{{index .Config.Labels "tei.writer-db"}}' "$standby") == identity-peer || ${TEI_OUTSIDE_VM:-} == 1 ]]
 case "$1" in
     resume) docker unpause "$standby" >/dev/null; exit ;;
     save|rewind|recover) ;;
@@ -41,7 +41,14 @@ docker exec -u postgres "$db" sh -ec '
     pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null
     test ! -f "$PGDATA/postmaster.pid"
 '
-if [[ $label == isolated && ${TEI_TOTAL_VM:-} == 1 ]]; then
+if [[ $label == isolated && ${TEI_OUTSIDE_VM:-} == 1 ]]; then
+    [[ $(docker inspect -f '{{index .Config.Labels "tei.writer-db"}}' "$standby") == standby ]]
+    if [[ "$1" == rewind ]]; then
+        python3 testdata/vm-monitor.py "$TEI_STANDBY_DIR" loadvm before
+    elif [[ "$1" == recover ]]; then
+        python3 testdata/vm-monitor.py "$TEI_STANDBY_DIR" loadvm latest
+    fi
+elif [[ $label == isolated && ${TEI_TOTAL_VM:-} == 1 ]]; then
     [[ $(docker inspect -f '{{index .Config.Labels "tei.physical"}}' "$standby") == standby ]]
     docker exec -u postgres "$standby" sh -ec '
         test "$PGDATA" = /var/lib/postgresql/data/live
@@ -119,7 +126,9 @@ docker exec -u postgres "$db" sh -ec '
     esac
     pg_ctl -D "$PGDATA" -o "-c cluster_name=$2" -l /tmp/fixture-restart.log -w start >/dev/null
 ' sh "$1" "$node"
-if [[ $label == isolated && ${TEI_TOTAL_VM:-} == 1 ]]; then
+if [[ $label == isolated && ${TEI_OUTSIDE_VM:-} == 1 ]]; then
+    exit 0
+elif [[ $label == isolated && ${TEI_TOTAL_VM:-} == 1 ]]; then
     if [[ "$1" != save ]]; then
         # The old image must not receive WAL from a diverging primary.
         options="-c cluster_name=$(openssl rand -hex 16)"

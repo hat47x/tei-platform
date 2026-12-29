@@ -5,6 +5,10 @@ start_authorities() {
     docker exec -e SUBNET="$subnet" "$db" sh -ec '
         echo "host replication postgres $SUBNET scram-sha-256" >> "$PGDATA/pg_hba.conf"
         psql -U postgres -d identity -c "select pg_reload_conf()" >/dev/null'
+    if [[ ${TEI_OUTSIDE_VM:-} == 1 ]]; then
+        source testdata/writer-memory.sh
+        start_memory_witness standby
+    else
     local -a peer_args=()
     if [[ ${TEI_TOTAL_VM:-} == 1 ]]; then
         peer_args=(-e PGDATA=/var/lib/postgresql/data/live --label tei.physical=standby)
@@ -18,6 +22,7 @@ start_authorities() {
             exec tail -f /dev/null
         fi
         exec postgres -D "$PGDATA" -c "cluster_name=$NODE_ID"')
+    fi
     directory=$(docker run --rm -d --network "$network" -p 127.0.0.1::5432 \
         -e POSTGRES_PASSWORD -e POSTGRES_DB=directory postgres:17.12-alpine)
     if [[ ${TEI_MEMORY_VM:-} == 1 ]]; then
@@ -41,6 +46,14 @@ start_authorities() {
     done
     if [[ ${TEI_MEMORY_VM:-} == 1 ]]; then
         docker exec -e PGPASSWORD="$POSTGRES_PASSWORD" "$db" psql -XAtq -h writer-marker -U postgres -d witness -c 'select 1' >/dev/null
+    fi
+    if [[ ${TEI_SILENT_VM:-} == 1 ]]; then
+        proof=$(docker run --rm -d --network "$network" --network-alias writer-proof -p 127.0.0.1::5432 \
+            -e POSTGRES_PASSWORD -e POSTGRES_DB=proof postgres:17.12-alpine)
+        for _ in {1..90}; do
+            docker exec "$proof" pg_isready -h 127.0.0.1 -U postgres >/dev/null && break
+            sleep 1
+        done
     fi
     reader=$(openssl rand -hex 24)
 }
@@ -98,6 +111,26 @@ GRANT INSERT ON revisions TO clock_append;
 GRANT SELECT ON revisions TO writer_reader;
 SQL
     if [[ ${TEI_SILENT_VM:-} == 1 ]]; then
+        local proof_read proof_append
+        proof_read=$(openssl rand -hex 24)
+        proof_append=$(openssl rand -hex 24)
+        docker exec -i "$proof" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d proof <<SQL
+CREATE ROLE writer_reader LOGIN PASSWORD '$proof_read';
+CREATE ROLE cut_append LOGIN PASSWORD '$proof_append';
+SQL
+        docker exec -i "$proof" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d proof <testdata/writer-checkpoint.sql
+        docker exec -i "$proof" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d proof <<'SQL'
+DROP TABLE writer_boot;
+REVOKE SELECT ON writer_checkpoint FROM writer_reader;
+CREATE VIEW external_writer_cut AS
+ SELECT issuer,incarnation FROM writer_checkpoint WHERE EXISTS (
+ SELECT FROM pg_catalog.pg_trigger WHERE tgrelid='public.writer_checkpoint'::regclass
+ AND tgname='checkpoint_predecessor' AND tgfoid='public.advance_checkpoint()'::regprocedure
+ AND tgenabled IN ('O','A'));
+GRANT SELECT ON external_writer_cut TO writer_reader;
+SQL
+        export TEI_PROOF_FIXTURE="$proof"
+        export TEI_WRITER_PROOF_DSN="postgres://writer_reader:$proof_read@$(docker port "$proof" 5432/tcp)/proof?sslmode=disable"
         local checkpoint
         checkpoint=$(openssl rand -hex 24)
         docker exec -i "$witness" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d witness <<SQL
@@ -110,6 +143,9 @@ SQL
         docker exec "$witness" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d witness -c "update writer_boot set peer_boot='$peer_boot' where peer_boot is null"
         docker exec -i "$db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d identity <<SQL
 CREATE EXTENSION postgres_fdw;
+CREATE SERVER outside_server FOREIGN DATA WRAPPER postgres_fdw
+ OPTIONS (host 'writer-proof', dbname 'proof', connect_timeout '3');
+CREATE USER MAPPING FOR CURRENT_USER SERVER outside_server OPTIONS (user 'cut_append', password '$proof_append');
 CREATE SERVER checkpoint_server FOREIGN DATA WRAPPER postgres_fdw
  OPTIONS (host 'writer-marker', dbname 'witness', connect_timeout '3');
 CREATE USER MAPPING FOR CURRENT_USER SERVER checkpoint_server OPTIONS (user 'cut_append', password '$checkpoint');

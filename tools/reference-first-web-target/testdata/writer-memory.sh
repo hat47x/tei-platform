@@ -1,12 +1,22 @@
 # Sourced by the disposable fixture. Run PostgreSQL and its recovery
 # controller inside one VM. All guest files including PGDATA live in RAM.
 start_memory_witness() {
-    memory_dir=$(mktemp -d /tmp/tei-witness.XXXXXXXX)
-    export TEI_MEMORY_DIR="$memory_dir"
+    local role=${1:-witness} alias=writer-marker restrict=on guest_dir member
+    guest_dir=$(mktemp -d /tmp/tei-witness.XXXXXXXX)
+    if [[ $role == standby ]]; then
+        standby_dir=$guest_dir
+        export TEI_STANDBY_DIR="$standby_dir"
+        alias=identity-next
+        restrict=off
+        docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$db" >"$guest_dir/primary"
+    else
+        memory_dir=$guest_dir
+        export TEI_MEMORY_DIR="$memory_dir"
+    fi
     (
         set -eo pipefail
         umask 022
-        cd "$memory_dir"
+        cd "$guest_dir"
         mkdir -p root/{proc,sys,dev,run,tmp,bin,var/lib/postgresql} runtime
         docker run --rm --network none postgres:17.12-alpine sh -c \
           'tar cf - --exclude="libLLVM*" --exclude=bitcode --exclude=include usr/local usr/share/icu usr/share/zoneinfo lib usr/lib/*.so* etc/passwd etc/group etc/nsswitch.conf etc/ssl' | tar xf -
@@ -17,6 +27,7 @@ start_memory_witness() {
         printf '%s\n' "$POSTGRES_PASSWORD" >root/password
         openssl rand -hex 16 >root/boot-id
         docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$network" >root/subnet
+        if [[ $role == standby ]]; then cp primary root/primary; fi
         cat >root/init <<'BOOT'
 #!/bin/busybox sh
 set -e
@@ -34,6 +45,29 @@ insmod /e1000.ko
 ip link set lo up
 ip link set eth0 up
 ip addr add 10.0.2.15/24 dev eth0
+if [ -e /primary ]; then
+    # This launcher and its high-water mark live in the restored RAM.
+    ip route add "$(cat /subnet)" via 10.0.2.2
+    export PGPASSWORD=$(cat /password)
+    gosu postgres pg_basebackup -h "$(cat /primary)" -U postgres -D /data -X stream -R -c fast
+    chmod 700 /data
+    nonce=$(tr -d - </proc/sys/kernel/random/uuid)
+    gosu postgres pg_ctl -D /data -o "-c cluster_name=$nonce -c listen_addresses=* -c wal_receiver_timeout=4s -c wal_retrieve_retry_interval=500ms -c jit=off" -w start
+    boot=$(cat /proc/sys/kernel/random/boot_id)
+    high=0
+    while :; do
+        n=$(gosu postgres psql -XAtq -d identity -c 'select cut_number from writer_incarnation where pg_is_in_recovery()' 2>/dev/null || :)
+        if [ -n "$n" ]; then
+            if [ "$n" -lt "$high" ]; then
+                gosu postgres pg_ctl -D /data -m immediate stop
+                exit 1
+            fi
+            high=$n
+            echo "manager $boot $$ $high"
+        fi
+        sleep 0.25
+    done
+fi
 ip route add default via 10.0.2.2
 gosu postgres initdb -D /data --no-sync --auth-local=trust --auth-host=scram-sha-256 --pwfile=/password >/dev/null
 echo 'host all all 10.0.2.0/24 scram-sha-256' >>/data/pg_hba.conf
@@ -54,14 +88,15 @@ BOOT
             while read -r lib; do cp -L "$lib" runtime/; done
         cp -L /lib64/ld-linux-x86-64.so.2 runtime/
     )
-    witness=$(PGPASSWORD="$POSTGRES_PASSWORD" docker run --rm -d --network "$network" \
-        --network-alias writer-marker -p 127.0.0.1::5432 -e PGHOST=127.0.0.1 -e PGPASSWORD \
+    member=$(PGPASSWORD="$POSTGRES_PASSWORD" docker run --rm -d --network "$network" \
+        --network-alias "$alias" --label "tei.writer-db=$role" -p 127.0.0.1::5432 -e PGHOST=127.0.0.1 -e PGPASSWORD \
         --device /dev/kvm --group-add "$(stat -c %g /dev/kvm)" --user "$(id -u):$(id -g)" \
-        --cap-drop ALL --security-opt no-new-privileges -v "$memory_dir:/vm" -w /vm \
+        --cap-drop ALL --security-opt no-new-privileges -v "$guest_dir:/vm" -w /vm \
         --entrypoint /vm/runtime/ld-linux-x86-64.so.2 postgres:17.12-alpine \
         --library-path /vm/runtime /vm/runtime/qemu -L firmware -bios bios -accel kvm -cpu host -m 1024 -smp 2 \
         -nodefaults -display none -no-reboot -monitor none -qmp unix:qmp,server=on,wait=off \
         -serial file:console -kernel kernel -initrd initrd -append 'console=ttyS0 quiet panic=-1 nokaslr' \
-        -drive file=disk,format=qcow2,if=ide -netdev user,id=net,restrict=on,hostfwd=tcp::5432-:5432 \
+        -drive file=disk,format=qcow2,if=ide -netdev user,id=net,restrict="$restrict",hostfwd=tcp::5432-:5432 \
         -device e1000,netdev=net,romfile=)
+    if [[ $role == standby ]]; then standby=$member; else witness=$member; fi
 }

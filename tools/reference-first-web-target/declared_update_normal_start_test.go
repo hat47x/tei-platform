@@ -3182,7 +3182,7 @@ func (p *writerProbe) startOIDC(t *testing.T, configPath string) []byte {
 		t.Fatal(err)
 	}
 	if os.Getenv("TEI_VM") == "1" {
-		p.vm = startVM(t, vmConfig{Config: cfg, Origin: origin, App: p.appURL, Peer: peer, Identity: auth.identity, Directory: auth.directory, Standby: auth.peer, Witness: auth.witness})
+		p.vm = startVM(t, vmConfig{Config: cfg, Origin: origin, App: p.appURL, Peer: peer, Identity: auth.identity, Directory: auth.directory, Standby: auth.peer, Witness: auth.witness, Proof: auth.proof})
 		handler = &p.vm.gate
 		if p.vm.silent {
 			handler = p.vm.next

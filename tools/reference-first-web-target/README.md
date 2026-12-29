@@ -879,13 +879,13 @@ bash tools/reference-first-web-target/run-oidc-writer.sh --silent-vm
 
 #### 認証入口・外部ゲートの独立復元と保持行の巻き戻し（#9415）
 
-外部ゲートは専用の `vm-gate` で起動できる。発行者と固定primary・物理待機系・独立変更記録の読取設定を渡す。
+外部ゲートは専用の `vm-gate` で起動できる。発行者と固定primary・物理待機系・独立変更記録・復元範囲外の失効記録の読取設定を渡す。
 公開URLのHostを維持し、認証入口にはゲート専用の認証済みトンネルで接続する。
 トンネルのローカル側を例として127.0.0.1:18081に置いた場合の起動例を示す。
 ゲートの前段でTLSを終端し、認証入口や生成アプリを直接公開しない。
 
 ```sh
-# ゲート側。TEI_WRITER_IDENTITY_DSN、TEI_WRITER_PEER_DSNとTEI_WRITER_WITNESS_DSNを設定する。
+# ゲート側。TEI_WRITER_IDENTITY_DSN、TEI_WRITER_PEER_DSN、TEI_WRITER_WITNESS_DSNとTEI_WRITER_PROOF_DSNを設定する。
 go run ./tools/reference-first-web-target vm-gate --issuer "$ISSUER" \
   --listen 127.0.0.1:8082 --upstream http://127.0.0.1:18081
 # 入口側は従来のoidc-browserに --require-writer-authority とその前提を設定する。
@@ -925,7 +925,7 @@ bash tools/reference-first-web-target/run-oidc-writer.sh --dual-vm
 認証primaryの保持行・シーケンス・照合表・オンラインセッションが古い時点で揃うと、
 ローカル照合だけでは失効を判別できない。世代照合を有効にする全構成で、
 独立変更記録用PostgreSQLに発行者ごとの最新識別子を1件だけ保持する。
-従来の設定に加え、外部ゲートにも `TEI_WRITER_PEER_DSN` と `TEI_WRITER_WITNESS_DSN` が必要になる。
+従来の設定に加え、外部ゲートにも `TEI_WRITER_PEER_DSN` と `TEI_WRITER_WITNESS_DSN`、`TEI_WRITER_PROOF_DSN` が必要になる。
 専用読取ロールで別接続から毎回確認し、読取不能や不一致では入口を開かない。
 本人・権限・結果の保存先に関する判断には使わない。
 
@@ -1057,3 +1057,37 @@ TEI_VM_ACCEL=kvm bash tools/reference-first-web-target/run-oidc-writer.sh --tota
 起動管理側の乱数源や待機系の実行メモリまで戻り、全観測が完全に同じ場合には
 失効前と区別できない。外部で復元を検出して隔離するか、復元範囲外の信頼できる
 証拠が得られるまで停止する必要がある。本試験は業務DBの復元や消失を扱わない。
+
+#### 待機系と起動管理も稼働メモリから復元する場合（#9415）
+
+起動承認付きゲートは、上記の全照合に加え、復元範囲外に固定したPostgreSQLの
+`external_writer_cut` を毎回直接読む。専用の `TEI_WRITER_PROOF_DSN` が必要。
+発行者ごとの最新失効識別子を比較し、取得不能・欠落・相違・待機系への誤接続は
+転送前に拒否する。応答時も再照合する。進行中の業務コミットの取消は保証しない。
+セッション・業務データ・保存結果は外部に持ち出さない。外部証拠が単独で
+認可を与えることも、結果の保存先や照会先を決めることもない。
+
+- 既存の writer_checkpoint と advance_checkpoint を別の障害・復元領域に配置し、
+  発行者・起点・直前の識別子・次番号を条件に更新する。書込は専用の追記ロール、
+  ゲートの読取は専用ビューだけに限定する。環境構築例は writer-authority.sh の
+  proof 設定と writer-publish.sql を参照。認証側の同じ失効トリガーから発行する。
+- 証拠の初期化は新規構築時に限る。既存環境は隔離して監査済みの最新状態から
+  移行する。片側だけ更新された場合は閉じたまま独立に照合する。分散コミットの
+  原子性や失効通知が発行される前の障害までの保護は保証しない。
+- 証拠側の復元権限と認証系の復元権限を分離し、固定接続先のサーバ認証と
+  失効記録の保持を運用で保証する。DSN文字列の相違だけでは独立性を証明できない。
+  失効記録自体を同じ退避へ戻す構成では成立しない。復元データから証拠を再生成しない。
+
+```sh
+# --memory-vm と同じ依存物で、さらに物理待機系用KVMゲスト1台を使用
+TEI_VM_ACCEL=kvm bash tools/reference-first-web-target/run-oidc-writer.sh --outside-vm
+```
+
+試験では使い捨ての別PostgreSQLを復元対象外に置く。待機系ゲストのPID 1が
+起動識別子を発行し、適用済み世代の最大値をメモリに保持する。独立記録DBと
+模擬復旧制御のVM、待機系と起動管理のVM、認証入口とゲートのVMをそれぞれ保存。
+認証primaryの全PGDATAとディレクトリを含めて巻き戻し、復元後に新たに出力された
+起動管理の観測値、同一のゲスト起動・postmaster・旧承認、復元範囲内だけなら
+通る照合を確認する。最新の無効化状態に戻した後、外部証拠との一致を確認して
+から再有効化する。業務DBは復元しない。隔離環境の平文接続と同一ホスト上の
+試験であり、本番の管理分離、通信路保護や災害復旧製品の検証は含まない。

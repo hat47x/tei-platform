@@ -4,11 +4,14 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A real selective restore recreates the table without replaying account
@@ -141,6 +144,11 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	peerCut := func() string {
 		return fixtureSQL(t, "TEI_STANDBY", "identity", "select cut_number,incarnation from writer_incarnation where pg_is_in_recovery()")
 	}
+	external := os.Getenv("TEI_OUTSIDE_VM") == "1"
+	proof := func() string {
+		return fixtureSQL(t, "TEI_PROOF_FIXTURE", "proof", "select cut_number,incarnation from writer_checkpoint")
+	}
+	var manager string
 	total := os.Getenv("TEI_TOTAL_VM") == "1"
 	peerBoot := func() string {
 		return fixtureSQL(t, "TEI_STANDBY", "identity", "select "+standbyBootSQL+" where pg_is_in_recovery()")
@@ -149,7 +157,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		return fixtureSQL(t, "TEI_STANDBY", "identity", "select system_identifier from pg_control_system()")
 	}
 	priorBoot, rewoundBoot, systemID := "", "", ""
-	if total {
+	if total || external {
 		priorBoot = peerBoot()
 		systemID = peerID()
 		if priorBoot == "" || systemID == "" {
@@ -161,6 +169,19 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	if joint {
 		approved = boot()
 		beforeCheckpoint = checkpoint()
+		if external {
+			if proof() != beforeCheckpoint {
+				t.Fatal("missing matching external baseline")
+			}
+			a := *p.authorities.primary
+			for _, bad := range []string{"", a.witness, "postgres://127.0.0.1:1/proof?sslmode=disable"} {
+				a.proof = bad
+				if a.incarnation(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) != "" {
+					t.Fatal("missing or wrong external service admitted")
+				}
+			}
+			t.Log("outside: missing, misdirected and unavailable proof refused")
+		}
 		if memory {
 			early = control()
 			if !strings.HasSuffix(early, "|approved:"+strings.Replace(beforeCheckpoint, "|", ":", 1)) || peerCut() != beforeCheckpoint {
@@ -194,6 +215,10 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	snapshotDirectory(t, false, "beforeBoth")
 	restoreFixtureImage(t, false, "directory", "account")
 	restoreFixtureImage(t, false, "witness", "prior")
+	if external {
+		manager = launcherSample(t, beforeCheckpoint)
+		snapshotPeer(t, "before")
+	}
 	if directorySQL(t, "update directory_account set enabled=false where subject='"+subject+"'") != "UPDATE 1" {
 		t.Fatal("missing disable")
 	}
@@ -224,6 +249,12 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	}
 	snapshotDirectory(t, false, "afterBoth")
 	restoreFixtureImage(t, false, "witness", "latest")
+	if external {
+		if proof() != retained || manager != launcherSample(t, retained) {
+			t.Fatal("missing disabled proof or launcher change")
+		}
+		snapshotPeer(t, "latest")
+	}
 	sealMatch := func(subject string) bool {
 		var query string
 		if subject == "" {
@@ -279,7 +310,12 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 						}
 						if joint {
 							if memory {
-								if total {
+								if external {
+									if early != control() || boot() != approved || peerID() != systemID || peerBoot() != priorBoot || peerCut() != beforeCheckpoint || proof() != retained || manager != launcherSample(t, beforeCheckpoint) || p.authorities.primary.restorableGeneration(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) == "" {
+										t.Fatal("old RAM, boot, launcher and stored cuts must match internally")
+									}
+									t.Logf("outside: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d, same standby postmaster and admitted boot", row, high, row, row, row, row, outside)
+								} else if total {
 									rewoundBoot = peerBoot()
 									if peerID() != systemID || rewoundBoot == "" || strings.Split(rewoundBoot, ":")[0] == strings.Split(priorBoot, ":")[0] || peerCut() != beforeCheckpoint || early != control() || boot() != approved || fixtureSQL(t, "TEI_WITNESS_FIXTURE", "witness", "select peer_boot from writer_boot") != priorBoot || p.authorities.primary.admittedPair(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) == "" {
 										t.Fatal("all images must agree on the old approved cut, with a new standby boot")
@@ -288,7 +324,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 								} else if early != control() || boot() != approved || peerCut() != retained || p.authorities.primary.admittedPair(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) == "" {
 									t.Fatal("missing simultaneous memory rollback or retained standby")
 								}
-								if !total {
+								if !total && !external {
 									t.Logf("memory: same postmaster and controller PID/start, old pair admitted, row=%d sequence=%d witness=%d controller=%d standby=%d", row, high, row, row, outside)
 								}
 							} else if boot() != strings.TrimSuffix(approved, "|t|t")+"|f|f" || beforeCheckpoint != fmt.Sprintf("%d|%s", row, strings.Split(original, "|")[1]) {
@@ -373,6 +409,12 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		t.Fatal("recovery did not restore disabled state")
 	}
 	if memory {
+		if external {
+			if peerBoot() != priorBoot || manager != launcherSample(t, retained) || proof() != retained {
+				t.Fatal("missing latest launcher or proof")
+			}
+			t.Log("outside: latest standby and launcher recovered against external disabled cut")
+		}
 		if total {
 			fresh := peerBoot()
 			a := p.authorities.primary
@@ -393,7 +435,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		if control() != late || boot() != approved || peerCut() != checkpoint() || checkpoint() != retained || anchor() != cut || p.authorities.primary.incarnation(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) == "" {
 			t.Fatal("unverified recovered cut")
 		}
-		if !total {
+		if !total && !external {
 			t.Log("memory: recovered disabled controller and postmaster match retained standby")
 		}
 	} else if joint {
@@ -436,4 +478,45 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		t.Fatal("old login rows disappeared")
 	}
 	t.Logf("restored disabled state then re-enabled; retained %d online sessions", count)
+}
+
+// Consume a new serial sample after each restore, never one already in the log.
+func launcherSample(t *testing.T, cut string) string {
+	t.Helper()
+	path := filepath.Join(os.Getenv("TEI_STANDBY_DIR"), "console")
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal("standby console unavailable")
+	}
+	defer f.Close()
+	if _, err = f.Seek(0, io.SeekEnd); err != nil {
+		t.Fatal(err)
+	}
+	expected := strings.Split(cut, "|")[0]
+	var seen string
+	for i := 0; i < 80; i++ {
+		time.Sleep(125 * time.Millisecond)
+		b, err := io.ReadAll(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen += string(b)
+		for _, line := range strings.Split(seen, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 4 && fields[0] == "manager" && fields[2] == "1" && fields[3] == expected {
+				t.Logf("standby live launcher PID=1 observed cut %s", expected)
+				return fields[1]
+			}
+		}
+	}
+	t.Fatal("missing live launcher sample")
+	return ""
+}
+
+func snapshotPeer(t *testing.T, tag string) {
+	t.Helper()
+	if exec.CommandContext(t.Context(), "python3", "testdata/vm-monitor.py", os.Getenv("TEI_STANDBY_DIR"), "savevm", tag).Run() != nil {
+		t.Fatalf("standby snapshot %s failed", tag)
+	}
+	t.Logf("standby QEMU savevm %s", tag)
 }

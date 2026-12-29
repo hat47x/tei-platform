@@ -16,12 +16,12 @@ import (
 // One issuer per configured identity database/realm. The directory key is
 // (issuer, verified subject). No caller-provided account, sid or database.
 type writerAuthority struct {
-	continuity                         *writerContinuity
-	identity, directory, peer, witness string
+	continuity                                *writerContinuity
+	identity, directory, peer, witness, proof string
 }
 
 func configuredAuthority(live bool) (*writerAuthority, error) {
-	a := &writerAuthority{new(writerContinuity), os.Getenv("TEI_WRITER_IDENTITY_DSN"), os.Getenv("TEI_WRITER_DIRECTORY_DSN"), os.Getenv("TEI_WRITER_PEER_DSN"), os.Getenv("TEI_WRITER_WITNESS_DSN")}
+	a := &writerAuthority{new(writerContinuity), os.Getenv("TEI_WRITER_IDENTITY_DSN"), os.Getenv("TEI_WRITER_DIRECTORY_DSN"), os.Getenv("TEI_WRITER_PEER_DSN"), os.Getenv("TEI_WRITER_WITNESS_DSN"), os.Getenv("TEI_WRITER_PROOF_DSN")}
 	seen := map[string]bool{}
 	for _, dsn := range []string{a.identity, a.peer, a.directory, a.witness} {
 		if !live || strings.TrimSpace(dsn) == "" || seen[dsn] {

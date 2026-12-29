@@ -28,6 +28,23 @@ func guardWriterVM(next http.Handler, auth *writerAuthority, issuer string) http
 }
 
 func (auth *writerAuthority) incarnation(ctx context.Context, issuer string) string {
+	pair := auth.restorableGeneration(ctx, issuer)
+	if pair == "" || auth.proof == "" || auth.proof == auth.identity || auth.proof == auth.peer || auth.proof == auth.witness || auth.proof == auth.directory {
+		return ""
+	}
+	id, _, _ := strings.Cut(pair, "/")
+	// Pinned read outside all VM and database snapshots, never cached or
+	// reconstructed from a restored instance. The view is exclusive to this store.
+	var current bool
+	if !authorityRead(ctx, auth.proof, `SELECT incarnation=$2::uuid AND NOT pg_is_in_recovery()
+ FROM public.external_writer_cut WHERE issuer=$1`, &current, issuer, id) || !current {
+		return ""
+	}
+	return pair
+}
+
+// Diagnostic boundary: agreement inside the restore domain cannot authorize.
+func (auth *writerAuthority) restorableGeneration(ctx context.Context, issuer string) string {
 	pair := auth.admittedPair(ctx, issuer)
 	if pair == "" || auth.peer == "" || auth.peer == auth.identity || auth.peer == auth.witness {
 		return ""
@@ -123,11 +140,12 @@ func runWriterGate(ctx context.Context, args []string) error {
 	dsn := os.Getenv("TEI_WRITER_IDENTITY_DSN")
 	witness := os.Getenv("TEI_WRITER_WITNESS_DSN")
 	peer := os.Getenv("TEI_WRITER_PEER_DSN")
-	if err != nil || host != "127.0.0.1" || fs.NArg() != 0 || dsn == "" || witness == "" || witness == dsn || peer == "" || peer == dsn || peer == witness || !browserURL(*issuer, true) ||
+	proof := os.Getenv("TEI_WRITER_PROOF_DSN")
+	if err != nil || host != "127.0.0.1" || fs.NArg() != 0 || dsn == "" || witness == "" || witness == dsn || peer == "" || peer == dsn || peer == witness || proof == "" || proof == dsn || proof == peer || proof == witness || !browserURL(*issuer, true) ||
 		bad != nil || !browserURL(*upstream, false) || target.Scheme != "http" || target.Hostname() != "127.0.0.1" || target.Port() == "" || target.Host == *addr {
 		return errors.New("expected fixed identity endpoint, issuer and distinct private loopback tunnel")
 	}
-	handler := guardWriterVM(writerGateProxy(target), &writerAuthority{identity: dsn, witness: witness, peer: peer}, *issuer)
+	handler := guardWriterVM(writerGateProxy(target), &writerAuthority{identity: dsn, witness: witness, peer: peer, proof: proof}, *issuer)
 	srv := &http.Server{Addr: *addr, Handler: handler, ReadTimeout: 15 * time.Second, WriteTimeout: 50 * time.Second, IdleTimeout: time.Minute}
 	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
 	defer stop()

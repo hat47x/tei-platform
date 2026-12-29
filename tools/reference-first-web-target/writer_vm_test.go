@@ -25,13 +25,13 @@ import (
 var syncGuestClock func(int64) error
 
 type vmConfig struct {
-	Upstream, PrivateChannel              string
-	OnlyEdge                              bool
-	Silent                                bool
-	Channel                               string
-	Config                                declaredUpdateStartupConfig
-	Origin, App, Peer                     string
-	Identity, Directory, Standby, Witness string
+	Upstream, PrivateChannel                     string
+	OnlyEdge                                     bool
+	Silent                                       bool
+	Channel                                      string
+	Config                                       declaredUpdateStartupConfig
+	Origin, App, Peer                            string
+	Identity, Directory, Standby, Witness, Proof string
 }
 type vmState struct {
 	Arrivals     int
@@ -57,7 +57,10 @@ func TestWriterVMGuest(t *testing.T) {
 	f.Close()
 	addresses := []string{c.Config.Session.Issuer, c.App, "http://127.0.0.1:" + c.Peer, c.Identity, c.Directory, c.Standby, c.Witness}
 	if c.Upstream != "" {
-		addresses = []string{c.Identity, c.Witness, c.Standby}
+		addresses = []string{c.Identity, c.Witness, c.Standby, c.Proof}
+	}
+	if c.Upstream == "" && c.Silent && !c.OnlyEdge {
+		addresses = append(addresses, c.Proof)
 	}
 	for _, addr := range addresses {
 		u, err := url.Parse(addr)
@@ -87,7 +90,7 @@ func TestWriterVMGuest(t *testing.T) {
 			}
 		}()
 	}
-	a := &writerAuthority{new(writerContinuity), c.Identity, c.Directory, c.Standby, c.Witness}
+	a := &writerAuthority{new(writerContinuity), c.Identity, c.Directory, c.Standby, c.Witness, c.Proof}
 	w := a.continuity
 	boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	state := vmState{Boot: strings.TrimSpace(string(boot))}
@@ -282,7 +285,7 @@ func startVM(t *testing.T, c vmConfig) *vmProbe {
 	}
 	c.OnlyEdge = true
 	edge := startWriterGuest(t, c)
-	gateConfig := vmConfig{Identity: c.Identity, Standby: c.Standby, Witness: c.Witness, Upstream: "http://10.0.2.2:" + edge.port, PrivateChannel: edge.channel}
+	gateConfig := vmConfig{Identity: c.Identity, Standby: c.Standby, Witness: c.Witness, Proof: c.Proof, Upstream: "http://10.0.2.2:" + edge.port, PrivateChannel: edge.channel}
 	gateConfig.Config.Session.Issuer = c.Config.Session.Issuer
 	gate := startWriterGuest(t, gateConfig)
 	gate.edge = edge
@@ -431,6 +434,7 @@ func TestWriterGateConfiguration(t *testing.T) {
 	t.Setenv("TEI_WRITER_IDENTITY_DSN", "unused")
 	t.Setenv("TEI_WRITER_WITNESS_DSN", "independent")
 	t.Setenv("TEI_WRITER_PEER_DSN", "standby")
+	t.Setenv("TEI_WRITER_PROOF_DSN", "proof")
 	for _, addr := range []string{"http://127.0.0.1:8082", "http://127.0.0.1:8090/path", "http://localhost:8081", "https://example.invalid", ""} {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		err := runWriterGate(ctx, []string{"--issuer", "https://issuer.invalid/realm", "--upstream", addr})

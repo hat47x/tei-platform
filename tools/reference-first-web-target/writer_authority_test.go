@@ -41,7 +41,7 @@ func takeAuthorityFixture(t *testing.T) *authorityFixture {
 		network = name
 	}
 	f := &authorityFixture{primary, os.Getenv("TEI_REPLAY_DSN")}
-	for _, k := range []string{"TEI_WRITER_IDENTITY_DSN", "TEI_WRITER_DIRECTORY_DSN", "TEI_REPLAY_DSN", "TEI_WRITER_PEER_DSN", "TEI_WRITER_WITNESS_DSN"} {
+	for _, k := range []string{"TEI_WRITER_IDENTITY_DSN", "TEI_WRITER_DIRECTORY_DSN", "TEI_REPLAY_DSN", "TEI_WRITER_PEER_DSN", "TEI_WRITER_WITNESS_DSN", "TEI_WRITER_PROOF_DSN"} {
 		t.Setenv(k, "")
 	}
 	return f
