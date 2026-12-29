@@ -274,6 +274,8 @@ so this decision was not applied to them)
 
 **「当てなかった」は「一致した」ではありません。** 答えが出ていないだけです。
 
+当てた決定の、行ごとの判定・答え・理由は、`-format json` では `decisionPerRow` に、`-format html` では各行の表に出ます。text には出ません。
+
 ## 9. 結果の読み方
 
 決定を当てると、四つのうち一つが返ります。**実際の出力**は次のとおりです。
@@ -543,7 +545,7 @@ the decisions wait for each other: sales.a -> sales.b; a decision in a cycle can
 述べます**（§13.10 に実測出力）。[#8141](https://github.com/hat47x/tei-platform/issues/8141)
 では、宣言された規則と実際の評価範囲を分けて返します。短絡した規則は宣言されていても
 読まれないことがあります。判定できなかった導出には、実際に観測した理由と規則・属性を添えます。
-実DBの行を読む `tei view -environment` は、この宣言を使いません（§13.7）。
+実DBの行を読む `tei view -environment` も、同じ宣言から行ごとに導きます（§13.7）。
 
 ### 13.7 事実の導出を宣言する（`derives`）
 
@@ -566,11 +568,18 @@ the decisions wait for each other: sales.a -> sales.b; a decision in a cycle can
   残します。既定値で埋めません。
 - 宣言の読み取り・解決と `tei decide -record` による記録からの導出は
   [#8141](https://github.com/hat47x/tei-platform/issues/8141)（PR #8206）で実装済みです。
-- **`tei view -environment` は `derives` を使いません。** 入力と同じ名前の項目を、読んだ行から
-  そのまま読みます。導く計算は Contract Query のSQLに書きます。SQLがその項目を返さなければ、
-  元の規則がすべて成り立つ行でも、表は `undecided`（`not read`）と答えます。
-  同じ判断が規則とSQLの二か所にあるので、アプリケーションに `uses validation` で元の規則も
-  宣言し、行ごとの規則の答えとSQLが返した値が一致することを確かめます。
+- **`tei view -environment` も、読んだ行から同じ導出をします。** 導く計算をContract QueryのSQLに
+  もう一度書く必要はありません。規則を判定できない行では、入力は決まらないままです。
+  JSONの `decisionPerRow` の `derived` と、HTMLの各行の理由に、導いた値か、決まらなかった理由が出ます。
+- **規則が読む項目と、入力と同じ名前の項目の両方をSQLが返すときは、二つの値が一致する行だけ決まります。**
+  食い違う行と、SQLの値がNULLの行は決まりません。SQLの側だけが見ている条件を、黙って外さないためです。
+- 次の場合は規則から導かず、入力と同じ名前の項目を行から読みます。その理由は、JSONの `decisionTables` の
+  入力の `derivationNotUsed` と、HTMLの「宣言した規則から導かなかった入力」に出ます。同じ名前の項目も
+  無ければ、その決定は当てません（§8.6）。
+  - SQLが入力の値を返し、規則が読む項目の一部を返していない（`examples/regulation-governance` はこの形です）。
+  - 規則が別のDataの項目か、関係の全行を読む。どちらなのかと、その規則の名前が理由に出ます。
+  - 前段の決定が、その入力に答えを渡す（`after … takes`）。このときは前段の答えを使います。
+- 前段の決定（`after`）の表に書いた `derives` は、後段を決めるときには使いません。
 
 ### 13.8 順序つきの決定を試す
 
