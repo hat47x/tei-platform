@@ -123,3 +123,51 @@ func TestViewReportInquiryRequiresTheChainFiles(t *testing.T) {
 		t.Fatalf("the refusal does not name the flag:\n%s", out.String())
 	}
 }
+
+// The delivery identity covers only the recipient and the moment. When it names
+// deliveries of two issuances, the inquiry does not answer with whichever of
+// them is recorded first.
+func TestViewReportInquiryDoesNotPickBetweenTwoIssuances(t *testing.T) {
+	var issuances reportmedia.IssuanceChain
+	var deliveries []reportmedia.Delivery
+	for _, content := range []string{"first issue", "second issue"} {
+		issuance, err := reportmedia.NewIssuance(reportmedia.IssuanceInitial, "sales.monthly-invoice", "pdf",
+			[]byte(content), "2026-12-06T09:00:00Z", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := issuances.Append(issuance); err != nil {
+			t.Fatal(err)
+		}
+		delivery, err := reportmedia.NewDelivery(reportmedia.DeliveryUnknown, issuance, "recipient-a",
+			"2026-12-06T13:00:00Z", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		deliveries = append(deliveries, delivery)
+	}
+	issuancePath := writeChainFile(t, "issuances.json", issuances)
+	run := func(records ...reportmedia.Delivery) (int, string) {
+		t.Helper()
+		chain := reportmedia.DeliveryChain{Report: "sales.monthly-invoice", Deliveries: records}
+		var out bytes.Buffer
+		code, err := runViewCommand([]string{"-report-inquiry", "-report-delivery-id", records[0].ID,
+			"-report-delivery-chain", writeChainFile(t, "chain.json", chain),
+			"-report-issuance-chain", issuancePath}, &out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code, out.String()
+	}
+	for _, order := range [][]reportmedia.Delivery{{deliveries[0], deliveries[1]}, {deliveries[1], deliveries[0]}} {
+		code, out := run(order...)
+		if code != 1 || !strings.Contains(out, "more than one issuance") ||
+			!strings.Contains(out, deliveries[0].IssuanceID) || !strings.Contains(out, deliveries[1].IssuanceID) {
+			t.Fatalf("exit = %d:\n%s", code, out)
+		}
+	}
+	// The same record twice is one delivery.
+	if code, out := run(deliveries[0], deliveries[0]); code != 0 {
+		t.Fatalf("exit = %d:\n%s", code, out)
+	}
+}

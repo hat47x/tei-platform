@@ -171,11 +171,22 @@ func deliveryID(recipient, attemptedAt string) string {
 
 // Find returns the delivery with this identity, so an inquiry names the
 // handover it asks about rather than the first delivery of the issuance.
-func (c DeliveryChain) Find(id string) (Delivery, bool) {
+//
+// The identity covers only the recipient and the moment, so deliveries of two
+// issuances can share it. Such an identity is refused rather than answered with
+// whichever is recorded first.
+func (c DeliveryChain) Find(id string) (Delivery, bool, error) {
+	var found Delivery
+	ok := false
 	for _, delivery := range c.Deliveries {
-		if delivery.ID == id {
-			return delivery, true
+		switch {
+		case delivery.ID != id:
+		case !ok:
+			found, ok = delivery, true
+		case delivery.IssuanceID != found.IssuanceID:
+			return Delivery{}, false, fmt.Errorf("%w: the delivery %s names more than one issuance (%s, %s)",
+				ErrInvalidDelivery, id, found.IssuanceID, delivery.IssuanceID)
 		}
 	}
-	return Delivery{}, false
+	return found, ok, nil
 }

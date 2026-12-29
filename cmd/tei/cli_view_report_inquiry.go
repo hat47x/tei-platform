@@ -34,7 +34,10 @@ func printDeliveryInquiry(out io.Writer, deliveryID, chainPath, issuancePath str
 	if err != nil {
 		return fail("VIEW_FAILED", "view -report-issuance-chain: "+err.Error(), 1)
 	}
-	delivery, ok := chain.Find(deliveryID)
+	delivery, ok, err := chain.Find(deliveryID)
+	if err != nil {
+		return fail("VIEW_FAILED", "view -report-delivery-id: "+err.Error(), 1)
+	}
 	if !ok {
 		return fail("VIEW_FAILED", fmt.Sprintf("view -report-delivery-id: no delivery %s is recorded", deliveryID), 1)
 	}
