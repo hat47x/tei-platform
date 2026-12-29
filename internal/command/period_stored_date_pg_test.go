@@ -78,6 +78,12 @@ func TestASplitPeriodUpdateIsBoundToTheStoredDateInPostgres(t *testing.T) {
 			}
 		}
 	}
+	var period *semantic.Period
+	for i := range world.Semantics {
+		if len(world.Semantics[i].Periods) > 0 {
+			period = &world.Semantics[i].Periods[0]
+		}
+	}
 	mappings, err := PostgresMappingsFromWorld(world)
 	if err != nil {
 		t.Fatalf("derive mappings: %v", err)
@@ -106,19 +112,26 @@ func TestASplitPeriodUpdateIsBoundToTheStoredDateInPostgres(t *testing.T) {
 		expected map[string]*string
 		code     string
 		after    string
+		// correctionOnly refuses the update through `correction via` alone.
+		correctionOnly bool
 	}{
-		{"a closed row named with an open date", "sales.period#1", second, nil, "COMMAND_RESOURCE_CONFLICT", first},
-		{"a row moved out of a closed half", "sales.period#1", second, map[string]*string{"order_date": &first}, "COMMAND_PERIOD_CLOSED", first},
-		{"a row moved into a closed half", "sales.period#2", second, map[string]*string{"order_date": &first}, "COMMAND_PERIOD_CLOSED", first},
-		{"a read date that is not the stored one", "", second, map[string]*string{"order_date": &second}, "COMMAND_RESOURCE_CONFLICT", first},
-		{"two names stating different dates", "sales.period#1", second, map[string]*string{"order_date": &first, "sales.order.order_date": &second}, "INVALID_COMMAND_INPUT", first},
-		{"a move between open halves", "", second, map[string]*string{"sales.order.order_date": &first}, "", second},
+		{"a closed row named with an open date", "sales.period#1", second, nil, "COMMAND_RESOURCE_CONFLICT", first, false},
+		{"a row moved out of a closed half", "sales.period#1", second, map[string]*string{"order_date": &first}, "COMMAND_PERIOD_CLOSED", first, false},
+		{"a row moved into a closed half", "sales.period#2", second, map[string]*string{"order_date": &first}, "COMMAND_PERIOD_CLOSED", first, false},
+		{"a read date that is not the stored one", "", second, map[string]*string{"order_date": &second}, "COMMAND_RESOURCE_CONFLICT", first, false},
+		{"two names stating different dates", "sales.period#1", second, map[string]*string{"order_date": &first, "sales.order.order_date": &second}, "INVALID_COMMAND_INPUT", first, false},
+		{"a closed row that only the correction declaration protects", "sales.period#1", second, nil, "COMMAND_RESOURCE_CONFLICT", first, true},
+		{"a move between open halves", "", second, map[string]*string{"sales.order.order_date": &first}, "", second, false},
 	} {
 		periods := NewMemoryPeriodState()
 		if step.closed != "" {
 			periods.SetScopeClosed(step.closed, true)
 		}
 		invoker.Periods = periods
+		period.ClosedRejects, period.Correction = []string{"update"}, ""
+		if step.correctionOnly {
+			period.ClosedRejects, period.Correction = nil, versionTestCancel
+		}
 		var revision string
 		if err := db.QueryRowContext(ctx, `select revision::text from public.versioned_orders where order_id = 9001`).Scan(&revision); err != nil {
 			t.Fatalf("read the revision: %v", err)

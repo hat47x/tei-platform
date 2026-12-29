@@ -1,3 +1,4 @@
+internal/operations/plugin_plan_recheck_test.go
 package command
 
 import (
@@ -55,6 +56,16 @@ func TestAClosedHalfIsNotOpenedByNamingAnotherDate(t *testing.T) {
 		invoker.Periods = halfState{closed: map[string]bool{}}
 		if _, err := invoker.Invoke(context.Background(), splitRequest("2026-05-10")); err != nil {
 			t.Fatalf("%s: the stored date was refused: %v", kind, err)
+		}
+
+		// The correction capability the period names is the way through the
+		// closure, so no comparison is added to it.
+		world.Semantics[0].Periods[0].Correction = "sales.submit"
+		invoker.Periods = halfState{closed: map[string]bool{"sales.period#1": true}}
+		if kind == semantic.DataEffectUpdate {
+			if _, err := invoker.Invoke(context.Background(), splitRequest("2026-05-25")); err != nil {
+				t.Fatalf("the correction was compared with the stored date: %v", err)
+			}
 		}
 	}
 }
