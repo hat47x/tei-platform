@@ -146,7 +146,7 @@ func TestDecideMarkdownEvidenceAndPredecessor(t *testing.T) {
 
 func TestDecideMarkdownRecordAndInvalidFormats(t *testing.T) {
 	record := filepath.Join(t.TempDir(), "record.json")
-	data := `{"governance.exception.valid_from":"2026-04-01","governance.exception.valid_to":"2026-06-30","governance.exception.revoked_on":"","governance.exception.approved_on":"2026-03-15","governance.exception.approved_by":"tanaka","governance.exception.requested_by":"sato","governance.exception.evaluated_on":"2026-07-01"}`
+	data := `{"governance.exception.valid_from":"2026-04-01","governance.exception.valid_to":"2026-06-30","governance.exception.revoked_on":"","governance.exception.approved_on":"2026-03-15","governance.exception.approved_by":"tanaka","governance.exception.approver_role":"sales-manager","governance.exception.required_role":"sales-manager","governance.exception.requested_by":"sato","governance.exception.evaluated_on":"2026-07-01"}`
 	if err := os.WriteFile(record, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}

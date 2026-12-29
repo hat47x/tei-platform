@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -114,6 +115,10 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 <h2>尋ねなかった規則</h2>
 <ul>{{range .NotAsked}}<li><code>{{.Rule}}</code>: {{.Reason}}</li>{{end}}</ul>
 {{end}}
+{{if .NotDerived}}
+<h2>宣言した規則から導かなかった入力</h2>
+<ul>{{range .NotDerived}}<li><code>{{.Operator}}</code> の <code>{{.Input}}</code>: {{.Reason}}</li>{{end}}</ul>
+{{end}}
 {{if .NotApplied}}
 <h2>当てなかった決定</h2>
 <p>この読みは決定表ごとに独立に当てるため、次の決定には当てていない。当てなかったことは、その決定が一致したことではない。</p>
@@ -136,6 +141,9 @@ type destinationReadPage struct {
 	// NotApplied are the decision tables this read did not apply, ordered by
 	// operator, so the page states the same set the text form does (§84).
 	NotApplied []destinationDecisionNotApplied
+	// NotDerived are the inputs of the applied decisions that were not derived
+	// from the rules their table declares.
+	NotDerived []destinationDecisionNotApplied
 }
 
 type destinationReadRowPage struct {
@@ -232,6 +240,13 @@ func destinationReadPageOf(read destinationRead) destinationReadPage {
 	for _, id := range notAsked {
 		page.NotAsked = append(page.NotAsked, browseReadPageNotAsked{Rule: id, Reason: read.NotAsked[id]})
 	}
+	for _, table := range read.DecisionTables {
+		for _, input := range table.Inputs {
+			if input.DerivationNotUsed != "" {
+				page.NotDerived = append(page.NotDerived, destinationDecisionNotApplied{Operator: table.Operator, Input: input.Name, Reason: input.DerivationNotUsed})
+			}
+		}
+	}
 	// The decision tables this read did not apply are ordered by operator, the
 	// same order the text form prints, so both renderings of one read agree.
 	if len(read.DecisionNotApplied) > 0 {
@@ -321,11 +336,23 @@ func destinationReadDecisions(decided map[string]destinationDecisionAnswer) []de
 		if len(decision.Rows) != 0 {
 			reasons = append(reasons, "rows "+joinDecisionRows(decision.Rows))
 		}
-		if len(decision.Unread) != 0 {
-			reasons = append(reasons, "not read: "+strings.Join(decision.Unread, ", "))
+		// A derived input is no item the Query could return, so its reason is the
+		// rule below and not a missing read.
+		unread := slices.DeleteFunc(slices.Clone(decision.Unread), func(name string) bool {
+			return slices.ContainsFunc(decision.Derived, func(input decisionDerivedReport) bool { return input.Input == name })
+		})
+		if len(unread) != 0 {
+			reasons = append(reasons, "not read: "+strings.Join(unread, ", "))
 		}
 		if len(decision.Missing) != 0 {
 			reasons = append(reasons, "no value: "+strings.Join(decision.Missing, ", "))
+		}
+		for _, input := range decision.Derived {
+			if input.Undecided != "" {
+				reasons = append(reasons, input.Input+" not derived: "+input.Undecided)
+				continue
+			}
+			reasons = append(reasons, input.Input+" = "+input.Value+" by "+strings.Join(input.Rules, ", "))
 		}
 		decisions = append(decisions, destinationReadDecisionPage{
 			Operator: operator,
