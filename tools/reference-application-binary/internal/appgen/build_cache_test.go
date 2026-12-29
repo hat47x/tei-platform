@@ -47,11 +47,18 @@ func TestBuildModuleKeepsItsCacheWhereItsCallerSays(t *testing.T) {
 			}
 		}
 	}
-	// A relative directory is refused before anything is created.
+	// A relative directory is refused before anything is created: neither the
+	// named directory in the working directory nor any cache under the source.
 	t.Chdir(t.TempDir())
 	t.Setenv(SharedBuildCacheEnv, "cache")
-	if _, err := BuildModule(module("package main\n\nfunc main() {}\n"), out, ""); err == nil || there("cache") {
+	relativeModule := module("package main\n\nfunc main() {}\n")
+	if _, err := BuildModule(relativeModule, out, ""); err == nil || there("cache") {
 		t.Fatalf("relative shared directory: error %v, created %v", err, there("cache"))
+	}
+	for _, cache := range []string{".gocache", ".gotmp", ".gomodcache"} {
+		if there(filepath.Join(relativeModule, cache)) {
+			t.Fatalf("relative shared directory created %s under the source dir", cache)
+		}
 	}
 	left, err := os.ReadDir(tmp)
 	if err != nil {
