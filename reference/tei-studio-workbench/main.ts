@@ -177,7 +177,7 @@ async function acceptRequired() {
     unknownAccept = { workspaceID: workspaceId, candidateFingerprint };
     element("lookup-required").hidden = false;
   }
-  showSaveStatus("保存できません：" + describeFailure(reply.failure), unknownAccept ? "unknown" : "refused");
+  showSaveStatus((unknownAccept ? "保存できたか分かりません：" : "保存できません：") + describeFailure(reply.failure), unknownAccept ? "unknown" : "refused");
 }
 async function lookupRequired() {
   const pending = unknownAccept;

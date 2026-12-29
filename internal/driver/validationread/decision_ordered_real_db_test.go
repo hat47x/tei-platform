@@ -89,6 +89,7 @@ func TestOrderedDecisionFeedsTheEarlierAnswerIntoRowsFromARealDatabase(t *testin
 		finalRateTable(),
 		decisiontable.DecisionTables{rateTable()},
 		map[string]core.CanonicalID{"band": allocation},
+		nil,
 		map[string]map[string]core.CanonicalID{
 			"organization.allocation_rate": {"allocation": allocation},
 		},
@@ -186,6 +187,7 @@ func TestOrderedDecisionRefusesACallerBindingThatCompetesWithTheMark(t *testing.
 		finalRateTable(),
 		decisiontable.DecisionTables{rateTable()},
 		map[string]core.CanonicalID{"band": allocation},
+		nil,
 		map[string]map[string]core.CanonicalID{
 			"organization.allocation_rate": {"allocation": allocation},
 		},
@@ -210,6 +212,7 @@ func TestOrderedDecisionOnRowsWithoutTheEarlierDecisionKeepsThemUndecided(t *tes
 		finalRateTable(),
 		decisiontable.DecisionTables{rateTable()},
 		map[string]core.CanonicalID{"band": allocation},
+		nil,
 		map[string]map[string]core.CanonicalID{
 			"organization.allocation_rate": {"allocation": allocation},
 		},

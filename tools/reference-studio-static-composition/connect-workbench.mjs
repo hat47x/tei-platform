@@ -251,14 +251,24 @@ export const WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE = Object.freeze({
   'reference/tei-studio-workbench/presentation.ts': 'd798173a5457d0f2e1e03356ed7d556b0b562e31',
 });
 
+// #8350: an Accept or Lookup answer that settles nothing is now unknown, not
+// "not saved". Historical pins stay byte-for-byte unchanged.
+export const WORKBENCH_UNKNOWN_ANSWER_HEAD = '06abf3c1a9368acb64f98bd728a8a4975a1d940d';
+export const WORKBENCH_UNKNOWN_ANSWER_MAIN_BLOB = 'e756337ec11c0fe78325fbb8e1e80c8a1e09e3a6';
+export const WORKBENCH_UNKNOWN_ANSWER_CLOSURE = Object.freeze({
+  ...WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE,
+  'reference/tei-studio-workbench/source-save.ts': 'e5203607000c6718916168735ca6a74f49188788',
+  'reference/tei-studio-workbench/source-save.test.mjs': '4fb309753426220614efc54c794418882920d532',
+});
+
 // #8911: settings projection lifetime and its fail-closed Reader. The prior
 // composition pin stays immutable; the new source and its regression tests
 // are named explicitly rather than permitting an arbitrary checkout.
 // Supersedes the unmerged #8911 candidate after the secret-mark type review.
 export const WORKBENCH_SETTINGS_SCOPE_HEAD = 'd2a2796b1c3e2508881d489e15eac3eebc89775b';
-export const WORKBENCH_SETTINGS_SCOPE_MAIN_BLOB = '8554577dba3b05f7a3343e38febc44fbc48606cb';
+export const WORKBENCH_SETTINGS_SCOPE_MAIN_BLOB = '4e47309f07d024778f6a3442dd78c89b33ed0e37';
 export const WORKBENCH_SETTINGS_SCOPE_CLOSURE = Object.freeze({
-  ...WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE,
+  ...WORKBENCH_UNKNOWN_ANSWER_CLOSURE,
   'reference/tei-studio-workbench/settings-design-view.ts': '3fd7dd3150dc17e734421b763b9855d2bdf6024a',
   'reference/tei-studio-workbench/settings-design-view.test.mjs': '6e6109317866fa86914c7852a1381f3b54cc7bb6',
   'reference/tei-studio-workbench/responses.wiring-contract.test.mjs': 'c7373679800040244576fecbda5a6703a5080248',
@@ -449,6 +459,13 @@ export const WORKBENCH_PINS = Object.freeze([
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
     graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
     closureBlobs: WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE}),
+  Object.freeze({head: WORKBENCH_UNKNOWN_ANSWER_HEAD,
+    mainBlob: WORKBENCH_UNKNOWN_ANSWER_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_UNKNOWN_ANSWER_CLOSURE}),
   Object.freeze({head: WORKBENCH_SETTINGS_SCOPE_HEAD,
     mainBlob: WORKBENCH_SETTINGS_SCOPE_MAIN_BLOB,
     commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,

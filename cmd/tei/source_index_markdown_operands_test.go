@@ -48,7 +48,7 @@ func TestSourceIndexMarkdownRuleOperands(t *testing.T) {
 	checkMarkdownOperandSites(t, example("rental-fleet"), period, "rentals.booking.vehicle", [2]int{19, 12})
 	// A comparison and a named input, both followed by "if present".
 	checkMarkdownOperandSites(t, example("regulation-governance"), "semantic/governance/governance-rules.tei.md",
-		"governance.exception.revoked_on", [2]int{44, 49}, [2]int{47, 80})
+		"governance.exception.revoked_on", [2]int{69, 49}, [2]int{72, 80})
 }
 
 func TestSourceIndexMarkdownNamedOperandRequiresItsContract(t *testing.T) {
