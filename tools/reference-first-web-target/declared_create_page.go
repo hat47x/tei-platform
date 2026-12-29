@@ -43,6 +43,7 @@ func withDeclaredCreatePage(
 		}
 	}
 	fills := map[core.CanonicalID]applicationview.Fill{}
+	keyItems := [][2]string{} // the key inputs, to say which row to look for
 	for i, item := range view.Items {
 		if zone := applicationview.MomentZone(world, create.Application, item.Type); zone != "" {
 			// shortcut: this control cannot tell the two passes of a repeated hour apart, so such a time is refused; offer an offset when a declared zone needs it.
@@ -56,6 +57,9 @@ func withDeclaredCreatePage(
 			return nil, fmt.Errorf("the entry page of %s shows %s, which the create does not take", create.Operation, item.Attribute)
 		}
 		delete(taken, item.Attribute)
+		if slices.Contains(create.Keys, item.Attribute) {
+			keyItems = append(keyItems, [2]string{string(item.Attribute), view.Items[i].Label})
+		}
 		if initial := semanticAttribute(world, item.Attribute).Value; initial != nil {
 			fills[item.Attribute] = applicationview.InitialFill(view.Items[i], *initial)
 		}
@@ -72,6 +76,10 @@ func withDeclaredCreatePage(
 		return nil, fmt.Errorf("the entry page of %s has no body", create.Operation)
 	}
 	issuer, err := webcomposition.NewCSRFIssuer(csrf)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := json.Marshal(keyItems)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +102,7 @@ func withDeclaredCreatePage(
 		http.SetCookie(w, issued.Cookie)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = fmt.Fprintf(w, "%s<script>const csrfToken=%s;%s</script></body>%s", head, token, declaredCreateScript, tail)
+		_, _ = fmt.Fprintf(w, "%s<script>const csrfToken=%s,keyItems=%s;%s</script></body>%s", head, token, keys, declaredCreateScript, tail)
 	}), nil
 }
 
@@ -146,6 +154,10 @@ button.addEventListener("click", async () => {
     body[item.name.split(".").pop()] = item.type === "checkbox" ? String(item.checked) : item.value;
   }
   button.disabled = true;
+  // The values as sent: the boxes can be edited after the answer.
+  const sent = keyItems.map(([name, label]) => [label, body[name.split(".").pop()]])
+    .filter(([, value]) => value).map(([label, value]) => label + "＝" + value).join("、");
+  const clue = sent && "（送った値：" + sent + "）";
   show("sending", "送信中です。");
   let result = null;
   try {
@@ -163,9 +175,9 @@ button.addEventListener("click", async () => {
     show("not-saved", "保存していません。入力を直してください。" + (result.message || ""));
     button.disabled = false;
   } else if (result && result.status === "rejected" && refusals.includes(code)) {
-    show("refused", "受け付けられませんでした（" + code + "）。同じ番号がすでにあるか、権限がない場合があります。送り直す前に、保存済みかどうかを確かめてください。");
+    show("refused", "受け付けられませんでした（" + code + "）。同じ番号がすでにあるか、権限がない場合があります。送り直す前に、保存済みかどうかを確かめてください。" + clue);
   } else {
-    show("unknown", "保存できたかどうかを確認できません。送り直さずに、保存済みかどうかを確かめてください。");
+    show("unknown", "保存できたかどうかを確認できません。送り直さずに、保存済みかどうかを確かめてください。" + clue);
   }
 });
 `
