@@ -60,7 +60,7 @@ func TestFormAndDialogueProjectTheAPIsReadPreconditions(t *testing.T) {
 					Required: required[name],
 				}
 				if name == DeclaredUpdateExpectedVersionField {
-					attribute := operationVersionAttribute(tc.world, core.CanonicalID(contract.Target))
+					attribute := contract.versionAttribute
 					if attribute == "" {
 						t.Fatalf("api has %s but no mapped version attribute", name)
 					}
@@ -201,5 +201,51 @@ func TestDialogueSessionCarriesReadPreconditions(t *testing.T) {
 				t.Fatalf("the session asks %s as an answer slot: %v", reserved, session.Remaining)
 			}
 		}
+	}
+}
+
+// Two Databases may map one Data. Only the mapping this operation writes says
+// whether its update has a version; the other one's version is compared by nobody.
+func TestTheVersionComesFromTheMappingTheOperationWrites(t *testing.T) {
+	const op = core.CanonicalID("order_entry.update.sales.order")
+	for _, tc := range []struct {
+		name          string
+		world         ir.World
+		other         core.CanonicalID
+		wantVersioned bool
+	}{
+		{"only the other database declares a version", outcomeNamedActionMixedWorld(), "sales.order.order_id", false},
+		{"only the written database declares a version", outcomeNamedActionVersionedWorld(), "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, mapping := range tc.world.Persistence {
+				if mapping.SemanticData == "sales.order" {
+					mapping.ID, mapping.Database, mapping.VersionAttribute = "archive.order", "archive", tc.other
+					// First, so that taking whichever comes first is not enough.
+					tc.world.Persistence = append([]persistence.Mapping{mapping}, tc.world.Persistence...)
+					break
+				}
+			}
+			form, err := BuildOperationForm(tc.world, "order_entry", op)
+			if err != nil {
+				t.Fatal(err)
+			}
+			asked := false
+			for _, precondition := range form.ReadPreconditions {
+				asked = asked || precondition.Name == DeclaredUpdateExpectedVersionField
+			}
+			api, err := BuildOperationAPI(tc.world, "order_entry", op)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, inAPI := schemaObject(t, api, string(op)+"Input")["properties"].(map[string]any)[DeclaredUpdateExpectedVersionField]
+			update, err := DeriveDeclaredUpdate(tc.world, "order_entry", "order_entry.approve_order")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if asked != tc.wantVersioned || inAPI != tc.wantVersioned || update.Versioned != tc.wantVersioned {
+				t.Fatalf("version asked by form=%v api=%v host=%v, want %v", asked, inAPI, update.Versioned, tc.wantVersioned)
+			}
+		})
 	}
 }

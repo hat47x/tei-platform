@@ -32,6 +32,17 @@ func versionColumnOf(mapping persistence.Mapping) (string, error) {
 	return column.Column, nil
 }
 
+// refuseUncomparedVersion refuses a stated version for a mapping that declares
+// none: a version that nobody compares would look like a guard.
+func refuseUncomparedVersion(mapping persistence.Mapping, values map[string]any) error {
+	const name = operations.DeclaredUpdateExpectedVersionField
+	if mapping.VersionAttribute != "" || values[name] == nil {
+		return nil
+	}
+	return fmt.Errorf("update of %s states %s, but mapping %s declares no version to compare",
+		mapping.SemanticData, name, mapping.ID)
+}
+
 func versionAsValueError(mapping persistence.Mapping) error {
 	return fmt.Errorf("the input names %s, the version of %s, as a value to write; the adapter sets it",
 		mapping.VersionAttribute, mapping.SemanticData)

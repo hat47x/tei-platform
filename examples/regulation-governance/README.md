@@ -99,9 +99,11 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
 [#8221](https://github.com/hat47x/tei-platform/issues/8221)（PR #8389）で実装済みです。
 承認日の境界、取消日と承認日の順序、評価時点が取消日より厳密に前であることを
 記録導出で検査します。取消日当日から承認は無効です。
-要求role等を含むSQL経路との全述語の意味一致は
-[#8412](https://github.com/hat47x/tei-platform/issues/8412) の未完了受入です。
-実DBの行から事実を導く経路は次の節の `tei view -environment` です。
+承認roleが、統制の要求する `governance.exception.required_role` と一致することも検査します。
+要求roleは統制から読んだ値を渡します。渡さなければ `undecided` のままです。
+`tei view -environment` は、実DBから読んだ行に同じ規則を当てます。SQLは承認と期間の
+真偽を計算せず、日付・申請者・承認者・要求role・評価時点の値だけを返します
+（[#8412](https://github.com/hat47x/tei-platform/issues/8412)）。
 
 一つの記録（canonical属性ID→値のJSON）から、決定表のmarkに導出を宣言した
 真偽値入力を導くこともできます: `tei decide -record <file>`。記録が値を持たない属性は
@@ -111,8 +113,8 @@ presence規則を不成立にします。取消日がないと確認できた記
 拒否されます。詳しくは [`docs/decision-table-authoring.md`](../../docs/decision-table-authoring.md)
 の「事実の導出を宣言する」「記録から導いて答える」「評価時点を運ぶ属性」。
 
-**評価時点**（`governance.exception.evaluated_on`、保存しない運び手・Owner判断D #8221）
-も記録の属性として渡します。期間の内外は2本の規則
+**評価時点**（`governance.exception.evaluated_on`、値を保存しない運び手・Owner判断D #8221）
+も記録の属性として渡します（実DBの行ではContract Queryが返します）。期間の内外は2本の規則
 （`valid_from` は `evaluated_on` より後に始まらない／`evaluated_on` は `valid_to` を
 超えない。当日は両端に含める）から `exception_in_period` として導かれます。
 評価時点を渡さなければ両規則は未取得のまま `undecided` を返し、**既定日・暗黙の時計は
