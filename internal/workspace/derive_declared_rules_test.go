@@ -19,7 +19,7 @@ import (
 // declared.
 //
 // The Expected is written from the example's authored mark: exception_granted
-// declares eight rules in a stated order, and an empty approved_on makes the
+// declares ten rules in a stated order, and an empty approved_on makes the
 // first of them (approved_on_is_stated) not satisfied.
 func TestTheDerivedRulesAreTheDeclaredOnesEvenWhenTheConjunctionStops(t *testing.T) {
 	loaded, err := Load(filepath.Join("..", "..", "examples", "regulation-governance"))
@@ -38,13 +38,15 @@ func TestTheDerivedRulesAreTheDeclaredOnesEvenWhenTheConjunctionStops(t *testing
 	// approved_on is an explicit empty value, so the first rule is not
 	// satisfied and the conjunction stops there.
 	record := Record{
-		"governance.exception.valid_from":   "2026-04-01",
-		"governance.exception.valid_to":     "2026-06-30",
-		"governance.exception.approved_on":  "",
-		"governance.exception.approved_by":  "tanaka",
-		"governance.exception.requested_by": "sato",
-		"governance.exception.evaluated_on": "2026-08-01",
-		"governance.exception.revoked_on":   "",
+		"governance.exception.valid_from":    "2026-04-01",
+		"governance.exception.valid_to":      "2026-06-30",
+		"governance.exception.approved_on":   "",
+		"governance.exception.approved_by":   "tanaka",
+		"governance.exception.approver_role": "sales-manager",
+		"governance.exception.required_role": "sales-manager",
+		"governance.exception.requested_by":  "sato",
+		"governance.exception.evaluated_on":  "2026-08-01",
+		"governance.exception.revoked_on":    "",
 	}
 	_, derived, err := DeriveInputs(loaded, table, record)
 	if err != nil {
@@ -53,7 +55,7 @@ func TestTheDerivedRulesAreTheDeclaredOnesEvenWhenTheConjunctionStops(t *testing
 	if len(derived) != 2 {
 		t.Fatalf("derived inputs = %d, want 2", len(derived))
 	}
-	// The first derivation is exception_granted: eight declared rules.
+	// The first derivation is exception_granted: ten declared rules.
 	if derived[0].Input != "exception_granted" {
 		t.Fatalf("first derived input = %q, want exception_granted", derived[0].Input)
 	}
@@ -62,6 +64,8 @@ func TestTheDerivedRulesAreTheDeclaredOnesEvenWhenTheConjunctionStops(t *testing
 		"governance.exception.approved_by_is_stated",
 		"governance.exception.requested_by_is_stated",
 		"governance.exception.requester_differs_from_approver",
+		"governance.exception.approver_role_is_stated",
+		"governance.exception.approver_role_is_the_required_role",
 		"governance.exception.approved_not_after_valid_from",
 		"governance.exception.approved_not_after_evaluated_on",
 		"governance.exception.revocation_not_before_approval",
