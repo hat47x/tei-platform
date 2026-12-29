@@ -28,7 +28,7 @@ type ReadPrecondition struct {
 // expected/expectedVersion properties (names, requiredness and x-tei-role),
 // including the transition case where expected is optional because the fixed
 // state is bound by the declaration.
-func readPreconditionsFor(world ir.World, contract OperationContract) []ReadPrecondition {
+func readPreconditionsFor(world ir.World, applicationID core.CanonicalID, contract OperationContract) []ReadPrecondition {
 	if contract.Kind != "update" {
 		return nil
 	}
@@ -67,30 +67,19 @@ func readPreconditionsFor(world ir.World, contract OperationContract) []ReadPrec
 	}
 	sort.Slice(mutable, func(i, j int) bool { return mutable[i] < mutable[j] })
 	out := []ReadPrecondition{{
-		Name:     DeclaredUpdateExpectedField,
-		Role:     "read-state",
-		Required: contract.Transition == nil,
+		Name: DeclaredUpdateExpectedField,
+		Role: "read-state",
+		// The Host takes a transition with every other item it may change.
+		Required: contract.Transition == nil || len(mutable) != 0 && routeRunsOnHost(world, applicationID, contract),
 		Fields:   mutable,
 	}}
-	if attribute := operationVersionAttribute(world, core.CanonicalID(contract.Target)); attribute != "" {
+	if contract.versionAttribute != "" {
 		out = append(out, ReadPrecondition{
 			Name:      DeclaredUpdateExpectedVersionField,
 			Role:      "read-version",
 			Required:  true,
-			Attribute: attribute,
+			Attribute: contract.versionAttribute,
 		})
 	}
 	return out
-}
-
-// operationVersionAttribute is the mapped version attribute of the target, or
-// empty when the mapping declares none. The API and the UI projections use this
-// one answer for whether an update has a business version.
-func operationVersionAttribute(world ir.World, target core.CanonicalID) core.CanonicalID {
-	for _, mapping := range world.Persistence {
-		if mapping.SemanticData == target && mapping.VersionAttribute != "" {
-			return mapping.VersionAttribute
-		}
-	}
-	return ""
 }
