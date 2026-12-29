@@ -11,7 +11,7 @@ jobs:
     services:
       postgres:
         image: postgres:16
-        env: {POSTGRES_PASSWORD: pg, POSTGRES_DB: tei}
+        env: {POSTGRES_PASSWORD: pg, POSTGRES_DB: tei_fixture}
         ports: ['5432:5432']
         options: >-
           --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
@@ -22,4 +22,5 @@ jobs:
         with: {go-version-file: go.mod}
       - run: go test ./internal/targetgen -count=1 -v -run '^TestZZProbeRangeSearch$'
         env:
-          TEI_TEST_POSTGRES_DSN: postgres://postgres:pg@localhost:5432/tei?sslmode=disable
+          TEI_TEST_POSTGRES_DSN: postgres://postgres:pg@localhost:5432/tei_fixture?sslmode=disable
+          TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
