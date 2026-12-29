@@ -193,3 +193,32 @@ func TestIssuanceVerifyRejectsATamperedRecord(t *testing.T) {
 		t.Fatal("a tampered issuance verified")
 	}
 }
+
+// Handing an old issue over again does not put it back in force, and the moment
+// of issue is compared as an instant, not as the text of a time.
+func TestLatestIgnoresRedeliveryAndReadsTheOffset(t *testing.T) {
+	var chain reportmedia.IssuanceChain
+	add := func(kind reportmedia.IssuanceKind, content, at string, prior *reportmedia.Issuance) reportmedia.Issuance {
+		t.Helper()
+		issuance, err := reportmedia.NewIssuance(kind, "sales.monthly-invoice", "pdf", []byte(content), at, prior)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := chain.Append(issuance); err != nil {
+			t.Fatal(err)
+		}
+		return issuance
+	}
+	inForce := func(want reportmedia.Issuance) {
+		t.Helper()
+		if latest, ok := chain.Latest("pdf"); !ok || latest.ID != want.ID {
+			t.Fatalf("in force = %s at %s, want %s at %s", latest.Kind, latest.IssuedAt, want.Kind, want.IssuedAt)
+		}
+	}
+	// 10:30+09:00 is 01:30Z, half an hour before the revision.
+	first := add(reportmedia.IssuanceInitial, "a", "2026-12-06T10:30:00+09:00", nil)
+	revised := add(reportmedia.IssuanceRevision, "b", "2026-12-06T02:00:00Z", &first)
+	inForce(revised)
+	add(reportmedia.IssuanceRedelivery, "a", "2026-12-06T03:00:00Z", &first)
+	inForce(revised)
+}
