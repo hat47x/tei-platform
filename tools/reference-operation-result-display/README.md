@@ -101,6 +101,11 @@ as an unknown result until it is listed. The generated screen applies the same
 rules and also reads a non-string `status`/`code`/`conflict` as unknown; the
 shared table `testdata/declared_update_answers.json` holds both to them.
 
+The list of refusals that stay rejected on a 5xx is the update route's. The
+generated create route keeps only `ENVIRONMENT_PREREQUISITE_MISMATCH`: a create
+answered `503 TARGET_PERMISSION_UNAVAILABLE` or `503 RECEIPT_UNAVAILABLE` is
+`502 HOST_OUTCOME_UNKNOWN`, the answer it gave before the update listed those two.
+
 One difference is deliberate. A browser may repeat a POST when a reused
 connection closes before the answer, and the page then sees only the second
 answer. So the generated screen keeps the category, but shows the write as
