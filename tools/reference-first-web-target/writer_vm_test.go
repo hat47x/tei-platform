@@ -34,14 +34,15 @@ type vmConfig struct {
 	Identity, Directory, Standby, Witness, Proof string
 }
 type vmState struct {
-	Arrivals     int
-	Sample       uint64
-	Boot         string
-	PID          uint32
-	Generation   int64
-	Ticket, Lost uint64
-	Refused      int
-	Calls        int
+	First, Second, Pair, Direct int
+	Arrivals                    int
+	Sample                      uint64
+	Boot                        string
+	PID                         uint32
+	Generation                  int64
+	Ticket, Lost                uint64
+	Refused                     int
+	Calls                       int
 }
 
 // Run only in the disposable initramfs. Keep exact issuer and app URLs.
@@ -111,19 +112,17 @@ func TestWriterVMGuest(t *testing.T) {
 		var e error
 		handler, e = newAuthorityBrowser(c.Config, c.Origin, c.App, c.Peer, true, &identityObserver{
 			authority: func(pair, direct int) {
-				if pair == 503 || direct == 503 {
-					t.Logf("unavailable identity check pair=%d direct=%d", pair, direct)
-				}
+				w.mu.Lock()
+				state.Pair, state.Direct = pair, direct
 				if pair == 200 && direct == 401 {
-					w.mu.Lock()
 					state.Refused++
-					w.mu.Unlock()
 				}
+				w.mu.Unlock()
 			},
 			retired: func(bool) {}, checked: func(a, b int) {
-				if a == 503 || b == 503 {
-					t.Logf("unavailable member check first=%d second=%d", a, b)
-				}
+				w.mu.Lock()
+				state.First, state.Second = a, b
+				w.mu.Unlock()
 			},
 		}, a)
 		if e != nil {
@@ -333,24 +332,10 @@ func startWriterGuest(t *testing.T, c vmConfig) *vmProbe {
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	t.Cleanup(func() {
-		// Report only bounded numeric diagnostics. Guest logs can contain private data.
-		if t.Failed() {
-			if raw, err := os.ReadFile(v.dir + "/console"); err == nil {
-				for _, line := range strings.Split(string(raw), "\n") {
-					for _, label := range []string{"unavailable identity check pair=", "unavailable member check first="} {
-						if _, rest, ok := strings.Cut(line, label); ok {
-							parts := strings.Fields(rest)
-							if len(parts) == 2 {
-								a, errA := strconv.Atoi(parts[0])
-								_, rhs, found := strings.Cut(parts[1], "=")
-								b, errB := strconv.Atoi(rhs)
-								if found && errA == nil && errB == nil {
-									t.Logf("guest %s%d other=%d", label, a, b)
-								}
-							}
-						}
-					}
-				}
+		// Report only status codes, never guest logs, cookies or credentials.
+		if t.Failed() && c.Upstream == "" {
+			if s, ok := v.read("GET"); ok {
+				t.Logf("last guest checks: first=%d second=%d pair=%d direct=%d", s.First, s.Second, s.Pair, s.Direct)
 			}
 		}
 		// Stop via the private monitor first, including when QEMU has a launcher.

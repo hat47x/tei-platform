@@ -24,7 +24,7 @@ const within = (step, work) => {
     timer = setTimeout(() => { console.error("browser step did not finish: " + step); reject(Error(step + " did not finish")); }, 20000);
   })]).finally(() => clearTimeout(timer));
 };
-const navigate = async (page, destination, user, renewed = false) => {
+const navigate = async (page, destination, user, renewals = 0) => {
   if (input.oidc) assert.equal((await page.context().cookies()).length, 0);
   await page.goto(destination.href, input.vm ? {waitUntil: "domcontentloaded", timeout: 90000} : {});
   if (!input.oidc) return;
@@ -49,7 +49,11 @@ const navigate = async (page, destination, user, renewed = false) => {
     new URL(from.url()).pathname === "/callback");
   assert.equal((await from.response()).status(), 303);
   if (document.status() === 302 || document.status() === 503) {
-    assert.equal(renewed, false, "another refusal immediately after fresh login");
+    // Allow a bounded cold start only before the first successful VM login.
+    // Each refusal discards the browser session. Never repeat a business request.
+    const cold = input.vm && sessions.size === 0 && !device;
+    console.error("Initial document refusal HTTP %d, prior renewals %d", document.status(), renewals);
+    assert.ok(renewals < (cold ? 3 : 1), "another refusal immediately after fresh login");
     if (document.status() === 302) {
       const target = new URL(document.headers().location);
       assert.ok(target.origin === issuer.origin && target.pathname === login.pathname);
@@ -57,7 +61,8 @@ const navigate = async (page, destination, user, renewed = false) => {
     }
     console.error("Fresh sign-in required after initial document GET HTTP %d", document.status());
     await page.context().clearCookies();
-    return navigate(page, destination, user, true);
+    if (cold) await new Promise(resolve => setTimeout(resolve, 2000 * (renewals + 1)));
+    return navigate(page, destination, user, renewals + 1);
   }
   assert.equal(document.status(), 200);
   await page.waitForURL(destination.href);
