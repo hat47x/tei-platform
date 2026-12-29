@@ -232,6 +232,32 @@ func TestSaveUnitRetriesTransientFailure(t *testing.T) {
 	}
 }
 
+// lostAnswer stores the change and then loses the answer.
+type lostAnswer struct{ Transaction }
+
+func (t lostAnswer) Commit(ctx context.Context) error {
+	_ = t.Transaction.Commit(ctx)
+	return errors.New("connection lost")
+}
+
+func TestSaveUnitNeverRepeatsAnUnknownOutcome(t *testing.T) {
+	adapter := &MemoryStoreAdapter{Store: newTestStore()}
+	memory, begun := InMemoryUnitOfWork(adapter), 0
+	lossy := UnitOfWorkTx{Start: func(ctx context.Context) (Transaction, error) {
+		begun++
+		tx, err := memory.Begin(ctx)
+		return lostAnswer{tx}, err
+	}}
+	_, err := NewSaver(WithStore(adapter), WithUnitOfWork(lossy), WithMaxAttempts(3)).Save(context.Background(), &SaveUnit{
+		Application: "order_entry", Pattern: "order_entry.order_record", World: orderLineWorld(),
+		Changes: []EntityChange{{Data: "sales.order", Kind: ChangeKindCreate, Key: "order=ORD-1", Fields: PatchSet{"sales.order.customer": {Value: strp("C1")}}}},
+	})
+	var got *SaveError
+	if !errors.As(err, &got) || !got.EffectUnknown || begun != 1 {
+		t.Fatalf("began %d times, err=%v; want one attempt and an unknown outcome", begun, err)
+	}
+}
+
 func TestSaveUnitOptimisticConflictViaHook(t *testing.T) {
 	store := newTestStore()
 	_ = store.Apply(memoryEffect{Kind: ChangeKindCreate, Data: "sales.order"}, map[string]string{"sales.order.order_id": "ORD-1", "sales.order.status": "open", "_key": "order=ORD-1"})
