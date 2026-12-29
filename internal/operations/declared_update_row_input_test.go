@@ -3,6 +3,7 @@ package operations
 import (
 	"testing"
 
+	"tei/internal/application"
 	"tei/internal/semantic"
 )
 
@@ -48,5 +49,33 @@ func TestARowInputIsReportedAsNotSendableOnTheDeclaredRoute(t *testing.T) {
 				t.Fatalf("operation-form: %d, want %d: %v", got, tc.want, form.Messages)
 			}
 		})
+	}
+}
+
+func TestARowInputIsReportedForADeclaredCreateToo(t *testing.T) {
+	const op = "order_entry.create.sales.order"
+	world := routeBasisOverriddenCreateWorld("/orders/register")
+	// A create reaches the Host only when one record pattern runs it.
+	world.Applications[1].Patterns = append(world.Applications[1].Patterns, application.Pattern{
+		ID: "order_entry.order_record", Kind: application.PatternRecord, Data: "sales.order",
+		Interaction: &application.Interaction{Commands: []application.InteractionCommand{{Capability: "sales.order.register"}}},
+	})
+	api, err := BuildOperationAPI(world, "order_entry", op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form, err := BuildOperationForm(world, "order_entry", op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inAPI, inForm := false, false
+	for _, gap := range api.Unresolved {
+		inAPI = inAPI || gap.Reason == "row-input-not-in-request" && gap.Subject == "order"
+	}
+	for _, message := range form.Messages {
+		inForm = inForm || message.Kind == "row-input-not-in-request"
+	}
+	if !inAPI || !inForm {
+		t.Fatalf("operation-api: %t %v; operation-form: %t %v", inAPI, api.Unresolved, inForm, form.Messages)
 	}
 }

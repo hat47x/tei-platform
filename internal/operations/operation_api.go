@@ -861,13 +861,13 @@ func routeRunsOnHost(world ir.World, applicationID core.CanonicalID, contract Op
 	return err == nil
 }
 
-// rowInputGaps names an input a declared update cannot be sent. The request
-// states attributes only, while the Command requires every input of its
-// Capability, so an input that is the row itself is always missing on the
-// declared route. Other entrances can still run the operation.
+// rowInputGaps names an input a declared create or update cannot be sent. The
+// request states attributes only, so the row itself never arrives: an update
+// is refused for the missing input, and the Host does not start with such a
+// create. Other entrances can still run the operation.
 func rowInputGaps(world ir.World, contract OperationContract) []ProjectionGap {
 	capability, ok := capabilityFor(world, core.CanonicalID(contract.Binding))
-	if contract.Kind != "update" || !ok || capability.Effect == nil {
+	if (contract.Kind != "update" && contract.Kind != "create") || !ok || capability.Effect == nil {
 		return nil
 	}
 	var gaps []ProjectionGap
@@ -876,7 +876,7 @@ func rowInputGaps(world ir.World, contract OperationContract) []ProjectionGap {
 			gaps = append(gaps, ProjectionGap{
 				Subject: string(input.Name),
 				Reason:  "row-input-not-in-request",
-				Detail:  "a request to the declared route cannot carry this row input, so that route refuses every request",
+				Detail:  "a request to the declared route cannot carry this row input, so that route cannot run this operation",
 			})
 		}
 	}

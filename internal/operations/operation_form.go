@@ -285,7 +285,7 @@ func formForContract(world ir.World, applicationID core.CanonicalID, contract Op
 			Message: fmt.Sprintf("%s [%s]", rule.ID, rule.Kind),
 		})
 	}
-	if contract.Kind == "update" && routeRunsOnHost(world, applicationID, contract) {
+	if routeRunsOnHost(world, applicationID, contract) {
 		for _, gap := range rowInputGaps(world, contract) {
 			out.Messages = append(out.Messages, FormMessage{
 				Rule:    core.CanonicalID(contract.Binding),
