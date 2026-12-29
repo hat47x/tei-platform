@@ -179,7 +179,7 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 	if err != nil {
 		return DialogueChannel{}, err
 	}
-	form := formForContract(world, contract)
+	form := formForContract(world, applicationID, contract)
 	out := DialogueChannel{
 		SchemaVersion:     DialogueChannelSchemaVersion,
 		Effect:            dialogueChannelEffectRO,
@@ -232,7 +232,7 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 	out.Projections = dialogueProjections(out,
 		dialogueViewPatterns(world, applicationID, core.CanonicalID(form.Target)),
 		capabilityHasCommandPattern(world, applicationID, out.Binding),
-		httpBindingForCapability(world, out.Binding, routeBasis(contract.Basis, contract.OverriddenBy)),
+		httpBindingForCapability(world, applicationID, out.Binding, routeBasis(contract.Basis, contract.OverriddenBy)),
 		capabilityRunsTransition(world, out.Binding))
 	return out, nil
 }
