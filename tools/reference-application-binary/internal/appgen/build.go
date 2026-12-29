@@ -15,7 +15,8 @@ import (
 // generated modules when several builds in one process share it. When it is
 // empty (the default), each generated module keeps its caches inside its own
 // source directory, so the caller's cleanup of that directory removes them.
-// When it is set, the caller owns this directory and its cleanup; only tests
+// When it is set it must be an absolute path (Go rejects a relative cache), and
+// the caller owns this directory and its cleanup; only tests
 // that run for the lifetime of one process set it (see TestMain).
 const SharedBuildCacheEnv = "TEI_APPGEN_SHARED_BUILD_CACHE"
 
@@ -46,6 +47,9 @@ func BuildModule(sourceDir, outputPath, platform string) (*BuildResult, error) {
 	goTmp := filepath.Join(sourceDir, ".gotmp")
 	goModCache := filepath.Join(sourceDir, ".gomodcache")
 	if sharedRoot := os.Getenv(SharedBuildCacheEnv); sharedRoot != "" {
+		if !filepath.IsAbs(sharedRoot) {
+			return nil, fmt.Errorf("%s must be an absolute path: %q", SharedBuildCacheEnv, sharedRoot)
+		}
 		goCache = filepath.Join(sharedRoot, "gocache")
 		goModCache = filepath.Join(sharedRoot, "gomodcache")
 	}

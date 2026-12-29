@@ -36,14 +36,22 @@ func TestBuildModuleKeepsItsCacheWhereItsCallerSays(t *testing.T) {
 			if _, err := BuildModule(dir, out, ""); (err != nil) != fails {
 				t.Fatalf("shared %q, want failure %v: %v", shared, fails, err)
 			}
-			own := there(filepath.Join(dir, ".gocache"))
-			if own != (shared == "") {
-				t.Fatalf("shared %q: a cache under sourceDir is %v", shared, own)
-			}
-			if shared != "" && !there(filepath.Join(shared, "gocache")) {
-				t.Fatalf("no cache under %s", shared)
+			for _, cache := range []string{"gocache", "gomodcache"} {
+				own := there(filepath.Join(dir, "."+cache))
+				if own != (shared == "") {
+					t.Fatalf("shared %q: .%s under sourceDir is %v", shared, cache, own)
+				}
+				if shared != "" && !there(filepath.Join(shared, cache)) {
+					t.Fatalf("no %s under %s", cache, shared)
+				}
 			}
 		}
+	}
+	// A relative directory is refused before anything is created.
+	t.Chdir(t.TempDir())
+	t.Setenv(SharedBuildCacheEnv, "cache")
+	if _, err := BuildModule(module("package main\n\nfunc main() {}\n"), out, ""); err == nil || there("cache") {
+		t.Fatalf("relative shared directory: error %v, created %v", err, there("cache"))
 	}
 	left, err := os.ReadDir(tmp)
 	if err != nil {
