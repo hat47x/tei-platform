@@ -2485,8 +2485,10 @@ func checkWriterRelease(t *testing.T, p *writerProbe) {
 
 	// The same record is refused by the COMMIT itself. The Host cannot tell
 	// whether that landed, so the attempt stays and cannot be given up.
+	// 40003 does not say whether the commit happened. A refusal that names its
+	// SQLSTATE (the plain raise is P0001) is answered as rejected (#8350).
 	at("commit failure ready", "90", "11", 10)
-	if _, err := p.selectedDB.Exec(`create function public.refuse_commit() returns trigger language plpgsql as $$ begin raise exception 'refused at commit'; end $$;
+	if _, err := p.selectedDB.Exec(`create function public.refuse_commit() returns trigger language plpgsql as $$ begin raise exception 'refused at commit' using errcode = '40003'; end $$;
 create constraint trigger refuse_commit after insert on public.tei_update_receipts deferrable initially deferred for each row execute function public.refuse_commit()`); err != nil {
 		t.Fatal(err)
 	}
