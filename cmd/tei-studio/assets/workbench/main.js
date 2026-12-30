@@ -19601,6 +19601,7 @@ var commandContext = 0;
 var requiredPreviewContext = null;
 var saveClient = null;
 var reviewedChange = null;
+var acceptInFlight = false;
 var unknownAccept = null;
 function currentRequiredContext() {
   const current = requiredPreviewContext;
@@ -19613,6 +19614,10 @@ function clearRequiredReview() {
   const review = element("required-review");
   review.hidden = true;
   review.textContent = "";
+}
+function syncAcceptButton() {
+  const change = reviewedChange?.change;
+  element("accept-required").disabled = !change || !change.acceptable || change.writerGrant !== "granted" || acceptInFlight || unknownAccept !== null;
 }
 function showSaveStatus(text, state) {
   const status = element("required-save-status");
@@ -19649,8 +19654,12 @@ async function reviewRequired() {
 
 ${change.reviewText}`;
   review.hidden = false;
+  syncAcceptButton();
+  if (acceptInFlight) {
+    showSaveStatus("Review\u3092\u8868\u793A\u3057\u3066\u3044\u307E\u3059\u3002\u524D\u306E\u4FDD\u5B58\u306E\u8FD4\u4E8B\u3092\u5F85\u3063\u3066\u3044\u307E\u3059\u3002", "pending");
+    return;
+  }
   const ready = change.acceptable && change.writerGrant === "granted" && !unknownAccept;
-  element("accept-required").disabled = !ready;
   showSaveStatus(ready ? "Review\u3092\u8868\u793A\u3057\u3066\u3044\u307E\u3059\u3002\u5185\u5BB9\u3092\u78BA\u8A8D\u3057\u3066\u300C\u53D7\u7406\u3057\u3066\u4FDD\u5B58\u300D\u3092\u62BC\u3059\u3068\u3001\u5143\u306E\u5B9A\u7FA9\u8CC7\u7523\u3078\u4FDD\u5B58\u3057\u307E\u3059\u3002" : "\u3053\u306EReview\u306F\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\uFF08\u53D7\u7406\u4E0D\u53EF\u3001\u66F8\u8FBC\u8A31\u53EF\u306A\u3057\u3001\u307E\u305F\u306F\u7D50\u679C\u4E0D\u660E\u306E\u4FDD\u5B58\u304C\u3042\u308A\u307E\u3059\uFF09\u3002", ready ? "reviewed" : "refused");
 }
 function showAccepted(result) {
@@ -19668,22 +19677,25 @@ function showAccepted(result) {
 }
 async function acceptRequired() {
   const reviewed = reviewedChange;
-  if (!reviewed || !saveClient || unknownAccept) return;
+  if (!reviewed || !saveClient || unknownAccept || acceptInFlight) return;
   element("accept-required").disabled = true;
   showSaveStatus("Shared Acceptance\u3067\u53D7\u7406\u3057\u3066\u3044\u307E\u3059\u3002", "pending");
   const { workspaceId, candidateFingerprint, reviewFingerprint } = reviewed.change;
+  acceptInFlight = true;
   const reply = await saveClient.accept(workspaceId, candidateFingerprint, reviewFingerprint);
+  acceptInFlight = false;
   if (reviewedChange === reviewed) reviewedChange = null;
   if (reply.ok && reply.value?.state === "accepted" && reply.value.saved) {
     showAccepted(reply.value);
-    await loadWorkspace();
+    if (workspace.value === workspaceId) await loadWorkspace();
+    else syncAcceptButton();
     return;
   }
   if (reply.failure?.effectUnknown || reply.failure?.retryable === "lookup_first") {
     unknownAccept = { workspaceID: workspaceId, candidateFingerprint };
     element("lookup-required").hidden = false;
-    element("accept-required").disabled = true;
   }
+  syncAcceptButton();
   showSaveStatus((unknownAccept ? "\u4FDD\u5B58\u3067\u304D\u305F\u304B\u5206\u304B\u308A\u307E\u305B\u3093\uFF1A" : "\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\uFF1A") + describeFailure(reply.failure), unknownAccept ? "unknown" : "refused");
 }
 async function lookupRequired() {

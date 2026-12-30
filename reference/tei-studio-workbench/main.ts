@@ -89,6 +89,7 @@ let requiredPreviewContext: RequiredPreviewContext | null = null;
 // the fingerprints the Host returned, and the context they were made in.
 let saveClient: ReturnType<typeof createSourceSaveClient> | null = null;
 let reviewedChange: { context: RequiredPreviewContext; change: RequiredCellChange } | null = null;
+let acceptInFlight = false;
 // An Accept whose outcome is unknown survives a workspace switch: the only
 // allowed next step is to look it up, never to send it again.
 let unknownAccept: { workspaceID: string; candidateFingerprint: string } | null = null;
@@ -107,6 +108,12 @@ function clearRequiredReview() {
   const review = element<HTMLElement>("required-review");
   review.hidden = true;
   review.textContent = "";
+}
+// Accept is offered only for a Review on screen, and never while a save waits for its answer.
+function syncAcceptButton() {
+  const change = reviewedChange?.change;
+  element<HTMLButtonElement>("accept-required").disabled =
+    !change || !change.acceptable || change.writerGrant !== "granted" || acceptInFlight || unknownAccept !== null;
 }
 function showSaveStatus(text: string, state: string) {
   const status = element("required-save-status");
@@ -142,8 +149,12 @@ async function reviewRequired() {
     `${change.sourcePath}: ${change.before} → ${change.after}（Provider ${change.providerId}）\n` +
     `書込許可: ${change.writerGrant}\n\n${change.reviewText}`;
   review.hidden = false;
+  syncAcceptButton();
+  if (acceptInFlight) {
+    showSaveStatus("Reviewを表示しています。前の保存の返事を待っています。", "pending");
+    return;
+  }
   const ready = change.acceptable && change.writerGrant === "granted" && !unknownAccept;
-  element<HTMLButtonElement>("accept-required").disabled = !ready;
   showSaveStatus(ready
     ? "Reviewを表示しています。内容を確認して「受理して保存」を押すと、元の定義資産へ保存します。"
     : "このReviewは保存できません（受理不可、書込許可なし、または結果不明の保存があります）。", ready ? "reviewed" : "refused");
@@ -164,24 +175,28 @@ function showAccepted(result: RequiredCellAcceptance) {
 }
 async function acceptRequired() {
   const reviewed = reviewedChange;
-  if (!reviewed || !saveClient || unknownAccept) return;
+  if (!reviewed || !saveClient || unknownAccept || acceptInFlight) return;
   element<HTMLButtonElement>("accept-required").disabled = true;
   showSaveStatus("Shared Acceptanceで受理しています。", "pending");
   const { workspaceId, candidateFingerprint, reviewFingerprint } = reviewed.change;
+  acceptInFlight = true;
   const reply = await saveClient.accept(workspaceId, candidateFingerprint, reviewFingerprint);
+  acceptInFlight = false;
   // The user may have asked for another Review while the save ran; keep that one.
   if (reviewedChange === reviewed) reviewedChange = null;
   if (reply.ok && reply.value?.state === "accepted" && reply.value.saved) {
     showAccepted(reply.value);
-    // The World changed; every projection of the old one is stale.
-    await loadWorkspace();
+    // The World changed; every projection of the old one is stale. Another
+    // Workspace chosen meanwhile is left as it is.
+    if (workspace.value === workspaceId) await loadWorkspace();
+    else syncAcceptButton();
     return;
   }
   if (reply.failure?.effectUnknown || reply.failure?.retryable === "lookup_first") {
     unknownAccept = { workspaceID: workspaceId, candidateFingerprint };
     element("lookup-required").hidden = false;
-    element<HTMLButtonElement>("accept-required").disabled = true;
   }
+  syncAcceptButton();
   showSaveStatus((unknownAccept ? "保存できたか分かりません：" : "保存できません：") + describeFailure(reply.failure), unknownAccept ? "unknown" : "refused");
 }
 async function lookupRequired() {
