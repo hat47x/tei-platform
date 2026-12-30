@@ -204,7 +204,7 @@ export TEI_VIEW_PG_CONFIRM_ISOLATED=tei_regulation_governance_e2e
 go test -count=1 -v -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI$' ./cmd/tei
 ```
 
-この試験は、header-detail の Contract Query のSQLが導いた6つの真偽値を用いて、
+この試験は、header-detail の Contract Query のSQLが導いた4つの真偽値と、決定表の規則が導いた2つの真偽値を用いて、
 行別規則と `governance.regulation_applies`・`governance.exception_coverage` の
 行・答えを独立Expectedと照合します。CIは
 `tei-regulation-governance-postgres-ci.yml` が同じDB名で実行し、SKIPを拒否します。

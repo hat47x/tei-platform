@@ -37,8 +37,9 @@ func prepared(t *testing.T, build func(exceptionRecord, uint64) (effectRequest, 
 // revoke capabilities through the product's command boundary and its
 // effect-commit boundary against a real, disposable PostgreSQL.
 //
-// The expected answers are written from the example's declarations (the seven
-// exception rules and the two effect rules) and from the fixture's owner
+// The expected answers are written from the example's declarations (the
+// exception rules a grant or a revocation is checked against, and the two
+// effect rules) and from the fixture's owner
 // contract, not from the implementation's reports alone. A missing DSN skips
 // this test; the workflow that runs it rejects a skip that names the DSN.
 func TestRegulationGovernanceEffectAgainstRealPostgres(t *testing.T) {

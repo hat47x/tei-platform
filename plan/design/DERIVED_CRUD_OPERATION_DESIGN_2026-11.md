@@ -152,7 +152,7 @@ sequenceDiagram
 
   要求には、**変えない項目も含めて、変えられる項目をすべて入れる**。Commandは、Capabilityが宣言した入力をすべて求めるためである。公開文書（`operation-api`）も、その項目と、`expected` の中の同じ項目を必須と書く。2項目のうち片方だけ読んだ値が違う時も、両方書かない。成功した要求をもう一度送ると、版が進んでいるので `row-version` で断る。生成したアプリから実PostgreSQLまでを、`TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp` の `a refusal says why and writes nothing` が、この表から手で書いた期待値で確かめる。
 
-  状態を変える操作が、ほかの項目も変えられる時（承認と同時に受注日を直すなど）も、その項目は同じ決まりに従う。**状態は、新しい値も読んだ値も要求に入れない。** 移る前と後の状態は宣言から決まるためで、入れた要求は400 `INVALID_REQUEST` で断る。移る前の状態でない行は、版が合っていても `expected-state` で断る。`TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp` の `an approval that also changes the day` で確かめる。
+  状態を変える操作が、ほかの項目も変えられる時（承認と同時に受注日を直すなど）も、その項目は同じ決まりに従う。**状態は、新しい値も読んだ値も要求に入れない。** 移る前と後の状態は宣言から決まるためである。新しい値を入れた要求は、生成したアプリが400 `INVALID_REQUEST` で断る（Hostへ直接送った時は、宣言した移り先と違う値だけを422 `TRANSITION_TARGET_FIXED` で断る）。`expected` に読んだ値を入れた要求は、Hostが422 `TRANSITION_SOURCE_MISMATCH` で断る。移る前の状態でない行は、版が合っていても `expected-state` で断る。`TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp` の `an approval that also changes the day` で確かめる。Hostの二つの422は `TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG` で確かめる。
 
   **答えは、行に何が起きたかだけを返す。書いた後の行は返さない。** 経路を宣言し、TEIのHostが受ける作成と更新は、公開文書（`operation-api`）の応答も同じ形で書く。
 
@@ -249,7 +249,7 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | 保存した | 1行の確定まで終わった | 1行増える | なし | 200 `applied` |
 | 保存していない | 必須・キー・値の形が合わない | 変わらない | 項目を直して、もう一度押す | 送る前に画面で止める。または `INVALID_REQUEST`・`KEY_INCOMPLETE`・`INVALID_COMMAND_INPUT` |
-| 受け付けられなかった | 対象の権限がない、対象の権限を確かめられない、同じキーの行がある | この要求では増えない | 保存済みかを確かめてから決める | `COMMAND_UNAUTHORIZED`・`TARGET_PERMISSION_UNAVAILABLE`・`COMMAND_BUSINESS_DENIED` など |
+| 受け付けられなかった | 対象の権限がない、対象の権限を確かめられない、同じキーの行がある、行を追加するときにDBのほかの制約（外部キー、`NOT NULL`、`CHECK`）に反した | この要求では増えない | 保存済みかを確かめてから決める | `COMMAND_UNAUTHORIZED`・`TARGET_PERMISSION_UNAVAILABLE`・`COMMAND_BUSINESS_DENIED` など |
 | 分からない | 応答が届かない、確定の成否が不明、理由を特定できない失敗、**画面が知らない拒否コード**。入口で断った時（セッション切れ・合言葉の不一致・操作の権限なし）も、今はここに入る | 不明（入口で断った時は変わらない） | 送り直さず、保存済みかを確かめる | `COMMAND_EFFECT_UNKNOWN`・`COMMAND_EXECUTION_FAILED`・`TIMEOUT`、応答なし、JSONでない401・403・503 |
 
 「受け付けられなかった」と答えるのは、書く前に断ったと分かっているコードだけである。どのコードがそうかは、[共通の分類](../../tools/reference-operation-result-display/README.md)を正本とし、画面の一覧がそれと食い違わないことを `TestTheEntryPageRefusesOnlyWhatIsAnsweredBeforeAWrite` で確かめる。後からコードが増えても、一覧に足すまでは「分からない」と答える。
@@ -282,8 +282,8 @@ sequenceDiagram
 | 権限の規則が断った | 受け付けられなかった | 操作と、対象のデータの種類。誰が送ったかと、入れた番号は残らない |
 | 権限が、保存の前か取引の中で取り消されていた | 受け付けられなかった | Hostの確認が断ったこと |
 | 権限を確かめられない | 受け付けられなかった | エラーの分類 |
-| 同じキーの行がある | 受け付けられなかった | 拒否コードと `SQLSTATE 23505`。どの番号かは残さない |
-| 確定の成否が不明、またはDBがほかの理由で断った | 分からない | 拒否コードと、一覧にあるSQLSTATEかエラーの分類 |
+| 同じキーの行がある、または行を追加するときに、DBのほかの制約（外部キー、`NOT NULL`、`CHECK`）に反した | 受け付けられなかった | 拒否コードと、一覧にあるSQLSTATE（同じキーなら `23505`）。どの番号かは残さない |
+| 確定の成否が不明、またはDBが制約以外の理由で断った | 分からない | 拒否コードと、一覧にあるSQLSTATEかエラーの分類 |
 
 ログの見出しは更新と共通の `declared update` で、作成かどうかは見出しでは分からない。
 

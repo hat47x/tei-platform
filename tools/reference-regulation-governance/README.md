@@ -50,15 +50,15 @@ go run ./tools/reference-regulation-governance/cmd/tei-regulation-governance \
 - `governance.change_reverify` — 変更の種別から、次に何を確かめ直すかを返す
 
 `preflight` はさらに、モデルが次の規則を宣言していることを要求します
-（`governance.exception.valid_to_is_stated` ほか7件）。規則の一覧は
+（`governance.exception.valid_to_is_stated` ほか8件）。規則の一覧は
 `RequiredRules` にあり、`tei validate` が例とともに読む規則と同じIDです。
 
 参照実装が導出する事実は次の三つ組です。
 
 | 事実 | 参照実装が読むもの | 不明にする条件 |
 | --- | --- | --- |
-| 期間内か | `asOf` と規程・例外の日付 | 始まりの日付が無い |
-| 例外が承認済みか | 承認日が開始以前・承認者・承認role・失効が承認以降 | 承認roleや開始日が無い |
+| 期間内か | `asOf` と規程・例外の日付 | 始まりの日付が無い。例外では終了日が無いときも（もう片方の日付で期間外と決まる場合を除く） |
+| 例外が承認済みか | 申請者・承認者（別人か）・承認role（統制の要求roleと一致するか）・承認日が開始日と `asOf` 以前か・失効日が無いか `asOf` より後か | 承認roleや開始日が無い |
 | 例外の範囲が一致するか | 例外の `scopeRef` と記録の `scopeRef` | どちらかが空 |
 
 **不明は「覆う」でも「義務が残る」でもありません。** 事実のどれかが読めないとき、
@@ -165,7 +165,7 @@ binding を `unknown` として返します。`deny` があるときは `deny` �
 
 例外の付与と失効は、モデルの `command` Pattern を、製品の `command.Invoker` と
 effect-commit 境界（`internal/security/effectcommit` とそのPostgreSQL Provider）で
-実行する受入です。fixtureのOwnerルーチンが、7つの例外規則と2つの効果規則を
+実行する受入です。fixtureのOwnerルーチンが、例外規則のうち付与・失効で確かめるものと、2つの効果規則を
 同じ取引の中で適用します。
 
 ```bash

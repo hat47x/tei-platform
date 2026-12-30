@@ -81,12 +81,12 @@ other lookup answer leaves the outcome unknown).
 | `status=unknown`, including `COMMAND_EFFECT_UNKNOWN` and `HOST_OUTCOME_UNKNOWN` | `Uncertain` | `outcome-unknown`; no operation ID or usable lookup entry exists in this answer, so `lookup-unavailable` and no resend |
 | unrecognized status, or `applied` with a rejection field | `Uncertain` | stays unknown; never guessed successful |
 
-`COMMAND_BUSINESS_DENIED` and `UNDECLARED_COMMAND_EFFECT` are existing codes
-in the command failure vocabulary. The adapter recognises them for the review
-of #8350; that recognition does not make the Invoker emit either one. Raw
-storage codes such as `RECORD_MISSING` and `SAVE_PG_KEY_NOT_UNIQUE` stay
-unknown at this boundary until the producer normalises a proven refusal under
-the agreed command contract.
+The Invoker answers `COMMAND_BUSINESS_DENIED` for a save refused for the stored
+state, other than a conflict (`COMMAND_RESOURCE_CONFLICT`), when it can prove
+that nothing was written, and `UNDECLARED_COMMAND_EFFECT`
+when the executor cannot do what the capability declares. A raw storage code
+such as `RECORD_MISSING` or `SAVE_PG_KEY_NOT_UNIQUE` that still reaches this
+boundary stays unknown.
 
 For an unknown or failed result without a usable lookup entry, the next action
 also says that a re-read showing the expected value is not evidence that this
