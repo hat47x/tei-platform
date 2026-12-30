@@ -13,12 +13,22 @@ jobs:
       - shell: bash
         run: |
           set +e
+          go build -o /tmp/base ./cmd/tei
           R=origin/review/02-7154-20261224
-          git show $R:outcome/model.go > internal/threeelement/model.go
-          git show $R:outcome/r5844_test.go > internal/threeelement/r5844_test.go
-          echo "count gofmt [$(gofmt -l internal/threeelement)]"
-          go test -count=1 -v -run '^TestReview5844' ./internal/threeelement >/tmp/t 2>&1; echo "count TEST exit=$?"
-          grep -E 'SAYS|FAIL' /tmp/t | sed 's/^ */count /' | cut -c1-400
-          rm internal/threeelement/r5844_test.go
-          go test -count=1 ./internal/threeelement/... ./cmd/tei >/tmp/g 2>&1; echo "count GOTEST exit=$?"
-          grep -E '^(ok|FAIL|--- FAIL)|_test.go:[0-9]+' /tmp/g | head -40 | sed 's/^ */count /' | cut -c1-400
+          git show $R:outcome/trace_workspace.go > internal/operations/trace_workspace.go
+          git show $R:outcome/projection.go > internal/modelref/derivedbridge/projection.go
+          echo "count gofmt [$(gofmt -l internal/operations internal/modelref)]"
+          go build -o /tmp/new ./cmd/tei; echo "count BUILD $?"
+          t() { b=$1; w=$2; k=$3; i=$4; $b trace -workspace $w -scope semantic -subject-kind $k -subject-id $i -mode full -direction both >/tmp/o 2>&1; echo "count $(basename $b) $w $k $i exit=$? $(jq -c '{total, fp:(.snapshotFingerprint//null|tostring|.[0:16]), rel:([..|objects|select(has("from") and has("to"))|.relation]|group_by(.)|map({(.[0]):length})|add)}' /tmp/o 2>/dev/null || head -c 300 /tmp/o)"; }
+          G=examples/regulation-governance; W=examples/shop-catalog
+          q() { $1 trace -workspace $2 -scope semantic -subject-kind $3 -subject-id $4 -mode full -direction both >/tmp/o 2>&1; }
+          for b in /tmp/base /tmp/new; do
+            q $b $W semantic-data shop.order; echo "count $(basename $b) SHOP $(jq -r .snapshotFingerprint /tmp/o) $(sha256sum < /tmp/o | cut -c1-16)"
+            q $b $G semantic-validation governance.exception.valid_to_is_stated; echo "count $(basename $b) REG $(jq -r .snapshotFingerprint /tmp/o)"
+          done
+          q /tmp/new $G semantic-operator governance.exception_coverage; echo "count KEYS $(jq -c 'keys' /tmp/o)"; echo "count NODE $(jq -c '[..|objects|select(.status? != null)]|group_by(.status+(.reason//""))|map({s:.[0].status,r:.[0].reason,n:length})' /tmp/o)"
+          run() { rm -rf /tmp/w; cp -r $G /tmp/w; /tmp/$1 rename-plan -workspace /tmp/w -subject-kind semantic-validation -subject-id governance.exception.approved_on_is_stated -new-name governance.exception.approved_on_present $2 >/tmp/r 2>&1; echo "count $1 RENAME $2 exit=$? $(jq -c '{ok, error:.error.message, edits:[..|objects|.path? // empty]|group_by(.)|map({(.[0]):length})|add}' /tmp/r)"; }
+          run base ""
+          run base -apply
+          /tmp/base validate -workspace /tmp/w >/tmp/v 2>&1; echo "count VALIDATE exit=$? $(grep -v 'DECISION_UNPROVED' /tmp/v | head -c 500 | tr '\n' ' ')"
+          grep -rn 'approved_on_is_stated' /tmp/w | cut -c1-120 | sed 's/^/count LEFT /'
