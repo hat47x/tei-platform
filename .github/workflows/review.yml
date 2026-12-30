@@ -2,21 +2,18 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  basis:
+  rollback:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "f59a64b2709426fb2d82a3e911fbaab5216a0566", fetch-depth: 0}
+        with: {ref: "16c96b13966d6655ab5fbab85d5e81d37a5934fc", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          R=origin/review/02-7154-20261224
-          git show $R:outcome/confirmation.go > tools/sharedacceptance/confirmation.go
-          git show $R:outcome/basis_table_test.go > tools/sharedacceptance/basis_table_test.go
-          echo "count gofmt [$(gofmt -l tools/sharedacceptance)]"
-          go vet ./tools/sharedacceptance; echo "count vet exit=$?"
-          go test -count=1 -timeout 20m ./tools/sharedacceptance >/tmp/g 2>&1; echo "count exit=$?"
-          grep -E '^(ok|FAIL|--- FAIL)|_test.go:[0-9]+' /tmp/g | head -30 | sed 's/^ */count /' | cut -c1-600
+          D=tools/reference-application-binary
+          git show origin/review/02-7154-20261224:outcome/r6076_test.go > $D/r6076_test.go
+          (cd $D && go test -count=1 -v -run '^TestReview6076' .) >/tmp/t 2>&1; echo "count TEST exit=$?"
+          grep -E 'SAYS|FAIL|_test.go' /tmp/t | sed 's/^ */count /' | cut -c1-700
