@@ -171,8 +171,8 @@ func TestFullChainMergeToAcceptance(t *testing.T) {
 	}
 }
 
-// An open conflict stops the chain before map-resolution: the resolution has
-// no candidate to map, so nothing reaches the acceptance entrance.
+// An open conflict stops the chain at map-resolution: the mapping refuses it and
+// builds no candidate, so nothing reaches the acceptance entrance.
 func TestFullChainOpenConflictStopsBeforeAcceptance(t *testing.T) {
 	base := fullChainModel(mappingData("sales.order", "Order"))
 	ours := fullChainModel(mappingData("sales.order", "Order (ours)"))
@@ -200,8 +200,8 @@ func TestFullChainOpenConflictStopsBeforeAcceptance(t *testing.T) {
 		t.Fatalf("unresolved = %+v, want 1", resolution.Unresolved)
 	}
 
-	// The mapping would refuse: base has the conflicted identity, resolved does
-	// not, so the diff sees a Data removal (no operation).
+	// The mapping refuses because the conflict is still open. It does not reach
+	// the diff.
 	decl := ResolutionDeclaration{
 		ID:                "cand-blocked",
 		Intent:            "未解決競合で止まる",

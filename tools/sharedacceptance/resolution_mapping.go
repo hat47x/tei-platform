@@ -20,7 +20,8 @@ import (
 //   - ① the Delta is built by comparing the base and the resolved model per
 //     identifier. The acceptance boundary's Operation has 14 kinds, so
 //     Function/Business/CRUD/cross-reference changes and Data removals have no
-//     operation. If ANY diff is inexpressible, NO candidate is built and the
+//     operation. If ANY diff is inexpressible or ANY
+//     conflict is left open, NO candidate is built and the
 //     inexpressible identifiers are returned with reasons -- a partial
 //     candidate would let a fraction of the agreed change be accepted.
 //   - ② the caller declares the correspondence explicitly (workspace revision,
@@ -115,17 +116,20 @@ type ResolutionDeclaration struct {
 	Origin Origin `json:"origin,omitempty"`
 }
 
-// InexpressibleDiff is one identifier whose base→resolved change has no
-// operation in the acceptance boundary's closed vocabulary.
+// InexpressibleDiff identifies an unresolved conflict or a base→resolved
+// change that has no operation in the acceptance boundary's closed vocabulary.
 type InexpressibleDiff struct {
 	Category string `json:"category"`
 	ID       string `json:"id"`
 	Reason   string `json:"reason"`
 }
 
-// The closed reasons a diff can be inexpressible. Each names what is missing,
-// so lifting one later is a deliberate extension of the operation vocabulary.
+// The closed reasons no candidate is built. Except for conflict-left-open, which
+// a review settles, each names what is missing, so lifting one later is a
+// deliberate extension of the operation vocabulary.
 const (
+	// InexpressibleReasonConflictLeftOpen: the review has not settled the conflict.
+	InexpressibleReasonConflictLeftOpen = "conflict-left-open"
 	// InexpressibleReasonDataRemoval: the 14 operations cannot delete a Data.
 	InexpressibleReasonDataRemoval = "data-removal-has-no-operation"
 	// InexpressibleReasonCategoryNoOperation: the category has no operation.
@@ -160,9 +164,9 @@ const (
 // MapResolutionToCandidate builds an acceptance candidate from a resolved
 // three-element merge, following the Owner decisions ①②③.
 //
-// It returns (candidate, nil inexpressible, nil error) when every diff was
-// expressible, and (zero candidate, the inexpressible list, nil error) when any
-// diff was not -- never a partial candidate. An error means the inputs were
+// It returns (candidate, nil inexpressible, nil error) when no conflict was left
+// open and every diff was expressible, and (zero candidate, the inexpressible
+// list, nil error) otherwise -- never a partial candidate. An error means the inputs were
 // malformed: a bad declaration, a base fingerprint that does not match the
 // proposal, or a resolved model the resolution did not produce.
 func MapResolutionToCandidate(
@@ -200,6 +204,19 @@ func MapResolutionToCandidate(
 	if threeelement.ModelFingerprint(resolved) != threeelement.ModelFingerprint(resolution.Resolved) {
 		return Candidate{}, nil, fmt.Errorf(
 			"the resolved model is not the one the resolution produced: the mapping does not apply a resolution to a different model")
+	}
+
+	// An open conflict need not appear in the diff (e.g. add-add or a
+	// header retaining its base value). Refuse it before mapping any changes.
+	if len(resolution.Unresolved) != 0 {
+		inexpressible := make([]InexpressibleDiff, 0, len(resolution.Unresolved))
+		for _, conflict := range resolution.Unresolved {
+			inexpressible = append(inexpressible, InexpressibleDiff{
+				Category: conflict.Category, ID: conflict.ID, Reason: InexpressibleReasonConflictLeftOpen,
+			})
+		}
+		sortInexpressible(inexpressible)
+		return Candidate{}, inexpressible, nil
 	}
 
 	diff := threeelement.DiffModels(base, resolved)
