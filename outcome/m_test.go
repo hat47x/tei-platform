@@ -1,0 +1,224 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func writeMeasurementFixture(t *testing.T) (string, string) {
+	t.Helper()
+	root := t.TempDir()
+	writeDBRealizationFixture(t, filepath.Join(root, "tei.workspace.yaml"), "workspace: fixture\nformatVersion: 1\nsources:\n  - databases\n")
+	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "database.tei"), `database master_data {
+    kind relational
+    ownership external-observed
+}
+`)
+	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "contracts", "customer.tei"), `contract master_data.customer v1.0 {
+    query find_by_id {
+        input id type customer.customer_id
+        result customer.customer zero-or-one
+    }
+}
+`)
+	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "query-realizations", "find-by-id.tei"), `contract-query-sql-realization {
+    database master_data
+    contract master_data.customer
+    query find_by_id
+    sql postgres {
+        SELECT customer_id FROM customer WHERE customer_id = :customer_id
+    }
+    input id -> customer_id
+    result {
+        column customer_id -> customer.customer.customer_id
+    }
+}
+`)
+	measurementPath := filepath.Join(root, "measurement.json")
+	writeDBRealizationFixture(t, measurementPath, `{
+  "schemaVersion": "tei.db-realization.measurement/v0",
+  "effect": "declared-observation",
+  "database": "master_data",
+  "contract": "master_data.customer",
+  "query": "find_by_id",
+  "provider": "postgres",
+  "form": "native-sql",
+  "datasetDigest": "sha256:dataset-one",
+  "workloadDigest": "sha256:workload-one",
+  "expectedDigest": "sha256:expected-one",
+  "sampleCount": 200,
+  "p50Microseconds": 850,
+  "p95Microseconds": 1400,
+  "measuredAt": "2026-12-09T03:00:00Z",
+  "host": "ci-postgres-16"
+}`)
+	return root, measurementPath
+}
+
+// TestDBRealizationPlanCommandAttachesAMeasurementByItsFullIdentity checks the
+// -measurement input end to end: a declared observation is read, attached to the
+// candidate with the same target/provider/form, and reported without averaging.
+// The expected numbers are the ones written in the measurement file.
+func TestDBRealizationPlanCommandAttachesAMeasurementByItsFullIdentity(t *testing.T) {
+	root, measurementPath := writeMeasurementFixture(t)
+
+	outPath := filepath.Join(root, "plan.json")
+	if err := runDBRealizationPlanCommand(root, "", "", "", []string{measurementPath}, outPath); err != nil {
+		t.Fatalf("db-realization-plan with a measurement failed: %v", err)
+	}
+	encoded, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("the projection file was not written: %v", err)
+	}
+	var surface struct {
+		Declarations struct {
+			Measurements int `json:"measurements"`
+		} `json:"declarations"`
+		Plans []struct {
+			Status     string `json:"status"`
+			Candidates []struct {
+				Form        string `json:"form"`
+				Performance *struct {
+					Measured     bool `json:"measured"`
+					Measurements []struct {
+						DatasetDigest   string `json:"datasetDigest"`
+						P50Microseconds int64  `json:"p50Microseconds"`
+						P95Microseconds int64  `json:"p95Microseconds"`
+					} `json:"measurements"`
+					Reason string `json:"reason"`
+				} `json:"performance"`
+			} `json:"candidates"`
+		} `json:"plans"`
+		UnmatchedMeasurements []any    `json:"unmatchedMeasurements"`
+		AuthorityLimits       []string `json:"authorityLimits"`
+	}
+	if err := json.Unmarshal(encoded, &surface); err != nil {
+		t.Fatalf("the projection is not valid JSON: %v", err)
+	}
+	if surface.Declarations.Measurements != 1 {
+		t.Fatalf("measurement declaration count changed: %d", surface.Declarations.Measurements)
+	}
+	if len(surface.UnmatchedMeasurements) != 0 {
+		t.Fatalf("the matching measurement was reported unmatched: %#v", surface.UnmatchedMeasurements)
+	}
+	if len(surface.Plans) != 1 || len(surface.Plans[0].Candidates) != 1 {
+		t.Fatalf("expected one plan with one candidate: %#v", surface.Plans)
+	}
+	candidate := surface.Plans[0].Candidates[0]
+	if candidate.Form != "native-sql" || candidate.Performance == nil || !candidate.Performance.Measured {
+		t.Fatalf("the measurement was not attached to the native SQL candidate: %#v", candidate)
+	}
+	if len(candidate.Performance.Measurements) != 1 {
+		t.Fatalf("attached measurements changed: %#v", candidate.Performance.Measurements)
+	}
+	run := candidate.Performance.Measurements[0]
+	if run.DatasetDigest != "sha256:dataset-one" || run.P50Microseconds != 850 || run.P95Microseconds != 1400 {
+		t.Fatalf("attached measurement numbers changed: %#v", run)
+	}
+	var stated bool
+	for _, limit := range surface.AuthorityLimits {
+		if limit == "a-measurement-record-is-a-declared-observation-not-a-verification-by-this-projection" {
+			stated = true
+		}
+	}
+	if !stated {
+		t.Fatalf("the plan does not state what a measurement record is: %#v", surface.AuthorityLimits)
+	}
+}
+
+func TestDBRealizationPlanCommandRefusesAnInvalidMeasurement(t *testing.T) {
+	root := t.TempDir()
+	writeDBRealizationFixture(t, filepath.Join(root, "tei.workspace.yaml"), "workspace: fixture\nformatVersion: 1\nsources:\n  - databases\n")
+	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "database.tei"), `database master_data {
+    kind relational
+    ownership external-observed
+}
+`)
+	// Keep the schema-version negative independent of percentile presence.
+	// The valid-version negatives exercise the new intake through the CLI.
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{"unsupported version", `{"schemaVersion":"wrong","p50Microseconds":0,"p95Microseconds":0}`, "schemaVersion"},
+		{"missing percentile", `{"schemaVersion":"tei.db-realization.measurement/v0","p95Microseconds":0}`, "p50Microseconds"},
+		{"null percentile", `{"schemaVersion":"tei.db-realization.measurement/v0","p50Microseconds":0,"p95Microseconds":null}`, "p95Microseconds"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			badPath := filepath.Join(dir, "measurement.json")
+			outPath := filepath.Join(dir, "plan.json")
+			writeDBRealizationFixture(t, badPath, tc.body)
+
+			err := runDBRealizationPlanCommand(root, "", "", "", []string{badPath}, outPath)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("measurement rejection = %v, want %q", err, tc.want)
+			}
+			if _, err := os.Stat(outPath); !os.IsNotExist(err) {
+				t.Fatalf("invalid measurement produced a plan or an unexpected file error: %v", err)
+			}
+		})
+	}
+}
+
+// The function call above skips argument validation; this goes through the
+// built binary, where repeating -measurement used to be refused (#8183).
+func TestDBRealizationPlanCLITakesTwoMeasurementRecords(t *testing.T) {
+	root, first := writeMeasurementFixture(t)
+	raw, err := os.ReadFile(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := filepath.Join(root, "measurement-two.json")
+	writeDBRealizationFixture(t, second, strings.Replace(string(raw), "sha256:dataset-one", "sha256:dataset-two", 1))
+	binary := buildCLIForTest(t)
+	run := func(args ...string) (string, error) {
+		out, err := exec.Command(binary, append([]string{"db-realization-plan", "-workspace", root}, args...)...).CombinedOutput()
+		return string(out), err
+	}
+
+	out, err := run("-measurement", first, "-measurement", second, "-out", filepath.Join(root, "plan.json"))
+	if err != nil {
+		t.Fatalf("two records were refused: %v\n%s", err, out)
+	}
+	plan, err := os.ReadFile(filepath.Join(root, "plan.json"))
+	if err != nil || !strings.Contains(string(plan), "sha256:dataset-one") || !strings.Contains(string(plan), "sha256:dataset-two") {
+		t.Fatalf("both records must be in the plan: %v\n%s", err, plan)
+	}
+	if out, err := run("-measurement", first, "-out", filepath.Join(root, "a.json"), "-out", filepath.Join(root, "b.json")); err == nil || !strings.Contains(out, "-out was given more than once") {
+		t.Fatalf("a repeated single-value flag: %v\n%s", err, out)
+	}
+	if out, err := run("-measurement", first, "-measurement", first); err == nil || strings.Contains(out, "given more than once") {
+		t.Fatalf("the same record twice: %v\n%s", err, out)
+	}
+}
+
+// A list flag that a command accepts is declared repeatable, unless the command
+// reads only one value of it.
+func TestAcceptedListFlagsAreRepeatable(t *testing.T) {
+	source, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := map[string]bool{}
+	for _, match := range regexp.MustCompile(`fs\.Var\(&\w+, "([\w-]+)"`).FindAllStringSubmatch(string(source), -1) {
+		list[match[1]] = true
+	}
+	if !list["measurement"] {
+		t.Fatal("no list flag found in main.go")
+	}
+	readsOne := map[string]string{"normalize-postgres-plan": "schema", "plugin-plan-recheck": "plan"}
+	for command, names := range selectedReadOnlyFlagAllowlist {
+		for _, name := range names {
+			if list[name] && !repeatableFlags[command][name] && readsOne[command] != name {
+				t.Errorf("%s accepts the list flag -%s but refuses it twice", command, name)
+			}
+		}
+	}
+}

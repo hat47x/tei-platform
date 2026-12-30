@@ -25,16 +25,7 @@ jobs:
           R=origin/review/02-7154-20261224
           D=internal/database/migration
           git show $R:outcome/t_test.go > $D/history_unknown_real_db_test.go
-          for v in merged fixed rowsec; do
-            git show $R:outcome/$v.go.txt > $D/declared_history.go
-            go test -p 1 -count=1 -v ./$D ./cmd/tei >/tmp/all 2>&1; echo "count $v exit=$?"
-            echo "count $v pass=$(grep -c -- '--- PASS' /tmp/all) fail=$(grep -c -- '--- FAIL' /tmp/all) skip=$(grep -c -- '--- SKIP' /tmp/all)"
-            grep -- '--- FAIL' /tmp/all | sed "s/ (.*//; s/^ */count $v /" | head -12
-            grep -E 'history_unknown_real_db_test.go:[0-9]+' /tmp/all | sed "s/^ */count $v msg: /" | head -6 | cut -c1-500
-            grep -E -- '--- (PASS|FAIL|SKIP): TestHistory' /tmp/all | sed "s/^ */count $v /"
-            grep -E -- '--- (PASS|FAIL|SKIP): (TestDatabaseReconcile|TestDeclaredCommit|TestMigrationApply)' /tmp/all | sed "s/ (.*//; s/^ */count $v /"
-          done
-          gofmt -l $D | sed 's/^/count gofmt /'; go vet ./$D; echo "count vet=$?"
+          git show $R:outcome/rowsec.go.txt > $D/declared_history.go
           git show $R:outcome/catalog.py | python3 -
           C=tools/repository-ci-selection/testdata/ci-selection-catalog.json
           go run ./tools/repository-ci-selection -generate -catalog-out $C >/tmp/g 2>&1; echo "count generate=$?"; tail -3 /tmp/g | sed 's/^/count g: /'
@@ -43,3 +34,26 @@ jobs:
           go test -count=1 ./tools/repository-ci-selection >/tmp/g 2>&1; echo "count catalog-test=$?"; grep -E 'FAIL|_test.go' /tmp/g | head -5 | sed 's/^/count g: /'
           git diff --stat -- .github $C | sed 's/^/count stat /'
           git diff -- .github $C | gzip -9 | base64 -w 400 | sed 's/^/count b64 /'
+  flags:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "115ffd81a504edb752da41fa43fbd59abfe6febb", fetch-depth: 0}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
+      - shell: bash
+        run: |
+          set +e
+          R=origin/review/02-7154-20261224
+          git show $R:outcome/m_test.go > cmd/tei/cli_db_realization_plan_measurement_test.go
+          T='^(TestDBRealizationPlan|TestAcceptedListFlags)'
+          go test -count=1 -v -run "$T" ./cmd/tei >/tmp/r 2>&1; echo "count FLAGS red exit=$?"
+          grep -E -- '--- (PASS|FAIL)|_test.go:[0-9]+' /tmp/r | sed 's/^ */count red: /' | cut -c1-300
+          git show $R:outcome/flag.go.txt > cmd/tei/cli_flag_contract.go
+          go test -count=1 -v -run "$T" ./cmd/tei >/tmp/g 2>&1; echo "count FLAGS green exit=$?"
+          grep -E -- '--- (PASS|FAIL)|_test.go:[0-9]+' /tmp/g | sed 's/^ */count green: /' | cut -c1-300
+          gofmt -l cmd/tei | sed 's/^/count gofmt /'; gofmt -d cmd/tei/cli_flag_contract.go | grep '^[-+]' | sed 's/^/count fmt /' | head -60
+          go test -count=1 ./cmd/tei >/tmp/all 2>&1; echo "count FLAGS cmd/tei full exit=$?"; grep -E -- '--- FAIL|^ok|^FAIL' /tmp/all | sed 's/^/count full /' | head
+          git show $R:outcome/flag.go.txt | gofmt | gzip -9 | base64 -w 400 | sed 's/^/count fb64 /'
+          gofmt cmd/tei/cli_db_realization_plan_measurement_test.go | gzip -9 | base64 -w 400 | sed 's/^/count mb64 /'
