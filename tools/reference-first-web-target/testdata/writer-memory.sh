@@ -7,6 +7,10 @@ start_memory_witness() {
         fence_dir=$guest_dir
         export TEI_FENCE_DIR="$guest_dir"
         alias=writer-fence
+    elif [[ $role == issuer ]]; then
+        issuer_dir=$guest_dir
+        export TEI_ISSUER_DIR="$issuer_dir"
+        alias=writer-issuer
     elif [[ $role == standby ]]; then
         standby_dir=$guest_dir
         export TEI_STANDBY_DIR="$standby_dir"
@@ -32,7 +36,8 @@ start_memory_witness() {
         openssl rand -hex 16 >root/boot-id
         docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$network" >root/subnet
         if [[ $role == standby ]]; then cp primary root/primary; fi
-        if [[ $role == fence ]]; then cp "$sink_dir/tei-retain" root/usr/local/bin/; fi
+        if [[ $role == issuer ]]; then touch root/issuer; fi
+        if [[ $role == fence || $role == issuer ]]; then cp "$sink_dir/tei-retain" root/usr/local/bin/; fi
         if [[ $role == fence && ${TEI_CHANNEL_VM:-} == 1 ]]; then touch root/guest-channel; fi
         cat >root/init <<'BOOT'
 #!/bin/busybox sh
@@ -88,12 +93,26 @@ if [ -x /usr/local/bin/tei-retain ]; then
     mkdir /retention
     chown postgres /retention
     chmod 700 /retention
-    gosu postgres tei-retain --serve &
+    mode=--serve
+    socket=/retention/append.sock
+    if [ -e /issuer ]; then
+        mkdir /channel
+        chown postgres /channel
+        chmod 700 /channel
+        mode=--watch
+        socket=/channel/live.sock
+        export TEI_LIVE_RECEIPT=1
+    fi
+    gosu postgres tei-retain "$mode" &
     writer=$!
-    until [ -S /retention/append.sock ]; do kill -0 "$writer"; sleep 0.1; done
+    until [ -S "$socket" ]; do kill -0 "$writer"; sleep 0.1; done
     mount -o bind /retention /retention
     mount -o remount,bind,ro /retention
     grep -q ' /retention [^ ]* ro,' /proc/mounts
+    if [ -e /issuer ]; then
+        mount -o bind /channel /channel
+        mount -o remount,bind,ro /channel
+    fi
     if [ -e /guest-channel ]; then
         mkdir /guard /channel
         chown postgres /guard /channel
@@ -113,11 +132,16 @@ echo 'host all all 10.0.2.0/24 scram-sha-256' >>/data/pg_hba.conf
 echo "host all all $(cat /subnet) scram-sha-256" >>/data/pg_hba.conf
 gosu postgres pg_ctl -D /data -o "-c cluster_name=$(cat /boot-id) -c listen_addresses=* -c shared_buffers=32MB -c jit=off" -w start
 if [ -n "${writer:-}" ]; then
-    gosu postgres createdb fence
+    if [ -e /issuer ]; then gosu postgres createdb issuer; else gosu postgres createdb fence; fi
     boot=$(cat /proc/sys/kernel/random/boot_id)
     while kill -0 "$writer"; do
         n=$(find /retention -type f | wc -l)
-        echo "append $boot $writer $n"
+        if [ -e /issuer ]; then
+            test -S "$socket"
+            echo "issuerwatch $boot $writer $(stat -c %i "$socket") $n"
+        else
+            echo "append $boot $writer $n"
+        fi
         if [ -n "${guard_pid:-}" ]; then
             kill -0 "$guard_pid"
             test -S /channel/live.sock
@@ -155,6 +179,7 @@ BOOT
     case $role in
         standby) standby=$member ;;
         fence) fence=$member ;;
+        issuer) issuer_vm=$member; export TEI_ISSUER_FIXTURE="$member" ;;
         *) witness=$member ;;
     esac
 }
