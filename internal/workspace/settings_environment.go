@@ -32,7 +32,7 @@ func (r Result) EnvironmentSheets() []settingsenv.Sheet {
 			values, _ := semantic.EffectiveTypeValues(types, setting.TypeName)
 			projected.Settings = append(projected.Settings, settingsenv.Setting{
 				Name:     setting.Name,
-				Type:     semantic.RootType(types, setting.TypeName),
+				Type:     rootType(types, setting.TypeName),
 				Values:   values,
 				Required: setting.Required,
 				Secret:   setting.Secret,
@@ -41,6 +41,21 @@ func (r Result) EnvironmentSheets() []settingsenv.Sheet {
 		sheets = append(sheets, projected)
 	}
 	return sheets
+}
+
+// rootType follows an alias to the type it stands for. An unknown type, or a
+// cycle of aliases, answers the last type reached.
+func rootType(types map[core.CanonicalID]semantic.Type, id core.CanonicalID) core.CanonicalID {
+	seen := map[core.CanonicalID]bool{}
+	for !seen[id] {
+		seen[id] = true
+		typ, known := types[id]
+		if !known || typ.Kind != semantic.TypeAlias || typ.Underlying == "" {
+			break
+		}
+		id = typ.Underlying
+	}
+	return id
 }
 
 // DeclaredSettingNames returns every setting name any sheet declares, whatever

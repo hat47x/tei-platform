@@ -22,21 +22,6 @@ func followAlias(types map[core.CanonicalID]Type, id core.CanonicalID, roots ...
 	return false
 }
 
-// RootType follows an alias to the type it stands for. An unknown type, or a
-// cycle of aliases, answers the last type reached.
-func RootType(types map[core.CanonicalID]Type, id core.CanonicalID) core.CanonicalID {
-	seen := map[core.CanonicalID]bool{}
-	for !seen[id] {
-		seen[id] = true
-		typ, known := types[id]
-		if !known || typ.Kind != TypeAlias || typ.Underlying == "" {
-			break
-		}
-		id = typ.Underlying
-	}
-	return id
-}
-
 // IsNumberType reports whether a type is a number: std.integer, std.decimal,
 // std.money, or an alias of one. It is the rule the validator applies to a
 // rule that reads a number.
