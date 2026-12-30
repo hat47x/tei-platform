@@ -329,6 +329,7 @@ Go実行基盤の主要な境界——Command・Hook・EffectCommit・Studio bri
 3. **未知のコードは`technical_failure`/`not_retryable`。**安全側に倒す。
 4. **畳む側は契約を持つerrorから分類を写す。写す元がないときだけ既定を使う。**
 5. **応答に`kind`を出さない口を作らない。**呼出し側がコード一覧を持たなくて済うようにするため。
+6. **内部で自動的にやり直す部品も、`retryable`だけを見る。**成否の分からない保存をやり直すと、確定した保存を二度書くか、二度目が重複で断られて、保存したのに拒否と報告する（`TestSaveUnitNeverRepeatsAnUnknownOutcome`）。
 
 ## 7. 既存動作への影響
 

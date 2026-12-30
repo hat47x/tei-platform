@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/ir"
+	"tei/internal/semantic"
 )
 
 // TestFormAndDialogueProjectTheAPIsReadPreconditions pins the reserved
@@ -58,7 +60,7 @@ func TestFormAndDialogueProjectTheAPIsReadPreconditions(t *testing.T) {
 					Required: required[name],
 				}
 				if name == DeclaredUpdateExpectedVersionField {
-					attribute := operationVersionAttribute(tc.world, core.CanonicalID(contract.Target))
+					attribute := contract.versionAttribute
 					if attribute == "" {
 						t.Fatalf("api has %s but no mapped version attribute", name)
 					}
@@ -135,6 +137,39 @@ func TestReadPreconditionsRequireTheDisplayedVersionOnlyWhenMapped(t *testing.T)
 	}
 }
 
+// A save_collection replaces the detail set of a header, so a versioned header is
+// saved under the version that was read, in every projection of the operation.
+func TestCollectionSaveStatesTheHeaderVersion(t *testing.T) {
+	const operation, version = "order_entry.save_collection.sales.order", "sales.order.revision"
+	for _, versioned := range []bool{true, false} {
+		world := collectionTestWorld(true)
+		if versioned {
+			world.Semantics[0].Data[0].Attributes = append(world.Semantics[0].Data[0].Attributes, semantic.Attribute{ID: version, Symbol: "revision", TypeRef: "std.integer"})
+			world.Persistence[0].Columns = append(world.Persistence[0].Columns, persistence.ColumnMapping{Attribute: version, Column: "revision", Storage: persistence.StorageInt64, Nullability: persistence.Required})
+			world.Persistence[0].VersionAttribute = version
+		}
+		var want []ReadPrecondition
+		if versioned {
+			want = []ReadPrecondition{{Name: DeclaredUpdateExpectedVersionField, Role: "read-version", Required: true, Attribute: version}}
+		}
+		form, err := BuildOperationForm(world, "order_entry", operation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(form.ReadPreconditions, want) {
+			t.Errorf("versioned=%t: form states %+v, want %+v", versioned, form.ReadPreconditions, want)
+		}
+		api, err := BuildOperationAPI(world, "order_entry", operation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, published := schemaProperties(t, api, operation+apiRequestSchemaSuffix)[DeclaredUpdateExpectedVersionField]
+		if published != versioned {
+			t.Errorf("versioned=%t: API publishes the version=%t", versioned, published)
+		}
+	}
+}
+
 // TestDialogueSessionCarriesReadPreconditions makes the dialogue consumer see
 // the same reservation as its channel without turning those displayed values
 // into answer slots.
@@ -166,5 +201,51 @@ func TestDialogueSessionCarriesReadPreconditions(t *testing.T) {
 				t.Fatalf("the session asks %s as an answer slot: %v", reserved, session.Remaining)
 			}
 		}
+	}
+}
+
+// Two Databases may map one Data. Only the mapping this operation writes says
+// whether its update has a version; the other one's version is compared by nobody.
+func TestTheVersionComesFromTheMappingTheOperationWrites(t *testing.T) {
+	const op = core.CanonicalID("order_entry.update.sales.order")
+	for _, tc := range []struct {
+		name          string
+		world         ir.World
+		other         core.CanonicalID
+		wantVersioned bool
+	}{
+		{"only the other database declares a version", outcomeNamedActionMixedWorld(), "sales.order.order_id", false},
+		{"only the written database declares a version", outcomeNamedActionVersionedWorld(), "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, mapping := range tc.world.Persistence {
+				if mapping.SemanticData == "sales.order" {
+					mapping.ID, mapping.Database, mapping.VersionAttribute = "archive.order", "archive", tc.other
+					// First, so that taking whichever comes first is not enough.
+					tc.world.Persistence = append([]persistence.Mapping{mapping}, tc.world.Persistence...)
+					break
+				}
+			}
+			form, err := BuildOperationForm(tc.world, "order_entry", op)
+			if err != nil {
+				t.Fatal(err)
+			}
+			asked := false
+			for _, precondition := range form.ReadPreconditions {
+				asked = asked || precondition.Name == DeclaredUpdateExpectedVersionField
+			}
+			api, err := BuildOperationAPI(tc.world, "order_entry", op)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, inAPI := schemaObject(t, api, string(op)+"Input")["properties"].(map[string]any)[DeclaredUpdateExpectedVersionField]
+			update, err := DeriveDeclaredUpdate(tc.world, "order_entry", "order_entry.approve_order")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if asked != tc.wantVersioned || inAPI != tc.wantVersioned || update.Versioned != tc.wantVersioned {
+				t.Fatalf("version asked by form=%v api=%v host=%v, want %v", asked, inAPI, update.Versioned, tc.wantVersioned)
+			}
+		})
 	}
 }

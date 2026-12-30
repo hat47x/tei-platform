@@ -68,7 +68,10 @@ var GraphOperations = []GraphOperation{
 // graphSubjectKinds is the closed kind set a -subject-kind may name. It is the
 // projection's own list, not a second copy: a kind the typed graph cannot carry
 // would resolve to nothing and read as "no such subject".
-var graphSubjectKinds = operations.TraceSubjectKinds
+// Operators are the exception: only trace adds them, from the decision tables.
+var graphSubjectKinds = slices.DeleteFunc(slices.Clone(operations.TraceSubjectKinds), func(kind string) bool {
+	return kind == "semantic-operator"
+})
 
 // graphOperationNames returns the operation names as strings for a usage line.
 func graphOperationNames() []string {
