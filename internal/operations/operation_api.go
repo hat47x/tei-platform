@@ -203,14 +203,14 @@ type APIOperationRef struct {
 	AttributeContract *AttributeContract `json:"attributeContract,omitempty"`
 }
 
-// APITransport states how a caller reaches the operation. Today it states only
-// that TEI does not know: the derivation found no route declaration.
+// APITransport states whether the operation's command declares a route
+// (`http-api`) or not (`not-derived`), with the reason.
 type APITransport struct {
 	Binding string `json:"binding"`
 	Reason  string `json:"reason"`
-	// Security is stated as not-derived rather than left empty: an empty
-	// requirement list would read as "no authentication needed", which is a
-	// claim a contract that declares no auth scheme cannot support.
+	// Without a declared secret, Security is stated as not-derived rather than
+	// left empty: an empty requirement list would read as "no authentication
+	// needed", which is a claim such a contract cannot support.
 	Security string `json:"security"`
 }
 

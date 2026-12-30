@@ -453,7 +453,7 @@ func helpText(fs *flag.FlagSet, command string) string {
 				fmt.Fprintf(&out, "\nthe projection is read-only and derived from the declared `effect-rule`s. It names\nwhich capability raises which effect, at which stage, and through which capability.\nIt does NOT derive a destination, payload format, credential, retry rule,\nidempotency key or delivery receipt: an effect rule declares what runs around a\ncapability, not how a third party is reached. A local commit is not an external\nreceipt, and the projection grants no authority to call anything.\n")
 				return out.String()
 			}
-			fmt.Fprintf(&out, "\nthe projection is read-only and derived from the operation contract. `operation-api` and\n`application-api` write an OpenAPI-shaped document whose request and response schemas\nare derived; they do NOT derive an HTTP path, verb, status code, media type or\nsecurity scheme, so `paths` is empty and every operation states `not-derived`.\nA business outcome named `conflict` is a business refusal, not an HTTP 409.\nThe document is not a deployment, a conformance claim or Owner meaning acceptance.\n")
+			fmt.Fprintf(&out, "\nthe projection is read-only and derived from the operation contract. `operation-api` and\n`application-api` write an OpenAPI-shaped document whose request and response schemas\nare derived. The path, verb, body format and secret name appear only for an operation\nwhose command declares `bind http-api`; an operation without it has no path and states\n`not-derived`. No status code or security scheme type is stated.\nA business outcome named `conflict` is a business refusal, not an HTTP 409.\nThe document is not a deployment, a conformance claim or Owner meaning acceptance.\n")
 			return out.String()
 		}
 		if command == "target" {

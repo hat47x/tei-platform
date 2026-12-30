@@ -25,7 +25,7 @@ TEIの製品原則は、Web・デスクトップ・モバイル・API・MCP・�
 
 - 音声認識・音声合成・意図分類の実装と評価。これらは入口側の責務であり、この文書は「何を渡せばよいか」だけを決める。
 - 画面の配置・遷移・複数操作の合成（保証境界 U8）。
-- HTTPのroute・method・認証（ADR-0048 §7 の未決）。
+- HTTPの経路と動詞の宣言（Patternの`bind http-api`が持つ。ここでは読むだけ）と、認証の方式（未決）。
 - 実行の可否・権限・確定結果の観測。対話チャネルは**実行権限を持たない**。
 
 ## 3. 契約がすでに持っているもの
@@ -233,7 +233,7 @@ $ tei view -workspace examples/first-capability-effect -application request_log 
 | 入口 | 名指すもの | スロット名と一致するか |
 | --- | --- | --- |
 | 画面 | `name`属性 | **一致する** |
-| API本文 | 欄名 | **一致する**（routeは未決） |
+| API本文 | 欄名 | **一致する**（経路は宣言があるときだけ載る） |
 | 自然言語・音声 | スロット名 | **一致する** |
 | CLI | 能力ID＋能力のパラメータ名 | **一致しない**（能力の宣言が別にある） |
 
@@ -399,7 +399,7 @@ roster アプリケーションは command pattern を1件も宣言していな�
 | 束縛あり + command pattern が無い | `unsupported`。理由に能力IDと「宣言された実行経路が無い」 |
 | 束縛なし | `unsupported`（従来どおり） |
 
-**この制約はCLI固有である。** `http-api` は要求・応答スキーマの導出であり route は未決、`natural-language` は発話と材料の導出であり、どちらも command pattern を要求しない。だから3実行チャネルの完全一致は崩れ、§7.2の実測は `cli` 12・`http-api`/`natural-language` 15 になる。**これは入口ごとの実行到達性の違いであり、操作集合の不一致ではない**（整合の試験は cli ⊆ http-api を固定する）。
+**この制約はCLI固有である。** `http-api` は要求・応答スキーマの導出であり、経路は宣言があるときだけ載せる。`natural-language` は発話と材料の導出であり、どちらも command pattern を要求しない。だから3実行チャネルの完全一致は崩れ、§7.2の実測は `cli` 12・`http-api`/`natural-language` 15 になる。**これは入口ごとの実行到達性の違いであり、操作集合の不一致ではない**（整合の試験は cli ⊆ http-api を固定する）。
 
 受入は `TestTheCLIProjectionDemandsACommandPatternForAWrite`（`internal/operations/dialogue_command_pattern_test.go`）。実測した駆動数（§7.2）はこの修正後に再測した値である。
 
@@ -480,7 +480,7 @@ roster アプリケーションは command pattern を1件も宣言していな�
 
 ## 11. 未決
 
-1. **HTTP route/method**。`http-api`の`Name`を操作IDに留めている。routeを決めるのはADR-0048 §7の未決であり、この文書は決めない。**要求・応答のスキーマは`tei operation-api`（`tei.operations.operation-api/v0`）が同じ契約から導出しており、`http-api`の理由文はそこを指す。** スキーマが導出済みであることと、routeが決まっていることを混同しない。
+1. **認証の方式**。経路と動詞は、Patternの`bind http-api`で宣言する（§5）。宣言の無い操作は経路を持たない。認証の方式をどこへ宣言するかは未決（保証境界 U13）。`http-api`の`Name`は操作IDのままである。**要求・応答のスキーマは`tei operation-api`（`tei.operations.operation-api/v0`）が同じ契約から導出しており、`http-api`の理由文はそこを指す。** スキーマが導出済みでも、宣言の無い経路は決まっていない。
 2. **発話テンプレートの多言語化**。現在は日本語の固定文。`std.message`のメッセージIDへ移すか、入口側の翻訳に委ねるかは未決。
 3. **実音声・実NLUの接合**。どのASR/TTS/NLUを前提にするかを決めていない。決めるまでは、この文書の`voice`対応は「発話で渡せるか」の判定に留まる。
 
@@ -505,6 +505,6 @@ roster アプリケーションは command pattern を1件も宣言していな�
 | [標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md) | 契約の型（入力・業務キー・規則・更新範囲・確定結果）の正本 |
 | [保証境界](MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md) | U8（画面生成）は未接続のまま。この文書は画面の配置ではなく、入口をまたぐ名前と対応可否を扱う |
 | [ADR-0048](../adr/0048-shared-application-api-and-transport-adapters.md) | 共通アプリケーションAPIの方針。この文書はその「発見と拡張」を、対話入口まで具体化する |
-| [`operation-api`](../../internal/operations/operation_api.go)（`tei.operations.operation-api/v0`） | 同じ契約からOpenAPI形の要求・応答スキーマを導出する別の消費者。routeは導出せず、`x-tei-transport`がその理由を明記する。`http-api`の理由文はこの投影を指す |
+| [`operation-api`](../../internal/operations/operation_api.go)（`tei.operations.operation-api/v0`） | 同じ契約からOpenAPI形の要求・応答スキーマを導出する別の消費者。経路は`bind http-api`を宣言した操作だけに載せ、宣言の有無を`x-tei-transport`が示す。`http-api`の理由文はこの投影を指す |
 | [標準表現型と媒体時間軸](STANDARD_REPRESENTATION_TOPOLOGY_AND_MEDIA_AXES_2026-11.md) | 音声を表現媒体として扱う条件（軸・変換・同期）。この文書はその入力側の名前だけを扱う |
 | [Semantic Action Affordance](SEMANTIC_CONTEXT_ACTION_AFFORDANCE_2026-11.md) | UI表示と実行許可の分離。`unsupported`は表示の可否であり、実行可否ではない |
