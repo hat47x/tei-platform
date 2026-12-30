@@ -60,8 +60,8 @@ func containsIdentity(set plugin.ResolvedSet, id core.CanonicalID) bool {
 func TestOptionalDependencyDoesNotStopTheResolution(t *testing.T) {
 	definition, catalog := optLockFixture(t)
 	env := environment.Environment{ID: core.MustCanonicalID("development")}
-	env.Plugins = []environment.ExtensionRequirement{{ID: definition.ID, CompatibleMajor: 1}}
-	resolved, err := catalog.ResolveEnvironmentWithCapabilities(env, []plugin.Definition{definition})
+	env.Plugins = []environment.ExtensionRequirement{{ID: definition.ID, CompatibleMajor: 1}, {ID: core.MustCanonicalID("tei.database.present"), CompatibleMajor: 1}}
+	resolved, err := catalog.ResolveEnvironment(env)
 	if err != nil {
 		t.Fatalf("an unsatisfied optional dependency must not stop the resolution: %v", err)
 	}
@@ -93,8 +93,8 @@ func TestOptionalDependencySatisfiedJoinsTheResolvedSet(t *testing.T) {
 	}
 	catalog.Plugins = append(catalog.Plugins, observer)
 	env := environment.Environment{ID: core.MustCanonicalID("development")}
-	env.Plugins = []environment.ExtensionRequirement{{ID: definition.ID, CompatibleMajor: 1}}
-	resolved, err := catalog.ResolveEnvironmentWithCapabilities(env, []plugin.Definition{definition})
+	env.Plugins = []environment.ExtensionRequirement{{ID: definition.ID, CompatibleMajor: 1}, {ID: core.MustCanonicalID("tei.database.present"), CompatibleMajor: 1}, {ID: observer.ID, CompatibleMajor: 1}}
+	resolved, err := catalog.ResolveEnvironment(env)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestRequiredDependencyStillStopsTheResolution(t *testing.T) {
 	catalog := plugin.Catalog{Plugins: []plugin.Definition{provider, definition}}
 	env := environment.Environment{ID: core.MustCanonicalID("development")}
 	env.Plugins = []environment.ExtensionRequirement{{ID: definition.ID, CompatibleMajor: 1}}
-	if _, err := catalog.ResolveEnvironmentWithCapabilities(env, []plugin.Definition{definition}); err == nil {
+	if _, err := catalog.ResolveEnvironment(env); err == nil {
 		t.Fatal("an unsatisfied required dependency must stop the resolution")
 	}
 }
@@ -158,7 +158,7 @@ func TestRequiredDependencyRefusalNamesTheCapability(t *testing.T) {
 	catalog := plugin.Catalog{Plugins: []plugin.Definition{provider, definition}}
 	env := environment.Environment{ID: core.MustCanonicalID("development")}
 	env.Plugins = []environment.ExtensionRequirement{{ID: definition.ID, CompatibleMajor: 1}}
-	_, err := catalog.ResolveEnvironmentWithCapabilities(env, []plugin.Definition{definition})
+	_, err := catalog.ResolveEnvironment(env)
 	if err == nil {
 		t.Fatal("an unsatisfied required dependency must be refused")
 	}
@@ -172,9 +172,9 @@ func TestRequiredDependencyRefusalNamesTheCapability(t *testing.T) {
 func TestOptionalDependencyResolutionIsDeterministic(t *testing.T) {
 	definition, catalog := optLockFixture(t)
 	env := environment.Environment{ID: core.MustCanonicalID("development")}
-	env.Plugins = []environment.ExtensionRequirement{{ID: definition.ID, CompatibleMajor: 1}}
-	first, firstErr := catalog.ResolveEnvironmentWithCapabilities(env, []plugin.Definition{definition})
-	second, secondErr := catalog.ResolveEnvironmentWithCapabilities(env, []plugin.Definition{definition})
+	env.Plugins = []environment.ExtensionRequirement{{ID: definition.ID, CompatibleMajor: 1}, {ID: core.MustCanonicalID("tei.database.present"), CompatibleMajor: 1}}
+	first, firstErr := catalog.ResolveEnvironment(env)
+	second, secondErr := catalog.ResolveEnvironment(env)
 	if (firstErr == nil) != (secondErr == nil) {
 		t.Fatalf("unstable error: %v vs %v", firstErr, secondErr)
 	}

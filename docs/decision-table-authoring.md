@@ -114,7 +114,7 @@
 
 ```
 DECISION_GAP  no row of this group applies to a record between 1 and 2;
-              the record is purchase_amount = [0, 10000), band = 3/2
+              the record is purchase_amount = [0, 10000), band = 1.5
 ```
 
 **数は連続として扱われる**ので、`1` と `2` の間（1.5 など）が残ります。だから `0 ..< 2` と `2 ..` のように、**数直線を隙間なく覆う**ように書きます。
@@ -301,6 +301,8 @@ so this decision was not applied to them)
 | `DECISION_DUPLICATE` | 同じ条件の行が二度書かれている | 同じ行の写し |
 | `DECISION_CYCLE` | 順序が環になっている。環の中の決定は答えを出せない | A が B の後、B が A の後 |
 | `DECISION_UNPROVED` | **証明できなかった**。穴や重なりが無いとは言えない | 文字の入力を読む表（値の全体が表に書かれていない） |
+
+`GAP` が示す記録には、当たる行がありません。数はそのまま `tei decide` に渡せて、答えは「当たる行なし」（`no-match`）になります。`unit_price = [0, 50)` のような範囲は「0以上50未満のどの値でも」という意味です。示されていない入力は、どの値でも結果が同じです。
 
 `GAP`・`OVERLAP`・`DUPLICATE`・`CYCLE` は「**そうなっている**」という証明です。`UNPROVED` は「**分からない**」であって「問題ない」ではありません。文字の入力を読む表は、値の全体を表が書いていないので、必ず `UNPROVED` になります。これは表の欠陥ではなく、**解析が証明できないことの正直な申告**です。
 
