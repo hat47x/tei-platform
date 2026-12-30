@@ -43,6 +43,7 @@ import (
 	"tei/internal/database/persistence"
 	"tei/internal/database/sqlgen"
 	postgresdialect "tei/internal/database/sqlgen/postgres"
+	"tei/internal/detaildigest"
 	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/operations"
@@ -418,10 +419,11 @@ func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, m
 
 // update changes the named columns of the row the business key identifies.
 //
-// The WHERE clause carries the primary key, and - when the input states an
-// expected current value - that value too, so a stale caller sees zero affected
-// rows instead of overwriting a change it never read. That is the contract's
-// `concurrency: expected-state` expressed as SQL rather than assumed.
+// The WHERE clause carries the primary key and the value the caller read for
+// each column it changes, so a stale caller sees zero affected rows instead of
+// overwriting a change it never read. That is the contract's
+// `concurrency: expected-state` expressed as SQL rather than assumed. An input
+// that leaves such a value out is refused, unless the mapping declares a version.
 //
 // WHAT IT MAY CHANGE is not "every column the caller sent". The operation contract
 // derives an updateScope, and P-1127-02 requires the update to use only the
@@ -468,6 +470,8 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		return capabilityinvoke.BusinessResult{}, err
 	}
 	assignments := map[string]any{}
+	var changed []persistence.ColumnMapping
+	var written []core.CanonicalID
 	where, err := a.keyConditions(mapping, values)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
@@ -499,6 +503,8 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 			return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s names %s, which is declared immutable", mapping.SemanticData, column.Attribute)
 		}
 		assignments[column.Column] = value
+		changed = append(changed, column)
+		written = append(written, column.Attribute)
 	}
 	for attribute, value := range values {
 		if !isExpectedStateName(attribute) {
@@ -508,10 +514,22 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		if !ok {
 			return capabilityinvoke.BusinessResult{}, fmt.Errorf("expected state names %s, which mapping %s does not store", attribute, mapping.ID)
 		}
+		if value == nil {
+			// The caller read no value; "= NULL" would never match that row.
+			where = append(where, sqlgen.Condition{Column: column, Operator: "IS NULL"})
+			continue
+		}
 		where = append(where, sqlgen.Condition{Column: column, Operator: "=", Value: value})
 	}
 	if len(assignments) == 0 {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s names no column to change", mapping.SemanticData)
+	}
+	if missing := operations.UnstatedReads(mapping, written, func(attribute core.CanonicalID) bool {
+		_, stated := values[expectedStateName+string(attribute)]
+		return stated
+	}); len(missing) > 0 {
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s does not state the value read for %s; name it as %s<attribute>, with null for no value",
+			mapping.SemanticData, scopeAttributesText(missing), expectedStateName)
 	}
 	if version != "" {
 		// The WHERE clause pins the stored version to the one the caller read, so
@@ -538,6 +556,19 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		return capabilityinvoke.BusinessResult{}, err
 	}
 
+	if version != "" {
+		held, err := a.rowHolds(ctx, mapping.Table, changed, assignments, where)
+		if err != nil {
+			return capabilityinvoke.BusinessResult{}, err
+		}
+		if held {
+			return capabilityinvoke.BusinessResult{
+				Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
+				Outcome: updatedWord, Payload: map[string]any{"table": mapping.Table, "affected": int64(0)},
+			}, nil
+		}
+	}
+
 	statement, err := a.Dialect.Update(ctx, sqlgen.UpdateOptions{Table: mapping.Table, Assignments: assignments, Where: where})
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("build update for %s: %w", mapping.Table, err)
@@ -559,6 +590,38 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
 		Outcome: updatedWord, Payload: map[string]any{"table": mapping.Table, "affected": affected},
 	}, nil
+}
+
+// rowHolds reports whether the row the conditions name already stores every value
+// of the update. Such an update is answered without a write, so the version stays
+// and nobody else's read becomes stale. It needs no lock: the conditions carry the
+// version, and a writer that comes later is judged by its own statement.
+func (a *Adapter) rowHolds(ctx context.Context, table string, changed []persistence.ColumnMapping, sent map[string]any, where []sqlgen.Condition) (bool, error) {
+	names := make([]string, len(changed))
+	columns := make([]detaildigest.Column, len(changed))
+	values := make([]any, len(changed))
+	for i, column := range changed {
+		names[i], columns[i], values[i] = column.Column, digestColumnOf(column), sent[column.Column]
+	}
+	conditions := make([]string, 0, len(where))
+	args := make([]any, 0, len(where))
+	for _, condition := range where {
+		if condition.Operator == "IS NULL" || condition.Operator == "IS NOT NULL" {
+			conditions = append(conditions, condition.Column+" "+condition.Operator)
+			continue
+		}
+		placeholder, err := placeholderAt(a.Dialect, len(args)+1)
+		if err != nil {
+			return false, err
+		}
+		conditions = append(conditions, condition.Column+" "+condition.Operator+" "+placeholder)
+		args = append(args, condition.Value)
+	}
+	held, err := detaildigest.RowHolds(ctx, a.Writer, table+" WHERE "+strings.Join(conditions, " AND "), names, columns, values, args...)
+	if err != nil {
+		return false, fmt.Errorf("compare the update with the stored row of %s: %w", table, err)
+	}
+	return held, nil
 }
 
 func declaredImmutable(world ir.World, data, attribute core.CanonicalID) bool {

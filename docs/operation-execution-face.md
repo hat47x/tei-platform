@@ -65,14 +65,26 @@ go test ./internal/execution -run '^TestOrgCaseRunPlan' -count=1
 
 README の例（[README駆動BDD](readme-driven-bdd.md)）は、期待を宣言から書いた独立Expectedです。実装の出力を写していません。
 
+### 実DBを更新・削除するときは、読んだ値も渡す
+
+版を宣言していないデータの更新は、変える項目ごとに、読んだときの値を必要とします。欠けていれば `INVALID_COMMAND_INPUT` で断り、その更新は何も書きません。版を宣言したデータの更新と削除は、読んだ版を必要とします。`<属性>` は、複数の段を持つ計画では完全なID（`sales.order.status` など）で書きます。
+
+| 状況 | `tei view … -execute -postgres-store` | `tei run-plan … -execute -store-dsn` |
+| --- | --- | --- |
+| 読んだ値があった | `-input expected:<属性>=<読んだ値>` | `-operation-input expected:<属性>=<読んだ値>` |
+| 値がなかった（NULL） | `-input expected_null:<属性>=` | `-operation-input expected_null:<属性>=` |
+| 版を宣言したデータ | `-input expected_version=<読んだ版>` | `-operation-input expected_version=<読んだ版>` |
+
+読んだ値なしで動いていた呼出しと実行計画は、直す必要があります。複数の段を持つ計画の扱いと限界は[標準CRUDの導出](../plan/design/DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)の N-1127-03 に置きます。
+
 ## 5. 未決と未実施
 
 | 項目 | 状態 |
 | --- | --- |
 | `concurrency` の省略・`per-key` と排他 | 省略と `per-key` は横断検査なし。`singleton` も開始前検査に限る。[#9028 の委任判断](https://github.com/hat47x/tei-platform/issues/9028#issuecomment-7802124464)を参照。実 Host・DB を使った排他の検証はこの文書の範囲外 |
-| 実DBへの `-store-dsn` 実行と receipt の実DB観測 | **未実施**（未検証の試験は足していない） |
+| 実DBへの `-store-dsn` 実行 | 1段の更新は実PostgreSQLの試験がある（`cmd/tei/cli_view_transition_refusal_pg_test.go`）。receipt の実DB観測は未確認 |
 | EKI への実委譲・EKI 結果経路との統一、業務回答本文の扱い | 未決（U13・U15）。[#8826](https://github.com/hat47x/tei-platform/issues/8826)・[#4194](https://github.com/hat47x/tei-platform/issues/4194) |
-| `detailGuard digest` を満たす経路 | run-plan は宣言を名指して拒否する（正しい状態）。充足経路は [#8359](https://github.com/hat47x/tei-platform/issues/8359)・[#8095](https://github.com/hat47x/tei-platform/issues/8095) の進展待ち |
+| `detailGuard digest` を満たす経路 | run-plan は宣言を名指して拒否する（正しい状態）。明細の一括保存と、参照Hostの宣言更新は、確定の取引の中で照合する（[保存機構のREADME](../internal/saveunit/README.md#明細の集合の照合detailguard-digest)）。run-planの充足経路は [#8359](https://github.com/hat47x/tei-platform/issues/8359)・[#8095](https://github.com/hat47x/tei-platform/issues/8095) の進展待ち |
 | `resources`・`dueTime` | 宣言が無く、Host・Provider の責務。既定値を捏造しない |
 
 ## 6. この文書自身の限界

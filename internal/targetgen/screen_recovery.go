@@ -39,8 +39,9 @@ function screenRemember(form, body, headers) {
 // An attempt may be given up only when a second one cannot repeat its write
 // unseen: the save was answered with a refusal or a failure, the Host was then asked and
 // holds no receipt, and the request states the row version it was decided on, so
-// at most one of two attempts on that version can apply. The values alone are not
-// enough: a save that keeps them leaves the row matching for the next one. An
+// at most one of two attempts on that version can change the row. A save that
+// changes nothing keeps the version, so it does not shut out one still on its way.
+// The values alone are not enough: they can return to what was read. An
 // unknown outcome never qualifies: nothing answered that save.
 function screenRecoveryReleasable(pending) {
   return pending.answered === "not-established" && pending.lookup === "not-recorded" &&
@@ -152,7 +153,7 @@ function screenRecoveryResult(form, view, stale) {
 // A receipt is bound to the screen's source revision, so a regenerated screen
 // would be told "not recorded" even for a save that applied. It neither looks
 // up nor gives up; it says why. A new tab is safe to suggest only while the row
-// version and the writer are the same, so at most one of the two saves applies.
+// version and the writer are the same, so at most one of the two saves changes the row.
 function screenRecoveryOtherSource(form, slot, pending) {
   var guarded = pending.body && pending.body.expectedVersion !== undefined &&
     JSON.parse(form.getAttribute("data-body")).expectedVersion !== undefined &&

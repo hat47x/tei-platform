@@ -99,7 +99,9 @@ func TestADetailSaveKeepsAnImmutableValue(t *testing.T) {
 			if test.want == "" { // unchanged; the text of a moment depends on the session
 				test.want = read(stored)
 			}
-			result, err := adapter.Invoke(context.Background(), "school.enrollment.save_all_direct", detailInput(digest, test.rows))
+			input := detailInput(digest, test.rows)
+			input["expectedVersion"] = int64(3)
+			result, err := adapter.Invoke(context.Background(), "school.enrollment.save_all_direct", input)
 			if test.refusal == "" && (err != nil || result.Outcome != "saved") || test.refusal != "" && (err == nil || !strings.Contains(err.Error(), test.refusal)) {
 				t.Errorf("outcome=%q err=%v, want refusal %q", result.Outcome, err, test.refusal)
 			}
@@ -135,8 +137,8 @@ func TestASingleRowUpdateRefusesAnImmutableAttribute(t *testing.T) {
 		refused    bool
 		want       string
 	}{
-		{"school.student.save", map[string]any{"school.student.student_id": int64(1), "school.student.score": int64(70), code: "ZZ"}, true, "1:50:F1"},
-		{"school.student.save", map[string]any{"school.student.student_id": int64(1), "school.student.score": int64(70)}, false, "1:70:F1"},
+		{"school.student.save", map[string]any{"school.student.student_id": int64(1), "school.student.score": int64(70), code: "ZZ", "expected:school.student.score": int64(50), "expected:" + code: "F1"}, true, "1:50:F1"},
+		{"school.student.save", map[string]any{"school.student.student_id": int64(1), "school.student.score": int64(70), "expected:school.student.score": int64(50)}, false, "1:70:F1"},
 		{"school.student.register", map[string]any{"school.student.student_id": int64(2), "school.student.full_name": "Bob", "school.student.score": int64(60), code: "N1"}, false, "1:70:F1 2:60:N1"},
 	} {
 		if _, err := adapter.Invoke(context.Background(), write.capability, write.input); (err != nil) != write.refused {
