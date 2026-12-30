@@ -362,11 +362,12 @@ func TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres(t *testing.T) {
 			}
 			credit, visits, writer := row()
 			wantCredit, wantVisits := "1.2345", "7"
-			if c.want == "applied" {
-				// An unchanged value is still a write: the version advances.
+			// The stored value sent back completes without a write: the version stays.
+			wantWrite := c.want == "applied" && c.sent != "1.2345"
+			if wantWrite {
 				wantCredit, wantVisits = c.sent, "8"
 			}
-			if got != c.want || credit != wantCredit || visits != wantVisits || (writer == before) != (c.want != "applied") {
+			if got != c.want || credit != wantCredit || visits != wantVisits || (writer != before) != wantWrite {
 				t.Errorf("immutable=%v %s: got %s credit=%s visits=%s rewritten=%v, want %s (%v)", immutable, c.name, got, credit, visits, writer != before, c.want, err)
 			}
 		}
