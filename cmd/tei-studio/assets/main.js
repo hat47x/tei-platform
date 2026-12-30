@@ -220,7 +220,11 @@ function updateOperationsButtons() {
   // Changing one of these clears the form, and the answer of a save still running with it.
   workspace.disabled = applicationInput.disabled = operationIDInput.disabled = derivedOperationsInFlight > 0;
 }
+// The workspace and application a form was drawn for; a save is sent only to them.
+const operationScopeKey = () => JSON.stringify([selectedID(), applicationInput.value.trim()]);
 function invalidateOperations() {
+  // A script can raise "input" on a disabled field; the running save's form stays.
+  if (derivedOperationsInFlight > 0) return;
   operationLaneScope.reset();
   operationLaneBusy = false;
   operationsState.textContent = "";
@@ -381,6 +385,7 @@ function renderExecutionControls(output, plan) {
   text(output, "h3", "実行");
   const form = document.createElement("form");
   form.setAttribute("aria-label", "実行入力");
+  form.scopeKey = operationScopeKey();
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     runDerivedOperation(output, plan, form);
@@ -597,6 +602,12 @@ async function runDerivedOperation(output, plan, form) {
   // started from it would be interrupted when the read's answer replaces the
   // form and its result, so the lane waits for the read to finish first.
   if (operationLaneBusy) return;
+  // A value set by script raises no event, so the form can outlive its scope.
+  if (form.scopeKey !== operationScopeKey()) {
+    const result = output.querySelector('[data-execute-result="' + plan.operation + '"]');
+    if (result) result.textContent = "実行できず: WorkspaceかApplicationが変わったため、操作の形を表示し直してください";
+    return;
+  }
   const inputs = {};
   for (const input of form.querySelectorAll("input[data-attribute]")) {
     inputs[input.getAttribute("data-attribute")] = input.value;

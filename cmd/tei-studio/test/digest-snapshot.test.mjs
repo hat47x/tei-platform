@@ -519,3 +519,20 @@ test("an update of a versioned row asks for the version that was read and sends 
     assert.equal(h.calls[1].args[3][names[2]], "3");
   }
 });
+
+test("a value changed by script neither redirects an old form nor drops a running save", async () => {
+  const {h, form} = await saveFormWith();
+  const application = h.element("application-id");
+  application.value = "other"; // no event, as a script would set it
+  form.emit("submit", {preventDefault() {}});
+  assert.equal(h.calls.length, 1, "the old form is not sent to another application");
+  application.value = "";
+  form.emit("submit", {preventDefault() {}});
+  assert.equal(h.calls.length, 2, "it is sent to the application it was drawn for");
+  application.emit("input", {});
+  assert.equal(h.form(), form, "the running save keeps its form");
+  h.calls[1].resolve({ok: false, failure: {code: "OUTCOME_UNKNOWN", message: "unknown", effectUnknown: true}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(form.querySelector("[data-execute-result]").textContent.includes("OUTCOME_UNKNOWN"));
+});
+
