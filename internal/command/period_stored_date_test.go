@@ -2,9 +2,12 @@ package command
 
 import (
 	"context"
+	"strings"
 	"testing"
 
+	"tei/internal/applicationview"
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/semantic"
 )
 
@@ -65,6 +68,64 @@ func TestAClosedHalfIsNotOpenedByNamingAnotherDate(t *testing.T) {
 			if _, err := invoker.Invoke(context.Background(), splitRequest("2026-05-25")); err != nil {
 				t.Fatalf("the correction was compared with the stored date: %v", err)
 			}
+		}
+	}
+}
+
+// The date the Invoker adds guards the row, but nobody read it. An update of a
+// Data without a version is still refused until it states the date it read; a
+// version or a delete needs no such statement, and the guard stays on both.
+func TestTheAddedPeriodDateIsNotAReadValue(t *testing.T) {
+	const date = core.CanonicalID("sales.order.order_date")
+	stored, version := "2026-05-10", "1"
+	for name, tc := range map[string]struct {
+		kind      semantic.DataEffectKind
+		versioned bool
+		expected  map[string]*string
+		refused   bool
+		compared  string
+	}{
+		"nothing read":            {semantic.DataEffectUpdate, false, nil, true, ""},
+		"the canonical name":      {semantic.DataEffectUpdate, false, map[string]*string{string(date): &stored}, false, stored},
+		"the local name":          {semantic.DataEffectUpdate, false, map[string]*string{"order_date": &stored}, false, stored},
+		"the version was read":    {semantic.DataEffectUpdate, true, nil, false, "2026-05-25"},
+		"a delete writes nothing": {semantic.DataEffectDelete, false, nil, false, "2026-05-25"},
+	} {
+		world := splitPeriodWorld(20)
+		effect := world.Semantics[0].Capabilities[0].Effect
+		effect.Kind = tc.kind
+		world.Semantics[0].Periods[0].ClosedRejects = []string{string(tc.kind)}
+		mapping := persistence.Mapping{SemanticData: "sales.order", PrimaryKey: []core.CanonicalID{"sales.order.order_id"},
+			Columns: []persistence.ColumnMapping{{Attribute: "sales.order.order_id"}, {Attribute: date}}}
+		request := splitRequest("2026-05-25")
+		request.ExpectedState = tc.expected
+		if tc.versioned {
+			world.Semantics[0].Data[0].Attributes = append(world.Semantics[0].Data[0].Attributes, semantic.Attribute{ID: "sales.order.revision"})
+			mapping.VersionAttribute = "sales.order.revision"
+			mapping.Columns = append(mapping.Columns, persistence.ColumnMapping{Attribute: "sales.order.revision"})
+			request.ExpectedVersion = &version
+		}
+		world.Persistence = []persistence.Mapping{mapping}
+		plan, err := applicationview.BuildCommandPlan(world, request.Application, request.Pattern, request.Capability, request.Inputs)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if err := (Invoker{World: world, Periods: halfState{}}).requireStoredDate(context.Background(), &request, plan); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		change, err := postgresEntityChange(world, effect, map[core.CanonicalID]string{"sales.order.order_id": "ORD-1", date: "2026-05-25"})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		err = applyPostgresExpectations(world, effect, change, request, nil)
+		if tc.refused {
+			if err == nil || !strings.Contains(err.Error(), "does not state the value read for sales.order.order_date") {
+				t.Errorf("%s: err=%v, want the missing read refused", name, err)
+			}
+			continue
+		}
+		if err != nil || change.ExpectedState[date] != tc.compared {
+			t.Errorf("%s: compared=%q err=%v, want %q", name, change.ExpectedState[date], err, tc.compared)
 		}
 	}
 }

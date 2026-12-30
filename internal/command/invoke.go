@@ -518,6 +518,8 @@ func (i Invoker) checkPeriod(ctx context.Context, plan applicationview.CommandPl
 // date chooses the half, so a date the caller merely supplies could name an open
 // half for a row of a closed one. An update or a delete therefore writes only
 // while the row still has that date: the one stated as read, or else the input.
+// The added date guards the row; it is not a value the caller read, so an update
+// of a Data without a version still has to state it (applyPostgresExpectations).
 func (i Invoker) requireStoredDate(ctx context.Context, request *Request, plan applicationview.CommandPlan) error {
 	period := plan.Period
 	if period == nil || period.ClosingDay == 0 || plan.Effect == nil {
