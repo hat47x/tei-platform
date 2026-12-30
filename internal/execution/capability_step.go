@@ -8,6 +8,7 @@ import (
 	"tei/internal/application"
 	"tei/internal/command"
 	"tei/internal/core"
+	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/runlog"
 	"tei/internal/semantic"
@@ -70,7 +71,7 @@ func (p PlanCommands) Request(operation core.CanonicalID, values map[string]stri
 		// it ignores without a word. Filtering here makes "this step read
 		// this value" a fact rather than a guess; the names left out are
 		// reported by the preflight answer instead.
-		Inputs: declaredInputs(p.capability(operation), values),
+		Inputs: declaredInputs(p.world, p.capability(operation), values),
 	}, nil
 }
 
@@ -208,8 +209,9 @@ func (r CapabilityStepRunner) readsFor(operation core.CanonicalID) []ReadValue {
 // result, "rejected" when the boundary refused the call as a business outcome
 // (a closed period, a declined authorization, an invalid input — each already
 // recorded by the boundary), and "failed" otherwise. An execution error that
-// may have applied its effect sets EffectUnknown, so the run records the
-// operation as unresolved instead of repeating a write that may have landed.
+// may have applied its effect, or that asks for a lookup first, sets
+// EffectUnknown, so the run records the operation as unresolved instead of
+// repeating a write that may have landed.
 func (r CapabilityStepRunner) StepFunc() StepFunc {
 	return func(ctx context.Context, operation core.CanonicalID) StepResult {
 		result := StepResult{Operation: string(operation)}
@@ -227,7 +229,9 @@ func (r CapabilityStepRunner) StepFunc() StepFunc {
 		invocation, err := r.invoke(ctx, request)
 		if err != nil {
 			var execErr *command.ExecutionError
-			if asExecutionError(err, &execErr) && execErr.EffectUnknown {
+			// lookup_first without the unknown mark (committed, but a required record
+			// was not stored) is not a refusal either: it must not be repeated.
+			if asExecutionError(err, &execErr) && (execErr.EffectUnknown || execErr.Retryable() == failure.LookupFirst) {
 				result.Status = "failed"
 				result.Detail = err.Error()
 				result.EffectUnknown = true
@@ -348,6 +352,16 @@ type PlanRunResult struct {
 // the Journal the caller supplied; a run that never runs a step records
 // nothing.
 func RunPlanThroughCommands(req PlanRunRequest) (runlog.Decision, []StepResult, error) {
+	// A read value no step compares would be dropped, and a delete of a Data
+	// without a version would then run uncompared.
+	for _, name := range UndeclaredOperationInputs(req.Commands.world, req.Plan, req.Values) {
+		if command.IsCheckInputName(name) {
+			return runlog.Decision{}, nil, fmt.Errorf("no step of %s compares the read value %s", req.Plan.ID, name)
+		}
+	}
+	if err := ConflictingReadValues(req.Commands.world, req.Plan, req.Values); err != nil {
+		return runlog.Decision{}, nil, err
+	}
 	// A plan that declares one run at a time is checked before any step, and
 	// a run whose declaration cannot be checked refuses: starting would break
 	// the promise the plan made. The same rule answers the preflight, so the

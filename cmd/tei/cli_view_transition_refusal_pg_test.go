@@ -340,14 +340,14 @@ func TestRunPlanStepCannotWriteADeclaredTransition(t *testing.T) {
 		}
 	}
 
-	step := func(t *testing.T, application, plan string) (string, string) {
+	step := func(t *testing.T, application, plan string, read ...string) (string, string) {
 		t.Helper()
 		_, envelope := runRunPlan(t, runPlanInputs{
 			Workspace:       root,
 			Plan:            plan,
 			Inputs:          []string{"order_id=1001"},
 			Application:     application,
-			OperationInputs: []string{"order_id=1001", "status=approved"},
+			OperationInputs: append([]string{"order_id=1001", "status=approved"}, read...),
 			RunLogPath:      filepath.Join(t.TempDir(), "run.jsonl"),
 			StoreDSN:        os.Getenv("TEI_TEST_POSTGRES_DSN"),
 			StoreConfirm:    "tei_fixture",
@@ -386,7 +386,13 @@ func TestRunPlanStepCannotWriteADeclaredTransition(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := cliViewGuardAllRows(t, db)
-		status, detail := step(t, "order_desk", "sales.order.set_status_batch")
+		if status, detail := step(t, "order_desk", "sales.order.set_status_batch"); status != "rejected" || !strings.Contains(detail, "does not state the value read") {
+			t.Errorf("no read value: status=%q detail=%q, want rejected", status, detail)
+		}
+		if after := cliViewGuardAllRows(t, db); after != before {
+			t.Fatalf("a step without the read value changed the database: %s", after)
+		}
+		status, detail := step(t, "order_desk", "sales.order.set_status_batch", "expected:status=draft")
 		if status != "resolved" {
 			t.Fatalf("status=%q detail=%q, want resolved", status, detail)
 		}

@@ -19,8 +19,7 @@
         {
           "id": "schemaVersion",
           "name": "Schema version",
-          "type": "text",
-          "key": true
+          "type": "text"
         },
         {
           "id": "effect",
@@ -925,8 +924,7 @@
         {
           "id": "schemaVersion",
           "name": "Schema version",
-          "type": "text",
-          "key": true
+          "type": "text"
         },
         {
           "id": "candidates",
@@ -947,7 +945,8 @@
         {
           "id": "fingerprint",
           "name": "Fingerprint",
-          "type": "text"
+          "type": "text",
+          "key": true
         },
         {
           "id": "authorityLimits",
@@ -972,7 +971,7 @@
         }
       ],
       "compositeKey": [
-        "schemaVersion"
+        "fingerprint"
       ]
     },
     {
@@ -1387,12 +1386,14 @@
         {
           "id": "category",
           "name": "Category",
-          "type": "text"
+          "type": "text",
+          "key": true
         },
         {
           "id": "id",
           "name": "Id",
-          "type": "text"
+          "type": "text",
+          "key": true
         },
         {
           "id": "name",
@@ -1439,12 +1440,14 @@
         {
           "id": "category",
           "name": "Category",
-          "type": "text"
+          "type": "text",
+          "key": true
         },
         {
           "id": "id",
           "name": "Id",
-          "type": "text"
+          "type": "text",
+          "key": true
         },
         {
           "id": "count",
@@ -1493,7 +1496,8 @@
         {
           "id": "modelId",
           "name": "Model id",
-          "type": "text"
+          "type": "text",
+          "key": true
         },
         {
           "id": "codes",
@@ -1548,9 +1552,6 @@
           "type": "list",
           "nullable": true
         }
-      ],
-      "compositeKey": [
-        "schemaVersion"
       ]
     },
     {
@@ -1628,7 +1629,8 @@
         {
           "id": "kind",
           "name": "Kind",
-          "type": "text"
+          "type": "text",
+          "key": true
         },
         {
           "id": "actors",
@@ -1691,9 +1693,6 @@
           "type": "list",
           "nullable": true
         }
-      ],
-      "compositeKey": [
-        "schemaVersion"
       ]
     },
     {
@@ -2025,9 +2024,6 @@
           "type": "list",
           "nullable": true
         }
-      ],
-      "compositeKey": [
-        "schemaVersion"
       ]
     },
     {
@@ -2116,7 +2112,8 @@
         {
           "id": "kind",
           "name": "Kind",
-          "type": "text"
+          "type": "text",
+          "key": true
         },
         {
           "id": "base",
@@ -3232,8 +3229,7 @@
         {
           "id": "schemaVersion",
           "name": "Schemaversion",
-          "type": "text",
-          "key": true
+          "type": "text"
         },
         {
           "id": "modelId",
@@ -3412,7 +3408,8 @@
         {
           "id": "attributes",
           "name": "Attributes",
-          "type": "list"
+          "type": "list",
+          "key": true
         },
         {
           "id": "targetDataId",

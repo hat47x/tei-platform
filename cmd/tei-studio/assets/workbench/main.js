@@ -19520,6 +19520,11 @@ var SOURCE_SAVE_CALLS = Object.freeze({
   accept: "main.StudioBridge.AcceptRequiredCellChange",
   lookup: "main.StudioBridge.LookupRequiredCellChange"
 });
+var RETRY_POLICIES = ["retryable", "not_retryable", "lookup_first"];
+var SAVED_TEXT = ["dataId", "attributeId", "sourcePath", "sourceFingerprint", "modelRevision", "snapshotFingerprint"];
+function savedIn(saved, workspaceID) {
+  return !!saved && saved.workspaceId === workspaceID && typeof saved.required === "boolean" && SAVED_TEXT.every((key2) => typeof saved[key2] === "string" && saved[key2] !== "");
+}
 function envelope(result) {
   const r = result;
   if (r === null || typeof r !== "object" || typeof r.ok !== "boolean" || r.ok && !Object.hasOwn(r, "value") || !r.ok && (!r.failure || typeof r.failure.code !== "string"))
@@ -19535,10 +19540,16 @@ function createSourceSaveClient(callByName) {
       return { ok: false, failure: { code: "HOST_TRANSPORT_FAILURE", message: "Wails service is unavailable", effectUnknown: true } };
     }
   }
+  async function outcome(recorded, name2, workspaceID, candidate, ...rest) {
+    const reply = await call(name2, workspaceID, candidate, ...rest);
+    const value = reply.value;
+    const answered = reply.ok ? value?.candidateFingerprint === candidate && (value.state === "accepted" && savedIn(value.saved, workspaceID) || recorded && value.state === "not-recorded") : reply.failure?.effectUnknown === true || RETRY_POLICIES.includes(reply.failure?.retryable ?? "");
+    return answered ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host answered neither saved nor refused", effectUnknown: true } };
+  }
   return Object.freeze({
     plan: (workspaceID, dataID, attributeID, snapshot, required) => call(SOURCE_SAVE_CALLS.plan, workspaceID, dataID, attributeID, snapshot, required),
-    accept: (workspaceID, candidateFingerprint, reviewFingerprint) => call(SOURCE_SAVE_CALLS.accept, workspaceID, candidateFingerprint, reviewFingerprint),
-    lookup: (workspaceID, candidateFingerprint) => call(SOURCE_SAVE_CALLS.lookup, workspaceID, candidateFingerprint)
+    accept: (workspaceID, candidateFingerprint, reviewFingerprint) => outcome(false, SOURCE_SAVE_CALLS.accept, workspaceID, candidateFingerprint, reviewFingerprint),
+    lookup: (workspaceID, candidateFingerprint) => outcome(true, SOURCE_SAVE_CALLS.lookup, workspaceID, candidateFingerprint)
   });
 }
 function requiredChangeTarget(catalog, selected2) {
@@ -19648,8 +19659,9 @@ function showAccepted(result) {
   status.dataset.savedSourceFingerprint = saved.sourceFingerprint;
   status.dataset.savedSnapshotFingerprint = saved.snapshotFingerprint;
   status.dataset.decisionRecord = result.decisionRecord ?? "";
+  const unrecorded = result.warnings?.includes("DECISION_RECORD_FAILED") ? "\u305F\u3060\u3057\u53D7\u7406\u306E\u8A18\u9332\u3092\u6B8B\u305B\u307E\u305B\u3093\u3067\u3057\u305F\u3002" : "";
   showSaveStatus(
-    `\u4FDD\u5B58\u3057\u307E\u3057\u305F\uFF1A${saved.sourcePath}\uFF08${saved.attributeId} required=${saved.required}\uFF09\u3002\u518D\u8AAD\u8FBC\u3057\u305FSource\u306E\u6307\u7D0B ${saved.sourceFingerprint}\u3001Snapshot ${saved.snapshotFingerprint}\u3002`,
+    `\u4FDD\u5B58\u3057\u307E\u3057\u305F\uFF1A${saved.sourcePath}\uFF08${saved.attributeId} required=${saved.required}\uFF09\u3002\u518D\u8AAD\u8FBC\u3057\u305FSource\u306E\u6307\u7D0B ${saved.sourceFingerprint}\u3001Snapshot ${saved.snapshotFingerprint}\u3002${unrecorded}`,
     "saved"
   );
 }
@@ -19670,14 +19682,15 @@ async function acceptRequired() {
     unknownAccept = { workspaceID: workspaceId, candidateFingerprint };
     element("lookup-required").hidden = false;
   }
-  showSaveStatus("\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\uFF1A" + describeFailure(reply.failure), unknownAccept ? "unknown" : "refused");
+  showSaveStatus((unknownAccept ? "\u4FDD\u5B58\u3067\u304D\u305F\u304B\u5206\u304B\u308A\u307E\u305B\u3093\uFF1A" : "\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\uFF1A") + describeFailure(reply.failure), unknownAccept ? "unknown" : "refused");
 }
 async function lookupRequired() {
   const pending = unknownAccept;
   if (!pending || !saveClient) return;
   const reply = await saveClient.lookup(pending.workspaceID, pending.candidateFingerprint);
   if (!reply.ok || !reply.value) {
-    showSaveStatus("\u7167\u4F1A\u3067\u304D\u307E\u305B\u3093\uFF1A" + describeFailure(reply.failure), "unknown");
+    const next = reply.failure?.code === "REQUIRED_CELL_ACCEPT_OUTCOME_UNKNOWN" ? " \u53D7\u7406\u304C\u5B9F\u884C\u4E2D\u3067\u306A\u3051\u308C\u3070\u3001\u5B9A\u7FA9\u30D5\u30A1\u30A4\u30EB\u3092\u78BA\u304B\u3081\u3066\u304B\u3089\u3001Studio\u3092\u8D77\u52D5\u3057\u76F4\u3057\u3066\u304F\u3060\u3055\u3044\u3002" : "";
+    showSaveStatus("\u7167\u4F1A\u3067\u304D\u307E\u305B\u3093\uFF1A" + describeFailure(reply.failure) + next, "unknown");
     return;
   }
   if (reply.value.state === "accepted" && reply.value.saved) {

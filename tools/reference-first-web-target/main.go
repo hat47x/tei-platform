@@ -68,6 +68,9 @@ func main() {
 
 // runCombinedWebTarget remains the existing embedding entry point.
 func runCombinedWebTarget(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "oidc-browser" {
+		return runOIDCBrowser(ctx, args[1:])
+	}
 	return runCombinedWebTargetWithHost(ctx, webHostWiring{}, args)
 }
 
@@ -92,8 +95,9 @@ type webHostWiring struct {
 	// confirmEffect asks the same question as hostEffect once more, first in the
 	// transaction that saves a declared update, so a permission revoked after
 	// hostEffect cannot reach the commit. It needs the permission in the same
-	// database: read it through tx and lock its row (FOR UPDATE), and make every
-	// revocation update or delete that row. Do not commit tx. nil checks nothing:
+	// database: read it through tx and lock its row (FOR UPDATE; section 14
+	// of COMMAND_BOUNDARY_SAFETY_2026-11.md says when FOR SHARE will do), and make
+	// every revocation update or delete that row. Do not commit tx. nil checks nothing:
 	// a revocation after the decision then applies from the next request.
 	// It covers -declared-update-config routes only, not submitStore; the Host
 	// refuses to start when an already composed declared update would skip it.
@@ -128,9 +132,10 @@ type webHostWiring struct {
 }
 
 type declaredUpdateWiring struct {
-	closeWriter func()
-	Route       string
-	Handler     http.Handler
+	resultHandler http.Handler
+	closeWriter   func()
+	Route         string
+	Handler       http.Handler
 }
 
 type stringList []string
@@ -370,6 +375,9 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 	}
 	for _, declared := range wiring.declaredUpdates {
 		options = append(options, withDeclaredUpdate(declared.Route, declared.Handler))
+		if declared.resultHandler != nil {
+			options = append(options, withDeclaredUpdate(declared.Route+"/result", declared.resultHandler))
+		}
 	}
 	target, err := newWebTargetServer(projection, readScenario, commandScenario, options...)
 	if err != nil {
