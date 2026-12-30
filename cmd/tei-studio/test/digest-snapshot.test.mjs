@@ -527,6 +527,11 @@ test("a value changed by script neither redirects an old form nor drops a runnin
   form.emit("submit", {preventDefault() {}});
   assert.equal(h.calls.length, 1, "the old form is not sent to another application");
   application.value = "";
+  const operation = h.element("operation-id"), drawn = operation.value;
+  operation.value = "other.operation";
+  form.emit("submit", {preventDefault() {}});
+  assert.equal(h.calls.length, 1, "nor while another operation is chosen");
+  operation.value = drawn;
   form.emit("submit", {preventDefault() {}});
   assert.equal(h.calls.length, 2, "it is sent to the application it was drawn for");
   application.emit("input", {});

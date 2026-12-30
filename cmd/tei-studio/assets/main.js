@@ -220,8 +220,8 @@ function updateOperationsButtons() {
   // Changing one of these clears the form, and the answer of a save still running with it.
   workspace.disabled = applicationInput.disabled = operationIDInput.disabled = derivedOperationsInFlight > 0;
 }
-// The workspace and application a form was drawn for; a save is sent only to them.
-const operationScopeKey = () => JSON.stringify([selectedID(), applicationInput.value.trim()]);
+// The three values that choose a form; a save is sent only while they are what it was drawn with.
+const operationScopeKey = () => JSON.stringify([selectedID(), applicationInput.value.trim(), operationIDInput.value.trim()]);
 function invalidateOperations() {
   // A script can raise "input" on a disabled field; the running save's form stays.
   if (derivedOperationsInFlight > 0) return;
@@ -605,7 +605,7 @@ async function runDerivedOperation(output, plan, form) {
   // A value set by script raises no event, so the form can outlive its scope.
   if (form.scopeKey !== operationScopeKey()) {
     const result = output.querySelector('[data-execute-result="' + plan.operation + '"]');
-    if (result) result.textContent = "実行できず: WorkspaceかApplicationが変わったため、操作の形を表示し直してください";
+    if (result) result.textContent = "実行できず: Workspace、Application、Operationのいずれかが変わったため、操作の形を表示し直してください";
     return;
   }
   const inputs = {};
