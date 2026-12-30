@@ -757,6 +757,14 @@ operator宣言は少なくとも1つのinputを必要とし、複数inputは全�
 
 - 三値は satisfied / not-satisfied / undecided。読んだ行が0件のときは「witnessも
   counterexampleも無い」のでundecided（`no-rows`）、rows自体が未読なら `rows-not-read`。
+  一意と行スコープ演算は関係全体を問うので、全部読んで0件なら答えが決まる。
+- 一意の規則は、製品`validationeval/reading.go`の`decideRelationUnique`と同じ順で答える
+  （`TestUniqueAnswersAsTheProductDoes`）。
+  1. 読めた値に重複があれば、部分読み・未読・nullがあってもnot-satisfied。
+  2. 未読の値があり、ほかにも行があればundecided（`value-not-read-at-row-N`）。
+  3. 部分読みならundecided（`rows-partially-read`）。
+  4. nullが2行以上ならundecided（`value-absent-at-row-N`）。1行だけなら、ほかの行と重ならない。
+  5. どれでもなければsatisfied。
 - 宣言されたoperatorに参照実装が無い場合は `E_NO_IMPLEMENTATION` で拒否する。
   宣言だけを実行許可にしない。
 - 型（number/text/truth/date/any）はoperator宣言と行の値の両方で照合し、不一致は
