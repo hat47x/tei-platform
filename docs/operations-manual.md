@@ -158,7 +158,7 @@ journal の読み取り・復旧・再送・照会はこのコマンドでは行
 | `report-without-template` | pattern はあるが print-template が無い（**手順はあるが媒体が無い**） |
 | `report-issue-procedure-gap` | print-template はあるが、発行する手順が無い（**媒体はあるが発行手順が無い**） |
 
-`consistency.reports` に pattern・template・issue/reissue/correct の被覆を出す。**gap の単位は発行だけ**で、再発行・訂正の欠落は任意の被覆として記録し、欠陥としない。比較対象 Workspace が print-template を一つも宣言しない場合は `notEvaluated` に `report-media-not-declared` を出し、媒体 gap を捏造しない。発行 envelope・実 XLSX/PDF の生成はこのコマンドでは実行しない（「発行済み」とは読まない）。
+`consistency.reports` に pattern・template・issue/reissue/correct の被覆を出す。**gap の単位は発行だけ**で、再発行・訂正の欠落は任意の被覆として記録し、欠陥としない。比較対象 Workspace が print-template を一つも宣言しない場合は `notEvaluated` に `report-media-not-declared` を出し、媒体 gap を捏造しない。発行 envelope・実 XLSX/PDF の生成はこのコマンドでは実行しない（「発行済み」とは読まない）。print-template から TEI が作る XLSX・PDF は版面の見本で、業務の帳票を発行する手段ではありません（[#7156](https://github.com/hat47x/tei-platform/issues/7156)）。手順の発行が何で行われるかは、この照合では確かめません。
 ## 規程ガバナンスと突き合わせる（`-governance-workspace`）
 
 承認・期限付き例外・統制の手順は、TEIのApplication操作ではなく**規程ガバナンスの記録**である。任意の `-governance-workspace` を渡すと、規程の意味モデル・決定表・規則を二つ目の読みとして照合する。
