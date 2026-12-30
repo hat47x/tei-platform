@@ -321,6 +321,30 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 		!strings.Contains(report.Result.DecisionNotApplied[0].Reason, "change_kind") {
 		t.Fatalf("decisionNotApplied=%+v; want change_reverify naming change_kind", report.Result.DecisionNotApplied)
 	}
+	page := runCLIProcessWithStreams(t, binary,
+		"view", "-workspace", workspace,
+		"-application", "exception_register",
+		"-pattern", "exception_register.exceptions",
+		"-environment", "development",
+		"-input", "regulation_id=REG-SALES-01",
+		"-input", "as_of=2026-12-09",
+		"-input", "scope_ref=sales.order.submit",
+		"-input", "subject_kind=operation",
+		"-input", "org_unit=sales",
+		"-format", "html",
+	)
+	if page.code != 0 {
+		t.Fatalf("CLI failed: code=%d stderr=%s", page.code, page.stderr)
+	}
+	for _, want := range []string{
+		"次の決定は、下の理由で、読んだ行に当てていない。",
+		"<li><code>governance.change_reverify</code>: ",
+		"change_kind",
+	} {
+		if !strings.Contains(page.stdout, want) {
+			t.Errorf("the page does not state %q", want)
+		}
+	}
 
 	// The approval and the period have one source, the declared rules. The Query
 	// returns no fact of the same name that could answer in their place (#8412).
