@@ -2,18 +2,40 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  compat:
+  usage:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "cc37a4176e9762065c4ecbfdf8508fa97ec3ab81", fetch-depth: 0}
+        with: {ref: "6f1dce384823d6cd873a45711661aada1eac56ae", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          git show origin/review/02-7154-20261224:outcome/derives_test.go > internal/operations/trace_workspace_derives_test.go
-          echo "count gofmt [$(gofmt -l internal/operations)]"
-          go test -count=1 -v -run '^(TestDecisionDerivationsLeaveOtherReadsAlone|TestTraceShowsWhatADecisionTableDerives)$' ./internal/operations >/tmp/t 2>&1; echo "count TEST exit=$?"
-          grep -E '^(=== RUN|--- |ok|FAIL)|_test.go:[0-9]+|\.go:[0-9]+:[0-9]+' /tmp/t | sed 's/^ */count /' | cut -c1-400
+          R=origin/review/02-7154-20261224
+          git show $R:outcome/source_index.go > internal/workspace/source_index.go
+          git show $R:outcome/decision_usage_test.go > internal/workspace/decision_usage_test.go
+          echo "count gofmt [$(gofmt -l internal/workspace)]"
+          go build -o /tmp/new ./cmd/tei
+          G=examples/regulation-governance
+          /tmp/new rename-plan -workspace $G -subject-kind semantic-validation -subject-id governance.exception.approved_on_is_stated -new-name governance.exception.approved_on_present >/tmp/r 2>&1
+          echo "count PLAN exit=$? $(jq -c '.result.plan|{occ:[.occurrences[].artifactPath],unc:[.uncovered[]?.artifactPath],complete}' /tmp/r)"
+          /tmp/new trace -workspace $G -scope semantic -subject-kind semantic-operator -subject-id governance.exception_coverage -mode full >/tmp/o 2>&1
+          echo "count TRACE exit=$? $(jq -c '[.result.source, (.result.relatedSources[]?)]|[..|objects|select(has("artifactPath"))|.artifactPath+"/"+(.role//"")]|group_by(.)|map({(.[0]):length})|add' /tmp/o)"
+          go test -count=1 ./internal/workspace ./internal/sourceedit ./internal/operations ./internal/studiohost ./cmd/tei ./tools/reference-mcp-readonly-adapter ./reference/tei-dsl-surface/... >/tmp/g 2>&1; echo "count USAGE-GOTEST exit=$?"
+          grep -E '^(ok|FAIL|--- FAIL)|_test.go:[0-9]+' /tmp/g | head -30 | sed 's/^ */count /' | cut -c1-500
+  keys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "6f1dce384823d6cd873a45711661aada1eac56ae", fetch-depth: 0}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
+      - shell: bash
+        run: |
+          set +e
+          git show origin/review/02-7154-20261224:outcome/model.json > testdata/three-element/tei-self-model/model.json
+          go test -count=1 ./internal/threeelement/... ./cmd/tei >/tmp/g 2>&1; echo "count KEYS-GOTEST exit=$?"
+          grep -E '^(ok|FAIL|--- FAIL)|_test.go:[0-9]+' /tmp/g | head -30 | sed 's/^ */count /' | cut -c1-600
