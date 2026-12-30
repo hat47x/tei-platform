@@ -1193,14 +1193,25 @@ func reversedRelationKeys(relation semantic.Relation) []relationKey {
 // back is not the declared one. The column's type is asked of the database only
 // when such a value is written.
 func (s *PostgresStore) refuseUnrestorableBlank(ctx context.Context, tx *sql.Tx, entry PostgresStoreMapping, change EntityChange, keyValues map[core.CanonicalID]string) error {
+	// The writes resolve a field by its full ID or its local name, so the check
+	// resolves them the same way.
+	fields, err := s.fieldColumns(change.Data, change.Fields)
+	if err != nil {
+		return err
+	}
+	sent := map[core.CanonicalID]string{}
+	if change.Kind == ChangeKindCreate {
+		for attribute, value := range keyValues {
+			sent[attribute] = value
+		}
+	}
+	for _, field := range fields {
+		if !field.change.Unchanged && field.change.Value != nil {
+			sent[field.mapped.Attribute] = *field.change.Value
+		}
+	}
 	for _, column := range entry.Mapping.Columns {
-		value := ""
-		if change.Kind == ChangeKindCreate {
-			value = keyValues[column.Attribute]
-		}
-		if field, ok := change.Fields[string(column.Attribute)]; ok && !field.Unchanged && field.Value != nil {
-			value = *field.Value
-		}
+		value := sent[column.Attribute]
 		if !strings.HasSuffix(value, " ") || !hasClosedDomain(s.world, change.Data, column.Attribute) {
 			continue
 		}
@@ -1246,14 +1257,10 @@ func hasClosedDomain(world SemanticWorld, data, attribute core.CanonicalID) bool
 		}
 	}
 	for _, a := range declared.Attributes {
-		if a.ID != attribute {
-			continue
+		if a.ID == attribute {
+			_, closed := semantic.EffectiveTypeValues(types, a.TypeRef)
+			return closed
 		}
-		typ := types[a.TypeRef]
-		for depth := 0; depth < 16 && len(typ.Values) == 0 && typ.Kind == semantic.TypeAlias; depth++ {
-			typ = types[typ.Underlying]
-		}
-		return len(typ.Values) != 0
 	}
 	return false
 }

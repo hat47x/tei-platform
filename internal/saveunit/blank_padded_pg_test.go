@@ -419,8 +419,11 @@ func blankPaddedClosedDomain(t *testing.T) {
 	data := semantic.Data{ID: "kid.row", Attributes: []semantic.Attribute{
 		{ID: "kid.row.id", TypeRef: "std.text"}, {ID: "kid.row.c", TypeRef: "kid.kind"}, {ID: "kid.row.v", TypeRef: "kid.kind"},
 	}}
+	// c reaches the value list through an alias, as a declared type may.
+	data.Attributes[1].TypeRef = "kid.alias"
 	world := blankPaddedWorld{ns: []semantic.Namespace{{ID: "kid", Data: []semantic.Data{data}, Types: []semantic.Type{
 		{ID: "kid.kind", Kind: semantic.TypeAlias, Underlying: "std.text", Values: []string{"AB", "AB "}},
+		{ID: "kid.alias", Kind: semantic.TypeAlias, Underlying: "kid.kind"},
 	}}}}
 	store, err := saveunit.NewPostgresStore(db, world, []saveunit.PostgresStoreMapping{
 		blankPaddedMapping("kid.row", "public.bp_su_domain", []string{"id"}, [2]string{"id", "int64"}, [2]string{"c", "varchar"}, [2]string{"v", "varchar"}),
@@ -428,9 +431,10 @@ func blankPaddedClosedDomain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// field is the full attribute ID or the local name; the store takes both.
 	create := func(id, field, value string) error {
 		_, err := blankPaddedApply(t, store, world, saveunit.EntityChange{Data: "kid.row", Key: blankPaddedKey("kid.row", "id="+id), Kind: saveunit.ChangeKindCreate,
-			Fields: saveunit.PatchSet{"kid.row." + field: {Value: &value}}})
+			Fields: saveunit.PatchSet{field: {Value: &value}}})
 		return err
 	}
 	refused := func(what string, err error) {
@@ -439,8 +443,9 @@ func blankPaddedClosedDomain(t *testing.T) {
 			t.Fatalf("%s: err = %v, want the trailing-blank refusal", what, err)
 		}
 	}
-	refused("create on char(7)", create("1", "c", "AB "))
-	if err := create("2", "c", "AB"); err != nil {
+	refused("create on char(7)", create("1", "kid.row.c", "AB "))
+	refused("create on char(7) by local name", create("1", "c", "AB "))
+	if err := create("2", "kid.row.c", "AB"); err != nil {
 		t.Fatalf("control: a value without the blank was refused: %v", err)
 	}
 	if err := create("3", "v", "AB "); err != nil {
@@ -448,6 +453,10 @@ func blankPaddedClosedDomain(t *testing.T) {
 	}
 	_, err = blankPaddedApply(t, store, world, blankPaddedUpdate("kid.row", "id=2", "c", "AB "))
 	refused("update on char(7)", err)
+	value := "AB "
+	_, err = blankPaddedApply(t, store, world, saveunit.EntityChange{Data: "kid.row", Key: blankPaddedKey("kid.row", "id=2"),
+		Kind: saveunit.ChangeKindUpdate, Fields: saveunit.PatchSet{"c": {Value: &value}}})
+	refused("update on char(7) by local name", err)
 	var rows int
 	if err := db.QueryRow(`select count(*) from public.bp_su_domain`).Scan(&rows); err != nil || rows != 2 {
 		t.Fatalf("rows = %d (%v), want the refused create to leave none", rows, err)
