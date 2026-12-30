@@ -157,6 +157,46 @@ func RunPlanWithResolution(ctx context.Context, plan semantic.RunPlan, keyValues
 	return RunPlanBound(ctx, plan, keyValues, journal, step, preconditions, resolve, runlog.Binding{})
 }
 
+// stepDisposition separates a fact about the previous attempt from a
+// decision about this one. In particular, clearing an unknown does not
+// imply that the next attempt is allowed to run.
+type stepDisposition struct {
+	status       StepStatus
+	detail       string
+	clearUnknown bool
+}
+
+// dispositionFor answers one step at a time. The preflight only reports the
+// answer; the runner updates its journal and executes only a ready step.
+func dispositionFor(ctx context.Context, operation core.CanonicalID, done, unresolved []string, preconditions PreconditionFunc, unattended bool, resolve StepResolver) stepDisposition {
+	if containsStep(done, string(operation)) {
+		return stepDisposition{status: StepSettled, detail: "already finished in an earlier attempt"}
+	}
+	d := stepDisposition{status: StepReady}
+	if containsStep(unresolved, string(operation)) {
+		answer := resolveUnresolved(ctx, resolve, operation)
+		switch {
+		case answer.settled:
+			return stepDisposition{status: StepSettled, detail: "the earlier attempt's effect was found applied by the lookup", clearUnknown: true}
+		case answer.cleared:
+			d.clearUnknown = true
+			d.detail = "the earlier attempt's effect was found not applied by the lookup"
+		default:
+			return stepDisposition{status: StepBlocked, detail: answer.detail}
+		}
+	}
+	if unattended {
+		reason := reasonNoPreconditionCheck
+		if preconditions != nil {
+			reason = preconditions(operation)
+		}
+		if reason != "" {
+			d.status, d.detail = StepBlocked, reason
+		}
+	}
+	return d
+}
+
 // RunPlanBound is RunPlanWithResolution with the declaration the attempt runs
 // under. The binding is compared with the recorded attempt's: a plan or source
 // change since the earlier attempt refuses the resume, because "continue after
@@ -165,59 +205,6 @@ func RunPlanWithResolution(ctx context.Context, plan semantic.RunPlan, keyValues
 // The binding is also written into the record, so the next attempt can make the
 // same comparison. An empty binding claims nothing and keeps the previous
 // behaviour.
-// stepDisposition is C2's single answer, for one operation, to the three
-// questions both callers ask in the same order: is it already recorded as
-// finished, does its earlier attempt need a lookup, or does a stop condition
-// refuse it before it starts. RunPlanBound and PreflightRun both read this
-// answer, so the order of the questions is stated once and a caller cannot
-// silently reorder them.
-//
-// The lookup itself is not part of the answer: the runner acts on NeedsLookup
-// (it may settle the step or clear it), while the preflight only reports what
-// a resolver said — it never settles a step, never clears the unresolved
-// record, and never claims the run may proceed past it.
-type stepDisposition int
-
-const (
-	// dispositionRecorded means the operation finished in an earlier attempt.
-	// The runner reports it as settled and does not run it; the preflight
-	// reports it as settled too.
-	dispositionRecorded stepDisposition = iota
-	// dispositionNeedsLookup means the earlier attempt ended without saying
-	// whether the effect landed. The runner asks its resolver; the preflight
-	// reports the same question as read-only answers.
-	dispositionNeedsLookup
-	// dispositionBlocked means a stop condition refuses the operation before
-	// it starts. Reason carries the refusal in the caller's own words.
-	dispositionBlocked
-	// dispositionReady means nothing stops the operation in this attempt.
-	dispositionReady
-)
-
-// dispositionFor decides one operation's disposition. The unattended gate is
-// part of the third question: an unattended run stops on an unmet
-// precondition, and preconditions must be asked per operation, in order, not
-// batched — an earlier step may change the business data a later
-// precondition reads.
-func dispositionFor(operation core.CanonicalID, done, unresolved []string, preconditions PreconditionFunc, unattended bool) (stepDisposition, string) {
-	if containsStep(done, string(operation)) {
-		return dispositionRecorded, ""
-	}
-	if containsStep(unresolved, string(operation)) {
-		return dispositionNeedsLookup, ""
-	}
-	if unattended {
-		reason := reasonNoPreconditionCheck
-		if preconditions != nil {
-			reason = preconditions(operation)
-		}
-		if reason != "" {
-			return dispositionBlocked, reason
-		}
-	}
-	return dispositionReady, ""
-}
-
 func RunPlanBound(ctx context.Context, plan semantic.RunPlan, keyValues []string, journal Journal, step StepFunc, preconditions PreconditionFunc, resolve StepResolver, binding runlog.Binding) (runlog.Decision, []StepResult, error) {
 	runKey := runlog.RunKey(string(plan.ID), keyValues)
 	last, found, err := journal.Last(runKey)
@@ -266,64 +253,21 @@ func RunPlanBound(ctx context.Context, plan semantic.RunPlan, keyValues []string
 
 	var results []StepResult
 	for _, operation := range plan.Operations {
-		// C2: the three questions are asked in one place, in one order, by both
-		// callers of this decision.
-		disposition, reason := dispositionFor(operation, done, unresolved, preconditions, plan.Autonomy == "unattended")
-		switch disposition {
-		case dispositionRecorded:
-			// C3: the step finished in an earlier attempt. That is preflight's
-			// "settled", not this attempt's success: "resolved" stays reserved
-			// for what this attempt ran.
-			results = append(results, StepResult{Operation: string(operation), Status: string(StepSettled), Detail: "already finished in an earlier attempt"})
-			continue
-		case dispositionNeedsLookup:
-			// A step whose earlier attempt left the effect unknown must not run
-			// again before a lookup answers what happened. Repeating it would
-			// either duplicate the effect or, worse, report success for a second
-			// application nobody counted.
-			answer := resolveUnresolved(ctx, resolve, operation)
-			if answer.settled {
-				// The effect landed. Record the step as finished so it is not
-				// asked about again, and report it as settled rather than run.
-				done = appendUnique(done, string(operation))
-				unresolved = removeStep(unresolved, string(operation))
-				record.Steps = append([]string(nil), done...)
-				keepUnresolved(&record, unresolved, unresolvedAt)
-				results = append(results, StepResult{
-					Operation: string(operation),
-					Status:    string(StepSettled),
-					Detail:    "the earlier attempt's effect was found applied by the lookup",
-				})
-				continue
-			}
-			if answer.cleared {
-				// The effect did not land. Clearing it lets this attempt run
-				// the step normally.
-				unresolved = removeStep(unresolved, string(operation))
-				keepUnresolved(&record, unresolved, unresolvedAt)
-				break
-			}
-			// Nothing was learned: the run stops again. C4 keeps the reason in
-			// the detail 窶・the resolver's own words, or the standing reason for
-			// a run with no lookup 窶・instead of a second word that means the
-			// same thing. The unresolved record stays: nothing was learned.
-			results = append(results, StepResult{
-				Operation: string(operation),
-				Status:    string(StepBlocked),
-				Detail:    answer.detail,
-			})
-			record.Status = runlog.Blocked
+		d := dispositionFor(ctx, operation, done, unresolved, preconditions, plan.Autonomy == "unattended", resolve)
+		if d.clearUnknown {
+			unresolved = removeStep(unresolved, string(operation))
 			keepUnresolved(&record, unresolved, unresolvedAt)
-			if err := appendIfOwned(journal, record, results); err != nil {
-				return decision, results, err
+			if d.status == StepSettled {
+				done = appendUnique(done, string(operation))
+				record.Steps = append([]string(nil), done...)
 			}
-			return decision, results, nil
-		case dispositionBlocked:
-			// An unattended run cannot ask anyone, so it stops when a
-			// precondition is not met. An attended run never reaches this
-			// disposition: a person is present to handle the operation's
-			// refusal.
-			results = append(results, StepResult{Operation: string(operation), Status: string(StepBlocked), Detail: reason})
+		}
+		switch d.status {
+		case StepSettled:
+			results = append(results, StepResult{Operation: string(operation), Status: string(StepSettled), Detail: d.detail})
+			continue
+		case StepBlocked:
+			results = append(results, StepResult{Operation: string(operation), Status: string(StepBlocked), Detail: d.detail})
 			record.Status = runlog.Blocked
 			if err := appendIfOwned(journal, record, results); err != nil {
 				return decision, results, err
@@ -333,8 +277,8 @@ func RunPlanBound(ctx context.Context, plan semantic.RunPlan, keyValues []string
 		// A breakpoint is the design's "pause here" specification: it is a stop
 		// the caller asked for, so it applies to an attended run too 窶・that is
 		// what makes it a breakpoint rather than a refusal.
-		if reason := breakpointStops(operation, preconditions); reason != "" {
-			results = append(results, StepResult{Operation: string(operation), Status: string(StepBlocked), Detail: reason})
+		if plan.Autonomy != "unattended" && breakpointStops(operation, preconditions) != "" {
+			results = append(results, StepResult{Operation: string(operation), Status: string(StepBlocked), Detail: reasonBreakpoint})
 			record.Status = runlog.Blocked
 			if err := appendIfOwned(journal, record, results); err != nil {
 				return decision, results, err
@@ -348,7 +292,7 @@ func RunPlanBound(ctx context.Context, plan semantic.RunPlan, keyValues []string
 		// a precondition was unmet" look the same to whoever reads the record. A
 		// precondition is a declared rule, and whether it held is a fact about
 		// the step that the record must carry.
-		if result.Status == string(StepResolved) && preconditions != nil {
+		if plan.Autonomy != "unattended" && result.Status == string(StepResolved) && preconditions != nil {
 			if reason := preconditions(operation); reason != "" {
 				result.Detail = joinDetail(result.Detail, reason)
 			}
@@ -526,7 +470,7 @@ func removeStep(values []string, value string) []string {
 // step. The three answers map to what both callers do with them:
 //
 //   - settled: the effect was found applied; the step is recorded finished.
-//   - cleared: the effect was found not applied; the step may run.
+//   - cleared: the effect was not applied; current stop conditions still apply.
 //   - blocked: nothing was learned (no resolver, a failed lookup, or an
 //     unchecked word); the run stops with detail carrying the reason.
 type lookupAnswer struct {
