@@ -137,7 +137,7 @@
 
 ### 2.4 「書いていない」と言えるのは、取引の全体を知る層だけ
 
-- 状態: **設計候補**。`command.Invoker`での実装は[#9390](https://github.com/hat47x/tei-platform/pull/9390)と[#9391](https://github.com/hat47x/tei-platform/pull/9391)である。この二つは`main`に入っている。効果不明の扱いと引継ぎの制限は、[#9485](https://github.com/hat47x/tei-platform/pull/9485)で入れる。分類の課題は[#8350](https://github.com/hat47x/tei-platform/issues/8350)。
+- 状態: **設計候補**。`command.Invoker`での実装は[#9390](https://github.com/hat47x/tei-platform/pull/9390)と[#9391](https://github.com/hat47x/tei-platform/pull/9391)、効果不明の扱いと引継ぎの制限は[#9485](https://github.com/hat47x/tei-platform/pull/9485)である。三つとも`main`に入っている。分類の課題は[#8350](https://github.com/hat47x/tei-platform/issues/8350)。
 
 保存が失敗したとき、エラーの内容だけでは、書込みが残っていないとは言えない。同じ「版の競合」でも、保存の前に自分の行を書いてから標準の保存を呼ぶ実行部品なら、その行は残っている。それを業務の拒否と報告すると、呼出し側は「何も起きていない」と読んでしまう。
 
