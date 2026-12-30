@@ -794,6 +794,8 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 					"EXC-LATE":         refuted,
 					"EXC-NO-APPROVAL":  refuted,
 					"EXC-NO-APPROVER":  refuted,
+					// Approved after the evaluated day, and outside its period.
+					"EXC-FUTURE": {Outcome: "matched", Row: 7, Answer: `"control-required"`},
 				}
 				if tc.table == "" {
 					if strings.Contains(observed.Result.CoverageReason, "row security") {
@@ -805,9 +807,11 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 					}
 					// Only the hidden control could refute this one.
 					want["EXC-ROLE"] = undecided
-					// The period is known to be false, but the table answers only
-					// when every input is known, so the open approval keeps it open.
-					want["EXC-EXPIRED"], want["EXC-REVERSED"] = undecided, undecided
+					// The period or the scope is known to be false, but the table answers
+					// only when every input is known, so the open approval keeps it open.
+					for _, key := range []string{"EXC-EXPIRED", "EXC-RETAIN", "EXC-REVERSED", "EXC-SCOPE"} {
+						want[key] = undecided
+					}
 				}
 				for key, answer := range want {
 					if got := observed.Result.DecisionPerRow[key]["governance.exception_coverage"].governanceDecision; got != answer {

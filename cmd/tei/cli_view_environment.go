@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -193,24 +192,15 @@ func postgresPhysicalReadAllowsComplete(
 	return driver.PostgresPhysicalReadAllowsComplete(ctx, tx, world, resolution)
 }
 
-// contractQueryTables names the declared tables of the Database that the selected
-// SQL mentions. A callable form has no SQL here, so it names none.
-func contractQueryTables(world ir.World, target realization.ContractQueryTarget, provider environment.DatabaseProvider) []string {
-	var tables []string
+// contractQuerySource is the SQL the Contract Query selects. A callable form has
+// none here.
+func contractQuerySource(world ir.World, target realization.ContractQueryTarget, provider environment.DatabaseProvider) string {
 	for _, selected := range world.ContractQuerySQLRealizations {
-		if selected.Target != target || selected.Provider != provider {
-			continue
-		}
-		for _, mapping := range world.Persistence {
-			name := mapping.Table[strings.LastIndex(mapping.Table, ".")+1:]
-			if mapping.Database == target.Database && name != "" && !slices.Contains(tables, mapping.Table) &&
-				regexp.MustCompile(`(?i)\b`+regexp.QuoteMeta(name)+`\b`).MatchString(selected.Source) {
-				tables = append(tables, mapping.Table)
-			}
+		if selected.Target == target && selected.Provider == provider {
+			return selected.Source
 		}
 	}
-	slices.Sort(tables)
-	return tables
+	return ""
 }
 
 // destinationDeclarationFrom reports the binding's own statement about how many
@@ -479,7 +469,7 @@ func readEnvironmentRowsWithDeciderAndTables(
 	// The qualification names the coverage itself: a missing realization or
 	// mapping is unestablished, not a partly read relation. A failed query
 	// still keeps its error contract (no rows were read to qualify).
-	restricted, err := postgresquery.RowSecurityActive(ctx, tx, contractQueryTables(world, execution.Execution.Resolution.Binding.Target, instance.Provider))
+	restricted, err := postgresquery.RowSecurityActive(ctx, tx, contractQuerySource(world, execution.Execution.Resolution.Binding.Target, instance.Provider))
 	if err != nil {
 		return destinationRead{}, fmt.Errorf("the row security of the tables the Contract Query reads could not be verified")
 	}

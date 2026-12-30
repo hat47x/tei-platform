@@ -4,8 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -152,23 +156,55 @@ func ObserveAcquisition(
 	return obs, nil
 }
 
-// RowSecurityActive names the tables whose rows row security may hide from this
-// session. A table that does not exist is not named.
-func RowSecurityActive(ctx context.Context, tx *sql.Tx, tables []string) ([]string, error) {
+// relationReference is a relation a statement reads: the name after FROM or JOIN,
+// or a schema-qualified name after a comma.
+// shortcut: an unqualified name after a comma is not told from a column, so it is
+// missed; read the parsed FROM list once this repository has a SQL parser.
+var relationReference = regexp.MustCompile(`(?i)(\bfrom\b|\bjoin\b|,)[\s(]*(?:only\s+)?(?:("[^"]+"|\w+)\s*\.\s*)?("[^"]+"|\w+)`)
+
+// readRelations returns each relation as its schema, empty when the statement
+// writes none, and its name.
+func readRelations(source string) [][2]string {
+	fold := func(name string) string {
+		if strings.HasPrefix(name, `"`) {
+			return strings.Trim(name, `"`)
+		}
+		return strings.ToLower(name)
+	}
+	var relations [][2]string
+	for _, m := range relationReference.FindAllStringSubmatch(source, -1) {
+		relation := [2]string{fold(m[2]), fold(m[3])}
+		if (m[1] != "," || m[2] != "") && !slices.Contains(relations, relation) {
+			relations = append(relations, relation)
+		}
+	}
+	return relations
+}
+
+// RowSecurityActive names the tables the statement reads whose rows row security
+// may hide from this session. The catalog is read by name, so a relation that does
+// not exist, or whose schema this role may not use, is not an error.
+func RowSecurityActive(ctx context.Context, tx *sql.Tx, source string) ([]string, error) {
 	var active []string
-	for _, table := range tables {
-		ident, err := qualified(table)
+	for _, relation := range readRelations(source) {
+		var name string
+		err := tx.QueryRowContext(ctx, `SELECT n.nspname || '.' || c.relname
+			FROM pg_catalog.pg_class AS c
+			JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+			WHERE c.relname = $2::text
+			  AND CASE WHEN $1::text = '' THEN pg_catalog.pg_table_is_visible(c.oid) ELSE n.nspname = $1::text END
+			  AND row_security_active(c.oid)`, relation[0], relation[1]).Scan(&name)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
-		var on bool
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(row_security_active(to_regclass($1)), false)`, ident).Scan(&on); err != nil {
-			return nil, err
-		}
-		if on {
-			active = append(active, table)
+		if !slices.Contains(active, name) {
+			active = append(active, name)
 		}
 	}
+	slices.Sort(active)
 	return active, nil
 }
 

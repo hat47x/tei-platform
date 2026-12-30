@@ -155,4 +155,32 @@ func TestObserveAcquisitionLocksBeforeObserving(t *testing.T) {
 	if !rlsActive("tei_obs_user") {
 		t.Fatal("an ordinary role under a policy must be observed as active")
 	}
+
+	// The notice for a statement: only the tables it reads count, and a name the
+	// role cannot resolve does not fail a read that worked.
+	if _, err := db.ExecContext(ctx, `CREATE SCHEMA closed;
+		CREATE TABLE closed.orders (order_id text); ALTER TABLE closed.orders ENABLE ROW LEVEL SECURITY;
+		CREATE TABLE public.lines (orders text); GRANT SELECT ON public.lines TO tei_obs_user`); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ role, source, want string }{
+		{"tei_obs_user", acqObsSource, "public.orders"},
+		{"tei_obs_user", `SELECT order_id FROM orders`, "public.orders"},
+		{"tei_obs_user", `SELECT l.orders, orders FROM public.lines AS l`, ""},
+		{"tei_obs_user", `SELECT 1 FROM public.missing JOIN closed.orders ON true`, "closed.orders"},
+		{"NONE", acqObsSource, ""},
+	} {
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(ctx, `SET LOCAL ROLE `+c.role); err != nil {
+			t.Fatal(err)
+		}
+		active, err := RowSecurityActive(ctx, tx, c.source)
+		if err != nil || strings.Join(active, ",") != c.want {
+			t.Errorf("%s: %s: %v %v, want %q", c.role, c.source, active, err, c.want)
+		}
+		_ = tx.Rollback()
+	}
 }
