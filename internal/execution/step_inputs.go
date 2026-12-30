@@ -18,7 +18,7 @@ import (
 //
 // A capability that declares no inputs carries none: an empty map is not "no
 // values were supplied", it is "this step reads none of them".
-func declaredInputs(capability *semantic.Capability, values map[string]string) map[string]string {
+func declaredInputs(world ir.World, capability *semantic.Capability, values map[string]string) map[string]string {
 	if capability == nil || len(values) == 0 {
 		return nil
 	}
@@ -29,10 +29,11 @@ func declaredInputs(capability *semantic.Capability, values map[string]string) m
 		}
 	}
 	// The precondition namespace is part of the Command input map, not a
-	// capability parameter. Pass it through unchanged so the boundary can move
-	// it into Request.ExpectedState / Request.ExpectedVersion.
+	// capability parameter. A step gets, unchanged, the names its own effect
+	// compares: a create, or an update of another Data, would refuse the rest
+	// after the steps before it have already saved.
 	for name, value := range values {
-		if command.IsCheckInputName(name) {
+		if command.EffectReadsCheckInput(world, capability.Effect, name) {
 			declared[name] = value
 		}
 	}
@@ -49,7 +50,7 @@ func declaredInputs(capability *semantic.Capability, values map[string]string) m
 //
 // An empty answer means every supplied name is declared, not that every declared
 // input was given a value.
-func InputsNotReadByStep(capability *semantic.Capability, values map[string]string) []string {
+func InputsNotReadByStep(world ir.World, capability *semantic.Capability, values map[string]string) []string {
 	if capability == nil || len(values) == 0 {
 		return nil
 	}
@@ -59,7 +60,7 @@ func InputsNotReadByStep(capability *semantic.Capability, values map[string]stri
 	}
 	var notRead []string
 	for name := range values {
-		if !declared[name] && !command.IsCheckInputName(name) {
+		if !declared[name] && !command.EffectReadsCheckInput(world, capability.Effect, name) {
 			notRead = append(notRead, name)
 		}
 	}

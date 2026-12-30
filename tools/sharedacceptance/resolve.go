@@ -261,6 +261,34 @@ func resolveCandidate(s snapshot, c Candidate) []Diagnostic {
 	}
 
 	out = append(out, validateEvidence(s, c.Evidence)...)
+	out = append(out, usageOnlySources(s, c.Evidence)...)
+	return out
+}
+
+// usageOnlySources refuses, for a new candidate, a source that only uses the
+// subject it is offered as the source of. It is kept out of validateEvidence,
+// which also re-reads recorded decisions (#2482).
+func usageOnlySources(s snapshot, evidence []Evidence) []Diagnostic {
+	var out []Diagnostic
+	for i, e := range evidence {
+		if e.Artifact != nil || e.Subject == "" || e.SubjectKind == "" || e.Source == "" {
+			continue
+		}
+		used, declared := false, false
+		for _, ref := range s.index.ReferencesFor(sourceindex.Subject{Kind: e.SubjectKind, ID: e.Subject}) {
+			if ref.ArtifactPath != e.Source {
+				continue
+			}
+			if ref.Role == sourceindex.RoleUsage {
+				used = true
+			} else {
+				declared = true
+			}
+		}
+		if used && !declared {
+			out = append(out, Diagnostic{Code: "EVIDENCE_SUBJECT_SOURCE_MISMATCH", Message: fmt.Sprintf("evidence[%d]のexact subject %s:%s はsource %sで使われているだけで、宣言・authorされていません", i, e.SubjectKind, e.Subject, e.Source)})
+		}
+	}
 	return out
 }
 
