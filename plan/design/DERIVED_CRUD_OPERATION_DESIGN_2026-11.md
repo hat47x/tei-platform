@@ -220,9 +220,9 @@ flowchart LR
 | 一つの入力名が、二つの属性に結ばれている | 拒否 |
 | 操作の入力が、キーにも、変えてよい項目にもない | 拒否。経路はその値を渡せない |
 | 要求のキーを、操作が入力として受け取らない | 拒否。どの行かを操作へ渡せない |
-| 書込みが許された属性だが、この操作は入力として受け取らない | 結び付けを宣言したPatternがあれば、この操作の項目から外す。それでも送られた要求は、未知の項目として断る |
+| 書込みが許された属性だが、この操作は入力として受け取らない | この操作の項目から外す。それでも送られた要求は、未知の項目として断る |
 | 状態遷移の行き先など、サーバーが決める値 | 操作の入力になくてよい |
-| Patternが入力の結び付けを一つも宣言していない | 属性の短い名前で結ばれているものとして扱い、そのPatternの検査はしない |
+| Patternが入力の結び付けを一つも宣言していない | 属性の短い名前で結ばれているものとして扱い、上と同じ検査をする。Commandも、結び付けのない入力を同じ決まりで解決する。対象のデータを受け取る入力が1つでもある操作（`input order sales.order`。項目の入力と混ざっていてもよい）は例外で、検査しない。標準の保存は行をまとめて書けるためである。この操作を宣言した経路から呼ぶと、入力が足りないとして必ず断る |
 
 **どのPatternの宣言を読むかも、順番で選ばない。** 同じ操作を使うPatternが複数あるとき、先に見つかったものを使うと、宣言を並べ替えただけで書く列が変わる。
 
@@ -232,14 +232,13 @@ flowchart LR
 
 **まだ守れないこと（#9369の時点）。**
 
-- 経路と`record`のどちらも結び付けを宣言していないと、操作が受け取らない項目も一覧に残る。送った値は捨てられ、200が返る。
 - 経路のPatternが、操作にない入力名を結んでいても、この導出は断らない。`record`のPatternでは、Workspaceの検査が断る。
 
 | 誤った実装 | 起きること | 落とす試験（#9369） |
 | --- | --- | --- |
 | 入力名だけを見て、結ばれた属性を見ない | 経路の宣言と、実際に書く列が食い違ったまま導出される | `TestDeclaredUpdateRefusesInputNameBoundToDifferentAttribute` |
 | 経路のPatternだけを確かめる | 経路は正しいのに、`record`の宣言で別の列を書く | `TestDeclaredUpdateRefusesAMisboundRecordPatternBehindACorrectRoute` |
-| 受け取らない項目を、項目の一覧に残す | 送った値が捨てられ、200が返る | `TestWriteScopeFieldOutsideCapabilityIsRemovedFromThisOperation` |
+| 受け取らない項目を、項目の一覧に残す | 送った値が捨てられ、200が返る | `TestWriteScopeFieldOutsideCapabilityIsRemovedFromThisOperation`。結び付けの宣言がない時は `TestWithoutBindingsTheCapabilityStillLimitsTheRequest` と、実PostgreSQLの `a value the operation does not take is refused` と、行をまとめて受け取る操作を宣言した経路から呼ぶ `a row-taking update is refused on the declared route` |
 | 最初に見つかった`record`のPatternを使う | 宣言の順で、書く列が変わる | `TestDerivedUpdateRefusesMultipleRecordPatterns` |
 
 ### 4.2 宣言した新規作成の画面（実装あり、[#9399](https://github.com/hat47x/tei-platform/pull/9399)）
