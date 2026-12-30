@@ -91,7 +91,7 @@ func TraceWorkspace(root string, key modelref.Key, options modelref.TraceOptions
 	if !supportedTraceKind(key.Subject.Kind) {
 		return WorkspaceTrace{}, &modelref.TraceError{
 			Code: "UNSUPPORTED_SUBJECT_KIND",
-			Message: fmt.Sprintf("trace does not project subject kind %q; the typed graph carries namespace, type, data, attribute, relation, validation, capability, application, application-pattern, query and the data layer (database, database-contract, database-contract-query)",
+			Message: fmt.Sprintf("trace does not project subject kind %q; the typed graph carries namespace, type, data, attribute, relation, validation, capability, operator, application, application-pattern, query and the data layer (database, database-contract, database-contract-query)",
 				key.Subject.Kind),
 		}
 	}
@@ -135,7 +135,11 @@ func TraceWorkspace(root string, key modelref.Key, options modelref.TraceOptions
 	// race with any concurrent reader, and the World fingerprint has always
 	// been taken after them. Nothing else may read the World until Build has
 	// returned.
-	derived := index.Build(loaded.World)
+	requested := ""
+	if key.Subject.Kind == "semantic-operator" {
+		requested = key.Subject.ID
+	}
+	derived := addDecisionDerivations(index.Build(loaded.World), loaded, requested)
 	// From here the World is only read. The Source Index side and the World
 	// serialization depend on neither the modelref projection nor the trace,
 	// and for a large Workspace each is as expensive as the trace itself, so
@@ -264,6 +268,28 @@ type sourceIndexSide struct {
 	fingerprint    string
 	buildErr       error
 	fingerprintErr error
+}
+
+// addDecisionDerivations adds what the decision tables declare with `derives`.
+// The tables are not part of ir.World, so index.Build cannot see them.
+func addDecisionDerivations(d index.Derived, loaded workspace.Result, requested string) index.Derived {
+	deriving := map[string]bool{}
+	for _, table := range loaded.DecisionTables {
+		for _, derivation := range table.Derivations {
+			deriving[string(table.Operator)] = true
+			for _, rule := range derivation.Rules {
+				d.SemanticDependencies = append(d.SemanticDependencies, index.SemanticDependency{FromKind: "semantic-operator", From: table.Operator, Relation: "derives-from", ToKind: "semantic-validation", To: rule})
+			}
+		}
+	}
+	for _, ns := range loaded.World.Semantics {
+		for _, operator := range ns.Operators {
+			if deriving[string(operator.ID)] || string(operator.ID) == requested {
+				d.SemanticElements = append(d.SemanticElements, index.SemanticElementEntry{Kind: "operator", ID: operator.ID, Namespace: ns.ID})
+			}
+		}
+	}
+	return d
 }
 
 func buildSourceIndexSide(root string, loaded workspace.Result) sourceIndexSide {
