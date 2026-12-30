@@ -3,6 +3,7 @@ package execution_test
 import (
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"tei/internal/application"
@@ -255,5 +256,9 @@ func TestEachStepGetsOnlyTheReadValuesItsEffectCompares(t *testing.T) {
 	values["expected:sales.order.stauts"] = "open"
 	if got := execution.UndeclaredOperationInputs(world, plan, values); !slices.Equal(got, []string{"expected:sales.order.stauts"}) {
 		t.Errorf("undeclared=%v, want the misspelt read value", got)
+	}
+	_, steps, err := execution.RunPlanThroughCommands(execution.PlanRunRequest{Plan: plan, Commands: commands, World: world, Values: values})
+	if err == nil || !strings.Contains(err.Error(), "expected:sales.order.stauts") || len(steps) != 0 {
+		t.Errorf("steps=%v err=%v, want the run refused before its first step", steps, err)
 	}
 }

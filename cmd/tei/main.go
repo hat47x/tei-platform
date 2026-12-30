@@ -612,7 +612,7 @@ func main() {
 	var runPlanInputPairs pathList
 	fs.Var(&runPlanInputPairs, "input", "run-plan: name=value for one declared key; repeatable")
 	var runPlanOperationPairs pathList
-	fs.Var(&runPlanOperationPairs, "operation-input", "run-plan: with -execute, name=value for one operation input (the capability's input names); an update of a real database also states what was read as expected:<attribute>=<value>, expected_null:<attribute>= or expected_version=<version>; repeatable")
+	fs.Var(&runPlanOperationPairs, "operation-input", "run-plan: with -execute, name=value for one operation input (the capability's input names); an update or a delete in a real database also states what was read as expected:<attribute>=<value>, expected_null:<attribute>= or expected_version=<version>; repeatable")
 	runPlanID := fs.String("run-plan", "", "run-plan: the declared plan ID, or its short name")
 	runPlanBusinessDate := fs.String("business-date", "", "run-plan: derive the key values from this business date (YYYY-MM-DD) instead of -input")
 	runPlanTimeZone := fs.String("time-zone", "", "run-plan: IANA zone the business date is read in; required with -business-date")

@@ -27,6 +27,7 @@ on:
       - internal/dependency/**
       - internal/deployment/**
       - internal/environment/**
+      - internal/failure/**
       - internal/index/**
       - internal/ir/**
       - internal/modelref/**
@@ -76,6 +77,7 @@ on:
       - internal/dependency/**
       - internal/deployment/**
       - internal/environment/**
+      - internal/failure/**
       - internal/index/**
       - internal/ir/**
       - internal/modelref/**

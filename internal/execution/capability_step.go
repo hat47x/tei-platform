@@ -348,6 +348,13 @@ type PlanRunResult struct {
 // the Journal the caller supplied; a run that never runs a step records
 // nothing.
 func RunPlanThroughCommands(req PlanRunRequest) (runlog.Decision, []StepResult, error) {
+	// A read value no step compares would be dropped, and a delete of a Data
+	// without a version would then run uncompared.
+	for _, name := range UndeclaredOperationInputs(req.Commands.world, req.Plan, req.Values) {
+		if command.IsCheckInputName(name) {
+			return runlog.Decision{}, nil, fmt.Errorf("no step of %s compares the read value %s", req.Plan.ID, name)
+		}
+	}
 	// A plan that declares one run at a time is checked before any step, and
 	// a run whose declaration cannot be checked refuses: starting would break
 	// the promise the plan made. The same rule answers the preflight, so the
