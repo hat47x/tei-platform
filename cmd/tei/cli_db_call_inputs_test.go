@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"tei/internal/core"
 	"tei/internal/database"
 )
 
@@ -97,5 +98,24 @@ func TestConvertDBCallInputsLeavesUndeclaredInputsForTheExecutorToRefuse(t *test
 	// MapRuntimeParameters refuses it later.
 	if converted["extra"] != "x" {
 		t.Fatalf("an undeclared input was changed: %#v", converted)
+	}
+}
+
+// An explicit JSON null is how a caller leaves an optional input out. It is not
+// converted by type, and a required input refuses it by name.
+func TestConvertDBCallInputsTakesAnExplicitNullOnlyForAnOptionalInput(t *testing.T) {
+	for _, typeID := range []core.CanonicalID{"std.integer", "std.decimal", "std.boolean", "std.date", "std.datetime", "std.text", "std.identifier"} {
+		contract := dbCallInputContract(database.QueryInput{Name: "value", Type: typeID, Nullable: true})
+		converted, err := convertDBCallInputs(contract, map[string]any{"value": nil})
+		if err != nil {
+			t.Fatalf("%s: %v", typeID, err)
+		}
+		if value, ok := converted["value"]; !ok || value != nil {
+			t.Fatalf("%s: explicit null became %#v", typeID, converted)
+		}
+		required := dbCallInputContract(database.QueryInput{Name: "value", Type: typeID})
+		if _, err := convertDBCallInputs(required, map[string]any{"value": nil}); err == nil || !strings.Contains(err.Error(), "value is required") {
+			t.Fatalf("%s: a required input took null: %v", typeID, err)
+		}
 	}
 }
