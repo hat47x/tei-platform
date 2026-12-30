@@ -63,6 +63,10 @@ func validateEnvironmentSelection(requirements []environment.ExtensionRequiremen
 	return ValidateRequirements(normalized)
 }
 
+// ResolveEnvironment resolves the plugins the environment names, directly or
+// through a bundle, and their id requirements. The capability requirements of
+// every plugin in that set must then be met from inside the set: choosing an
+// implementation is the environment's decision, so none is added here.
 func (c Catalog) ResolveEnvironment(env environment.Environment) (ResolvedSet, error) {
 	if err := validateEnvironmentSelection(env.Plugins); err != nil {
 		return ResolvedSet{}, wrapDiagnose(DiagnosticEnvironmentSelection, env.ID, err, "environment %s plugin selections: %v", env.ID, err)
@@ -142,6 +146,9 @@ func (c Catalog) ResolveEnvironment(env environment.Environment) (ResolvedSet, e
 		}
 		return a.Plugin.ID < b.Plugin.ID
 	})
+	if err := c.checkCapabilityRequirements(out, defs); err != nil {
+		return ResolvedSet{}, err
+	}
 	return out, nil
 }
 

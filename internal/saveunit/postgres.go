@@ -2042,6 +2042,10 @@ func classifyPostgresWriteError(err error, change EntityChange) error {
 			Message: err.Error(),
 		}
 	}
+	return classifyPostgresRefusal(err)
+}
+
+func classifyPostgresRefusal(err error) error {
 	// Any other integrity constraint (class 23: a restricted delete, a missing
 	// parent, a check) refuses the change for the stored state, not for a fault.
 	var pgErr *pgconn.PgError
@@ -2053,6 +2057,15 @@ func classifyPostgresWriteError(err error, change EntityChange) error {
 		}
 	}
 	return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
+}
+
+// IsConcurrentAbort reports whether PostgreSQL ended the transaction because of
+// another one that ran at the same time: a serialization failure or a deadlock.
+// A lock that was not free in time (55P03) is not one: nothing says the row
+// changed.
+func IsConcurrentAbort(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01")
 }
 
 // isPostgresUniqueViolation reports whether err is SQLSTATE 23505.
