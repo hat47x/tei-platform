@@ -433,16 +433,20 @@ func TestScopeRaceBetweenScopeSelectAndUpdate(t *testing.T) {
 		go func() { done <- save("3", "25", "0") }()
 
 		var pid int
-		var query, waitType, waitEvent string
+		var query, waitType, waitEvent, notUpdate string
 		deadline := time.Now().Add(20 * time.Second)
 		for {
 			err := db.QueryRow(`select pid, query, coalesce(wait_event_type,''), coalesce(wait_event,'')
 				from pg_stat_activity where datname = current_database() and $1::int = any(pg_blocking_pids(pid))`,
 				blockerPID).Scan(&pid, &query, &waitType, &waitEvent)
-			if err == nil {
+			if err == nil && strings.HasPrefix(strings.ToLower(query), "update ") {
 				break
 			}
-			if err != sql.ErrNoRows {
+			if err == nil {
+				// The activity snapshot is older than the lock check, so it can still
+				// show the statement that ran before the UPDATE. Look again.
+				notUpdate = query
+			} else if err != sql.ErrNoRows {
 				t.Fatal(err)
 			}
 			select {
@@ -451,14 +455,11 @@ func TestScopeRaceBetweenScopeSelectAndUpdate(t *testing.T) {
 			default:
 			}
 			if time.Now().After(deadline) {
-				t.Fatal("no statement became blocked by the blocker")
+				t.Fatalf("no UPDATE became blocked by the blocker; last other blocked statement: %q", notUpdate)
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
 		t.Logf("blocked pid=%d blocker pid=%d wait=%s/%s\nBLOCKED SQL: %s", pid, blockerPID, waitType, waitEvent, query)
-		if !strings.HasPrefix(strings.ToLower(query), "update ") {
-			t.Fatalf("the blocked statement is not an UPDATE: %s", query)
-		}
 		select {
 		case early := <-done:
 			t.Fatalf("the save answered while its UPDATE should be blocked: %d %s", early.status, early.raw)
@@ -840,16 +841,20 @@ func TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate(t *testing.T) {
 		go func() { done <- scopeGuardDo(request) }()
 
 		var pid int
-		var query, waitType, waitEvent string
+		var query, waitType, waitEvent, notUpdate string
 		deadline := time.Now().Add(20 * time.Second)
 		for {
 			err := db.QueryRow(`select pid, query, coalesce(wait_event_type,''), coalesce(wait_event,'')
 				from pg_stat_activity where datname = current_database() and $1::int = any(pg_blocking_pids(pid))`,
 				blockerPID).Scan(&pid, &query, &waitType, &waitEvent)
-			if err == nil {
+			if err == nil && strings.HasPrefix(strings.ToLower(query), "update ") {
 				break
 			}
-			if err != sql.ErrNoRows {
+			if err == nil {
+				// The activity snapshot is older than the lock check, so it can still
+				// show the statement that ran before the UPDATE. Look again.
+				notUpdate = query
+			} else if err != sql.ErrNoRows {
 				t.Fatal(err)
 			}
 			select {
@@ -858,12 +863,9 @@ func TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate(t *testing.T) {
 			default:
 			}
 			if time.Now().After(deadline) {
-				t.Fatal("no update became blocked by the blocker")
+				t.Fatalf("no UPDATE became blocked by the blocker; last other blocked statement: %q", notUpdate)
 			}
 			time.Sleep(20 * time.Millisecond)
-		}
-		if !strings.HasPrefix(strings.ToLower(query), "update ") {
-			t.Fatalf("the blocked statement is not an UPDATE: %s", query)
 		}
 		select {
 		case early := <-done:
