@@ -2042,6 +2042,10 @@ func classifyPostgresWriteError(err error, change EntityChange) error {
 			Message: err.Error(),
 		}
 	}
+	return classifyPostgresRefusal(err)
+}
+
+func classifyPostgresRefusal(err error) error {
 	// Any other integrity constraint (class 23: a restricted delete, a missing
 	// parent, a check) refuses the change for the stored state, not for a fault.
 	var pgErr *pgconn.PgError
