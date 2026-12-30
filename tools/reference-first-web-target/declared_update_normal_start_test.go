@@ -552,6 +552,11 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 		t.Fatalf("the same request again: %d %s", status, raw)
 	}
 	applied(object{"line_number": "7", "expected": read("25", "2"), "expectedVersion": "2"}, "3|1001|7|C-300|5.00|25.00||v3")
+	// The values already stored are no change: the version stays, so the same
+	// request is answered the same way again.
+	for range 2 {
+		applied(object{"line_number": "7", "expected": read("25", "7"), "expectedVersion": "3"}, "3|1001|7|C-300|5.00|25.00||v3")
+	}
 }
 
 // A Capability input whose name is bound to another attribute is refused where
@@ -3488,7 +3493,7 @@ func aRequiredTextCannotBeEmptied(t *testing.T) {
 	}{
 		{"C-300", "", false, "C-300|1"},
 		{"C-300", "D-400", true, "D-400|2"},
-		{"", "", true, "|2"},
+		{"", "", true, "|1"},
 	} {
 		if _, err := db.Exec(`update public.order_lines set item_code = $1::text, row_version = 1 where order_line_id = 3`, c.stored); err != nil {
 			t.Fatal(err)
