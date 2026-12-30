@@ -261,32 +261,33 @@ func resolveCandidate(s snapshot, c Candidate) []Diagnostic {
 	}
 
 	out = append(out, validateEvidence(s, c.Evidence)...)
-	out = append(out, usageOnlySources(s, c.Evidence)...)
+	out = append(out, undeclaringSources(s, c.Evidence)...)
 	return out
 }
 
-// usageOnlySources refuses, for a new candidate, a source that only uses the
-// subject it is offered as the source of. It is kept out of validateEvidence,
+// undeclaringSources refuses, for a new candidate, a source that does not
+// declare the subject it is offered as the source of: as for qualification
+// Evidence, only a definition or authoring reference declares it. Without a
+// subjectKind the subject is matched by id. It is kept out of validateEvidence,
 // which also re-reads recorded decisions (#2482).
-func usageOnlySources(s snapshot, evidence []Evidence) []Diagnostic {
+func undeclaringSources(s snapshot, evidence []Evidence) []Diagnostic {
 	var out []Diagnostic
 	for i, e := range evidence {
-		if e.Artifact != nil || e.Subject == "" || e.SubjectKind == "" || e.Source == "" {
+		if e.Artifact != nil || e.Subject == "" || e.Source == "" {
 			continue
 		}
-		used, declared := false, false
-		for _, ref := range s.index.ReferencesFor(sourceindex.Subject{Kind: e.SubjectKind, ID: e.Subject}) {
-			if ref.ArtifactPath != e.Source {
+		referenced, declared := false, false
+		for _, ref := range s.index.References {
+			if ref.ArtifactPath != e.Source || ref.Subject.ID != e.Subject || (e.SubjectKind != "" && ref.Subject.Kind != e.SubjectKind) {
 				continue
 			}
-			if ref.Role == sourceindex.RoleUsage {
-				used = true
-			} else {
-				declared = true
-			}
+			referenced = true
+			declared = declared || ref.Role == sourceindex.RoleDefinition || ref.Role == sourceindex.RoleAuthoring
 		}
-		if used && !declared {
-			out = append(out, Diagnostic{Code: "EVIDENCE_SUBJECT_SOURCE_MISMATCH", Message: fmt.Sprintf("evidence[%d]のexact subject %s:%s はsource %sで使われているだけで、宣言・authorされていません", i, e.SubjectKind, e.Subject, e.Source)})
+		// A typed subject the source never mentions is already reported by
+		// validateEvidence; an untyped one is reported only here.
+		if !declared && (referenced || e.SubjectKind == "") {
+			out = append(out, Diagnostic{Code: "EVIDENCE_SUBJECT_SOURCE_MISMATCH", Message: fmt.Sprintf("evidence[%d]のsubject %s はsource %sで宣言・authorされていません", i, e.Subject, e.Source)})
 		}
 	}
 	return out
