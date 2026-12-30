@@ -127,6 +127,7 @@ func TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText(t *testing.T) {
 			t.Fatal(err)
 		}
 		executor := command.PostgresDataExecutor{World: world, Store: store}
+		read := "before"
 		for _, partner := range partners {
 			for _, operation := range []string{"create", "update", "delete"} {
 				if surrogate && operation == "create" {
@@ -147,7 +148,11 @@ func TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText(t *testing.T) {
 						want[target] = "after"
 					}
 					before := rows(t)
-					_, err := executor.Execute(ctx, command.Request{Application: "orders", Pattern: core.CanonicalID("orders.line_" + operation), Capability: core.CanonicalID("orders.line." + operation), Inputs: inputs})
+					request := command.Request{Application: "orders", Pattern: core.CanonicalID("orders.line_" + operation), Capability: core.CanonicalID("orders.line." + operation), Inputs: inputs}
+					if operation == "update" {
+						request.ExpectedState = map[string]*string{"note": &read}
+					}
+					_, err := executor.Execute(ctx, request)
 					got := rows(t)
 					if err != nil {
 						t.Errorf("refused: %v (table unchanged: %t)", err, fmt.Sprint(before) == fmt.Sprint(got))
@@ -197,6 +202,7 @@ func TestThePostgresExecutorAddressesASingleKeyHoldingASlash(t *testing.T) {
 		t.Fatal(err)
 	}
 	executor := command.PostgresDataExecutor{World: world, Store: store}
+	line, read := "1", "before"
 	for _, partner := range []string{"Z", "A/B"} {
 		t.Run(partner, func(t *testing.T) {
 			for _, statement := range []string{
@@ -209,7 +215,7 @@ func TestThePostgresExecutorAddressesASingleKeyHoldingASlash(t *testing.T) {
 				}
 			}
 			if _, err := executor.Execute(ctx, command.Request{Application: "orders", Pattern: "orders.line_update", Capability: "orders.line.update",
-				Inputs: map[string]string{"partner": partner, "line": "1", "note": "after"}}); err != nil {
+				Inputs: map[string]string{"partner": partner, "line": "1", "note": "after"}, ExpectedState: map[string]*string{"line": &line, "note": &read}}); err != nil {
 				t.Fatalf("refused: %v", err)
 			}
 			var target, others int
