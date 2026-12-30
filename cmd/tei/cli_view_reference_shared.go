@@ -28,11 +28,14 @@ var (
 	textDBCallValue              = referenceread.TextValue
 	declaredEnvironmentIDs       = referenceread.DeclaredEnvironmentIDs
 	environmentNotDeclared       = referenceread.EnvironmentNotDeclared
-	noEnvironmentMessage         = referenceread.NoEnvironmentMessage
 	referenceKeyBasis            = referenceread.KeyBasis
 	mappedColumn                 = referenceread.MappedColumn
 	sameReferenceKey             = referenceread.SameKey
 )
+
+func noEnvironmentMessage(world ir.World, environmentID core.CanonicalID) string {
+	return referenceread.NoEnvironmentMessage(world, environmentID)
+}
 
 // readReferenceRows is the read with the CLI's connection, TEI_VIEW_PG_DSN.
 func readReferenceRows(world ir.World, appID, patternID, envID core.CanonicalID, inputs map[string]string) (referenceRead, error) {
