@@ -1,6 +1,6 @@
 # Database Contract Queryの入力不在と明示NULL（2026-10）
 
-- 状態: **評価待ち（未採用）**。製品API・schema・受理規則の決定ではない。
+- 状態: **評価待ち（未採用）**。製品API・schema・受理規則の決定ではない。ただし、入力の`optional`だけは仮に決めて実装した（§10）。§1は、それより前の状態を書いている。
 - 日付: 2026-10-20
 - 担当: [Issue #2056](https://github.com/hat47x/tei-platform/issues/2056)
 - 関連: #179（Query契約） / #1769（SQL bind・行スコープ） / #214（外部master_data） / ADR-0007 / ADR-0039
