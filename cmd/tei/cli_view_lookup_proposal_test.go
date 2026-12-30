@@ -648,7 +648,7 @@ func checkLookupProposalOnRealPostgreSQL(t *testing.T, db *sql.DB, digest func()
 	if err := os.WriteFile(realization, []byte(string(text)[:where]+"WHERE CAST(:customer_id AS text) IS NOT NULL ORDER BY 1 LIMIT 1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, out := propose(unfiltered, "C-2"); code != 1 || strings.Contains(out, "100-0001") {
+	if code, _, out := propose(unfiltered, "C-2"); code != 2 || !strings.Contains(out, "VIEW_EXECUTION_FAILED") || strings.Contains(out, "100-0001") {
 		t.Errorf("another customer's values were proposed: code=%d out=%s", code, out)
 	}
 	if digest() != before {
