@@ -65,7 +65,7 @@ Command境界は「宣言」と「実行」の間に立つ。これまでは、�
 | 失敗 | Lifecycleの段階 | 再送 |
 | --- | --- | --- |
 | 入力不正・宣言なし・認可拒否・期間拒否 | observed / rejected | 同じowner/generationでは再送しない |
-| `EffectUnknown`付きの失敗（commit失敗・rollback失敗・宣言外の効果） | unknown | 同じowner/generationでは再送しない。別owner・高いgenerationでtakeover |
+| `EffectUnknown`付きの失敗（commit失敗・rollback失敗・宣言外の効果） | unknown | 同じowner/generationでは再送しない。別owner・高いgenerationでtakeover。引継ぎは再実行なので、前の試行の結果が分かり、二重にも書かない部品だけに許す（[共通の失敗モデル 2.4](UNIFIED_FAILURE_MODEL_2026-11.md#24-書いていないと言えるのは取引の全体を知る層だけ)） |
 
 ## 4. 具体例
 
@@ -293,6 +293,7 @@ CLIの `referenceCommandRun` とStudioの `CommandRunValue` に `authorizationMo
 ### 決めたこと
 
 - 宣言外の効果・結末・適用操作を検出した場合、`Invoker` は `EffectUnknown` の付いた `ExecutionError` を返す。`UnitOfWork` の有無で分けない。巻き戻し済みと断定できる根拠が無いため。
+- Executorが成功を返さずに失敗した場合、`Invoker`が保存先の拒否として答えるのは、「何も残っていない」と証明できる部品だけにする。どの部品なら証明できるか、いまの実装に残る穴は何かは、[共通の失敗モデル 2.4](UNIFIED_FAILURE_MODEL_2026-11.md#24-書いていないと言えるのは取引の全体を知る層だけ)が正本。
 - `LifecycleInvoker` はこのエラーを `unknown` として記録し、`rejected` としては記録しない（#3042）。`unknown` の Command は同じowner/generationの再送を拒否する。
 - `Executor` の型コメントに、取引への参加は契約に含まないこと、適用の有無を確定させるには Executor 側の参加か実行後の独立観測が要ることを書いた（`internal/command/invoke.go`）。
 - 試験 `internal/command/safety_test.go` が、`UnitOfWork` あり・なし・`LifecycleInvoker` 経由の3通りで `EffectUnknown` と `unknown` 記録を固定している。
@@ -436,6 +437,8 @@ sequenceDiagram
 | 確認の通知 | 照会と同じ | 一覧から外す。確定の記録と業務の行は変えない | 一覧から消える | 届かなければ一覧に残る。何度送っても同じ |
 
 実DBへの保存で「何も書いていないと証明できる」のは、標準のPostgreSQL実行部品が自分の取引だけを使い、Commitに達していない場合に限る。Commitに達した後でも、DBが取り消したと番号で答えた場合は、同じように証明できる。行も試行の記録も一緒に消えるためである。この扱いは[#9512](https://github.com/hat47x/tei-platform/pull/9512)で入り、それまでは結果不明と答える。Commitの返事が届かないときは、どちらでも結果不明にし、保存を自動でやり直さない。別の実行部品で包んだ場合や、保存処理を差し替えた場合は、同じコードが返っても拒否とは答えず、実行の失敗とする。
+
+「何も書いていない」と証明できる範囲と、証明できないときの答えは、[共通の失敗モデル 2.4](UNIFIED_FAILURE_MODEL_2026-11.md#24-書いていないと言えるのは取引の全体を知る層だけ)に従う。
 
 照会は、取引内の権限確認（2回目）を呼ばない。取引内だけで確かめる権限があるHostが守ることは、READMEの照会の認可の項に書いた。
 

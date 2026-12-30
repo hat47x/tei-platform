@@ -95,8 +95,9 @@ type webHostWiring struct {
 	// confirmEffect asks the same question as hostEffect once more, first in the
 	// transaction that saves a declared update, so a permission revoked after
 	// hostEffect cannot reach the commit. It needs the permission in the same
-	// database: read it through tx and lock its row (FOR UPDATE), and make every
-	// revocation update or delete that row. Do not commit tx. nil checks nothing:
+	// database: read it through tx and lock its row (FOR UPDATE; section 14
+	// of COMMAND_BOUNDARY_SAFETY_2026-11.md says when FOR SHARE will do), and make
+	// every revocation update or delete that row. Do not commit tx. nil checks nothing:
 	// a revocation after the decision then applies from the next request.
 	// It covers -declared-update-config routes only, not submitStore; the Host
 	// refuses to start when an already composed declared update would skip it.

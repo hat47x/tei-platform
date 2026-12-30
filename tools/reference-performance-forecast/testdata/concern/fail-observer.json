@@ -75,7 +75,7 @@
     "code": "COMMAND_EXECUTION_FAILED",
     "message": "CONCERN_OBSERVER_FAILED: a required observer failed after the effect was committed; look up the observation before deciding anything, and do not resend the operation itself (REFERENCE_AUDIT_STORE_UNAVAILABLE: unavailable)",
     "kind": "technical_failure",
-    "retryable": "retryable",
+    "retryable": "lookup_first",
     "effectUnknown": false,
     "cause": {
       "code": "CONCERN_OBSERVER_FAILED",
