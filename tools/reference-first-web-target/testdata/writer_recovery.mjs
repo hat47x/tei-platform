@@ -26,7 +26,24 @@ const within = (step, work, timeout = 20000) => {
 };
 const navigate = async (page, destination, user, renewals = 0) => {
   if (input.oidc) assert.equal((await page.context().cookies()).length, 0);
-  await page.goto(destination.href, input.vm ? {waitUntil: "domcontentloaded", timeout: 90000} : {});
+  // A new, anonymous VM browser can reach a temporarily unavailable
+  // gate. Only repeat the initial GET before any credentials or callback.
+  // Do not reuse this path for signed-in reloads or any POST.
+  for (let start = 0; ; start++) {
+    let unavailable = false;
+    try {
+      const first = await page.goto(destination.href, input.vm ? {waitUntil: "domcontentloaded", timeout: 90000} : {});
+      unavailable = first?.status() === 503 && first.url() === destination.href;
+    } catch (err) {
+      if (!err.message.includes("net::ERR_HTTP_RESPONSE_CODE_FAILURE")) throw err;
+      unavailable = true;
+    }
+    if (!unavailable) break;
+    assert.ok(input.vm && input.oidc && start < 2, "initial login navigation unavailable");
+    assert.equal((await page.context().cookies()).length, 0);
+    console.error("Anonymous initial navigation unavailable, starting a new GET");
+    await new Promise(resolve => setTimeout(resolve, 2000 * (start + 1)));
+  }
   if (!input.oidc) return;
   // Never submit credentials to an unexpected form or origin.
   const issuer = new URL(input.oidc.issuer);
