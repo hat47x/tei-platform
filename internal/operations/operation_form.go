@@ -77,6 +77,7 @@ type FormField struct {
 	// sent, but an input the operation alone names may be sent empty (an empty
 	// date or number of a create is stored as NULL; an empty text stays empty).
 	// The API's required array states presence; this flag states the value.
+	// On an update's editable scope it is the attribute contract's required flag.
 	Required bool `json:"required"`
 	ReadOnly bool `json:"readOnly,omitempty"`
 	// FixedValue is the server-bound value of a transition input. When set,
@@ -257,6 +258,7 @@ func formForContract(world ir.World, applicationID core.CanonicalID, contract Op
 			}
 			if hasFacet {
 				carried := facet
+				field.Required = facet.Required.Required
 				field.AttributeContract = &carried
 				field.ReadOnly = readOnlyForFacet(facet, contract.Kind)
 			}
