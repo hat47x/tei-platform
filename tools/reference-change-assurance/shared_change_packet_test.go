@@ -225,9 +225,10 @@ func TestBothToolsAnswerTheSharedChangeItemByItem(t *testing.T) {
 	}
 }
 
-// TestNoTemporalFlipIsNotNoImpact extends only the end of a period. Whether a
-// flip shows depends on the as-of date, and an unreadable period shows only as a
-// warning, so a zero count alone never means "not affected" (#8019).
+// TestNoTemporalFlipIsNotNoImpact extends the end of a period; one row
+// moves its start. Whether a flip shows depends on the as-of date, and an
+// unreadable period shows only as a warning, so a zero count alone never means
+// "not affected" (#8019).
 func TestNoTemporalFlipIsNotNoImpact(t *testing.T) {
 	model, err := reggov.LoadModel(filepath.FromSlash("../../examples/regulation-governance"))
 	if err != nil {
@@ -240,7 +241,10 @@ func TestNoTemporalFlipIsNotNoImpact(t *testing.T) {
 	}{
 		{"inside both periods", "2026-12-09", "2026-04-01..2028-03-31", 0, false},
 		{"last day of the old period", "2027-03-31", "2026-04-01..2028-03-31", 0, false},
+		{"first day of the old period, before a later new start", "2026-04-01", "2026-04-02..2028-03-31", 9, false},
 		{"first day only the new period holds", "2027-04-01", "2026-04-01..2028-03-31", 9, false},
+		{"last day of the new period", "2028-03-31", "2026-04-01..2028-03-31", 9, false},
+		{"the day after both periods", "2028-04-01", "2026-04-01..2028-03-31", 0, false},
 		{"the new start cannot be read", "2026-12-09", "..2028-03-31", 0, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
