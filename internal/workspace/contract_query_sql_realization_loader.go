@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 
+	"tei/internal/ir"
+	"tei/internal/realization"
 	"tei/internal/sourceindex"
 	"tei/internal/syntax"
 )
@@ -52,6 +54,7 @@ func loadContractQueryRealizations(root string, r *Result) error {
 			}
 		}
 	}
+	inheritOptionalQueryInputs(&r.World)
 	sort.Slice(r.World.ContractQuerySQLRealizations, func(i, j int) bool {
 		return r.World.ContractQuerySQLRealizations[i].Identity() < r.World.ContractQuerySQLRealizations[j].Identity()
 	})
@@ -116,4 +119,34 @@ func appendCallableRealization(root string, r *Result, path string, authoring *s
 		Role:    sourceindex.RoleAuthoring,
 	})
 	return nil
+}
+
+// inheritOptionalQueryInputs copies "may be left out" from the Contract Query
+// signature onto each realization's input mapping. The signature states it
+// once; a mapping has no syntax to repeat it.
+func inheritOptionalQueryInputs(w *ir.World) {
+	optional := map[string]bool{}
+	for _, db := range w.Databases {
+		for _, contract := range db.Contracts {
+			for _, query := range contract.Queries {
+				for _, input := range query.Inputs {
+					if input.Nullable {
+						optional[string(db.ID)+"/"+string(contract.ID)+"/"+query.Name+"/"+string(input.Name)] = true
+					}
+				}
+			}
+		}
+	}
+	mark := func(target realization.ContractQueryTarget, inputs []realization.ContractQueryInputParameterMapping) {
+		for i := range inputs {
+			key := string(target.Database) + "/" + string(target.Contract) + "/" + string(target.Query) + "/" + string(inputs[i].Input)
+			inputs[i].Nullable = inputs[i].Nullable || optional[key]
+		}
+	}
+	for i := range w.ContractQuerySQLRealizations {
+		mark(w.ContractQuerySQLRealizations[i].Target, w.ContractQuerySQLRealizations[i].Inputs)
+	}
+	for i := range w.ContractQueryCallableRealizations {
+		mark(w.ContractQueryCallableRealizations[i].Target, w.ContractQueryCallableRealizations[i].Inputs)
+	}
 }

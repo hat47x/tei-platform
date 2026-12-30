@@ -37,6 +37,25 @@ func TestParseContractQuerySignatureKeepsTypedInputAndResult(t *testing.T) {
 	}
 }
 
+// `optional` marks only the input it follows.
+func TestParseContractQuerySignatureMarksAnOptionalInput(t *testing.T) {
+	parsed, err := syntax.NewParser(`contract sales.order v1.0 {
+    read sales.order
+    query find_open {
+        input from type std.date
+        input to type std.date optional
+        result sales.order many
+    }
+}`).ParseContract()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs := parsed.Queries[0].Inputs
+	if len(inputs) != 2 || inputs[0].Nullable || !inputs[1].Nullable {
+		t.Fatalf("inputs = %+v", inputs)
+	}
+}
+
 func TestParseContractQuerySignatureKeepsInputOrder(t *testing.T) {
 	src := `contract sample.lookup v1.0 {
     query find {
