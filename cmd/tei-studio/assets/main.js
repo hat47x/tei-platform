@@ -604,6 +604,7 @@ async function runDerivedOperation(output, plan, form) {
   if (operationLaneBusy) return;
   // A value set by script raises no event, so the form can outlive its scope.
   if (form.scopeKey !== operationScopeKey()) {
+    form.scopeKey = null; // putting the values back does not revive it
     const result = output.querySelector('[data-execute-result="' + plan.operation + '"]');
     if (result) result.textContent = "実行できず: Workspace、Application、Operationのいずれかが変わったため、操作の形を表示し直してください";
     return;

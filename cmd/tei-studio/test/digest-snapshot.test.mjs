@@ -533,11 +533,19 @@ test("a value changed by script neither redirects an old form nor drops a runnin
   assert.equal(h.calls.length, 1, "nor while another operation is chosen");
   operation.value = drawn;
   form.emit("submit", {preventDefault() {}});
-  assert.equal(h.calls.length, 2, "it is sent to the application it was drawn for");
-  application.emit("input", {});
-  assert.equal(h.form(), form, "the running save keeps its form");
-  h.calls[1].resolve({ok: false, failure: {code: "OUTCOME_UNKNOWN", message: "unknown", effectUnknown: true}});
+  assert.equal(h.calls.length, 1, "a refused form stays refused after the values are put back");
+  h.element("view-operation-form").emit("click");
+  h.calls[1].resolve(success(plan()));
   await new Promise(resolve => setImmediate(resolve));
-  assert.ok(form.querySelector("[data-execute-result]").textContent.includes("OUTCOME_UNKNOWN"));
+  const shown = h.form();
+  assert.notEqual(shown, form);
+  shown.querySelector('input[data-attribute="school.course.course_id"]').value = "C-1";
+  shown.emit("submit", {preventDefault() {}});
+  assert.equal(h.calls.length, 3, "the form shown again is sent");
+  application.emit("input", {});
+  assert.equal(h.form(), shown, "the running save keeps its form");
+  h.calls[2].resolve({ok: false, failure: {code: "OUTCOME_UNKNOWN", message: "unknown", effectUnknown: true}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(shown.querySelector("[data-execute-result]").textContent.includes("OUTCOME_UNKNOWN"));
 });
 
