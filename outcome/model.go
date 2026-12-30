@@ -589,10 +589,12 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 					diags = append(diags, Diagnostic{Code: "COMPOSITE_KEY_MISSING_ATTRIBUTE", Severity: SeverityError, Message: fmt.Sprintf("composite key %q on data %q does not match any attribute", k, e.ID), SubjectIDs: []string{e.ID}})
 				}
 			}
+			// compositeKey and the attribute key flags are two spellings of one
+			// logical key (#5844). Order is not compared: only compositeKey can state it.
 			member := map[string]bool{}
 			for _, k := range e.CompositeKey {
 				if member[k] {
-					diags = append(diags, Diagnostic{Code: "COMPOSITE_KEY_DUPLICATE_ATTRIBUTE", Severity: SeverityError, Message: fmt.Sprintf("composite key on data %q names %q twice", e.ID, k), SubjectIDs: []string{e.ID, k}})
+					diags = append(diags, Diagnostic{Code: "COMPOSITE_KEY_DUPLICATE_ATTRIBUTE", Severity: SeverityError, Message: fmt.Sprintf("composite key on data %q names %q twice", e.ID, k), SubjectIDs: []string{e.ID}})
 				}
 				member[k] = true
 			}
