@@ -399,6 +399,49 @@ func TestReadRowsStatesWhetherItSawEveryRow(t *testing.T) {
 	if strings.Contains(joined, "every row the table has was read") {
 		t.Fatalf("a bounded read claims to have seen every row: %v", dataset.NotCovered)
 	}
+
+	// A view, and a table under row level security, show this session a part of
+	// the rows and count the same part (#6093). Neither is every row.
+	for _, statement := range []string{
+		`drop view if exists tei_three_element_orders_view`,
+		`drop role if exists tei_three_element_rls_probe`,
+		`create view tei_three_element_orders_view as select * from tei_three_element_orders where "orderId" <> 'o-3'`,
+		`create role tei_three_element_rls_probe nologin`,
+		`grant select on tei_three_element_orders to tei_three_element_rls_probe`,
+		`alter table tei_three_element_orders enable row level security`,
+		`create policy probe on tei_three_element_orders for select using ("orderId" <> 'o-3')`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, statement := range []string{
+			`reset role`,
+			`drop table if exists tei_three_element_orders cascade`,
+			`drop role if exists tei_three_element_rls_probe`,
+		} {
+			_, _ = db.ExecContext(context.Background(), statement)
+		}
+	})
+	partial := func(name, table string) {
+		t.Helper()
+		dataset, _, err := ReadRows(ctx, db, mappedModelFor(table), ReadOptions{RowsPerElement: 0})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		joined := strings.Join(dataset.NotCovered, "\n")
+		if len(dataset.Rows) != 2 || strings.Contains(joined, "every row the table has was read") ||
+			!strings.Contains(joined, "2 row(s) were read; whether they are every row is not established") {
+			t.Fatalf("%s: %d row(s), %v", name, len(dataset.Rows), dataset.NotCovered)
+		}
+	}
+	partial("view", "tei_three_element_orders_view")
+	db.SetMaxOpenConns(1) // SET ROLE holds for one session
+	if _, err := db.ExecContext(ctx, "set role tei_three_element_rls_probe"); err != nil {
+		t.Fatal(err)
+	}
+	partial("row level security", "tei_three_element_orders")
 }
 
 // mappedModelFor is the probe model pointed at one table.

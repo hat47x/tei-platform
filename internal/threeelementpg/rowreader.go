@@ -141,9 +141,20 @@ func ReadRows(ctx context.Context, db *sql.DB, model threeelement.ThreeElementMo
 					read++
 				}
 			}
-			if read == actual {
+			// The count is taken by the same session, so it agrees with the read
+			// even when the database shows this session only part of the table.
+			covers, coversErr := countCoversTable(ctx, db, table.Table)
+			if read == actual && covers {
 				note = append(note, fmt.Sprintf(
 					"table %s: every row the table has was read (%d)", table.Table, actual))
+			} else if read == actual {
+				why := "it is a view or a foreign table, or row level security applies to this session"
+				if coversErr != nil {
+					why = fmt.Sprintf("that could not be checked (%v)", coversErr)
+				}
+				note = append(note, fmt.Sprintf(
+					"table %s: %d row(s) were read; whether they are every row is not established, because %s",
+					table.Table, read, why))
 			} else {
 				note = append(note, fmt.Sprintf(
 					"table %s: %d of %d row(s) were read", table.Table, read, actual))
@@ -411,6 +422,19 @@ func readRelationStorage(ctx context.Context, db *sql.DB, model threeelement.Thr
 		return nil, err
 	}
 	return out, nil
+}
+
+// countCoversTable says whether a count by this session counts the whole table.
+// A view or a foreign table may filter, and so does row level security.
+func countCoversTable(ctx context.Context, db *sql.DB, table string) (bool, error) {
+	quoted, err := quoteQualifiedIdentifier(table)
+	if err != nil {
+		return false, err
+	}
+	var covers bool
+	err = db.QueryRowContext(ctx, `SELECT c.relkind IN ('r','p','m') AND NOT row_security_active(c.oid)
+		FROM pg_class c WHERE c.oid = to_regclass($1)`, quoted).Scan(&covers)
+	return covers, err
 }
 
 // tableRowCount reads how many rows a table holds, so an unbounded read can say whether it
