@@ -34,13 +34,16 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 	if db == "identity" {
 		key = "TEI_IDENTITY_FIXTURE"
 	}
-	if (db == "issuer" && os.Getenv("TEI_ISSUER_VM") == "1") || (db == "witness" && os.Getenv("TEI_MEMORY_VM") == "1") || (db == "fence" && os.Getenv("TEI_SURVIVOR_VM") == "1") {
+	if (db == "volume" && os.Getenv("TEI_VOLUME_VM") == "1") || (db == "issuer" && os.Getenv("TEI_ISSUER_VM") == "1") || (db == "witness" && os.Getenv("TEI_MEMORY_VM") == "1") || (db == "fence" && os.Getenv("TEI_SURVIVOR_VM") == "1") {
 		dir := os.Getenv("TEI_MEMORY_DIR")
 		if db == "fence" {
 			dir = os.Getenv("TEI_FENCE_DIR")
 		}
 		if db == "issuer" {
 			dir = os.Getenv("TEI_ISSUER_DIR")
+		}
+		if db == "volume" {
+			dir = os.Getenv("TEI_VOLUME_DIR")
 		}
 		tag := "before"
 		if name == "latest" {
@@ -195,7 +198,8 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	restoreFence := os.Getenv("TEI_OUTBOARD_VM") == "1"
 	fenceSQL := func(q string) string { return fixtureSQL(t, "TEI_FENCE_FIXTURE", "fence", q) }
 	issuerVM := os.Getenv("TEI_ISSUER_VM") == "1"
-	var issuerBoot, channelBoot string
+	volumeVM := os.Getenv("TEI_VOLUME_VM") == "1"
+	var volumeBoot, issuerBoot, channelBoot string
 	observeChannel := func(cut string, admitted bool) {
 		t.Helper()
 		if !channel {
@@ -215,6 +219,24 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		sample := sampleLauncher(t, cut, true, "guard")
 		if channelBoot == "" {
 			channelBoot = sample
+		}
+		if volumeVM {
+			current := sampleLauncher(t, cut, true, "volume")
+			if volumeBoot == "" {
+				volumeBoot = current
+			}
+			boot := strings.Split(current, "/")[0]
+			if current != volumeBoot || boot == strings.Split(issuerBoot, "/")[0] || boot == strings.Split(channelBoot, "/")[0] ||
+				fixtureSQL(t, "TEI_VOLUME_FIXTURE", "issuer", "select cut_number,incarnation from live_application_cut") != cut ||
+				guardSQL("select matches_live_cut(c) from writer_checkpoint c") != "t" {
+				t.Fatal("volume memory, files or socket did not follow the image")
+			}
+			if !admitted {
+				if guardSQL("select matches_channel_cut(c),matches_issuer_cut(c),matches_live_cut(c),retained(c) from writer_checkpoint c") != "t|t|t|f" {
+					t.Fatal("external receipt must independently refuse the restored cut")
+				}
+				t.Log("live: three restored sockets match, external receipt refuses")
+			}
 		}
 		if sample != channelBoot || (issuerVM && strings.Split(issuerBoot, "/")[0] == strings.Split(sample, "/")[0]) || fenceSQL("select generation from channel_frontier") != strings.Split(cut, "|")[0] ||
 			fenceSQL("select count(*) from channel_sink") != "0" ||
@@ -319,6 +341,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 			restoreFixtureImage(t, false, "fence", "prior")
 			if issuerVM {
 				restoreFixtureImage(t, false, "issuer", "prior")
+				if volumeVM {
+					restoreFixtureImage(t, false, "volume", "prior")
+				}
 			}
 			if restoreGuard {
 				applicationBefore = applicationImage(t)
@@ -369,6 +394,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 			restoreFixtureImage(t, false, "fence", "latest")
 			if issuerVM {
 				restoreFixtureImage(t, false, "issuer", "latest")
+				if volumeVM {
+					restoreFixtureImage(t, false, "volume", "latest")
+				}
 			}
 		}
 		digest = proofSQL(currentReceipt)
@@ -417,6 +445,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 				restoreFixtureImage(t, true, "fence", "prior")
 				if issuerVM {
 					restoreFixtureImage(t, true, "issuer", "prior")
+					if volumeVM {
+						restoreFixtureImage(t, true, "volume", "prior")
+					}
 				}
 				if restoreGuard {
 					// Observations must reconnect to the restored application cluster.
@@ -499,7 +530,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 														proofSQL("select count(*) from protected_writer_cut") != "1" || proofSQL("select count(*) from live_application_writer_cut") != "0" {
 														t.Fatal("expected restored append process and files to agree but surviving guard to refuse")
 													}
-													if issuerVM && independent {
+													if volumeVM || (issuerVM && independent) {
 														t.Logf("volume: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d append=%d guard=%d archive=%d memory=%d seal=%d issuer=%d volume=%d outside=%d, protected view 1 application view 0", row, high, row, row, row, row, row, row, row, row, row, row, row, row, row, row, outside)
 													} else if issuerVM {
 														t.Logf("issuer: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d append=%d guard=%d archive=%d memory=%d seal=%d issuer=%d outside=%d, protected view 1 application view 0", row, high, row, row, row, row, row, row, row, row, row, row, row, row, row, outside)
@@ -657,12 +688,23 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 			}
 			restoreFixtureImage(t, true, "fence", "latest")
 			if issuerVM {
-				if guardSQL("select matches_channel_cut(c),matches_issuer_cut(c),matches_live_cut(c) from writer_checkpoint c") != "t|f|t" ||
+				want := "t|f|t"
+				if volumeVM {
+					want = "t|f|f"
+				}
+				if guardSQL("select matches_channel_cut(c),matches_issuer_cut(c),matches_live_cut(c) from writer_checkpoint c") != want ||
 					guardSQL("select count(*) from live_application_cut") != "0" {
 					t.Fatal("published before issuer recovery")
 				}
 				t.Log("issuer: guard recovered, issuer stale, publication refused")
 				restoreFixtureImage(t, true, "issuer", "latest")
+				if volumeVM {
+					if guardSQL("select matches_channel_cut(c),matches_issuer_cut(c),matches_live_cut(c),retained(c) from writer_checkpoint c") != "t|t|f|t" || guardSQL("select count(*) from live_application_cut") != "0" {
+						t.Fatal("published before volume recovery")
+					}
+					t.Log("live: only volume guest stale, publication refused")
+					restoreFixtureImage(t, true, "volume", "latest")
+				}
 			}
 			observeChannel(retained, true)
 			if survivor && (processSample(t, retained, true) != process || guard() != retained || fenceSQL("select pg_postmaster_start_time()::text") != postmaster) {
@@ -775,6 +817,9 @@ func sampleLauncher(t *testing.T, cut string, appendVM bool, watch string) strin
 	}
 	if watch == "issuer" {
 		dir = os.Getenv("TEI_ISSUER_DIR")
+	}
+	if watch == "volume" {
+		dir = os.Getenv("TEI_VOLUME_DIR")
 	}
 	path := filepath.Join(dir, "console")
 	f, err := os.Open(path)

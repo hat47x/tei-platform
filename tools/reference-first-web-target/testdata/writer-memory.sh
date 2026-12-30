@@ -7,6 +7,10 @@ start_memory_witness() {
         fence_dir=$guest_dir
         export TEI_FENCE_DIR="$guest_dir"
         alias=writer-fence
+    elif [[ $role == volume ]]; then
+        volume_dir=$guest_dir
+        export TEI_VOLUME_DIR="$volume_dir"
+        alias=writer-volume
     elif [[ $role == issuer ]]; then
         issuer_dir=$guest_dir
         export TEI_ISSUER_DIR="$issuer_dir"
@@ -36,8 +40,8 @@ start_memory_witness() {
         openssl rand -hex 16 >root/boot-id
         docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$network" >root/subnet
         if [[ $role == standby ]]; then cp primary root/primary; fi
-        if [[ $role == issuer ]]; then touch root/issuer; fi
-        if [[ $role == fence || $role == issuer ]]; then cp "$sink_dir/tei-retain" root/usr/local/bin/; fi
+        if [[ $role == issuer || $role == volume ]]; then echo "$role" >root/issuer; fi
+        if [[ $role == fence || $role == issuer || $role == volume ]]; then cp "$sink_dir/tei-retain" root/usr/local/bin/; fi
         if [[ $role == fence && ${TEI_CHANNEL_VM:-} == 1 ]]; then touch root/guest-channel; fi
         cat >root/init <<'BOOT'
 #!/bin/busybox sh
@@ -138,7 +142,7 @@ if [ -n "${writer:-}" ]; then
         n=$(find /retention -type f | wc -l)
         if [ -e /issuer ]; then
             test -S "$socket"
-            echo "issuerwatch $boot $writer $(stat -c %i "$socket") $n"
+            echo "$(cat /issuer)watch $boot $writer $(stat -c %i "$socket") $n"
         else
             echo "append $boot $writer $n"
         fi
@@ -179,6 +183,7 @@ BOOT
     case $role in
         standby) standby=$member ;;
         fence) fence=$member ;;
+        volume) volume_vm=$member; export TEI_VOLUME_FIXTURE="$member" ;;
         issuer) issuer_vm=$member; export TEI_ISSUER_FIXTURE="$member" ;;
         *) witness=$member ;;
     esac
