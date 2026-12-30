@@ -1,0 +1,11 @@
+{
+  "schema": "tei.reference.epistemic-context/v0",
+  "bindings": [
+    {
+      "dimension": "condition",
+      "value": "standard",
+      "provenance": "observed"
+    }
+  ],
+  "asOf": "2026-12-30T00:00:00Z"
+}
