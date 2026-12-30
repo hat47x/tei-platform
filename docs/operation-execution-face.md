@@ -75,7 +75,7 @@ README の例（[README駆動BDD](readme-driven-bdd.md)）は、期待を宣言�
 | 値がなかった（NULL） | `-input expected_null:<属性>=` | `-operation-input expected_null:<属性>=` |
 | 版を宣言したデータ | `-input expected_version=<読んだ版>` | `-operation-input expected_version=<読んだ版>` |
 
-読んだ値なしで動いていた呼出しと実行計画は、直す必要があります。複数の段を持つ計画の扱いと限界は[標準CRUDの導出](../plan/design/DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)の N-1127-03 に置きます。
+`tei view … -command` の `-input` に書ける名前は、その能力の宣言入力、上の表の読んだ値、そのパターンのフックが読む属性の名前です。ほかの名前は、計画だけの呼出しでも実行でも、終了1の `INVALID_COMMAND_INPUT` で断り、何も書きません。\n\n読んだ値なしで動いていた呼出しと実行計画は、直す必要があります。複数の段を持つ計画の扱いと限界は[標準CRUDの導出](../plan/design/DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)の N-1127-03 に置きます。
 
 ## 5. 未決と未実施
 

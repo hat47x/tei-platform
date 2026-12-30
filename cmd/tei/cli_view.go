@@ -363,6 +363,9 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return fail("VIEW_FAILED", err.Error(), 1)
 		}
+		if unknown := unknownViewInputs(loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID), plan, values); len(unknown) > 0 {
+			return fail("INVALID_COMMAND_INPUT", fmt.Sprintf("%s is not an input of %s, a read value, or an attribute a hook of %s reads: %s", "-input", *commandID, *patternID, strings.Join(unknown, ", ")), 1)
+		}
 		if *execute {
 			// A declared hook runs before the command when the reference run
 			// can reach it: a before-change phase whose declared reads the
