@@ -3,8 +3,16 @@
 set -euo pipefail
 archive_image() {
     local archive=${TEI_GUARD_ARCHIVE:?}
-    [[ $archive =~ ^[a-f0-9]{64}$ && $(docker inspect -f '{{index .Config.Labels "tei.receipt"}}' "$archive") == --watch ]] || exit 1
+    local mode=--watch
+    if [[ ${TEI_HISTORY_VM:-} == 1 ]]; then mode=--serve; fi
+    [[ $archive =~ ^[a-f0-9]{64}$ && $(docker inspect -f '{{index .Config.Labels "tei.receipt"}}' "$archive") == "$mode" ]] || exit 1
     docker exec -u postgres "$archive" sh -ec '
+        # Keep the stateless transport out of the file snapshot.
+        if [ "$2" = --serve ]; then
+            test -S /retention/append.sock
+            mv /retention/append.sock /tmp/append.sock
+            trap "mv /tmp/append.sock /retention/append.sock" EXIT
+        fi
         case "$1" in
           save) test ! -e /tmp/before; cp -a /retention /tmp/before; diff -r /tmp/before /retention; exit ;;
           rewind) src=/tmp/before; dst=/tmp/latest ;;
@@ -16,7 +24,7 @@ archive_image() {
         mv /retention/* "$dst/"
         cp -a "$src/." /retention/
         diff -r "$src" /retention
-    ' sh "$1"
+    ' sh "$1" "$mode"
 }
 
 if [[ ${2:-identity} == guard ]]; then

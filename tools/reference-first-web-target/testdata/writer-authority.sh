@@ -171,6 +171,15 @@ SQL
                 archive_mode=serve
             fi
         fi
+        if [[ ${TEI_HISTORY_VM:-} == 1 ]]; then
+            start_memory_witness history
+            # The history process now lives inside QEMU. This sink only stores files.
+            live=0
+            archive_mode=serve
+            notary=$(docker run --rm -d --network "$network" --network-alias writer-notary \
+                -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
+            export TEI_NOTARY_FIXTURE="$notary"
+        fi
         start_receipt_archive archive archive_volume "$archive_mode"
         channel=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/channel"}}{{.Name}}{{end}}{{end}}' "$archive")
         [[ $channel =~ ^[a-f0-9]{64}$ ]]
@@ -229,11 +238,16 @@ SQL
         fi
         if [[ ${TEI_ISSUER_VM:-} == 1 ]]; then
             local issue_role observe_role schema member role
-            for role in issuer volume; do
+            for role in issuer volume history notary; do
                 member=$issuer_vm
                 if [[ $role == volume ]]; then
                     [[ ${TEI_VOLUME_VM:-} == 1 ]] || continue
                     member=$volume_vm
+                fi
+                if [[ $role == history || $role == notary ]]; then
+                    [[ ${TEI_HISTORY_VM:-} == 1 ]] || continue
+                    member=$history_vm
+                    if [[ $role == notary ]]; then member=$notary; fi
                 fi
                 issue_role=$(openssl rand -hex 24)
                 observe_role=$(openssl rand -hex 24)
@@ -246,6 +260,7 @@ CREATE ROLE writer_reader LOGIN PASSWORD '$observe_role';
 CREATE ROLE cut_append LOGIN PASSWORD '$issue_role';
 SQL
                 for schema in checkpoint retention fence guard; do
+                    if [[ $role == notary && $schema != checkpoint ]]; then continue; fi
                     docker exec -i "$member" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <"testdata/writer-$schema.sql"
                 done
                 docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <<SQL
@@ -254,9 +269,14 @@ CREATE SERVER ${role}_read FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'writ
 CREATE USER MAPPING FOR CURRENT_USER SERVER ${role}_write OPTIONS (user 'cut_append', password '$issue_role');
 CREATE USER MAPPING FOR CURRENT_USER SERVER ${role}_read OPTIONS (user 'writer_reader', password '$observe_role');
 SQL
-                docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <"testdata/writer-$role-link.sql"
+                case "$role" in
+                    issuer|volume) docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <"testdata/writer-$role-link.sql" ;;
+                    history) docker exec -i "$member" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-history.sql ;;
+                esac
             done
-            if [[ ${TEI_VOLUME_VM:-} == 1 && ${TEI_INDEPENDENT_VM:-} == 1 ]]; then
+            if [[ ${TEI_HISTORY_VM:-} == 1 ]]; then
+                docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <testdata/writer-history-link.sql
+            elif [[ ${TEI_VOLUME_VM:-} == 1 && ${TEI_INDEPENDENT_VM:-} == 1 ]]; then
                 docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <testdata/writer-archive-link.sql
             fi
         fi

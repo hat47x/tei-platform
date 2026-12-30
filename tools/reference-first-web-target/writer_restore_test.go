@@ -34,7 +34,7 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 	if db == "identity" {
 		key = "TEI_IDENTITY_FIXTURE"
 	}
-	if (db == "volume" && os.Getenv("TEI_VOLUME_VM") == "1") || (db == "issuer" && os.Getenv("TEI_ISSUER_VM") == "1") || (db == "witness" && os.Getenv("TEI_MEMORY_VM") == "1") || (db == "fence" && os.Getenv("TEI_SURVIVOR_VM") == "1") {
+	if (db == "history" && os.Getenv("TEI_HISTORY_VM") == "1") || (db == "volume" && os.Getenv("TEI_VOLUME_VM") == "1") || (db == "issuer" && os.Getenv("TEI_ISSUER_VM") == "1") || (db == "witness" && os.Getenv("TEI_MEMORY_VM") == "1") || (db == "fence" && os.Getenv("TEI_SURVIVOR_VM") == "1") {
 		dir := os.Getenv("TEI_MEMORY_DIR")
 		if db == "fence" {
 			dir = os.Getenv("TEI_FENCE_DIR")
@@ -44,6 +44,9 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 		}
 		if db == "volume" {
 			dir = os.Getenv("TEI_VOLUME_DIR")
+		}
+		if db == "history" {
+			dir = os.Getenv("TEI_HISTORY_DIR")
 		}
 		tag := "before"
 		if name == "latest" {
@@ -170,7 +173,13 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	restoreGuard := os.Getenv("TEI_GUARD_VM") == "1"
 	guardSQL := func(q string) string { return fixtureSQL(t, "TEI_SURVIVOR_FIXTURE", "guard", q) }
 	channel := os.Getenv("TEI_CHANNEL_VM") == "1"
-	independent := os.Getenv("TEI_INDEPENDENT_VM") == "1"
+	historyVM := os.Getenv("TEI_HISTORY_VM") == "1"
+	independent := os.Getenv("TEI_INDEPENDENT_VM") == "1" && !historyVM
+	notaryCut := func() string {
+		return fixtureSQL(t, "TEI_NOTARY_FIXTURE", "issuer", "select cut_number,incarnation from writer_checkpoint")
+	}
+	const verdicts = "select matches_channel_cut(c),matches_issuer_cut(c),matches_live_cut(c),matches_history_cut(c),retained(c),matches_notary_cut(c) from writer_checkpoint c"
+	var historyBoot string
 	archiveID := os.Getenv("TEI_GUARD_ARCHIVE")
 	identity := func() string {
 		b, err := exec.CommandContext(t.Context(), "docker", "inspect", "-f", "{{.State.Pid}} {{.State.StartedAt}} {{.RestartCount}}", archiveID).Output()
@@ -262,7 +271,29 @@ esac`, "sh", action, scope)
 				guardSQL("select matches_live_cut(c) from writer_checkpoint c") != "t" {
 				t.Fatal("volume memory, files or socket did not follow the image")
 			}
-			if !admitted && !archiveVM {
+			if historyVM {
+				stamp := sampleLauncher(t, cut, true, "history")
+				if historyBoot == "" {
+					historyBoot = stamp
+				}
+				for _, other := range []string{volumeBoot, issuerBoot, channelBoot} {
+					if strings.Split(stamp, "/")[0] == strings.Split(other, "/")[0] {
+						t.Fatal("history guest is not distinct")
+					}
+				}
+				if stamp != historyBoot || fixtureSQL(t, "TEI_HISTORY_FIXTURE", "issuer", "select cut_number,incarnation from live_application_cut") != cut {
+					t.Fatal("history memory, ordered receipts and socket did not follow image")
+				}
+				want := "t|t|t|t|t|t"
+				if !admitted {
+					want = "t|t|t|t|t|f"
+				}
+				if guardSQL(verdicts) != want || (admitted && notaryCut() != cut) {
+					t.Fatal("history or independent checkpoint verdict mismatch")
+				}
+				t.Logf("history: channel issuer volume history files outside %s", want)
+			}
+			if !admitted && !archiveVM && !historyVM {
 				if guardSQL("select matches_channel_cut(c),matches_issuer_cut(c),matches_live_cut(c),retained(c) from writer_checkpoint c") != "t|t|t|f" {
 					t.Fatal("external receipt must independently refuse the restored cut")
 				}
@@ -374,6 +405,9 @@ esac`, "sh", action, scope)
 				restoreFixtureImage(t, false, "issuer", "prior")
 				if volumeVM {
 					restoreFixtureImage(t, false, "volume", "prior")
+					if historyVM {
+						restoreFixtureImage(t, false, "history", "prior")
+					}
 				}
 			}
 			if restoreGuard {
@@ -427,6 +461,9 @@ esac`, "sh", action, scope)
 				restoreFixtureImage(t, false, "issuer", "latest")
 				if volumeVM {
 					restoreFixtureImage(t, false, "volume", "latest")
+					if historyVM {
+						restoreFixtureImage(t, false, "history", "latest")
+					}
 				}
 			}
 		}
@@ -489,6 +526,9 @@ esac`, "sh", action, scope)
 					restoreFixtureImage(t, true, "issuer", "prior")
 					if volumeVM {
 						restoreFixtureImage(t, true, "volume", "prior")
+						if historyVM {
+							restoreFixtureImage(t, true, "history", "prior")
+						}
 					}
 				}
 				if restoreGuard {
@@ -550,7 +590,12 @@ esac`, "sh", action, scope)
 													if restoreGuard {
 														expectedGuard = beforeCheckpoint
 														observeChannel(beforeCheckpoint, false)
-														if independent {
+														if historyVM {
+															if notaryCut() != retained || archiveReceipt(t, "TEI_GUARD_ARCHIVE", guardSQL, "cut_number") != guardSQL("select cut_digest(c) from writer_checkpoint c") || guardSQL("select count(*) from retained_application_cut") != "1" {
+																t.Fatal("restored files or outside checkpoint mismatch")
+															}
+															t.Log("history: restored archive admitted, outside checkpoint independently observed at disabled cut")
+														} else if independent {
 															old := guardSQL("select cut_digest(c) from writer_checkpoint c")
 															if identity() != liveWriter || !matches(retained, digest) || matches(beforeCheckpoint, old) ||
 																guardSQL(archiveMatch) != "f" ||
@@ -657,6 +702,9 @@ esac`, "sh", action, scope)
 					}
 					t.Log("archive: only revocation withdrawn from latest, three sockets and files match, running witness refuses")
 				}
+				if historyVM && (guardSQL(verdicts) != "t|t|t|t|t|f" || notaryCut() != retained) {
+					t.Fatal("lost external refusal after gate restore")
+				}
 				p.rejectStale(t, "combined", reject)
 			} else {
 				reject("disable")
@@ -715,6 +763,12 @@ esac`, "sh", action, scope)
 		if restoreFence {
 			if restoreGuard {
 				restoreFixtureImage(t, true, "guard", "latest")
+				if historyVM {
+					if guardSQL(verdicts) != "f|f|f|f|t|t" || guardSQL("select count(*) from live_application_cut") != "0" {
+						t.Fatal("published with stale history guests")
+					}
+					t.Log("history: files recovered, four guests stale, publication refused")
+				}
 				if independent && (identity() != liveWriter || !matches(retained, digest) || guardSQL(archiveMatch) != "t" ||
 					guardSQL("select count(*) from live_application_cut") != map[bool]string{true: "0", false: "1"}[channel]) {
 					t.Fatal("unexpected publication before guest recovery")
@@ -760,8 +814,19 @@ esac`, "sh", action, scope)
 					if guardSQL("select matches_channel_cut(c),matches_issuer_cut(c),matches_live_cut(c),retained(c) from writer_checkpoint c") != "t|t|f|t" || guardSQL("select count(*) from live_application_cut") != "0" {
 						t.Fatal("published before volume recovery")
 					}
-					t.Log("live: only volume guest stale, publication refused")
+					if historyVM {
+						t.Log("history: volume and cumulative writer stale, publication refused")
+					} else {
+						t.Log("live: only volume guest stale, publication refused")
+					}
 					restoreFixtureImage(t, true, "volume", "latest")
+					if historyVM {
+						if guardSQL(verdicts) != "t|t|t|f|t|t" || guardSQL("select count(*) from live_application_cut") != "0" || notaryCut() != retained {
+							t.Fatal("published before history recovery")
+						}
+						t.Log("history: only cumulative writer stale, publication refused")
+						restoreFixtureImage(t, true, "history", "latest")
+					}
 				}
 			}
 			observeChannel(retained, true)
@@ -878,6 +943,9 @@ func sampleLauncher(t *testing.T, cut string, appendVM bool, watch string) strin
 	}
 	if watch == "volume" {
 		dir = os.Getenv("TEI_VOLUME_DIR")
+	}
+	if watch == "history" {
+		dir = os.Getenv("TEI_HISTORY_DIR")
 	}
 	path := filepath.Join(dir, "console")
 	f, err := os.Open(path)
