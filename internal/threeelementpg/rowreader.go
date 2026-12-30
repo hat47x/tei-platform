@@ -100,8 +100,20 @@ func ReadRows(ctx context.Context, db *sql.DB, model threeelement.ThreeElementMo
 		AuthorityLimits:  limits,
 	}
 
+	// Without a bound the answer compares the rows read with the table's own
+	// count, so both have to come from one snapshot.
+	var source querier = db
+	if options.RowsPerElement == 0 {
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+		if err != nil {
+			return threeelement.GeneratedDataset{}, mapping, fmt.Errorf("%w: %w", ErrTableReadFailed, err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		source = tx
+	}
+
 	for _, table := range mapping.Tables {
-		rows, err := readTable(ctx, db, model, table, options.RowsPerElement)
+		rows, err := readTable(ctx, source, model, table, options.RowsPerElement)
 		if err != nil {
 			return threeelement.GeneratedDataset{}, mapping, fmt.Errorf("%w: %s (%s): %w",
 				ErrTableReadFailed, table.DataID, table.Table, err)
@@ -113,7 +125,7 @@ func ReadRows(ctx context.Context, db *sql.DB, model threeelement.ThreeElementMo
 	// the row check can judge the pairs a relation records. A relation with no declared
 	// storage is not read: that is the same rule the Data elements follow.
 	for _, table := range mapping.RelationStorages {
-		relationRows, readErr := readRelationStorage(ctx, db, model, table, options.RowsPerElement)
+		relationRows, readErr := readRelationStorage(ctx, source, model, table, options.RowsPerElement)
 		if readErr != nil {
 			return threeelement.GeneratedDataset{}, mapping, fmt.Errorf("%w: relation %s (%s): %w",
 				ErrTableReadFailed, table.RelationID, table.Table, readErr)
@@ -128,7 +140,7 @@ func ReadRows(ctx context.Context, db *sql.DB, model threeelement.ThreeElementMo
 	if options.RowsPerElement == 0 {
 		note := []string{NotCoveredValueMeaning, NotCoveredUndeclaredColumns, NotCoveredNoLimit}
 		for _, table := range mapping.Tables {
-			actual, countErr := tableRowCount(ctx, db, table.Table)
+			actual, countErr := tableRowCount(ctx, source, table.Table)
 			if countErr != nil {
 				note = append(note, fmt.Sprintf(
 					"table %s: the row count could not be read, so whether every row was returned is not established (%v)",
@@ -143,7 +155,7 @@ func ReadRows(ctx context.Context, db *sql.DB, model threeelement.ThreeElementMo
 			}
 			// The count is taken by the same session, so it agrees with the read
 			// even when the database shows this session only part of the table.
-			covers, coversErr := countCoversTable(ctx, db, table.Table)
+			covers, coversErr := countCoversTable(ctx, source, table.Table)
 			if read == actual && covers {
 				note = append(note, fmt.Sprintf(
 					"table %s: every row the table has was read (%d)", table.Table, actual))
@@ -178,7 +190,7 @@ func ReadRows(ctx context.Context, db *sql.DB, model threeelement.ThreeElementMo
 
 // readTable reads the declared columns of one table. The column list is built from the
 // model's declarations, so a column the model does not name is never selected.
-func readTable(ctx context.Context, db *sql.DB, model threeelement.ThreeElementModel,
+func readTable(ctx context.Context, db querier, model threeelement.ThreeElementModel,
 	table threeelement.PersistenceTable, limit int) ([]threeelement.GeneratedRow, error) {
 
 	if len(table.Columns) == 0 {
@@ -355,7 +367,7 @@ func quoteIdentifier(name string) (string, error) {
 //
 // The columns are the ones the declaration names for the relation's source attributes, so a
 // column the model does not declare for the relation is never selected.
-func readRelationStorage(ctx context.Context, db *sql.DB, model threeelement.ThreeElementModel,
+func readRelationStorage(ctx context.Context, db querier, model threeelement.ThreeElementModel,
 	table threeelement.RelationStorageDeclaration, limit int) ([]threeelement.RelationRow, error) {
 
 	if len(table.Columns) == 0 {
@@ -424,9 +436,15 @@ func readRelationStorage(ctx context.Context, db *sql.DB, model threeelement.Thr
 	return out, nil
 }
 
+// querier is what the reads need: the database, or one transaction on it.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // countCoversTable says whether a count by this session counts the whole table.
 // A view or a foreign table may filter, and so does row level security.
-func countCoversTable(ctx context.Context, db *sql.DB, table string) (bool, error) {
+func countCoversTable(ctx context.Context, db querier, table string) (bool, error) {
 	quoted, err := quoteQualifiedIdentifier(table)
 	if err != nil {
 		return false, err
@@ -439,7 +457,7 @@ func countCoversTable(ctx context.Context, db *sql.DB, table string) (bool, erro
 
 // tableRowCount reads how many rows a table holds, so an unbounded read can say whether it
 // returned all of them.
-func tableRowCount(ctx context.Context, db *sql.DB, table string) (int, error) {
+func tableRowCount(ctx context.Context, db querier, table string) (int, error) {
 	quoted, err := quoteQualifiedIdentifier(table)
 	if err != nil {
 		return 0, err
