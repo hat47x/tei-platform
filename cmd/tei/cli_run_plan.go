@@ -262,10 +262,14 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			return resultInvalidArgument(out, "run-plan", "-store-dsn and -store-confirm name where an execution writes; without -execute nothing is executed, so the address would be silently unused")
 		}
 	}
-	if undeclared := execution.UndeclaredOperationInputs(loaded.World, plan, parseRunPlanInputs(inputs.OperationInputs)); len(undeclared) > 0 {
+	operationValues := parseRunPlanInputs(inputs.OperationInputs)
+	if undeclared := execution.UndeclaredOperationInputs(loaded.World, plan, operationValues); len(undeclared) > 0 {
 		declared := execution.DeclaredInputNames(loaded.World, plan)
-		return resultInvalidArgument(out, "run-plan", fmt.Sprintf("-operation-input names %s, which none of the plan's capabilities declares (declared: %s); a value the boundary does not read would be silently dropped",
+		return resultInvalidArgument(out, "run-plan", fmt.Sprintf("-operation-input names %s, which none of the plan's capabilities declares (declared: %s; expected: and expected_null: name an attribute, and expected_version a version, that an update or delete step stores); a value the boundary does not read would be silently dropped",
 			strings.Join(undeclared, ", "), strings.Join(declared, ", ")))
+	}
+	if err := execution.ConflictingReadValues(loaded.World, plan, operationValues); err != nil {
+		return resultInvalidArgument(out, "run-plan", "-operation-input: "+err.Error())
 	}
 	preflight, err := execution.PreflightRun(execution.PreflightRequest{
 		Plan:          plan,
@@ -279,7 +283,7 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		Resolve:        runPlanResolve(loaded.World, plan, inputs, keyValues, journal),
 		World:          loaded.World,
 		Supplied:       supplied,
-		Values:         parseRunPlanInputs(inputs.OperationInputs),
+		Values:         operationValues,
 		InFlight:       runPlanInFlight(journal),
 		LifecycleStore: runPlanLifecycleStore(inputs.LifecyclePath),
 	})
@@ -351,7 +355,7 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			World:         loaded.World,
 			Plan:          plan,
 			KeyValues:     keyValues,
-			Values:        parseRunPlanInputs(inputs.OperationInputs),
+			Values:        operationValues,
 			Application:   core.CanonicalID(strings.TrimSpace(inputs.Application)),
 			Journal:       journal,
 			Preconditions: preconditions,
