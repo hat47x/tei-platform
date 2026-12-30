@@ -208,7 +208,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 			}
 			if issuerBoot != issued || issuerBoot == channelBoot ||
 				fixtureSQL(t, "TEI_ISSUER_FIXTURE", "issuer", "select cut_number,incarnation from live_application_cut") != cut ||
-				guardSQL("select matches_live_cut(c) from writer_checkpoint c") != "t" {
+				guardSQL("select matches_issuer_cut(c) from writer_checkpoint c") != "t" {
 				t.Fatal("issuer memory, files or socket did not follow the image")
 			}
 		}
@@ -499,7 +499,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 														proofSQL("select count(*) from protected_writer_cut") != "1" || proofSQL("select count(*) from live_application_writer_cut") != "0" {
 														t.Fatal("expected restored append process and files to agree but surviving guard to refuse")
 													}
-													if issuerVM {
+													if issuerVM && independent {
+														t.Logf("volume: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d append=%d guard=%d archive=%d memory=%d seal=%d issuer=%d volume=%d outside=%d, protected view 1 application view 0", row, high, row, row, row, row, row, row, row, row, row, row, row, row, row, row, outside)
+													} else if issuerVM {
 														t.Logf("issuer: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d append=%d guard=%d archive=%d memory=%d seal=%d issuer=%d outside=%d, protected view 1 application view 0", row, high, row, row, row, row, row, row, row, row, row, row, row, row, row, outside)
 													} else if channel && independent {
 														t.Logf("seal: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d append=%d guard=%d archive=%d memory=%d seal=%d issuer=%d, protected view 1 application view 0", row, high, row, row, row, row, row, row, row, row, row, row, row, row, outside)
@@ -639,7 +641,14 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 					if guardSQL("select matches_channel_cut(c) from writer_checkpoint c") != "f" {
 						t.Fatal("stale channel matched recovered issuer")
 					}
-					t.Log("seal: issuer recovered, guest stale, publication refused")
+					if issuerVM {
+						if guardSQL("select matches_issuer_cut(c) from writer_checkpoint c") != "f" {
+							t.Fatal("issuer admitted before its recovery")
+						}
+						t.Log("volume: files recovered, both guests stale, publication refused")
+					} else {
+						t.Log("seal: issuer recovered, guest stale, publication refused")
+					}
 				}
 				if applicationImage(t) != applicationBefore || guardSQL("select count(*) from retained_application_cut") != "1" || archiveReceipt(t, "TEI_GUARD_ARCHIVE", guardSQL, "cut_number") != digest {
 					t.Fatal("application recovery mismatch")
@@ -648,7 +657,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 			}
 			restoreFixtureImage(t, true, "fence", "latest")
 			if issuerVM {
-				if guardSQL("select matches_channel_cut(c),matches_live_cut(c) from writer_checkpoint c") != "t|f" ||
+				if guardSQL("select matches_channel_cut(c),matches_issuer_cut(c),matches_live_cut(c) from writer_checkpoint c") != "t|f|t" ||
 					guardSQL("select count(*) from live_application_cut") != "0" {
 					t.Fatal("published before issuer recovery")
 				}
