@@ -2,18 +2,35 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  observe:
+  race:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16
         env: {POSTGRES_PASSWORD: pg}
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    env:
+      TEI_TEST_POSTGRES_DSN: postgres://postgres:pg@localhost:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "42e9dd1a9ed7a78da66aa2240f84a4abd1fe345d", fetch-depth: 0}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          bash outcome/obs.sh
+          R=origin/review/02-7154-20261224
+          D=internal/database/migration
+          git show 2d72f114c18ac2a695035059739b2d67332b3993:$D/history_unknown_real_db_test.go > $D/history_unknown_real_db_test.go
+          git show $R:outcome/race_test.go > $D/race_test.go
+          for v in main merged fixed; do
+            git show $R:outcome/$v.go.txt > $D/declared_history.go
+            go test -count=1 -v -run '^TestReviewHistoryRace$' ./$D >/tmp/t 2>&1; echo "count $v race exit=$?"
+            grep -E 'SAYS|FAIL|\.go:[0-9]' /tmp/t | sed "s/^ */count $v: /" | cut -c1-600
+          done
+          go test -count=1 -v ./$D ./cmd/tei >/tmp/all 2>&1; echo "count fixed full exit=$?"
+          echo "count pass=$(grep -c -- '--- PASS' /tmp/all) fail=$(grep -c -- '--- FAIL' /tmp/all) skip=$(grep -c -- '--- SKIP' /tmp/all)"
+          grep -E -- '--- FAIL|^ok|^FAIL' /tmp/all | sed 's/^ */count /' | head -30
+          gofmt -l $D | sed 's/^/count gofmt /'; go vet ./$D; echo "count vet=$?"
