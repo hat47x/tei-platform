@@ -2,7 +2,7 @@
 
 > **後続判断（2026-10-24）**：[ADR-0043](0043-target-native-artifacts-without-tei-host.md)が、TEI独自の共通Hostを必須とする構想を置き換えました。本ADRのHost局所Generation、最小HostのRoot of Trust、Hostを中心とした移行経路は、その方式を選ぶTargetに限る設計・検証対象として読みます。契約中心の合成や静的Lowering等の判断と、当時の試験記録は維持します。
 >
-> **後続判断（2026-12-12）**：[#6075](https://github.com/hat47x/tei-platform/issues/6075#issuecomment-7642483293)により、新しい版は次のビルドと再起動から効かせ、動いているプロセスの中では切り替えません。常駐の管理Hostも持ちません。下の「3. 更新は単なるreloadでなくGeneration protocolにする」、4の「動的構成と世代切替を選べる」、M4は、現在の実装計画ではなく、当時の設計として読みます。
+> **後続判断（2026-12-12）**：[#6075](https://github.com/hat47x/tei-platform/issues/6075#issuecomment-7642483293)により、新しい版は次のビルドと再起動から効かせ、動いているプロセスの中では切り替えません。常駐の管理Hostも持ちません。下の「3. 更新は単なるreloadでなくGeneration protocolにする」、4の「動的構成と世代切替を選べる」、M4は、現在の実装計画ではなく、当時の設計として読みます。上の2026-10-24の注記にある「その方式を選ぶTargetに限る」読み方より、この判断を優先します。
 
 - **状態**：採用（目標アーキテクチャ、2026-10-12）。**現行production Runtimeへの移行完了を意味しない**。
 - **関連**：[Issue #1223](https://github.com/hat47x/tei-platform/issues/1223)、[#951](https://github.com/hat47x/tei-platform/issues/951)、[#943](https://github.com/hat47x/tei-platform/issues/943)、[#259](https://github.com/hat47x/tei-platform/issues/259)。
