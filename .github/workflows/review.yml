@@ -2,18 +2,44 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  observe:
+  history:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16
-        env: {POSTGRES_PASSWORD: pg}
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
         ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+        options: --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 5s --health-retries 10
+    env:
+      TEI_TEST_POSTGRES_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable
+      TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "115ffd81a504edb752da41fa43fbd59abfe6febb", fetch-depth: 0}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          bash outcome/obs.sh
+          R=origin/review/02-7154-20261224
+          D=internal/database/migration
+          git show $R:outcome/t_test.go > $D/history_unknown_real_db_test.go
+          for v in merged fixed rowsec; do
+            git show $R:outcome/$v.go.txt > $D/declared_history.go
+            go test -p 1 -count=1 -v ./$D ./cmd/tei >/tmp/all 2>&1; echo "count $v exit=$?"
+            echo "count $v pass=$(grep -c -- '--- PASS' /tmp/all) fail=$(grep -c -- '--- FAIL' /tmp/all) skip=$(grep -c -- '--- SKIP' /tmp/all)"
+            grep -- '--- FAIL' /tmp/all | sed "s/ (.*//; s/^ */count $v /" | head -12
+            grep -E 'history_unknown_real_db_test.go:[0-9]+' /tmp/all | sed "s/^ */count $v msg: /" | head -6 | cut -c1-500
+            grep -E -- '--- (PASS|FAIL|SKIP): TestHistory' /tmp/all | sed "s/^ */count $v /"
+            grep -E -- '--- (PASS|FAIL|SKIP): (TestDatabaseReconcile|TestDeclaredCommit|TestMigrationApply)' /tmp/all | sed "s/ (.*//; s/^ */count $v /"
+          done
+          gofmt -l $D | sed 's/^/count gofmt /'; go vet ./$D; echo "count vet=$?"
+          git show $R:outcome/catalog.py | python3 -
+          C=tools/repository-ci-selection/testdata/ci-selection-catalog.json
+          go run ./tools/repository-ci-selection -generate -catalog-out $C >/tmp/g 2>&1; echo "count generate=$?"; tail -3 /tmp/g | sed 's/^/count g: /'
+          go run ./tools/repository-ci-selection -catalog-out $C >/tmp/g 2>&1; echo "count rewrite=$?"
+          go run ./tools/repository-ci-selection -check -catalog-out $C >/tmp/g 2>&1; echo "count check=$?"
+          go test -count=1 ./tools/repository-ci-selection >/tmp/g 2>&1; echo "count catalog-test=$?"; grep -E 'FAIL|_test.go' /tmp/g | head -5 | sed 's/^/count g: /'
+          git diff --stat -- .github $C | sed 's/^/count stat /'
+          git diff -- .github $C | gzip -9 | base64 -w 400 | sed 's/^/count b64 /'
