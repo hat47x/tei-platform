@@ -99,7 +99,9 @@ func TestADetailSaveKeepsAnImmutableValue(t *testing.T) {
 			if test.want == "" { // unchanged; the text of a moment depends on the session
 				test.want = read(stored)
 			}
-			result, err := adapter.Invoke(context.Background(), "school.enrollment.save_all_direct", detailInput(digest, test.rows))
+			input := detailInput(digest, test.rows)
+			input["expectedVersion"] = int64(3)
+			result, err := adapter.Invoke(context.Background(), "school.enrollment.save_all_direct", input)
 			if test.refusal == "" && (err != nil || result.Outcome != "saved") || test.refusal != "" && (err == nil || !strings.Contains(err.Error(), test.refusal)) {
 				t.Errorf("outcome=%q err=%v, want refusal %q", result.Outcome, err, test.refusal)
 			}
