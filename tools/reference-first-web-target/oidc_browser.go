@@ -24,7 +24,7 @@ import (
 
 // The reference edge knows only the Keycloak login flow. All writer selection,
 // discovery, authorization and acknowledgement remain behind the generated app.
-func runOIDCBrowser(ctx context.Context, args []string) error {
+func runOIDCBrowser(ctx context.Context, onSignal bool, args []string) error {
 	fs := flag.NewFlagSet("oidc-browser", flag.ContinueOnError)
 	path := fs.String("declared-update-config", "", "same verifier configuration as the Host")
 	origin := fs.String("origin", "", "public browser origin")
@@ -46,9 +46,19 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 		return err
 	}
 	srv := &http.Server{Addr: *addr, Handler: handler, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute}
-	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
-	defer stop()
-	return srv.ListenAndServe()
+	listener, err := net.Listen("tcp", *addr)
+	if err != nil {
+		return err
+	}
+	hostAlive := context.AfterFunc(ctx, func() { _ = srv.Close() })
+	defer hostAlive()
+	stop := context.Background()
+	if onSignal {
+		var release context.CancelFunc
+		stop, release = stopOnSignal()
+		defer release()
+	}
+	return serveUntilStopped(stop, srv, listener, stopWait)
 }
 
 type browserLogin struct {

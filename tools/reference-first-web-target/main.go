@@ -57,7 +57,7 @@ func workspaceOperatorSet(loaded workspace.Result) (validationeval.Operators, er
 func main() {
 	// The shipped CLI is the development server: it loads and validates the
 	// workspace, and authorizes each effect with the standard hostEffect.
-	if err := runCombinedWebTarget(context.Background(), os.Args[1:]); err != nil {
+	if err := runWebTarget(context.Background(), webHostWiring{stopOnSignal: true}, os.Args[1:]); err != nil {
 		if err == flag.ErrHelp {
 			return
 		}
@@ -68,16 +68,23 @@ func main() {
 
 // runCombinedWebTarget remains the existing embedding entry point.
 func runCombinedWebTarget(ctx context.Context, args []string) error {
+	return runWebTarget(ctx, webHostWiring{}, args)
+}
+
+func runWebTarget(ctx context.Context, wiring webHostWiring, args []string) error {
 	if len(args) > 0 && args[0] == "oidc-browser" {
-		return runOIDCBrowser(ctx, args[1:])
+		return runOIDCBrowser(ctx, wiring.stopOnSignal, args[1:])
 	}
-	return runCombinedWebTargetWithHost(ctx, webHostWiring{}, args)
+	return runCombinedWebTargetWithHost(ctx, wiring, args)
 }
 
 // webHostWiring is what an embedding Host (or a test acting as one) may add.
-// The shipped CLI passes the zero value: it cannot
+// The shipped CLI sets only stopOnSignal: it cannot
 // select a real store, so it cannot write business state.
 type webHostWiring struct {
+	// stopOnSignal finishes the accepted requests and then returns when this
+	// process is told to stop. An embedding Host owns its own signals.
+	stopOnSignal bool
 	// hostEffect is checked right before each state change with the
 	// authenticated subject and the resource ("order/<id>"). It is where a
 	// Host plugs in production IAM. nil keeps the standard implementation,
@@ -412,6 +419,8 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 	// The Host owns the lifetime of this HTTP endpoint. Do not leave a
 	// previously verified Target serving requests when that Host exits.
 	// Close promptly rather than waiting for new HTTP traffic to notice.
+	// A planned stop is different: the Host is still there, so the accepted
+	// requests are finished first (see serveUntilStopped).
 	stopped := make(chan struct{})
 	defer close(stopped)
 	go func() {
@@ -421,7 +430,13 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 		case <-stopped:
 		}
 	}()
-	if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
+	stop := context.Background()
+	if wiring.stopOnSignal {
+		var release context.CancelFunc
+		stop, release = stopOnSignal()
+		defer release()
+	}
+	if err := serveUntilStopped(stop, server, listener, stopWait); err != nil && err != http.ErrServerClosed {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
