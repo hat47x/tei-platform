@@ -25,12 +25,17 @@ jobs:
           D=internal/database/migration
           git show 2d72f114c18ac2a695035059739b2d67332b3993:$D/history_unknown_real_db_test.go > $D/history_unknown_real_db_test.go
           git show $R:outcome/race_test.go > $D/race_test.go
-          for v in main merged fixed; do
+          for v in main fixed; do
             git show $R:outcome/$v.go.txt > $D/declared_history.go
-            go test -count=1 -v -run '^TestReviewHistoryRace$' ./$D >/tmp/t 2>&1; echo "count $v race exit=$?"
-            grep -E 'SAYS|FAIL|\.go:[0-9]' /tmp/t | sed "s/^ */count $v: /" | cut -c1-600
+            rm -f $D/race_test.go
+            [ $v = main ] && git show origin/main:$D/history_unknown_real_db_test.go > $D/history_unknown_real_db_test.go 2>/dev/null
+            [ $v = main ] && rm -f $D/history_unknown_real_db_test.go
+            [ $v = fixed ] && git show 2d72f114c18ac2a695035059739b2d67332b3993:$D/history_unknown_real_db_test.go > $D/history_unknown_real_db_test.go
+            go test -p 1 -count=1 -v ./$D ./cmd/tei >/tmp/all 2>&1; echo "count $v full exit=$?"
+            echo "count $v pass=$(grep -c -- '--- PASS' /tmp/all) fail=$(grep -c -- '--- FAIL' /tmp/all) skip=$(grep -c -- '--- SKIP' /tmp/all)"
+            grep -- '--- FAIL' /tmp/all | sed 's/ (.*//' | sort > /tmp/$v.fail
+            grep -A4 -m1 -- '=== RUN   TestDeclaredVerifyBeforeRecording$' /tmp/all | sed "s/^ */count $v: /" | cut -c1-500
+            grep -m4 -E '_test\.go:[0-9]+' /tmp/all | sed "s/^ */count $v msg: /" | cut -c1-500
           done
-          go test -count=1 -v ./$D ./cmd/tei >/tmp/all 2>&1; echo "count fixed full exit=$?"
-          echo "count pass=$(grep -c -- '--- PASS' /tmp/all) fail=$(grep -c -- '--- FAIL' /tmp/all) skip=$(grep -c -- '--- SKIP' /tmp/all)"
-          grep -E -- '--- FAIL|^ok|^FAIL' /tmp/all | sed 's/^ */count /' | head -30
-          gofmt -l $D | sed 's/^/count gofmt /'; go vet ./$D; echo "count vet=$?"
+          echo "count only-in-fixed=$(comm -13 /tmp/main.fail /tmp/fixed.fail | wc -l) only-in-main=$(comm -23 /tmp/main.fail /tmp/fixed.fail | wc -l)"
+          comm -13 /tmp/main.fail /tmp/fixed.fail | sed 's/^/count new: /'
