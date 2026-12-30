@@ -122,7 +122,8 @@ func TestCombinedWebTargetChecksTheEnvironmentSettingsBeforeBinding(t *testing.T
 }
 
 // A startup file key this Host does not know may be a renamed or misspelled
-// setting, so it is refused rather than ignored.
+// setting, and a field stated twice is ambiguous. Both are refused rather than
+// ignored, without quoting a value.
 func TestDeclaredUpdateStartupConfigRefusesWhatItDoesNotKnow(t *testing.T) {
 	const known = `{"operationId":"o","actionId":"a","csrfKey":"k","links":{"x":"y"},` +
 		`"session":{"headerName":"h","providerId":"p","issuer":"i","clientId":"c","keyId":"k","publicKey":"pk"}`
@@ -131,12 +132,20 @@ func TestDeclaredUpdateStartupConfigRefusesWhatItDoesNotKnow(t *testing.T) {
 		{"known keys", known + "}", ""},
 		{"unknown key", known + `,"scopeOrder":"1"}`, "scopeOrder"},
 		{"second document", known + "} {}", "one JSON document"},
+		{"the same value twice", known + `,"operationId":"o"}`, "operationId"},
+		{"another value later", known + `,"operationId":"secret-value"}`, "operationId"},
+		{"another letter case", known + `,"OperationId":"secret-value"}`, "perationId"},
+		{"a folded letter", known + `,"\u017fession":{"issuer":"secret-value"}}`, "more than once"},
+		{"inside session", strings.Replace(known, `"issuer":"i"`, `"issuer":"i","issuer":"secret-value"`, 1) + "}", "issuer"},
+		{"inside session, another letter case", strings.Replace(known, `"issuer":"i"`, `"issuer":"i","Issuer":"secret-value"`, 1) + "}", "ssuer"},
+		{"links that differ in letter case", strings.Replace(known, `"x":"y"`, `"x":"y","X":"z"`, 1) + "}", ""},
+		{"a link stated twice", strings.Replace(known, `"x":"y"`, `"x":"y","x":"secret-value"`, 1) + "}", `"x"`},
 	} {
 		if err := os.WriteFile(path, []byte(tc.text), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		_, err := readDeclaredUpdateStartupConfig(path)
-		if (tc.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.want)) {
+		if (tc.want == "") != (err == nil) || (err != nil && (!strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "secret-value"))) {
 			t.Errorf("%s: error=%v, want %q", tc.name, err, tc.want)
 		}
 	}

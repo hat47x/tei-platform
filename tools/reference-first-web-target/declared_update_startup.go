@@ -15,8 +15,10 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +30,7 @@ import (
 	"tei/internal/operations"
 	"tei/internal/realization"
 	"tei/internal/saveunit"
+	"tei/internal/scenariotest"
 	"tei/internal/security/identitylink"
 	"tei/internal/security/identitylink/oidcjws"
 	"tei/internal/security/identitylink/oidclogin"
@@ -76,6 +79,38 @@ func (f declaredUpdateBindingAdapters) ResolveAdapter(ctx context.Context, bindi
 	return f(ctx, binding)
 }
 
+// refuseRepeatedConfigFields refuses a file that states one field twice.
+// encoding/json keeps the last value, and matches a field name in any letter
+// case. The names under links are data, so only an exact repeat is one there.
+func refuseRepeatedConfigFields(raw []byte) error {
+	if err := scenariotest.RejectDuplicateJSONMembers(raw); err != nil {
+		return err
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return err
+	}
+	objects := []map[string]json.RawMessage{top}
+	for name, value := range top {
+		if strings.EqualFold(name, "session") {
+			var session map[string]json.RawMessage
+			if err := json.Unmarshal(value, &session); err != nil {
+				return err
+			}
+			objects = append(objects, session)
+		}
+	}
+	for _, object := range objects {
+		names := slices.Sorted(maps.Keys(object))
+		for i, name := range names {
+			if slices.ContainsFunc(names[:i], func(other string) bool { return strings.EqualFold(other, name) }) {
+				return fmt.Errorf("the field %q is stated more than once", name)
+			}
+		}
+	}
+	return nil
+}
+
 func readDeclaredUpdateStartupConfig(path string) (declaredUpdateStartupConfig, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -90,6 +125,9 @@ func readDeclaredUpdateStartupConfig(path string) (declaredUpdateStartupConfig, 
 	}
 	if _, err := decoder.Token(); err != io.EOF {
 		return declaredUpdateStartupConfig{}, errors.New("read declared update config: the file must hold one JSON document")
+	}
+	if err := refuseRepeatedConfigFields(raw); err != nil {
+		return declaredUpdateStartupConfig{}, fmt.Errorf("read declared update config: %w", err)
 	}
 	if config.OperationID == "" || config.ActionID == "" {
 		return declaredUpdateStartupConfig{}, errors.New("declared update config needs operationId and actionId")
