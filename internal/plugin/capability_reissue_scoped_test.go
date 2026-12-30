@@ -12,9 +12,8 @@ import (
 	"tei/internal/plugin"
 )
 
-// reissueFixture builds a catalog where a selected plugin requires a capability
-// that only an unselected vendor provides, so the lock records that vendor only
-// through the scoped resolution.
+// reissueFixture builds an environment that selects a plugin with a capability
+// requirement and the vendor that fills it.
 func reissueFixture(t *testing.T) (plugin.Catalog, environment.Environment) {
 	t.Helper()
 	vendor := plugin.Definition{
@@ -38,6 +37,7 @@ func reissueFixture(t *testing.T) (plugin.Catalog, environment.Environment) {
 	env := environment.Environment{ID: core.MustCanonicalID("development")}
 	env.Plugins = []environment.ExtensionRequirement{
 		{ID: needy.ID, CompatibleMajor: 1},
+		{ID: vendor.ID, CompatibleMajor: 2},
 	}
 	return plugin.Catalog{Plugins: []plugin.Definition{vendor, needy}}, env
 }
@@ -96,17 +96,27 @@ func TestScopedReissueSurvivesACapabilityRequirement(t *testing.T) {
 	}
 }
 
-// The unscoped rebuild would resolve only the directly named dependencies and
-// find different pins, so reissuing a capability-bearing lock through it is
-// refused. This is the asymmetry the scoped reissue removes.
-func TestUnscopedReissueRefusesACapabilityBearingLock(t *testing.T) {
+// A Lock without the provider its plugins require is refused when it is read,
+// even if it matches what the environment names.
+func TestALockWithoutTheRequiredProviderIsRefused(t *testing.T) {
 	catalog, env := reissueFixture(t)
 	lock, err := catalog.BuildLockScoped([]environment.Environment{env})
 	if err != nil {
 		t.Fatalf("build lock: %v", err)
 	}
-	if _, err := plugin.ReissueLock(catalog, []environment.Environment{env}, lock, nil); err == nil {
-		t.Fatal("the unscoped rebuild must not accept a capability-bearing lock")
+	if resolved, err := catalog.ResolveEnvironmentWithLock(env, lock); err != nil || len(resolved.Plugins) != 2 {
+		t.Fatalf("the lock just issued: %v %+v", err, resolved.Plugins)
+	}
+	env.Plugins = env.Plugins[:1]
+	pins := lock.Environments[0].Plugins
+	lock.Environments[0].Plugins = nil
+	for _, pin := range pins {
+		if pin.ID == env.Plugins[0].ID {
+			lock.Environments[0].Plugins = append(lock.Environments[0].Plugins, pin)
+		}
+	}
+	if _, err := catalog.ResolveEnvironmentWithLock(env, lock); !plugin.IsLockMismatch(err) || !strings.Contains(err.Error(), "observation.only") {
+		t.Fatalf("a lock without the required provider: %v", err)
 	}
 }
 
