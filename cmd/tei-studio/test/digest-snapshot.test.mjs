@@ -271,6 +271,8 @@ test("two forms on one screen keep the lane held until both saves answer", async
   assert.equal(h.calls.length, 3, "each form sends its own operation");
   const viewForm = h.element("view-operation-form");
   assert.equal(viewForm.disabled, true, "the lane is held while the saves run");
+  const clearing = ["workspace", "application-id", "operation-id"].map(id => h.element(id));
+  assert.ok(clearing.every(node => node.disabled), "nothing that clears the forms can be changed");
   // The second form's answer arrives first; the first form's save still runs.
   h.calls[2].resolve(success({operation: formB.operation, binding: "roster.course_roster2", outcome: "saved"}));
   await new Promise(resolve => setImmediate(resolve));
@@ -279,6 +281,7 @@ test("two forms on one screen keep the lane held until both saves answer", async
   h.calls[1].resolve(success({operation: formA.operation, binding: "roster.course_roster", outcome: "saved"}));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(viewForm.disabled, false, "the lane is released after both answers");
+  assert.ok(clearing.every(node => !node.disabled), "the inputs can be changed again");
   const said = forms.map(form => form.querySelector("[data-execute-result]").textContent);
   assert.ok(said[0].includes("roster.course_roster"), "the first form keeps its answer: " + said[0]);
   assert.ok(said[1].includes("roster.course_roster2"), "the second form keeps its answer: " + said[1]);

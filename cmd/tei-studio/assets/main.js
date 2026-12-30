@@ -217,6 +217,8 @@ function updateOperationsButtons() {
   viewOperationSurfaceButton.disabled = disabled;
   viewApplicationScreenButton.disabled = disabled;
   viewOperationFormButton.disabled = disabled || !operationIDInput.value.trim();
+  // Changing one of these clears the form, and the answer of a save still running with it.
+  workspace.disabled = applicationInput.disabled = operationIDInput.disabled = derivedOperationsInFlight > 0;
 }
 function invalidateOperations() {
   operationLaneScope.reset();
