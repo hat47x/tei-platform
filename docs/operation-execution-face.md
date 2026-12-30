@@ -72,7 +72,7 @@ README の例（[README駆動BDD](readme-driven-bdd.md)）は、期待を宣言�
 | `concurrency` の省略・`per-key` と排他 | 省略と `per-key` は横断検査なし。`singleton` も開始前検査に限る。[#9028 の委任判断](https://github.com/hat47x/tei-platform/issues/9028#issuecomment-7802124464)を参照。実 Host・DB を使った排他の検証はこの文書の範囲外 |
 | 実DBへの `-store-dsn` 実行と receipt の実DB観測 | **未実施**（未検証の試験は足していない） |
 | EKI への実委譲・EKI 結果経路との統一、業務回答本文の扱い | 未決（U13・U15）。[#8826](https://github.com/hat47x/tei-platform/issues/8826)・[#4194](https://github.com/hat47x/tei-platform/issues/4194) |
-| `detailGuard digest` を満たす経路 | run-plan は宣言を名指して拒否する（正しい状態）。充足経路は [#8359](https://github.com/hat47x/tei-platform/issues/8359)・[#8095](https://github.com/hat47x/tei-platform/issues/8095) の進展待ち |
+| `detailGuard digest` を満たす経路 | run-plan は宣言を名指して拒否する（正しい状態）。明細の一括保存と、参照Hostの宣言更新は、確定の取引の中で照合する（[保存機構のREADME](../internal/saveunit/README.md#明細の集合の照合detailguard-digest)）。run-planの充足経路は [#8359](https://github.com/hat47x/tei-platform/issues/8359)・[#8095](https://github.com/hat47x/tei-platform/issues/8095) の進展待ち |
 | `resources`・`dueTime` | 宣言が無く、Host・Provider の責務。既定値を捏造しない |
 
 ## 6. この文書自身の限界
