@@ -90,6 +90,7 @@ go run ./tools/reference-declared-mechanism-wiring -write-baseline tools/referen
 - #9397: `internal/saveunit` 62→63（`Scan`）。偽陽性。`char(n)` の末尾の空白を除いて1行を読む `storedRow` のメソッドで、保存と読取りが `rowScanner` の interface 経由で呼ぶ。
 - #9368: `internal/saveunit` 69→70（`LockGuardedHeaders`）、`internal/standardadapter` 11→12（`Semantics`）。どちらも偽陽性。
   1つ目は `PostgresStore.ApplyChanges` と `Adapter` の1行の書込みが呼び、2つ目は1つ目が `SemanticWorld` として呼ぶ（どれも interface 経由で、このグラフが辿れない）。
+- #8350: `internal/saveunit` 63→64（`IsConcurrentAbort`）。`internal/command` の `saveRefusalCode` が呼ぶので、偽陽性。
 - #9368: `internal/database/blankpadded` 0→3（`Columns`・`Text`・`Values`）。偽陽性。`CollectionAdapter` の保存と要約値の読取りが呼ぶ（adapterのメソッド経由で、このグラフが辿れない）。
 - #8350: `internal/security/effectcommit/commandadapter` 3→5（`AnswersRepeat`・`RefusalCode`）。偽陽性。`command.Invoker` の `mayRepeat` と `receiptRefusalCode` が、
   `receiptExecutor` の interface 経由で呼ぶ（このグラフが辿れない）。もとからある3つ（`Execute`・`Observe`・`ObservePersistence`）も同じ理由である。
