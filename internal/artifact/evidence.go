@@ -256,30 +256,58 @@ func StageArtifacts(outDir string, set WorkspaceSet) (string, error) {
 // renameFile is os.Rename; tests replace it to fail a publication midway.
 var renameFile = os.Rename
 
-// PublishStage replaces the published set in outDir with the staged one. A file
-// is removed only when the previous evidence.json lists it and the new set no
-// longer has it; every other file in outDir is left alone, and a directory in
-// the way of a new file refuses the publication. The previous files are moved aside
-// first and put back if a move fails, so a failed publication leaves outDir as
-// it was. manifest.json leaves first and arrives last, but this is not atomic:
-// a reader must check every member against the manifest and refuse a mismatch.
+// PublishStage replaces the published set in outDir with the staged one. It
+// only replaces or removes what an earlier publication wrote and nobody has
+// changed since: an artifact the previous evidence.json lists with the same
+// digest, an evidence.json of this schema, and a manifest.json that verifies.
+// A file under a name to be published that is none of these, and does not
+// already hold the new bytes, refuses the publication before anything moves.
+// A failed move puts the previous files back. manifest.json leaves first and
+// arrives last, but this is not atomic: a reader must check every member against
+// the manifest and refuse a mismatch.
 func PublishStage(stageDir, outDir string) error {
 	staged, err := os.ReadDir(stageDir)
 	if err != nil {
 		return err
 	}
-	existing, err := os.ReadDir(outDir)
-	if err != nil {
-		return err
-	}
-	produced := map[string]bool{}
+	isManifest := func(name string) bool { return name == "manifest.json" }
+	sort.SliceStable(staged, func(i, j int) bool { return !isManifest(staged[i].Name()) && isManifest(staged[j].Name()) })
+
 	previous := previousFiles(outDir)
+	produced := map[string]bool{}
+	var aside []string
+	// The target is looked up by path, so that a file system which ignores case
+	// cannot replace a differently cased file unnoticed.
 	for _, entry := range staged {
-		produced[entry.Name()] = true
+		name := entry.Name()
+		produced[name] = true
+		target := filepath.Join(outDir, name)
+		info, err := os.Lstat(target)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			return fmt.Errorf("publication refused, nothing was changed: %s is a directory where a file is to be published", target)
+		}
+		if !publishedByUs(target, name, previous) && !sameContent(target, filepath.Join(stageDir, name)) {
+			return fmt.Errorf("publication refused, nothing was changed: %s is not a file an earlier publication wrote, or it was changed since; move it away or publish to another directory", target)
+		}
+		aside = append(aside, name)
 	}
-	isManifest := func(entries []os.DirEntry, i int) bool { return entries[i].Name() == "manifest.json" }
-	sort.SliceStable(existing, func(i, j int) bool { return isManifest(existing, i) && !isManifest(existing, j) })
-	sort.SliceStable(staged, func(i, j int) bool { return !isManifest(staged, i) && isManifest(staged, j) })
+	for name := range previous {
+		if !produced[name] && name == filepath.Base(name) && publishedByUs(filepath.Join(outDir, name), name, previous) {
+			aside = append(aside, name)
+		}
+	}
+	sort.Slice(aside, func(i, j int) bool {
+		if isManifest(aside[i]) != isManifest(aside[j]) {
+			return isManifest(aside[i])
+		}
+		return aside[i] < aside[j]
+	})
 
 	backup, err := os.MkdirTemp(outDir, ".tei-artifacts-previous-")
 	if err != nil {
@@ -303,18 +331,8 @@ func PublishStage(stageDir, outDir string) error {
 		return fmt.Errorf("publication failed, the previous set is unchanged: %w", cause)
 	}
 
-	for _, entry := range existing {
-		name := entry.Name()
-		if entry.IsDir() {
-			if produced[name] {
-				return restore(fmt.Errorf("%s is a directory where a file is to be published", filepath.Join(outDir, name)))
-			}
-			continue
-		}
-		if !produced[name] && !previous[name] {
-			continue
-		}
-		if err := move(filepath.Join(outDir, entry.Name()), filepath.Join(backup, entry.Name())); err != nil {
+	for _, name := range aside {
+		if err := move(filepath.Join(outDir, name), filepath.Join(backup, name)); err != nil {
 			return restore(err)
 		}
 	}
@@ -329,22 +347,48 @@ func PublishStage(stageDir, outDir string) error {
 	return nil
 }
 
-// previousFiles names the files the last publication into outDir wrote, as its
-// evidence.json lists them. Without that list nothing is treated as its own.
-func previousFiles(outDir string) map[string]bool {
-	names := map[string]bool{}
-	raw, err := os.ReadFile(filepath.Join(outDir, "evidence.json"))
-	if err != nil {
-		return names
-	}
-	var bundle EvidenceBundle
-	if json.Unmarshal(raw, &bundle) != nil || bundle.Output == nil {
-		return names
+// previousFiles maps the artifact files of the last publication into outDir to
+// the digests its evidence.json recorded for them.
+func previousFiles(outDir string) map[string]string {
+	files := map[string]string{}
+	bundle, ok := readEvidence(filepath.Join(outDir, "evidence.json"))
+	if !ok || bundle.Output == nil {
+		return files
 	}
 	for _, file := range bundle.Output.Files {
-		names[file.Path] = true
+		files[file.Path] = file.Digest
 	}
-	return names
+	return files
+}
+
+func readEvidence(path string) (EvidenceBundle, bool) {
+	var bundle EvidenceBundle
+	raw, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(raw, &bundle) != nil {
+		return bundle, false
+	}
+	return bundle, bundle.SchemaVersion == EvidenceSchemaVersion
+}
+
+// publishedByUs reports whether the file at path is one a publication wrote and
+// that still holds what it wrote.
+func publishedByUs(path, name string, previous map[string]string) bool {
+	switch name {
+	case "evidence.json":
+		_, ok := readEvidence(path)
+		return ok
+	case "manifest.json":
+		manifest, _, err := ReadPublishedManifest(filepath.Dir(path))
+		return err == nil && manifest.Verify() == nil
+	}
+	digest, err := fileDigest(path)
+	return err == nil && previous[name] != "" && digest == previous[name]
+}
+
+func sameContent(a, b string) bool {
+	x, errX := fileDigest(a)
+	y, errY := fileDigest(b)
+	return errX == nil && errY == nil && x == y
 }
 
 // VerifyStagedSet checks that the files in dir are the given set, and that the
