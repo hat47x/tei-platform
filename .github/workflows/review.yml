@@ -7,7 +7,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "5619977fb162836004d1aaf42ebbd650cd30616f", fetch-depth: 0}
+        with: {ref: "ec81512bf9386260ea61e6d295583f8a0d394837", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
@@ -19,4 +19,4 @@ jobs:
           echo "count gofmt [$(gofmt -l tools/sharedacceptance)]"
           go vet ./tools/sharedacceptance; echo "count vet exit=$?"
           go test -count=1 -timeout 20m ./tools/sharedacceptance >/tmp/g 2>&1; echo "count exit=$?"
-          grep -E '^(ok|FAIL|--- FAIL)|_test.go:[0-9]+' /tmp/g | head -30 | sed 's/^ */count /' | cut -c1-500
+          grep -E '^(ok|FAIL|--- FAIL)|_test.go:[0-9]+' /tmp/g | head -40 | sed 's/^ */count /' | cut -c1-600
