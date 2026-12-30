@@ -143,7 +143,9 @@ func ReportedFailure(err error) (string, string, bool) {
 	// it changes what the caller must do: a blind retry can apply the change
 	// twice. Any ExecutionError can carry the flag, and so can a wrapped error
 	// whose cause does, so this is checked before the code is reported.
-	if EffectMayBeUnknown(err) {
+	// A known effect is answered the same way: a caller that reads only the code
+	// would otherwise resend a committed save, or call it refused.
+	if EffectMayBeUnknown(err) || knownEffect(err) {
 		return "COMMAND_EFFECT_UNKNOWN", err.Error(), true
 	}
 	var execution *ExecutionError
@@ -224,7 +226,7 @@ func (e *ExecutionError) Retryable() failure.RetryPolicy {
 	default:
 		base = failure.NotRetryable
 	}
-	if base == failure.Retryable && e.EffectUnknown {
+	if e.EffectUnknown || knownEffect(e.Cause) {
 		return failure.LookupFirst
 	}
 	return base
@@ -249,6 +251,14 @@ func NewUnknownExecutionError(code, message string, cause error) *ExecutionError
 // どれか一つでも不明を告げるならtrueにする。
 func EffectMayBeUnknown(err error) bool {
 	return errorChainMayHaveUnknownEffect(err, 0)
+}
+
+// knownEffect reports whether err asks for a lookup although its effect is known,
+// such as a required record that could not be stored after the commit. It is not
+// an unknown effect, and it must not be sent again either.
+func knownEffect(err error) bool {
+	classified, ok := failure.AsFailure(err)
+	return ok && classified.Retryable() == failure.LookupFirst && !EffectMayBeUnknown(err)
 }
 
 func errorChainMayHaveUnknownEffect(err error, depth int) bool {
@@ -520,6 +530,35 @@ func businessDateOf(plan applicationview.CommandPlan, period applicationview.Com
 	return ""
 }
 
+// receiptExecutor is an Executor that writes each operation and its receipt in one
+// transaction of its own. A type that embeds one inherits these methods and may
+// write before it, so both take the Executor the Invoker holds, and must answer
+// only for their own type.
+type receiptExecutor interface {
+	// RefusalCode names the refusal err stands for, or "" when err does not
+	// prove that the transaction was rolled back.
+	RefusalCode(held Executor, err error) string
+	// AnswersRepeat reports whether running a recorded operation again returns
+	// its receipt instead of writing again.
+	AnswersRepeat(held Executor) bool
+}
+
+// receiptRefusalCode is the refusal the Executor's own transaction proves.
+func (i Invoker) receiptRefusalCode(err error) string {
+	if executor, ok := i.Executor.(receiptExecutor); ok {
+		return executor.RefusalCode(i.Executor, err)
+	}
+	return ""
+}
+
+// mayRepeat reports whether running an operation whose outcome is unknown settles
+// it without applying it twice. An Executor that writes nothing does not: its
+// success says nothing about the earlier attempt.
+func (i Invoker) mayRepeat() bool {
+	executor, ok := i.Executor.(receiptExecutor)
+	return ok && executor.AnswersRepeat(i.Executor)
+}
+
 // provesNothingWritten reports whether a failed Execute left nothing written. It
 // asks which Executor failed, not what the error says: PostgresDataExecutor with
 // its own Saver writes one transaction, which has not reached COMMIT unless the
@@ -535,8 +574,11 @@ func (i Invoker) provesNothingWritten(err error) bool {
 	case ReferenceDataExecutor:
 		// It checks before it writes, and a refused delete restores the store.
 		return true
+	case ReferenceExecutor:
+		// It never writes.
+		return true
 	}
-	return false
+	return i.receiptRefusalCode(err) != ""
 }
 
 // saveRefusalCode names the refusal a save returned for the stored state, or ""
@@ -546,7 +588,8 @@ func saveRefusalCode(err error) string {
 	var save *saveunit.SaveError
 	var reference *ReferenceFailure
 	switch {
-	case errors.As(err, &conflict), errors.As(err, &save) && (save.Code == "SAVE_DETAIL_DIGEST_CONFLICT" || save.Code == "SAVE_PG_PARENT_MISSING"):
+	case errors.As(err, &conflict), errors.As(err, &save) && (save.Code == "SAVE_DETAIL_DIGEST_CONFLICT" || save.Code == "SAVE_PG_PARENT_MISSING"),
+		saveunit.IsConcurrentAbort(err):
 		return "COMMAND_RESOURCE_CONFLICT"
 	case errors.Is(err, saveunit.ErrIsolationPrerequisite):
 		return "COMMAND_TRANSACTION_BEGIN_FAILED"
@@ -563,8 +606,10 @@ func (i Invoker) execute(ctx context.Context, request Request, plan applicationv
 		// deterministic precondition error, not an uncertain Provider write.
 		// Keep it a non-retryable INVALID_COMMAND_INPUT instead of the
 		// technical, retryable COMMAND_EXECUTION_FAILED wrapper below.
+		// An Executor that wraps the save may have written before it.
+		nothingWritten := i.provesNothingWritten(err)
 		var inputErr *expectedInputError
-		if errors.As(err, &inputErr) {
+		if nothingWritten && errors.As(err, &inputErr) {
 			return Result{}, &ExecutionError{
 				Code:    "INVALID_COMMAND_INPUT",
 				Message: inputErr.Error(),
@@ -574,12 +619,16 @@ func (i Invoker) execute(ctx context.Context, request Request, plan applicationv
 		// What ConfirmInTransaction answered came before anything was
 		// written, so it stays that answer. An Executor's own
 		// COMMAND_UNAUTHORIZED proves no such thing: it may follow a write.
-		if i.provesNothingWritten(err) {
+		if nothingWritten {
 			var refused confirmRefusal
 			if errors.As(err, &refused) {
 				return Result{}, refused.answer
 			}
-			if code := saveRefusalCode(err); code != "" {
+			code := saveRefusalCode(err)
+			if code == "" {
+				code = i.receiptRefusalCode(err)
+			}
+			if code != "" {
 				return Result{}, &ExecutionError{Code: code, Message: err.Error(), Cause: err}
 			}
 		}
@@ -587,16 +636,16 @@ func (i Invoker) execute(ctx context.Context, request Request, plan applicationv
 		// request again cannot help, and the request is not at fault.
 		var config *saveunit.ConfigError
 		if errors.As(err, &config) && !EffectMayBeUnknown(err) {
-			return Result{}, &ExecutionError{Code: "UNDECLARED_COMMAND_EFFECT", Message: err.Error(), Cause: err}
+			return Result{}, &ExecutionError{Code: "UNDECLARED_COMMAND_EFFECT", Message: err.Error(), Cause: err, EffectUnknown: !nothingWritten}
 		}
-		// A Provider that cannot tell whether its write landed reports an
-		// unknown effect. Preserve that marker across the boundary so the
-		// lifecycle does not record the call as a clean rejection.
+		// A failure nobody can show to have left nothing written is unknown,
+		// also when the Executor did not say so: it may have forgotten to, and
+		// a resend would then write twice.
 		return Result{}, &ExecutionError{
 			Code:          "COMMAND_EXECUTION_FAILED",
 			Message:       err.Error(),
 			Cause:         err,
-			EffectUnknown: EffectMayBeUnknown(err),
+			EffectUnknown: !nothingWritten && !knownEffect(err),
 		}
 	}
 	if result.Effect != nil {
