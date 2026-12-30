@@ -151,6 +151,7 @@ go test ./internal/saveunit -count=1 -v
 | `TestSaveUnitRejectsEmptySetReplacement` | 空集合置換の拒否 |
 | `TestSaveUnitRollsBackOnMidSaveFailure` | 途中失敗時のロールバック |
 | `TestSaveUnitRetriesTransientFailure` | 過渡的失敗の再試行 |
+| `TestSaveUnitNeverRepeatsAnUnknownOutcome` | 結果の分からない保存は、回数の設定があってもやり直さない |
 | `TestSaveUnitOptimisticConflictViaHook` | 楽観的競合の検出 |
 | `TestSaveUnitBeforeAfterHooksRunAroundCommit` | Before/Afterフックの実行 |
 | `TestSaveUnitRollsBackOnHookFailure` | フック拒否時のロールバック |
