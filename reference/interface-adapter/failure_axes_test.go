@@ -47,6 +47,18 @@ func (e *stubExecutor) Execute(context.Context, command.Request) (command.Result
 	return command.Result{}, e.err
 }
 
+// committedUnrecorded is what a wrapper reports when a required record could not
+// be stored after the commit: the effect is known, and must not be sent again.
+type committedUnrecorded struct{}
+
+func (committedUnrecorded) Error() string                  { return "RECORD_FAILED: the save is committed" }
+func (committedUnrecorded) FailureCode() string            { return "RECORD_FAILED" }
+func (committedUnrecorded) FailureMessage() string         { return "the save is committed" }
+func (committedUnrecorded) FailureCause() error            { return nil }
+func (committedUnrecorded) Kind() failure.Kind             { return failure.TechnicalFailure }
+func (committedUnrecorded) Retryable() failure.RetryPolicy { return failure.LookupFirst }
+func (committedUnrecorded) HasEffectUnknown() bool         { return false }
+
 type refusingAuthorizer struct{}
 
 func (refusingAuthorizer) Authorize(context.Context, command.Request) error {
@@ -104,10 +116,10 @@ func TestAdaptersAgreeOnWhyAnOperationFailed(t *testing.T) {
 			want: axes{"STALE_REVISION", failure.BusinessRejection, failure.NotRetryable, false}},
 		{name: "transaction did not begin", beginFails: true, status: 400,
 			want: axes{"COMMAND_TRANSACTION_BEGIN_FAILED", failure.TechnicalFailure, failure.Retryable, false}},
-		{name: "executor failed", executor: errors.New("connection refused"), status: 400, runs: 1,
-			want: axes{"COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, false}},
+		{name: "executor failed", executor: errors.New("connection refused"), status: 502, runs: 1, want: unknown},
 		{name: "executor cannot tell", executor: command.NewUnknownExecutionError("PROVIDER_ERROR", "answer lost", nil), status: 502, runs: 1, want: unknown},
 		{name: "commit answer lost", commitLost: true, status: 502, runs: 1, want: unknown},
+		{name: "committed without its required record", executor: committedUnrecorded{}, status: 502, runs: 1, want: unknown},
 		{name: "partly applied", executor: &failure.PartialError{Code: "PROVIDER_PARTIAL", Message: "2 of 3"}, status: 502, runs: 1,
 			want: axes{"COMMAND_PARTIAL_SUCCESS", failure.PartialSuccess, failure.LookupFirst, true}},
 	}

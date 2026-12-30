@@ -93,6 +93,35 @@ func (e Executor) Execute(ctx context.Context, request command.Request) (command
 	}
 }
 
+// writesAtomically reports whether held keeps the authority, the effect and the
+// receipt in one transaction. An executor that embeds this one may write elsewhere
+// first, and a Provider may declare that it cannot commit them together.
+func writesAtomically(held command.Executor) bool {
+	own, ok := held.(Executor)
+	return ok && effectcommit.DeclaredGuarantee(own.Runner.Provider).Level != effectcommit.GuaranteeNotAtomic
+}
+
+// RefusalCode names the refusals that end the one transaction before its Commit.
+func (Executor) RefusalCode(held command.Executor, err error) string {
+	if !writesAtomically(held) {
+		return ""
+	}
+	switch err {
+	case effectcommit.ErrBusinessDenied:
+		return "COMMAND_BUSINESS_DENIED"
+	case effectcommit.ErrResourceConflict:
+		return "COMMAND_RESOURCE_CONFLICT"
+	}
+	return ""
+}
+
+// AnswersRepeat holds because the receipt is found before anything is written. It
+// is found by OperationID, so the caller must repeat the one it sent: the stage
+// record does not keep it, and a new one with a current version writes again.
+func (Executor) AnswersRepeat(held command.Executor) bool {
+	return writesAtomically(held)
+}
+
 // Observe performs the optional independent read that the Command boundary
 // asks for after a successful Commit. It re-runs the same authorized receipt
 // lookup with the same OperationID and payload. A replayed receipt proves the

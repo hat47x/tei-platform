@@ -231,6 +231,16 @@ func TestTheAdapterMapsANewRecordsSinkIntoACommandFailureWhenTheEffectMayExist(t
 	if result.Effect == nil {
 		t.Fatal("the committed executor result was hidden from the caller")
 	}
+	// Both ways the engine reports it keep the records: here, and when the run
+	// already has a failure of its own.
+	next.err = errors.New("write failed")
+	_, bothErr := adapter.Execute(context.Background(), request())
+	for _, err := range []error{runErr, bothErr} {
+		var failed *concern.Error
+		if !errors.As(err, &failed) || failed.Code != "CONCERN_RECORD_FAILED" || len(failed.Records) != 1 || failed.Records[0].Contribution != "outcome-audit" {
+			t.Fatalf("the record that could not be stored is lost: %v", err)
+		}
+	}
 }
 
 func TestWrapInvokerRefusesATransactionPlanWhenTheBoundaryOwnsATransaction(t *testing.T) {

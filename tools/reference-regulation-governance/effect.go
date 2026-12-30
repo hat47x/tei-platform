@@ -128,10 +128,10 @@ const fixtureSource = "reference/fixture"
 //   - conflict: the resource version or the operation identity did not match
 //   - unknown: the outcome could not be determined (never reported as refused)
 //
-// The classification walks the cause chain because the product's Invoker wraps
-// an executor failure into COMMAND_EXECUTION_FAILED; the owner's refusal is the
-// cause, not a new code. This is the reference execution's reading, not a claim
-// that the product classifies every entrance this way (see #8018).
+// The product's Invoker answers the owner's refusal with COMMAND_BUSINESS_DENIED
+// or COMMAND_RESOURCE_CONFLICT and keeps it as the cause, which this reads. This
+// is the reference execution's reading, not a claim that the product classifies
+// every entrance this way (see #8018).
 type decisions string
 
 const (
