@@ -110,7 +110,7 @@ sequenceDiagram
 
   保存集合の要求と、データの項目を返す応答は、相手側のサーバーの行と同じ書き方である。経路を宣言した作成・更新をTEIのHostが受ける時の応答は、データではなく結果を返す（[操作の導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)の2.1）。識別子は、保存する列が整数でも、どの行でも文字列とする。`expected` は読んだ文字列をそのまま送るので、この書き方の対象にしない（§3.3）。文書では書けず、Hostが断るものは、64ビットを超える整数、宣言の桁を超える小数、7桁以上の秒である。試験は `TestTheRequestSchemaAdmitsWhatTheEntranceTakes`（検査の関数と）と `the published request is what the Host takes`（実際のHostと）。後の試験は、受けるか、何が保存されるかの期待値を、1つ目の表から手で書く。文書とHostが同じ誤りをすると、互いの一致だけでは気づけないためである。この規則は [#1127](https://github.com/hat47x/tei-platform/issues/1127#issuecomment-8088084215) で決めた。
 - **対象外**：`json` の列（画面は従来どおり `maxlength` で止めるので、絵文字などを短く数える）、文字の列に置いた数や時刻の長さ（DBが断る）、PostgreSQL以外のDB、明細の集合。
-- **「読んだ時の値」の渡し方**は、型付きの `ExpectedState` と予約名 `expected:<属性>`（完全名・局所名）の3通りある。どれで渡しても②の答えは同じである。型付きと予約名が同じ項目で食い違えば断る。この値は、書く時に保存済みの行とも比べるので、違う値を渡して長さと桁の検査を外しても書き込まれない。省くのは検査だけで、書込みは省かない。同じ値を送っても版は進む。
+- **「読んだ時の値」の渡し方**は、型付きの `ExpectedState` と予約名 `expected:<属性>`（完全名・局所名）の3通りある。どれで渡しても②の答えは同じである。型付きと予約名が同じ項目で食い違えば断る。この値は、書く時に保存済みの行とも比べるので、違う値を渡して長さと桁の検査を外しても書き込まれない。省くのは検査だけである。送った値がすべて保存値と同じ時に書くかどうかと、版の進み方は、[標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)の2.1が決める。
 - **試験**：`TestTheSharedValueCheck`（値ごとの期待。①が②より狭くないことも見る）、`TestAnInputIsHeldToTheDeclaredLengthOfItsAttribute`（2つの長さ）、`TestAnUpdateChecksOnlyAChangedValueAgainstItsColumn`（更新で見る範囲）、`TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres`（渡し方）、`TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues`（保存される値）。
 
 ### 3.3 書く値・比べる値・表示・同値／不変（2026-12-26 統合）
@@ -133,7 +133,7 @@ sequenceDiagram
 - **調べる順**：対象の範囲（`updateScope`）→ `immutable` → 書く値の正準化。順を変えると、変えられない項目への書込みが、書き方の誤りとして返る。
 - **読み値の予約名（#9481、CLI入力map）**：`expected:<属性>` は読み値、`expected_null:<属性>` は「値がなかった（NULL）」の読み値で、値は空。`expected:<属性>=`（空文字）は空文字のtextを読んだ値であり、NULLではない。この2つは §3.2 の保存値の区別（textの空は `""`、非textの空はNULL）と一致させる。名前が capability の入力名と衝突する場合は断る。`expected_version`/`expectedVersion` は版、`workspaceRevision` はモデル版で、いずれも読み値 `expected:` ではない。キーの書き方（§3.5）とは別の層（キーは行選択・認可、expected は読み値の比較）。
 
-### 3.4 変更不可の項目：何を「変更」と見なすか（C09、実装は #9427 統合後の別PR）
+### 3.4 変更不可の項目：何を「変更」と見なすか（2026-12-26、#8363）
 
 `immutable` の項目は、一度値が入ったら変えられない。比べるのは**値の意味**であり、書き方ではない。型ごとの「同じ値」は §3.2 の「保存する値」が同じことをいい、ここでは定義し直さない。
 
@@ -149,11 +149,28 @@ sequenceDiagram
 
 | 入口 | 判定する所 | 項目名が送られたとき |
 | --- | --- | --- |
-| 宣言した更新、`tei view -postgres-store`、実行計画 | `saveunit` の `CheckImmutableChange` | 上の表 |
+| `tei view -postgres-store`、実行計画 | `saveunit` の `CheckImmutableChange` | 上の表 |
+| 宣言した更新のHost（HTTP） | `operations` の `DeriveDeclaredUpdate` と、Hostの要求の検査 | 値を読まずに断る。Capabilityがその項目を入力に求める宣言では、Hostが起動しない |
 | 明細の一括保存 | `standardadapter` の `CollectionAdapter` | 上の表 |
 | Studioの一行更新 | `standardadapter` の `Adapter` | 値を読まずに断る（契約がその項目を入力に出さないため） |
+| 参照実行（メモリ。業務データを書かない） | `command` の `ReferenceDataExecutor` | 文字が保存済みと同じかだけで比べる。書き方の違う同じ値も断る（上の表との差） |
+| `saveunit` の `Save` を直接呼ぶコード | 呼ぶ側 | `Save` は `immutable` を見ない。先に `CheckImmutableChange` を呼ぶ |
 
 `expected:`・版との役割の違いは §3.3 にある。どれか一つが断れば書かない。
+
+**画面で作るときに空のままにした変更不可の項目は、画面の更新では後から入れられない。** 最初の1回の設定ができるのは、上の表を使う入口だけである。必ず要る項目は `required` にして、作るときに入れさせる。
+
+`CheckImmutableChange` は、書込みとは別の文で、書く前に読む。NULLの項目に2人が同時に最初の値を入れると、2人ともこの判定を通る。後の人を断るのは、更新の文が比べる版か読んだ値（NULL）である。どちらも述べない更新は、先に入った値を上書きする。述べる義務は[標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)の2.1（版）と5.2のN-1127-03（読んだ値）が決める。`CheckImmutableChange` を呼ぶ入口は、版も読んだ値も述べない更新を、この判定より前に断る（版のないデータについては [#9481](https://github.com/hat47x/tei-platform/pull/9481) から）。だから上書きが残るのは、どちらも渡さずに `Save` を直接呼ぶコードだけである。
+
+明細の一括保存がロックするのは見出しの行で、明細の行はロックせずに読んで比べる。**だから、見出しを先にロックしない書き手とはすれ違う。** 一括保存は、その書き手の確定を待たされても読み直さず、待つ前に比べた結果のまま行全体を書く。先に入った変更不可の値も、ほかの項目の変更も上書きし、両方の書き手に成功と答える。
+
+| 明細の書き手 | 一括保存とすれ違うか |
+| --- | --- |
+| 同じ見出しの、別の一括保存 | すれ違わない。後の方が待ち、`conflict` になる |
+| TEIの1行の書込み | [#9487](https://github.com/hat47x/tei-platform/pull/9487) が入るまではすれ違う。入った後は、1行の書込みも先に見出しをロックするので、一括保存が待ち、`conflict` になる |
+| 見出しをロックしない、TEIの外の書き手 | すれ違う |
+
+#9487がロックするのは `detailGuard` を宣言した見出しだけだが、一括保存は `detailGuard digest` を宣言した操作しか動かないので、宣言のない見出しの分は穴にならない。待つ条件の細部と例外は[saveunit](../../internal/saveunit/README.md)の「明細の集合の照合」にある。
 
 保存済みの日時は瞬間で比べる。Hostの時間帯では時差つきの文字に正しく書けない日時（現地の年が0001〜9999の外、時差に秒がある）も、違う瞬間と取り違えない。
 

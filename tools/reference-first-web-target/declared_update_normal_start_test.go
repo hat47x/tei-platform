@@ -7,6 +7,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -15,6 +18,8 @@ import (
 	"html"
 	"io"
 	"log"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -22,16 +27,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	operationresultdisplay "tei/tools/reference-operation-result-display"
 	"testing"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
-
 	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/driver"
@@ -48,7 +55,6 @@ import (
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 	webcomposition "tei/reference/web-composition/go-host"
-	operationresultdisplay "tei/tools/reference-operation-result-display"
 )
 
 const (
@@ -239,7 +245,13 @@ func normalStartToken(t *testing.T, key ed25519.PrivateKey, subject string) stri
 	t.Helper()
 	b64 := base64.RawURLEncoding.EncodeToString
 	header, _ := json.Marshal(map[string]any{"alg": "EdDSA", "kid": "k1"})
+	// Distinguish separate logins even when the fixture clock repeats a second.
+	var tokenID [16]byte
+	if _, err := rand.Read(tokenID[:]); err != nil {
+		t.Fatal(err)
+	}
 	claims, _ := json.Marshal(map[string]any{
+		"jti": b64(tokenID[:]),
 		"iss": normalStartHostIssuer, "sub": subject, "aud": normalStartHostClientID,
 		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Add(-time.Minute).Unix(),
 	})
@@ -408,328 +420,6 @@ func normalStartHostAndServer(t *testing.T, db *sql.DB, root string) (string, op
 	return "http://" + address, update, private, csrfIssuer
 }
 
-// normalStartHandler is the declared update's Host without the session around it.
-func normalStartHandler(t *testing.T, db *sql.DB, root string) (operations.DeclaredUpdate, webcomposition.DeclaredUpdateHandler) {
-	t.Helper()
-	loaded, err := workspace.Load(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	mappings, err := command.PostgresMappingsFromWorld(loaded.World)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := saveunit.NewPostgresStore(db, command.WorldSemantics{World: loaded.World}, mappings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return update, webcomposition.DeclaredUpdateHandler{Update: update, Revision: "r1", Invoker: command.Invoker{
-		World: loaded.World, Executor: command.PostgresDataExecutor{World: loaded.World, Store: store},
-		Authorizer: command.ReferenceAuthorizer{}, DurableStore: true,
-	}}
-}
-
-// publishedAnswer returns a check that a JSON answer is one the document of the
-// operation states. A create may be posted to the Host itself, which also refuses
-// in plain text; the generated application answers in JSON only.
-func publishedAnswer(t *testing.T, root, route, operation string) func(raw string) {
-	t.Helper()
-	api, err := operations.OperationAPIWorkspace(root, "order_entry", operation)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := json.Marshal(map[string]any{"schema": api.Components.Schemas[operation+"Output"], "paths": api.Paths})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var document struct {
-		Schema struct {
-			Required   []string
-			Properties map[string]struct {
-				Type string
-				Enum []string
-			}
-		}
-		Paths map[string]map[string]struct {
-			Responses map[string]struct {
-				Content map[string]struct {
-					Schema struct {
-						Ref string `json:"$ref"`
-					}
-				}
-			}
-		}
-	}
-	if err := json.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
-	content := document.Paths[route]["post"].Responses["default"].Content
-	if _, plain := content["text/plain"]; plain != (operation == noteOperation) {
-		t.Fatalf("the route %s answers in plain text: %v", route, plain)
-	}
-	if got := content["application/json"].Schema.Ref; got != "#/components/schemas/"+operation+"Output" {
-		t.Fatalf("the route %s answers %q", route, got)
-	}
-	return func(raw string) {
-		t.Helper()
-		var answer map[string]string
-		if err := json.Unmarshal([]byte(raw), &answer); err != nil {
-			t.Errorf("the answer %s is no object of texts: %v", raw, err)
-		}
-		for _, name := range document.Schema.Required {
-			if answer[name] == "" {
-				t.Errorf("the answer %s has no %s, which the document promises", raw, name)
-			}
-		}
-		for name, value := range answer {
-			stated := document.Schema.Properties[name]
-			if stated.Type != "string" || stated.Enum != nil && !slices.Contains(stated.Enum, value) {
-				t.Errorf("the document does not state %s=%q of the answer %s", name, value, raw)
-			}
-		}
-	}
-}
-
-// publishedRequest is what a caller reads to write a request: the items to send
-// and, for each, the values its schema admits and the attribute it writes. That
-// attribute must be the one the persistence declares for the column read back.
-func publishedRequest(t *testing.T, root, table, operation string) (required []string, admits func(item, value string) bool, attribute func(item string) string) {
-	t.Helper()
-	api, err := operations.OperationAPIWorkspace(root, "order_entry", operation)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := json.Marshal(api.Components.Schemas[operation+"Input"])
-	if err != nil {
-		t.Fatal(err)
-	}
-	type values struct {
-		Type, Pattern, Format string
-		MinLength             int
-		MaxLength             *int
-		AnyOf                 []values
-		Attribute             string `json:"x-tei-attribute"`
-	}
-	var schema struct {
-		Required   []string
-		Properties map[string]values
-	}
-	if err := json.Unmarshal(raw, &schema); err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := workspace.Load(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	declared := map[string]string{}
-	for _, mapping := range loaded.World.Persistence {
-		if mapping.Table == table {
-			for _, column := range mapping.Columns {
-				declared[column.Column] = string(column.Attribute)
-			}
-		}
-	}
-	for item, property := range schema.Properties {
-		if (declared[item] != "" || property.Attribute != "") && property.Attribute != declared[item] {
-			t.Errorf("%s: the document names the attribute %q, the column of %s holds %q", item, property.Attribute, table, declared[item])
-		}
-	}
-	var admit func(v values, value string) bool
-	admit = func(v values, value string) bool {
-		layout := map[string]string{"date": time.DateOnly, "date-time": time.RFC3339}[v.Format]
-		if _, err := time.Parse(layout, value); layout != "" && err != nil {
-			return false
-		}
-		return regexp.MustCompile(v.Pattern).MatchString(value) && len([]rune(value)) >= v.MinLength &&
-			(v.MaxLength == nil || len([]rune(value)) <= *v.MaxLength) &&
-			(v.AnyOf == nil || slices.ContainsFunc(v.AnyOf, func(one values) bool { return admit(one, value) }))
-	}
-	return schema.Required, func(item, value string) bool {
-		return schema.Properties[item].Type == "string" && admit(schema.Properties[item], value)
-	}, func(item string) string { return schema.Properties[item].Attribute }
-}
-
-// notWritten is the expectation of a value that must not be written.
-const notWritten = "not written"
-
-// checkPublishedValue holds the document, the Host and the database each to the
-// expectation written by hand from ATTRIBUTE_OPERATION_CONTRACT section 3.2, so
-// that a mistake the document and the Host share does not pass as agreement.
-func checkPublishedValue(t *testing.T, item, attribute, value, want string, admitted bool, status int, stored string) {
-	t.Helper()
-	took := status == http.StatusOK
-	if admitted != (want != notWritten) || took != admitted || took && stored != want || !took && stored != notWritten {
-		t.Errorf("%s=%q (%s): want %q; the schema admits it: %v, the Host answers %d, the database holds %q", item, value, attribute, want, admitted, status, stored)
-	}
-}
-
-func thePublishedUpdateRequestIsWhatTheHostTakes(t *testing.T) {
-	db := normalStartDB(t)
-	normalStartLineTables(t, db)
-	root := normalStartWorkspace(t)
-	update, handler := normalStartHandler(t, db, root)
-	required, admits, attribute := publishedRequest(t, root, "public.order_lines", normalStartOperationID)
-	send := func(change func(map[string]any)) (int, string) {
-		t.Helper()
-		if _, err := db.Exec(`update public.order_lines set unit_price = 7, row_version = 1 where order_line_id = 3`); err != nil {
-			t.Fatal(err)
-		}
-		known := map[string]any{"order_line_id": "3", "unit_price": "25", "expected": map[string]string{"unit_price": "7"}, "expectedVersion": "1"}
-		// The generated application's route adds the Workspace revision.
-		body := map[string]any{"workspaceRevision": "r1"}
-		for _, name := range required {
-			body[name] = known[name]
-		}
-		change(body)
-		raw, err := json.Marshal(body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		answer := httptest.NewRecorder()
-		handler.ServeHTTP(answer, httptest.NewRequest(http.MethodPost, update.Route, bytes.NewReader(raw)))
-		var stored string
-		if err := db.QueryRow(`select unit_price::text from public.order_lines where order_line_id = 3`).Scan(&stored); err != nil {
-			t.Fatal(err)
-		}
-		if stored == "7" {
-			stored = notWritten
-		}
-		return answer.Code, stored
-	}
-	for item, values := range map[string]map[string]string{
-		"unit_price": {"25": "25", ".5": "0.5", "5.": "5", "+1": "1", "-1": "-1", "0": "0",
-			"": notWritten, "1e3": notWritten, "1,5": notWritten, "NaN": notWritten, ".": notWritten},
-		"order_line_id": {"3": "25", "": notWritten, "x": notWritten},
-	} {
-		for value, want := range values {
-			status, stored := send(func(body map[string]any) { body[item] = value })
-			checkPublishedValue(t, item, attribute(item), value, want, admits(item, value), status, stored)
-		}
-	}
-	for _, name := range required {
-		if status, stored := send(func(body map[string]any) { delete(body, name) }); status == http.StatusOK || stored != notWritten {
-			t.Errorf("without the required %s the Host answers %d, the database holds %q", name, status, stored)
-		}
-	}
-}
-
-// A create refuses an empty required text, so an update must not empty one. A
-// row that already holds an empty text can still be saved unchanged.
-func aRequiredTextCannotBeEmptied(t *testing.T) {
-	db := normalStartDB(t)
-	normalStartLineTables(t, db)
-	root := normalStartWorkspace(t)
-	for path, edit := range map[string][2]string{
-		"semantic/sales/order.tei":                               {"attribute itemCode type std.code\n", "attribute itemCode type std.code required\n"},
-		"semantic/sales/line-actions.tei":                        {"unit_price std.money", "item_code std.code"},
-		"applications/order-entry/patterns/line-update.tei":      {"unit_price", "item_code"},
-		"applications/order-entry/patterns/line-update-http.tei": {"unit_price", "item_code"},
-		"databases/sales-core/contracts/order-line.tei":          {"write sales.order_line.unit_price", "write sales.order_line.item_code"},
-	} {
-		full := filepath.Join(root, filepath.FromSlash(path))
-		raw, err := os.ReadFile(full)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(raw), edit[0]) {
-			t.Fatalf("%s does not hold %q", path, edit[0])
-		}
-		if err := os.WriteFile(full, []byte(strings.ReplaceAll(string(raw), edit[0], edit[1])), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	update, handler := normalStartHandler(t, db, root)
-	for _, c := range []struct {
-		stored, sent string
-		applied      bool
-		saved        string
-	}{
-		{"C-300", "", false, "C-300|1"},
-		{"C-300", "D-400", true, "D-400|2"},
-		{"", "", true, "|2"},
-	} {
-		if _, err := db.Exec(`update public.order_lines set item_code = $1::text, row_version = 1 where order_line_id = 3`, c.stored); err != nil {
-			t.Fatal(err)
-		}
-		raw, err := json.Marshal(map[string]any{"order_line_id": "3", "item_code": c.sent,
-			"expected": map[string]string{"item_code": c.stored}, "expectedVersion": "1", "workspaceRevision": "r1"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		answer := httptest.NewRecorder()
-		handler.ServeHTTP(answer, httptest.NewRequest(http.MethodPost, update.Route, bytes.NewReader(raw)))
-		var saved string
-		if err := db.QueryRow(`select item_code||'|'||row_version from public.order_lines where order_line_id = 3`).Scan(&saved); err != nil {
-			t.Fatal(err)
-		}
-		if (answer.Code == http.StatusOK) != c.applied || saved != c.saved {
-			t.Errorf("stored %q, sent %q: %d %s, the row holds %s", c.stored, c.sent, answer.Code, answer.Body, saved)
-		}
-	}
-}
-
-// generatedApp generates the application that serves operation with the normal
-// CLI, starts it in front of the Host and returns its address.
-func generatedApp(t *testing.T, root, operation, hostURL string) string {
-	t.Helper()
-	cli := declaredUpdateBuildCLI(t)
-	dest := filepath.Join(t.TempDir(), "app")
-	out, err := exec.Command(cli, "target",
-		"-workspace", root, "-out", dest, "-module", "example.com/normal-start-proof",
-		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
-		"-operation", operation, "-build", "-no-checkout",
-	).CombinedOutput()
-	if err != nil {
-		t.Fatalf("normal CLI target -operation: %v\n%s", err, out)
-	}
-	var envelope struct {
-		OK     bool `json:"ok"`
-		Result struct {
-			BinaryPath string `json:"binaryPath"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(out, &envelope); err != nil || !envelope.OK || envelope.Result.BinaryPath == "" {
-		t.Fatalf("normal CLI target did not answer an OK envelope: %v\n%s", err, out)
-	}
-	binary := filepath.Join(dest, envelope.Result.BinaryPath)
-	if _, err := os.Stat(binary); err != nil {
-		t.Fatalf("the normal CLI binary %s is not present: %v", binary, err)
-	}
-	// The published name has no platform extension; copy the CLI-generated
-	// executable to an executable name this platform can start.
-	contents, err := os.ReadFile(binary)
-	if err != nil {
-		t.Fatal(err)
-	}
-	appBinary := filepath.Join(t.TempDir(), "app.exe")
-	if err := os.WriteFile(appBinary, contents, 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	appAddress := freeLoopbackAddress(t)
-	app := exec.Command(appBinary, "-serve")
-	app.Env = append(os.Environ(),
-		"TEI_TARGET_ADDR="+appAddress,
-		"TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"),
-		"TEI_TARGET_HOST_URL="+hostURL,
-	)
-	var stderr bytes.Buffer
-	app.Stderr = &stderr
-	if err := app.Start(); err != nil {
-		t.Fatalf("start the CLI-generated binary: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = app.Process.Kill()
-		_, _ = app.Process.Wait()
-	})
-	normalStartWaitHTTP(t, "http://"+appAddress+"/healthz", 20*time.Second)
-	return appAddress
-}
-
 func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp(t *testing.T) {
 	t.Run("a required text cannot be emptied", aRequiredTextCannotBeEmptied)
 	t.Run("the published request is what the Host takes", thePublishedUpdateRequestIsWhatTheHostTakes)
@@ -862,6 +552,353 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 		t.Fatalf("the same request again: %d %s", status, raw)
 	}
 	applied(object{"line_number": "7", "expected": read("25", "2"), "expectedVersion": "2"}, "3|1001|7|C-300|5.00|25.00||v3")
+	// The values already stored are no change: the version stays, so the same
+	// request is answered the same way again.
+	for range 2 {
+		applied(object{"line_number": "7", "expected": read("25", "7"), "expectedVersion": "3"}, "3|1001|7|C-300|5.00|25.00||v3")
+	}
+}
+
+// A Capability input whose name is bound to another attribute is refused where
+// the declaration becomes a declared update: CLI generation and Host wiring.
+// The positive declaration is exercised by the existing generated-app -> Host
+// tests.
+func TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring(t *testing.T) {
+	root := normalStartWorkspace(t)
+	patternPath := filepath.Join(root, "applications", "order-entry", "patterns", "line-update-http.tei")
+	raw, err := os.ReadFile(patternPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const original = "            input unit_price sales.order_line.unit_price\n"
+	const misbound = "            input unit_price sales.order_line.quantity\n"
+	if strings.Count(string(raw), original) != 1 {
+		t.Fatalf("line-update-http does not hold the original unit_price binding exactly once")
+	}
+	if err := os.WriteFile(patternPath, []byte(strings.Replace(string(raw), original, misbound, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The misbound declaration still loads and validates; only the update
+	// derivation refuses it, before either entry can generate or listen.
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatalf("the misbound declaration no longer reaches the derivation boundary: %v", err)
+	}
+	db := normalStartDB(t)
+	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+	want := "input unit_price is bound to attribute sales.order_line.quantity"
+	_, err = buildDeclaredUpdateWiring(
+		configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
+	)
+	if err == nil || !strings.Contains(err.Error(), want) ||
+		!strings.Contains(err.Error(), "request field named unit_price is attribute sales.order_line.unit_price") {
+		t.Fatalf("Host wiring error=%v, want the misbound Capability input refused with both attributes", err)
+	}
+
+	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
+	cli := filepath.Join(t.TempDir(), "tei")
+	if runtime.GOOS == "windows" {
+		cli += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", cli, "./cmd/tei")
+	build.Dir = repo
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build tei CLI: %v\n%s", err, out)
+	}
+	dest := filepath.Join(t.TempDir(), "app")
+	out, err := exec.Command(cli, "target",
+		"-workspace", root, "-out", dest, "-module", "example.com/misbound-proof",
+		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
+		"-operation", normalStartOperationID, "-build", "-no-checkout",
+	).CombinedOutput()
+	if err == nil {
+		t.Fatalf("CLI generated a misbound declared update: %s", out)
+	}
+	if !strings.Contains(string(out), want) {
+		t.Fatalf("CLI generation error does not name the misbinding: %v\n%s", err, out)
+	}
+}
+
+// An attribute that the Contract permits writing but no Capability input names
+// is not this operation's request field. It is removed from the request
+// projection, so CLI generation and Host wiring stay usable for operations
+// sharing that write scope, while an explicit memo field is refused before any
+// write instead of being silently dropped.
+func TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest(t *testing.T) {
+	root := normalStartWorkspace(t)
+	edit := func(path, old, replacement string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), old) != 1 {
+			t.Fatalf("%s does not hold %q exactly once", path, old)
+		}
+		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), old, replacement, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Add a writable attribute to the Contract and mapping but to no Capability
+	// input or command binding. It stays a permitted Database Contract write,
+	// but this operation's request must not offer it.
+	edit("semantic/sales/order.tei",
+		"    attribute version type std.integer\n}",
+		"    attribute version type std.integer\n    attribute memo type std.text\n}")
+	edit("databases/sales-core/persistence/order-line.tei",
+		"    column sales.order_line.version -> row_version storage int64 required\n",
+		"    column sales.order_line.version -> row_version storage int64 required\n    column sales.order_line.memo -> memo storage varchar optional\n")
+	edit("databases/sales-core/contracts/order-line.tei",
+		"    write sales.order_line.unit_price\n",
+		"    write sales.order_line.unit_price\n    write sales.order_line.memo\n")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatalf("the write-scope declaration no longer reaches the derivation boundary: %v", err)
+	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("a shared write scope whose Capability omits memo must derive: %v", err)
+	}
+	if _, offered := update.Mutable["memo"]; offered {
+		t.Fatalf("DeclaredUpdate.Mutable still offers memo: %v", update.Mutable)
+	}
+	if update.Mutable["unit_price"] != "sales.order_line.unit_price" {
+		t.Fatalf("the supported mutable field unit_price is missing: %v", update.Mutable)
+	}
+	db := normalStartDB(t)
+	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+	_, err = buildDeclaredUpdateWiring(
+		configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
+	)
+	if err != nil {
+		t.Fatalf("Host wiring must still accept the shared write scope: %v", err)
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision := sourceindex.ModelRevision(index)
+	bodyText := `{"order_line_id":"3","unit_price":"25","memo":"x","expected":{"unit_price":"0"},"expectedVersion":"1"}`
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(bodyText), &body); err != nil {
+		t.Fatal(err)
+	}
+	if _, status, answer := webcomposition.ValidateDeclaredUpdateRequest(update, revision, body); status != http.StatusBadRequest ||
+		answer == nil || answer.Code != "INVALID_REQUEST" || !strings.Contains(answer.Message, "field memo is not part of this operation") {
+		t.Fatalf("explicit memo field: status=%d answer=%+v, want 400 INVALID_REQUEST naming memo", status, answer)
+	}
+	delete(body, "memo")
+	body["workspaceRevision"], _ = json.Marshal(revision)
+	if _, status, answer := webcomposition.ValidateDeclaredUpdateRequest(update, revision, body); status != 0 || answer != nil {
+		t.Fatalf("the supported request without memo: status=%d answer=%+v", status, answer)
+	}
+
+	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
+	cli := filepath.Join(t.TempDir(), "tei")
+	if runtime.GOOS == "windows" {
+		cli += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", cli, "./cmd/tei")
+	build.Dir = repo
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build tei CLI: %v\n%s", err, out)
+	}
+	dest := filepath.Join(t.TempDir(), "app")
+	out, err := exec.Command(cli, "target",
+		"-workspace", root, "-out", dest, "-module", "example.com/write-scope-only-proof",
+		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
+		"-operation", normalStartOperationID, "-build", "-no-checkout",
+	).CombinedOutput()
+	if err != nil {
+		t.Fatalf("CLI must generate the shared-write-scope operation without memo in its request: %v\n%s", err, out)
+	}
+}
+
+func declaredUpdateProjectionInputNames(t *testing.T, world ir.World) (formField, preconditionField, dialogueField, apiField bool) {
+	t.Helper()
+	form, err := operations.BuildOperationForm(world, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("form: %v", err)
+	}
+	for _, field := range form.Fields {
+		if string(field.Name) == "unit_price" && !field.ReadOnly {
+			formField = true
+		}
+	}
+	for _, pre := range form.ReadPreconditions {
+		for _, name := range pre.Fields {
+			if string(name) == "unit_price" {
+				preconditionField = true
+			}
+		}
+	}
+	channel, err := operations.BuildDialogueChannel(world, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("dialogue: %v", err)
+	}
+	for _, slot := range channel.Slots {
+		if string(slot.Name) == "unit_price" && !slot.ReadOnly {
+			dialogueField = true
+		}
+	}
+	api, err := operations.BuildOperationAPI(world, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("api: %v", err)
+	}
+	schema, _ := api.Components.Schemas[api.Operation+"Input"].(map[string]any)
+	props, _ := schema["properties"].(map[string]any)
+	if _, ok := props["unit_price"]; ok {
+		apiField = true
+	}
+	return
+}
+
+func declaredUpdateBuildCLI(t *testing.T) string {
+	t.Helper()
+	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
+	cli := filepath.Join(t.TempDir(), "tei")
+	if runtime.GOOS == "windows" {
+		cli += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", cli, "./cmd/tei")
+	build.Dir = repo
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build tei CLI: %v\n%s", err, out)
+	}
+	return cli
+}
+
+func declaredUpdateGenerate(t *testing.T, cli, root string) ([]byte, error) {
+	t.Helper()
+	dest := filepath.Join(t.TempDir(), "app")
+	return exec.Command(cli, "target",
+		"-workspace", root, "-out", dest, "-module", "example.com/binding-contract-proof",
+		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
+		"-operation", normalStartOperationID, "-build", "-no-checkout",
+	).CombinedOutput()
+}
+
+// A Capability input whose name differs from the attribute it is bound to is
+// still that attribute's binding. The update scope and the API/Form/Dialogue/
+// ReadPreconditions all name the attribute's field, but the generated route can
+// only send the Capability's own input names: it is refused before generation
+// and before Host wiring, not silently mis-written.
+func TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused(t *testing.T) {
+	root := normalStartWorkspace(t)
+	edit := func(path, old, replacement string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), old) != 1 {
+			t.Fatalf("%s does not hold %q exactly once", path, old)
+		}
+		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), old, replacement, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit("semantic/sales/line-actions.tei", "    input unit_price std.money\n", "    input price std.money\n")
+	edit("applications/order-entry/patterns/line-update.tei",
+		"            input unit_price sales.order_line.unit_price\n",
+		"            input price sales.order_line.unit_price\n")
+	edit("applications/order-entry/patterns/line-update-http.tei",
+		"            input unit_price sales.order_line.unit_price\n",
+		"            input price sales.order_line.unit_price\n")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contract, err := operations.BuildOperationContract(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("contract: %v", err)
+	}
+	if contract.UpdateScope == nil || !contract.UpdateScope.Derived {
+		t.Fatalf("the aliased binding lost the derived scope: %+v", contract.UpdateScope)
+	}
+	scoped := false
+	for _, attribute := range contract.UpdateScope.Attributes {
+		if attribute == "sales.order_line.unit_price" {
+			scoped = true
+		}
+	}
+	if !scoped {
+		t.Fatalf("an input bound under another name left the update scope: %v", contract.UpdateScope.Attributes)
+	}
+	formField, preconditionField, dialogueField, apiField := declaredUpdateProjectionInputNames(t, loaded.World)
+	if !formField || !preconditionField || !dialogueField || !apiField {
+		t.Fatalf("the projections do not agree on the aliased attribute's field: form=%v expected=%v dialogue=%v api=%v",
+			formField, preconditionField, dialogueField, apiField)
+	}
+	want := "Capability sales.update_line input price is not a Key or client-mutable field of the declared update request"
+	if _, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID)); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("the alias declaration must be refused before the route can be generated: %v", err)
+	}
+	db := normalStartDB(t)
+	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+	if _, err := buildDeclaredUpdateWiring(
+		configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
+	); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Host wiring error=%v, want the alias declaration refused before listening", err)
+	}
+	cli := declaredUpdateBuildCLI(t)
+	out, err := declaredUpdateGenerate(t, cli, root)
+	if err == nil || !strings.Contains(string(out), want) {
+		t.Fatalf("CLI generation must refuse the alias declaration and name the capability input: err=%v\n%s", err, out)
+	}
+}
+
+// A Pattern may bind only some of a Capability's inputs. An unbound input keeps
+// its attribute-local name, which is the request field's own attribute; the
+// projections and normal generation/Host wiring agree on it.
+func TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput(t *testing.T) {
+	root := normalStartWorkspace(t)
+	patternPath := filepath.Join(root, "applications", "order-entry", "patterns", "line-update.tei")
+	raw, err := os.ReadFile(patternPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const bound = "            input unit_price sales.order_line.unit_price\n"
+	if strings.Count(string(raw), bound) != 1 {
+		t.Fatalf("line-update does not hold the unit_price binding exactly once")
+	}
+	if err := os.WriteFile(patternPath, []byte(strings.Replace(string(raw), bound, "", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	formField, preconditionField, dialogueField, apiField := declaredUpdateProjectionInputNames(t, loaded.World)
+	if !formField || !preconditionField || !dialogueField || !apiField {
+		t.Fatalf("the projections do not agree on the unbound input's attribute field: form=%v expected=%v dialogue=%v api=%v",
+			formField, preconditionField, dialogueField, apiField)
+	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatalf("a partially bound update must derive: %v", err)
+	}
+	if update.Mutable["unit_price"] != "sales.order_line.unit_price" {
+		t.Fatalf("the unbound input did not resolve by its attribute-local name: %v", update.Mutable)
+	}
+	db := normalStartDB(t)
+	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
+	if _, err := buildDeclaredUpdateWiring(
+		configPath, "order_entry", loaded, root,
+		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
+	); err != nil {
+		t.Fatalf("Host wiring refused a partially bound update: %v", err)
+	}
+	cli := declaredUpdateBuildCLI(t)
+	if out, err := declaredUpdateGenerate(t, cli, root); err != nil {
+		t.Fatalf("CLI refused to generate a partially bound update: %v\n%s", err, out)
+	}
 }
 
 const (
@@ -1427,23 +1464,6 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 	})
 }
 
-// The entry page may say "refused" only for a code the shared classification
-// holds to be answered before anything is written.
-func TestTheEntryPageRefusesOnlyWhatIsAnsweredBeforeAWrite(t *testing.T) {
-	_, list, _ := strings.Cut(declaredCreateScript, "const refusals = [")
-	list, _, found := strings.Cut(list, "]")
-	codes := regexp.MustCompile(`"([A-Z_]+)"`).FindAllStringSubmatch(list, -1)
-	if !found || len(codes) == 0 {
-		t.Fatal("the page lists no refusals")
-	}
-	for _, code := range codes {
-		view, err := operationresultdisplay.Classify(operationresultdisplay.DeclaredUpdateAnswerEvidence("rejected", code[1], "", operationresultdisplay.ReadOutcome{}))
-		if err != nil || view.Category != operationresultdisplay.CategoryKnownRejection && view.Category != operationresultdisplay.CategoryKnownConflict {
-			t.Errorf("%s: %s %v", code[1], view.Category, err)
-		}
-	}
-}
-
 // A page that shows a value the create would lose does not start.
 func TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart(t *testing.T) {
 	normalStartDB(t)
@@ -1483,6 +1503,2093 @@ func TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart(t *testing.T) {
 	}
 }
 
+// writerProbe drives an actual generated application through a relay to one of
+// two normal Host processes. The independent SQL connections never use the
+// application's writer selection or read route.
+type writerProbe struct {
+	oidc          map[string]string
+	changeAccount func(*testing.T, string)
+	// refuseAt names the Host that answers a save whose first copy is held.
+	refuseAt                                atomic.Value
+	held                                    chan *http.Request
+	legacy                                  bool
+	reboundHost, deniedHost, outOfScopeHost string
+	// nextHost serves nextRevision, a later generation of the same sources.
+	// regenerate puts it and the application generated with it in place.
+	regenerate                                                          func()
+	nextHost, nextRevision                                              string
+	appURL, route, selectedHost, otherHost, selectedWriter, otherWriter string
+	selectedDB, otherDB                                                 *sql.DB
+	target                                                              atomic.Value
+	drop                                                                atomic.Bool
+	dropped, attempts                                                   atomic.Int64
+	relogin                                                             func() http.Header
+	headers, peerHeaders                                                http.Header
+	lookupResults                                                       chan string
+	assertDB                                                            func(int)
+}
+
+// Run with bash tools/reference-first-web-target/run-writer-pair.sh.
+func TestGeneratedWriterPair(t *testing.T) {
+	if os.Getenv("TEI_TEST_WRITER_PAIR") == "" {
+		t.Skip("run with run-writer-pair.sh and disposable PostgreSQL")
+	}
+	if os.Getenv("TEI_TEST_POSTGRES_CONFIRM_ISOLATED") != "tei_fixture" || os.Getenv("PGHOST") != "127.0.0.1" || os.Getenv("PGPASSWORD") == "" {
+		t.Fatal("requires disposable pair")
+	}
+	// Only the test coordinator may administer the disposable realm.
+	secret := os.Getenv("TEI_OIDC_FIXTURE_SECRET")
+	t.Setenv("TEI_OIDC_FIXTURE_SECRET", "")
+	changeAccount := func(t *testing.T, action string) { t.Helper(); changeKeycloakAccount(t, action, secret) }
+	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
+	build := func(pkg string) string {
+		binary := filepath.Join(t.TempDir(), "binary")
+		cmd := exec.Command("go", "build", "-o", binary, pkg)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", pkg, err, out)
+		}
+		return binary
+	}
+	hostBinary, cli := build("./tools/reference-first-web-target"), build("./cmd/tei")
+	for _, scenario := range []string{"forward", "reverse", "legacy"} {
+		t.Run(scenario, func(t *testing.T) { runWriterPair(t, scenario, hostBinary, cli, changeAccount) })
+	}
+}
+func dualWriterWorkspace(t *testing.T, legacy bool) string {
+	t.Helper()
+	root := normalStartWorkspace(t)
+	read := func(rel string) string {
+		b, e := os.ReadFile(filepath.Join(root, rel))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return string(b)
+	}
+	put := func(rel, txt string) {
+		path := filepath.Join(root, rel)
+		if e := os.MkdirAll(filepath.Dir(path), 0755); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.WriteFile(path, []byte(txt), 0644); e != nil {
+			t.Fatal(e)
+		}
+	}
+	add := func(path, tail string) {
+		body := strings.TrimSpace(read(path))
+		if !strings.HasSuffix(body, "}") {
+			t.Fatal("fixture syntax")
+		}
+		put(path, strings.TrimSuffix(body, "}")+tail+"}\n")
+	}
+	const a = "databases/sales-core/"
+	const b = "databases/other-core/"
+	for _, rel := range []string{"database.tei", "persistence/order.tei", "persistence/order-line.tei", "relation-storage/order-line.tei", "query-realizations/order-line-find-by-order.tei", "query-realizations/order-line-find-by-order.sql"} {
+		put(b+rel, strings.ReplaceAll(read(a+rel), "sales_core", "other_core"))
+	}
+	put(b+"contracts/order-line.tei", `contract other_core.order_line v1.0 {
+    read sales.order_line
+    write sales.order_line.unit_price
+    query find_by_order {
+        input order_id type sales.order_id
+        result sales.order_line many
+    }
+}
+`)
+	add("applications/order-entry/application.tei", `
+    database other {
+        target other_core
+        access read-write
+        requires {
+            contract other_core.order_line ^1
+        }
+    }
+`)
+	for env, instance := range map[string]string{"development": "dev", "production": "prod"} {
+		add("environments/"+env+"/environment.tei", `
+    database-instance other_core.`+instance+` {
+        definition other_core
+        provider postgres
+    }
+    bind order_entry.other -> other_core.`+instance+`
+`)
+	}
+	const bindings = "environments/development/contract-query-executors/"
+	put(bindings+"other-line.tei", strings.ReplaceAll(read(bindings+"order-line-find-by-order.tei"), "sales_core", "other_core"))
+	if legacy {
+		rebind := func(rel string, replacements ...string) {
+			put(b+rel, strings.NewReplacer(replacements...).Replace(read(b+rel)))
+		}
+		rebind("persistence/order-line.tei", "table public.order_lines", "table public.legacy_items", " -> order_line_id ", " -> legacy_line_id ")
+		rebind("relation-storage/order-line.tei", " -> order_id ", " -> legacy_order_id ")
+		rebind("query-realizations/order-line-find-by-order.tei", "column order_line_id ->", "column legacy_line_id ->")
+		rebind("query-realizations/order-line-find-by-order.sql", "order_line_id", "legacy_line_id", "FROM public.order_lines", "FROM public.legacy_items", "WHERE order_id =", "WHERE legacy_order_id =")
+	}
+	return root
+}
+
+func readLineFromApp(t *testing.T, addr, want string) (price, version string, keys []string) {
+	t.Helper()
+	body, status := scopeGet(t, "http://"+addr+"/identity?order_id=1001")
+	if status != 200 {
+		t.Fatalf("identity answered %d: %s", status, body)
+	}
+	var rows struct {
+		Rows []struct {
+			Key []struct {
+				Attribute string
+				Value     *string
+			} `json:"key"`
+			Values []struct {
+				Attribute string
+				Value     *string
+			} `json:"values"`
+		} `json:"rows"`
+	}
+	if err := json.Unmarshal([]byte(body), &rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows.Rows {
+		key := ""
+		for _, k := range row.Key {
+			if strings.EqualFold(k.Attribute, "sales.order_line.order_line_id") && k.Value != nil {
+				key = *k.Value
+			}
+		}
+		keys = append(keys, key)
+		if key != want {
+			continue
+		}
+		for _, v := range row.Values {
+			if v.Value == nil {
+				continue
+			}
+			switch strings.ToLower(v.Attribute) {
+			case "sales.order_line.unit_price":
+				price = *v.Value
+			case "sales.order_line.version":
+				version = *v.Value
+			}
+		}
+	}
+	return price, version, keys
+}
+
+func scopeGet(t *testing.T, url string) (string, int) {
+	t.Helper()
+	r, e := (&http.Client{Timeout: 30 * time.Second}).Get(url)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.Body.Close()
+	b, e := io.ReadAll(r.Body)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return string(b), r.StatusCode
+}
+
+func openWriterDB(t *testing.T, name string, legacy bool) *sql.DB {
+	db, e := sql.Open("pgx", "dbname="+name)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { db.Close() })
+	var actual, marker string
+	if e = db.QueryRow("select current_database(), token from public.writer_pair").Scan(&actual, &marker); e != nil || actual != name || marker != os.Getenv("TEI_TEST_WRITER_PAIR") {
+		t.Fatal("disposable marker mismatch")
+	}
+	normalStartLineTables(t, db)
+	ddl, e := saveunit.ReceiptTableDDL("public.tei_update_receipts")
+	if e != nil {
+		t.Fatal(e)
+	}
+	ddl += "; ALTER TABLE public.tei_update_receipts ADD COLUMN IF NOT EXISTS resume_request bytea"
+	ddl += "; ALTER TABLE public.tei_update_receipts ADD COLUMN IF NOT EXISTS pending_owner text"
+	if _, e = db.Exec(ddl); e != nil {
+		t.Fatal(e)
+	}
+	_, e = db.Exec(`create table writer_audit(id bigserial primary key,prior_price numeric,price numeric,version bigint);
+  create function capture_writer() returns trigger as $$ begin
+    insert into writer_audit(prior_price,price,version) values(old.unit_price,new.unit_price,new.row_version); return new;
+  end $$ language plpgsql;
+  create trigger capture after update on order_lines for each row execute function capture_writer();`)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if legacy {
+		_, e = db.Exec(`alter table public.order_lines rename to legacy_items;
+    alter table public.legacy_items rename column order_line_id to legacy_line_id;
+    alter table public.legacy_items rename column order_id to legacy_order_id;`)
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Log("B physical table=public.legacy_items key=legacy_line_id parent=legacy_order_id")
+	}
+	return db
+}
+
+func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount func(*testing.T, string)) {
+	legacy := scenario == "legacy"
+	selectedName, otherName := "tei_fixture_"+scenario+"_a", "tei_fixture_"+scenario+"_b"
+	selectedWriter, otherWriter := "development/sales/sales_core.order_line", "development/other/other_core.order_line"
+	reader := "sales_core/sales_core.order_line/find_by_order/sql/postgres"
+	if scenario != "forward" {
+		selectedName, otherName = otherName, selectedName
+		selectedWriter, otherWriter = otherWriter, selectedWriter
+		reader = "other_core/other_core.order_line/find_by_order/sql/postgres"
+	}
+	selectedDB, otherDB := openWriterDB(t, selectedName, legacy), openWriterDB(t, otherName, false)
+	p := &writerProbe{changeAccount: changeAccount, selectedDB: selectedDB, otherDB: otherDB, selectedWriter: selectedWriter, otherWriter: otherWriter, lookupResults: make(chan string, 8), held: make(chan *http.Request, 1), legacy: legacy}
+	p.refuseAt.Store("")
+	base := []string{
+		"1|1001|1|A-100|2.00|100.00||v1", "2|1001|2|B-200|0.00|250.00||v1", "3|1001|2|C-300|5.00|0.00||v1",
+		"4|1002|1|A-100|3.00|100.00||v1", "5|1002|2|B-200|12.00|250.00||v1",
+		"order|1001|draft|12500.00|v1", "order|1002|draft|8300.00|v1", "order|1003|draft|6200.00|v1",
+	}
+	assertDB := func(db *sql.DB, count int) {
+		t.Helper()
+		want := append([]string{}, base...)
+		if count == 1 {
+			want[2] = "3|1001|2|C-300|5.00|25.00||v2"
+		}
+		if count == 2 {
+			want[2] = "3|1001|2|C-300|5.00|35.00||v3"
+		}
+		var got []string
+		if legacy && db == selectedDB {
+			got = legacyWriterSnapshot(t, db)
+		} else {
+			got = normalStartSnapshot(t, db)
+		}
+		var n int
+		var name string
+		if e := db.QueryRow("select current_database(),count(*) from writer_audit").Scan(&name, &n); e != nil {
+			t.Fatal(e)
+		}
+		if n != count || !reflect.DeepEqual(got, want) {
+			t.Fatalf("DB=%s got=%v want=%v audit=%d want=%d", name, got, want, n, count)
+		}
+		t.Logf("independent DB=%s key3=%s updates=%d; other 4 lines + 3 order projections unchanged", name, got[2], n)
+	}
+
+	p.assertDB = func(count int) { t.Helper(); assertDB(selectedDB, count); assertDB(otherDB, 0) }
+	p.assertDB(0)
+	root := dualWriterWorkspace(t, legacy)
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", normalStartOperationID); err == nil {
+		t.Fatal("ambiguous write accepted without selection")
+	}
+	selected, err := operations.SelectUpdateWriter(loaded.World, "order_entry", normalStartOperationID, selectedWriter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update, err := operations.DeriveDeclaredUpdate(selected, "order_entry", normalStartOperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.route = update.Route
+	configPath, authzPath, sessionKey, csrfIssuer := normalStartCommandConfig(t, root)
+	// Give a second, distinct subject the same editor grants in this temporary
+	// fixture. Its request must get past authorization but not see our attempts.
+	rawUsers, err := os.ReadFile(legacyFixturePath(t, "users.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var accounts struct {
+		Schema string           `json:"schema"`
+		Users  []map[string]any `json:"users"`
+	}
+	if err := json.Unmarshal(rawUsers, &accounts); err != nil {
+		t.Fatal(err)
+	}
+	for _, user := range accounts.Users {
+		if user["subject_id"] == "subject-order-viewer" {
+			user["role_code"] = "ORDER_EDITOR"
+		}
+	}
+	usersPath := filepath.Join(t.TempDir(), "users.json")
+	rawUsers, err = json.Marshal(accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(usersPath, rawUsers, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sessionHeaders := func(subject string) http.Header {
+		t.Helper()
+		request := &http.Request{Header: http.Header{}}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set(normalStartHostHeader, normalStartToken(t, sessionKey, subject))
+		issued, err := csrfIssuer.Issue(webcomposition.Principal{
+			ProviderID: normalStartHostProvider, Issuer: normalStartHostIssuer,
+			Subject: subject, PrincipalID: "principal-" + subject,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.AddCookie(issued.Cookie)
+		request.Header.Set("X-CSRF-Token", issued.Token)
+		return request.Header
+	}
+	p.headers = sessionHeaders("editor")
+	rawConfig, e := os.ReadFile(configPath)
+	if e != nil {
+		t.Fatal(e)
+	}
+	start := func(writer, expected, dsn, mismatch, scope, grants string) string {
+
+		address := freeLoopbackAddress(t)
+		var cfg map[string]any
+		if e := json.Unmarshal(rawConfig, &cfg); e != nil {
+			t.Fatal(e)
+		}
+		cfg["writer"] = writer
+		cfg["scopeOrderId"] = scope
+		cfg["writerDatabase"] = expected
+		source := selectedDB
+		if expected == otherName {
+			source = otherDB
+		}
+		var systemID string
+		if e := source.QueryRow("select system_identifier::text from pg_catalog.pg_control_system()").Scan(&systemID); e != nil || systemID == "" {
+			t.Fatal("cannot identify DB system", e)
+		}
+		if mismatch == "other server" {
+			if systemID == "1" {
+				systemID = "2"
+			} else {
+				systemID = "1"
+			}
+		}
+		cfg["writerSystemId"] = systemID
+		c, e := json.Marshal(cfg)
+		if e != nil {
+			t.Fatal(e)
+		}
+		configPath := filepath.Join(t.TempDir(), "writer.json")
+		if e := os.WriteFile(configPath, c, 0600); e != nil {
+			t.Fatal(e)
+		}
+		host := exec.Command(hostBinary,
+			"-workspace", root, "-application", "order_entry",
+			"-baseline-id", testBaselineID, "-baseline-revision", testBaselineRevision,
+			"-target-revision", testTargetRevision, "-listen", address,
+			"-legacy-users", usersPath,
+			"-legacy-authorization", grants,
+			"-serve-read-from-db",
+			"-declared-update-config", configPath,
+		)
+		host.Env = append(os.Environ(), "TEI_WEB_READ_PG_DSN="+dsn)
+		var hostStderr bytes.Buffer
+		host.Stderr = &hostStderr
+		if err := host.Start(); err != nil {
+			t.Fatalf("start the normal reference Host CLI: %v", err)
+		}
+
+		stopped := make(chan error, 1)
+		go func() { stopped <- host.Wait(); close(stopped) }()
+		t.Cleanup(func() { _ = host.Process.Kill(); <-stopped })
+		deadline := time.After(30 * time.Second)
+		for {
+			select {
+			case e := <-stopped:
+				if mismatch != "" && e != nil && strings.Contains(hostStderr.String(), "WRITER_TARGET_MISMATCH") {
+					t.Logf("Host startup refused %s: WRITER_TARGET_MISMATCH", mismatch)
+					return ""
+				}
+				t.Fatalf("unexpected startup exit writer=%s, error=%v: %s", writer, e, hostStderr.String())
+			case <-deadline:
+				t.Fatalf("timeout starting %s", writer)
+			case <-time.After(75 * time.Millisecond):
+				resp, err := (&http.Client{Timeout: time.Second}).Get("http://" + address + "/healthz")
+				if err == nil {
+					resp.Body.Close()
+					if resp.StatusCode == http.StatusOK {
+						return "http://" + address
+					}
+				}
+			}
+		}
+	}
+
+	p.selectedHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1001", authzPath)
+	p.otherHost = start(otherWriter, otherName, "dbname="+otherName, "", "1001", authzPath)
+	for _, negative := range []struct{ name, dsn string }{
+		{"wrong database", "dbname=" + otherName},
+		{"other server", "dbname=" + selectedName},
+		{"read-only session", "dbname=" + selectedName + " default_transaction_read_only=on"},
+	} {
+		if start(selectedWriter, selectedName, negative.dsn, negative.name, "1001", authzPath) != "" {
+			t.Fatalf("Host accepted %s", negative.name)
+		}
+		p.assertDB(0)
+	}
+	p.target.Store(p.otherHost)
+	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		save := r.URL.Path == p.route
+		if save {
+			p.attempts.Add(1)
+		} else if r.URL.Path != p.route+"/result" {
+			t.Errorf("unexpected route %s", r.URL.Path)
+			http.Error(w, "unexpected", 404)
+			return
+		}
+		if got := r.Header.Values("X-Tei-Writer"); len(got) != 1 || got[0] != selectedWriter {
+			t.Errorf("generated writer must replace caller header, got %v", got)
+		}
+		target := p.target.Load().(string)
+		if refuser := p.refuseAt.Load().(string); save && refuser != "" {
+			raw, e := io.ReadAll(r.Body)
+			if e != nil {
+				t.Error(e)
+				return
+			}
+			first, e := http.NewRequest(r.Method, target+r.URL.RequestURI(), bytes.NewReader(raw))
+			if e != nil {
+				t.Error(e)
+				return
+			}
+			first.Header = r.Header.Clone()
+			p.held <- first
+			target, r.Body = refuser, io.NopCloser(bytes.NewReader(raw))
+		}
+		req, e := http.NewRequest(r.Method, target+r.URL.RequestURI(), r.Body)
+		if e != nil {
+			t.Error(e)
+			http.Error(w, "request", 500)
+			return
+		}
+		req.Header = r.Header.Clone()
+		resp, e := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+		if e != nil {
+			t.Error(e)
+			http.Error(w, "forward", 500)
+			return
+		}
+		defer resp.Body.Close()
+		data, e := io.ReadAll(resp.Body)
+		if e != nil {
+			t.Error(e)
+			return
+		}
+		var reply webcomposition.DeclaredUpdateAnswer
+		if e = json.Unmarshal(data, &reply); e != nil && resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
+			t.Error(e)
+			http.Error(w, "unexpected response", 500)
+			return
+		}
+		if !save {
+			if r.Header.Get("X-Tei-Lookup") != "1" {
+				t.Error("result requests need lookup marker")
+			}
+			result := reply.Code
+			if reply.Status == "pending" || reply.Status == "acknowledged" {
+				result = reply.Status
+				if reply.Status == "acknowledged" && (r.Header.Get("X-Tei-Attempt") == "" || r.Header.Get("X-Tei-Attempt") != resp.Header.Get("X-Tei-Attempt")) {
+					t.Error("acknowledgment does not match attempt")
+				}
+			}
+			select {
+			case p.lookupResults <- fmt.Sprintf("%d %s", resp.StatusCode, result):
+			default:
+				t.Error("unexpected repeated lookup")
+			}
+		}
+		t.Logf("normal Host reply HTTP %d status=%s", resp.StatusCode, reply.Status)
+		if save && p.drop.Load() {
+			if r.Header.Get("X-Tei-Resume-Required") != "2" {
+				t.Error("browser save must support pending discovery")
+			}
+			if resp.StatusCode != 200 || reply.Status != "applied" {
+				t.Error("response was not an applied result")
+			}
+			conn, _, e := w.(http.Hijacker).Hijack()
+			if e != nil {
+				t.Error(e)
+				return
+			}
+			p.dropped.Add(1)
+			_ = conn.Close()
+			return
+		}
+		for k, v := range resp.Header {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = w.Write(data)
+	}))
+	defer relay.Close()
+	address := strings.TrimPrefix(relay.URL, "http://")
+	generate := func(root string) []byte {
+		t.Helper()
+		dest := filepath.Join(t.TempDir(), "app")
+		out, err := exec.Command(cli, "target",
+			"-workspace", root, "-out", dest, "-module", "example.com/normal-command-proof",
+			"-reader", reader,
+			"-operation", normalStartOperationID, "-writer", selectedWriter, "-build", "-no-checkout",
+		).CombinedOutput()
+		if err != nil {
+			t.Fatalf("normal tei target -operation: %v\n%s", err, out)
+		}
+		var envelope struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				BinaryPath string `json:"binaryPath"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(out, &envelope); err != nil || !envelope.OK || envelope.Result.BinaryPath == "" {
+			t.Fatalf("normal tei target did not answer an OK envelope: %v\n%s", err, out)
+		}
+		generated, err := os.ReadFile(filepath.Join(dest, envelope.Result.BinaryPath))
+		if err != nil {
+			t.Fatalf("read the CLI-generated binary: %v", err)
+		}
+		return generated
+	}
+	// The browser keeps one address while the application behind it is replaced.
+	var served atomic.Pointer[url.URL]
+	front := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		r.SetURL(served.Load())
+		r.Out.Host = r.In.Host
+	}})
+	defer front.Close()
+	appAddress := strings.TrimPrefix(front.URL, "http://")
+	serve := func(generated []byte) {
+		t.Helper()
+		behind := freeLoopbackAddress(t)
+		appBinary := filepath.Join(t.TempDir(), "app.exe")
+		if err := os.WriteFile(appBinary, generated, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		app := exec.Command(appBinary, "-serve")
+		app.Env = append(os.Environ(),
+			"TEI_TARGET_ADDR="+behind,
+			"TEI_TARGET_PG_DSN=dbname="+selectedName,
+			"TEI_TARGET_HOST_URL=http://"+address,
+		)
+		app.Stderr = os.Stderr
+		if err := app.Start(); err != nil {
+			t.Fatalf("start the CLI-generated binary: %v", err)
+		}
+		t.Cleanup(func() {
+			_ = app.Process.Kill()
+			_, _ = app.Process.Wait()
+		})
+		normalStartWaitHTTP(t, "http://"+behind+"/healthz", 20*time.Second)
+		served.Store(&url.URL{Scheme: "http", Host: behind})
+	}
+	generated := generate(root)
+	serve(generated)
+
+	t.Logf("fixed generated binary sha256=%x route=%s", sha256.Sum256(generated), update.Route)
+	read := func(price, version string) map[string]any {
+		p, v, keys := readLineFromApp(t, appAddress, "3")
+		if p != price || v != version || len(keys) != 3 {
+			t.Fatalf("GET identity %s,%s,%v", p, v, keys)
+		}
+		t.Logf("GET identity order=1001 key=3 price=%s version=%s", p, v)
+		return map[string]any{"order_line_id": "3", "unit_price": "25", "expected": map[string]string{"unit_price": p}, "expectedVersion": v}
+	}
+	p.appURL = "http://" + appAddress
+	p.peerHeaders = sessionHeaders("viewer")
+	post := func(headers http.Header, body map[string]any, status int, want, code string) {
+		t.Helper()
+		before := p.attempts.Load()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := http.NewRequest(http.MethodPost, "http://"+appAddress+update.Route, bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header = headers.Clone()
+		request.Header.Set("X-Tei-Writer", otherWriter)
+		response, err := (&http.Client{Timeout: 30 * time.Second}).Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		rawResponse, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var answer webcomposition.DeclaredUpdateAnswer
+		_ = json.Unmarshal(rawResponse, &answer)
+
+		if code != "" && answer.Code != code {
+			t.Fatalf("want %s got %+v", code, answer)
+		}
+		t.Logf("generated HTTP %d status=%s code=%s", response.StatusCode, answer.Status, answer.Code)
+		if response.StatusCode != status || answer.Status != want || p.attempts.Load() != before+1 {
+			t.Fatalf("unexpected result %d %+v", response.StatusCode, answer)
+		}
+	}
+	body := read("0", "1")
+	post(p.headers, body, 409, "rejected", "WRITER_MISMATCH")
+	p.assertDB(0)
+	p.target.Store(p.selectedHost)
+	post(p.headers, body, 200, "applied", "")
+	p.assertDB(1)
+	read("25", "2")
+	// Conflict (not forbidden) proves the peer has write access to this row.
+	post(p.peerHeaders, body, 409, "rejected", "SAVE_EXPECTED_STATE_CONFLICT")
+	p.assertDB(1)
+	// Force the receipt insert to fail after a valid UPDATE. Even the audit
+	// trigger must roll back. This control uses a separate attempt.
+	if _, err := p.selectedDB.Exec("alter table public.tei_update_receipts add constraint refuse_receipts check (false)"); err != nil {
+		t.Fatal(err)
+	}
+	probe := read("25", "2")
+	probe["unit_price"] = "31"
+	raw, err := json.Marshal(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed, err := http.NewRequest("POST", p.appURL+p.route, bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed.Header = p.headers.Clone()
+	failed.Header.Set("X-Tei-Attempt", strings.Repeat("a", 32))
+	failed.Header.Set("X-Tei-Resume-Required", "1")
+	response, err := (&http.Client{Timeout: 30 * time.Second}).Do(failed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode < 400 {
+		t.Fatal("confirmed a save without its receipt")
+	}
+	// Sequence increments survive abort. Prove the UPDATE reached the trigger
+	// before the receipt failure, ruling out a pre-write refusal.
+	var sequence int
+	if err := p.selectedDB.QueryRow("select last_value from public.writer_audit_id_seq").Scan(&sequence); err != nil || sequence != 2 {
+		t.Fatalf("receipt failure did not exercise rollback: audit sequence=%d err=%v", sequence, err)
+	}
+	p.assertDB(1)
+	if _, err := p.selectedDB.Exec("alter table public.tei_update_receipts drop constraint refuse_receipts"); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("receipt failure: HTTP %d, price and audit rolled back", response.StatusCode)
+	// Simulate a deployment with the previous schema. The Host must refuse
+	// a resumable save before the UPDATE, even if an ordinary save could run.
+	if _, err := p.selectedDB.Exec("alter table public.tei_update_receipts rename column resume_request to old_column"); err != nil {
+		t.Fatal(err)
+	}
+	unavailable, err := http.NewRequest("POST", p.appURL+p.route, bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unavailable.Header = failed.Header.Clone()
+	unavailable.Header.Set("X-Tei-Attempt", strings.Repeat("b", 32))
+	res, err := (&http.Client{Timeout: 30 * time.Second}).Do(unavailable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected the refusal without a receipt column, got %d", res.StatusCode)
+	}
+	if err := p.selectedDB.QueryRow("select last_value from public.writer_audit_id_seq").Scan(&sequence); err != nil || sequence != 2 {
+		t.Fatalf("update reached trigger without resume column: sequence=%d err=%v", sequence, err)
+	}
+	p.assertDB(1)
+	t.Log("missing resume column: refused before UPDATE")
+	if _, err := p.selectedDB.Exec("alter table public.tei_update_receipts rename column old_column to resume_request"); err != nil {
+		t.Fatal(err)
+	}
+	// The protocol controls above use the original EdDSA setup. In the
+	// Keycloak lane every Host used from the first browser save onward
+	// instead verifies ID tokens from the disposable realm.
+	if os.Getenv("TEI_OIDC_ISSUER") != "" {
+		rawConfig = p.startOIDC(t, configPath)
+		p.selectedHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1001", authzPath)
+		p.otherHost = start(otherWriter, otherName, "dbname="+otherName, "", "1001", authzPath)
+		p.target.Store(p.selectedHost)
+	}
+	// Reusing a writer identifier after deployment must not move the
+	// authority to confirm a save. A copied receipt alone does not suffice.
+	if !legacy {
+		p.reboundHost = start(selectedWriter, otherName, "dbname="+otherName, "", "1001", authzPath)
+	}
+	p.deniedHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1001", legacyFixturePath(t, "authorization.json"))
+	p.outOfScopeHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1002", authzPath)
+	p.relogin = func() http.Header { return sessionHeaders("editor") }
+	checkWriterRecovery(t, p)
+	read("35", "3")
+	p.assertDB(2)
+	if p.attempts.Load() != 6 || p.dropped.Load() != 1 {
+		t.Fatalf("unexpected writes=%d or lost replies=%d", p.attempts.Load(), p.dropped.Load())
+	}
+	// Giving an attempt up is checked with the signed headers of the other lane.
+	// The login entry accepts none of them.
+	if p.oidc == nil {
+		root = dualWriterWorkspace(t, legacy)
+		source := filepath.Join(root, "databases", "sales-core", "database.tei")
+		raw, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(source, append(raw, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		regenerated, err := workspace.Load(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		index, err := workspace.BuildSourceIndex(root, regenerated)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.nextRevision = sourceindex.ModelRevision(index)
+		p.nextHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1001", authzPath)
+		next := generate(root)
+		p.regenerate = func() {
+			t.Helper()
+			p.target.Store(p.nextHost)
+			serve(next)
+			t.Logf("the application was generated again: sha256=%x", sha256.Sum256(next))
+		}
+		checkWriterRelease(t, p)
+	}
+}
+
+// A refusal may answer the second copy of a POST while the first is still on
+// its way. Giving the attempt up must not write twice, whether the first copy
+// arrives after the next save, before the release, or before the lookup. One
+// that arrives after the release is found again through the list.
+func checkWriterRelease(t *testing.T, p *writerProbe) {
+	t.Helper()
+	headers, cookies := map[string]string{}, map[string]string{}
+	for name := range p.headers {
+		if !strings.EqualFold(name, "Cookie") {
+			headers[name] = p.headers.Get(name)
+		}
+	}
+	for _, c := range (&http.Request{Header: p.headers}).Cookies() {
+		cookies[c.Name] = c.Value
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", filepath.Join("testdata", "writer_release.mjs"))
+	cmd.Stderr = os.Stderr
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = input.Close()
+		if cmd.ProcessState == nil {
+			_ = cmd.Wait()
+		}
+	}()
+	send := func(value any) {
+		t.Helper()
+		if err := json.NewEncoder(input).Encode(value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const missing = "LOOKUP_NOT_RECORDED"
+	send(map[string]any{"url": p.appURL, "route": p.route, "headers": headers, "cookies": cookies, "cases": []map[string]string{
+		{"name": "after", "from": "35", "version": "3", "old": "45", "lookup": missing, "shown": "35", "shownVersion": "3", "next": "50"},
+		{"name": "before release", "from": "50", "version": "4", "old": "55", "lookup": missing, "shown": "55", "shownVersion": "5", "next": "60"},
+		{"name": "before lookup", "from": "60", "version": "6", "old": "65", "lookup": "LOOKUP_CONFIRMED", "shownVersion": "7"},
+		{"name": "other writer", "from": "65", "version": "7", "old": "75", "lookup": missing, "shown": "70", "shownVersion": "8", "next": "75"},
+		{"name": "database failure", "from": "75", "version": "9", "old": "85", "lookup": missing, "shown": "75", "shownVersion": "9", "next": "80"},
+		{"name": "after release", "from": "80", "version": "10", "old": "90", "lookup": missing, "shown": "80", "shownVersion": "10", "unlisted": "before release", "nextVersion": "11"},
+		{"name": "commit failure", "from": "90", "version": "11", "old": "95", "lookup": missing, "answer": "unknown", "next": "100"},
+	}})
+	events := json.NewDecoder(output)
+	// Each step names the row and the number of committed updates an
+	// independent connection must see before the browser goes on.
+	at := func(phase, price, version string, updates int) {
+		t.Helper()
+		var event struct{ Phase string }
+		if err := events.Decode(&event); err != nil || event.Phase != phase {
+			t.Fatalf("browser at %q, want %q: %v", event.Phase, phase, err)
+		}
+		table, key := "public.order_lines", "order_line_id"
+		if p.legacy {
+			table, key = "public.legacy_items", "legacy_line_id"
+		}
+		var gotPrice, gotVersion string
+		var n int
+		if err := p.selectedDB.QueryRow("select trim_scale(unit_price)::text, row_version::text, (select count(*) from public.writer_audit) from "+table+" where "+key+"=3").Scan(&gotPrice, &gotVersion, &n); err != nil {
+			t.Fatal(err)
+		}
+		if gotPrice != price || gotVersion != version || n != updates {
+			t.Fatalf("%s: row %s/v%s after %d updates, want %s/v%s after %d", phase, gotPrice, gotVersion, n, price, version, updates)
+		}
+		t.Logf("browser: %s, row %s/v%s, %d committed updates", phase, price, version, updates)
+	}
+	deliver := func(want string) *http.Request {
+		t.Helper()
+		first := <-p.held
+		response, err := (&http.Client{Timeout: 30 * time.Second}).Do(first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var answer webcomposition.DeclaredUpdateAnswer
+		if err := json.NewDecoder(response.Body).Decode(&answer); err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("%d %s", response.StatusCode, answer.Status); got != want {
+			t.Fatalf("the held copy was answered %s %s, want %s", got, answer.Code, want)
+		}
+		t.Logf("the held first copy arrives: %d %s %s", response.StatusCode, answer.Status, answer.Code)
+		return first
+	}
+	acknowledged := 0
+	looked := func(want string) {
+		t.Helper()
+		got := <-p.lookupResults
+		for ; got == "200 acknowledged"; got = <-p.lookupResults {
+			acknowledged++
+		}
+		if got != want {
+			t.Fatalf("Host answered the lookup %q, want %q", got, want)
+		}
+	}
+	const absent, present = "409 LOOKUP_NOT_RECORDED", "200 LOOKUP_CONFIRMED"
+
+	at("after ready", "35", "3", 2)
+	p.refuseAt.Store(p.outOfScopeHost)
+	send("after ready")
+	at("after refused", "35", "3", 2)
+	p.refuseAt.Store("")
+	send("after refused")
+	at("after looked", "35", "3", 2)
+	looked(absent)
+	send("after looked")
+	at("after released", "35", "3", 2)
+	send("after released")
+	at("after saved", "50", "4", 3)
+	deliver("409 rejected")
+	send("after saved")
+
+	at("before release ready", "50", "4", 3)
+	p.refuseAt.Store(p.deniedHost)
+	send("before release ready")
+	at("before release refused", "50", "4", 3)
+	p.refuseAt.Store("")
+	send("before release refused")
+	at("before release looked", "50", "4", 3)
+	looked(absent)
+	deliver("200 applied")
+	send("before release looked")
+	at("before release released", "55", "5", 4)
+	send("before release released")
+	at("before release saved", "60", "6", 5)
+	send("before release saved")
+
+	at("before lookup ready", "60", "6", 5)
+	p.refuseAt.Store(p.outOfScopeHost)
+	send("before lookup ready")
+	at("before lookup refused", "60", "6", 5)
+	p.refuseAt.Store("")
+	deliver("200 applied")
+	send("before lookup refused")
+	at("before lookup looked", "65", "7", 6)
+	looked(present)
+	send("before lookup looked")
+
+	at("other writer ready", "65", "7", 6)
+	table, key := "public.order_lines", "order_line_id"
+	if p.legacy {
+		table, key = "public.legacy_items", "legacy_line_id"
+	}
+	if _, err := p.selectedDB.Exec("update " + table + " set unit_price=70, row_version=row_version+1 where " + key + "=3"); err != nil {
+		t.Fatal(err)
+	}
+	send("other writer ready")
+	at("other writer refused", "70", "8", 7)
+	send("other writer refused")
+	at("other writer looked", "70", "8", 7)
+	looked(absent)
+	send("other writer looked")
+	at("other writer released", "70", "8", 7)
+	send("other writer released")
+	at("other writer saved", "75", "9", 8)
+	send("other writer saved")
+
+	// The receipt cannot be written, so the whole save is undone and answered
+	// as failed.
+	at("database failure ready", "75", "9", 8)
+	if _, err := p.selectedDB.Exec("alter table public.tei_update_receipts add constraint refuse_receipts check (false) not valid"); err != nil {
+		t.Fatal(err)
+	}
+	send("database failure ready")
+	at("database failure refused", "75", "9", 8)
+	if _, err := p.selectedDB.Exec("alter table public.tei_update_receipts drop constraint refuse_receipts"); err != nil {
+		t.Fatal(err)
+	}
+	send("database failure refused")
+	at("database failure looked", "75", "9", 8)
+	looked(absent)
+	send("database failure looked")
+	at("database failure released", "75", "9", 8)
+	send("database failure released")
+	at("database failure saved", "80", "10", 9)
+	send("database failure saved")
+
+	// Nothing is left in the browser when this copy writes. The receipt alone
+	// brings the save back, to this generation and to no other.
+	at("after release ready", "80", "10", 9)
+	p.refuseAt.Store(p.outOfScopeHost)
+	send("after release ready")
+	at("after release refused", "80", "10", 9)
+	p.refuseAt.Store("")
+	send("after release refused")
+	at("after release looked", "80", "10", 9)
+	looked(absent)
+	send("after release looked")
+	at("after release released", "80", "10", 9)
+	late := deliver("200 applied").Header.Get("X-Tei-Attempt")
+	receipt := func(change string) (row string) {
+		t.Helper()
+		if err := p.selectedDB.QueryRow("select (to_jsonb(r) || $2::jsonb)::text from public.tei_update_receipts r where operation_id=$1", late, change).Scan(&row); err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	const acknowledgedOnly = `{"pending_owner":null}`
+	kept, want := receipt("{}"), receipt(acknowledgedOnly)
+	if kept == want {
+		t.Fatal("the late save is not a candidate for the list")
+	}
+	checkNextGeneration(t, p, late)
+	if receipt("{}") != kept {
+		t.Fatal("the next generation changed the receipt")
+	}
+	send("after release released")
+	at("after release listed", "90", "11", 10)
+	looked("200 pending")
+	send("after release listed")
+	at("after release confirmed", "90", "11", 10)
+	looked(present)
+	if receipt("{}") != want {
+		t.Fatal("the acknowledgement changed more than the pending owner")
+	}
+	send("after release confirmed")
+	at("after release left the list", "90", "11", 10)
+	looked("200 pending")
+	send("after release left the list")
+
+	// The same record is refused by the COMMIT itself. The Host cannot tell
+	// whether that landed, so the attempt stays and cannot be given up.
+	at("commit failure ready", "90", "11", 10)
+	if _, err := p.selectedDB.Exec(`create function public.refuse_commit() returns trigger language plpgsql as $$ begin raise exception 'refused at commit'; end $$;
+create constraint trigger refuse_commit after insert on public.tei_update_receipts deferrable initially deferred for each row execute function public.refuse_commit()`); err != nil {
+		t.Fatal(err)
+	}
+	send("commit failure ready")
+	at("commit failure refused", "90", "11", 10)
+	if _, err := p.selectedDB.Exec("drop trigger refuse_commit on public.tei_update_receipts; drop function public.refuse_commit()"); err != nil {
+		t.Fatal(err)
+	}
+	send("commit failure refused")
+	at("commit failure looked", "90", "11", 10)
+	looked(absent)
+	// The person returns to a screen generated from changed sources. The save
+	// that "before release" gave up did write, and this one lists it no more.
+	p.regenerate()
+	send("commit failure looked")
+	at("commit failure new tab saved", "100", "12", 11)
+	looked(absent)
+	looked("200 pending")
+	send("commit failure new tab saved")
+	_ = input.Close()
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("browser: %v", err)
+	}
+	for len(p.lookupResults) != 0 {
+		if got := <-p.lookupResults; got != "200 acknowledged" {
+			t.Fatalf("extra lookup: %s", got)
+		}
+		acknowledged++
+	}
+	// Five saves and two lookups were confirmed. A refusal, a failure or giving
+	// an attempt up is no confirmation and must not clear the pending list.
+	if len(p.held) != 0 || acknowledged != 7 {
+		t.Fatalf("extra save, or %d acknowledgements instead of 7", acknowledged)
+	}
+	var others int
+	if err := p.otherDB.QueryRow("select count(*) from public.writer_audit").Scan(&others); err != nil || others != 0 {
+		t.Fatalf("the other database was updated %d times: %v", others, err)
+	}
+}
+
+// checkNextGeneration asks the Host of a regenerated screen about a save that an
+// earlier one confirmed. The receipt is bound to the revision that made it, so
+// the save is neither listed nor confirmed. That is no proof that it failed.
+func checkNextGeneration(t *testing.T, p *writerProbe, attempt string) {
+	t.Helper()
+	ask := func(id string, body map[string]any, want string) {
+		t.Helper()
+		body[operations.DeclaredUpdateWorkspaceRevisionField] = p.nextRevision
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, p.nextHost+p.route+"/result", bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header = p.headers.Clone()
+		request.Header.Set("X-Tei-Writer", p.selectedWriter)
+		request.Header.Set("X-Tei-Lookup", "1")
+		if id != "" {
+			request.Header.Set("X-Tei-Attempt", id)
+		}
+		response, err := (&http.Client{Timeout: 30 * time.Second}).Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		answer, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("%d %s", response.StatusCode, strings.TrimSpace(string(answer))); got != want {
+			t.Fatalf("the next generation answered %s, want %s", got, want)
+		}
+		t.Logf("next generation: %s", want)
+	}
+	const absent = `409 {"status":"unknown","code":"LOOKUP_NOT_RECORDED"}`
+	ask("", map[string]any{"pending": true}, `200 {"status":"pending","attempts":[]}`)
+	ask(attempt, map[string]any{"resume": true}, absent)
+	ask(attempt, map[string]any{"acknowledge": true}, absent)
+	ask(attempt, map[string]any{"order_line_id": "3", "unit_price": "90", "expectedVersion": "10", "expected": map[string]string{"unit_price": "80"}}, absent)
+}
+
+func legacyWriterSnapshot(t *testing.T, db *sql.DB) []string {
+	t.Helper()
+	var out []string
+	rows, err := db.Query(`select legacy_line_id||'|'||legacy_order_id||'|'||line_number||'|'||item_code||'|'||quantity::numeric(12,2)||'|'||unit_price::numeric(12,2)||'|'||coalesce(shipped_on::text,'')||'|v'||row_version from public.legacy_items order by legacy_line_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, line)
+	}
+	rows.Close()
+	orders, err := db.Query(`select 'order|'||order_id||'|'||status||'|'||total_amount::numeric(12,2)||'|v'||row_version from public.orders order by order_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for orders.Next() {
+		var line string
+		if err := orders.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, line)
+	}
+	orders.Close()
+	return out
+}
+
+// The browser stops between lookups. Change only the relay or the test data
+// across a reload and then a new tab on a different order with no form.
+func checkWriterRecovery(t *testing.T, p *writerProbe) {
+	t.Helper()
+	before := p.attempts.Load()
+	p.drop.Store(true)
+	credentials := func(h http.Header) map[string]any {
+		headers := map[string]string{}
+		for name := range h {
+			if !strings.EqualFold(name, "Cookie") {
+				headers[name] = h.Get(name)
+			}
+		}
+		cookies := map[string]string{}
+		for _, c := range (&http.Request{Header: h}).Cookies() {
+			cookies[c.Name] = c.Value
+		}
+		return map[string]any{"headers": headers, "cookies": cookies}
+	}
+	timeout := 2 * time.Minute
+	if p.oidc != nil {
+		timeout = 4 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", filepath.Join("testdata", "writer_recovery.mjs"))
+	// Do not pass database credentials, provider configuration or test
+	// passwords in the environment inherited by Node and Chromium.
+	cmd.Env = []string{}
+	for _, key := range []string{"PATH", "HOME", "TMPDIR", "LANG", "XDG_RUNTIME_DIR", "TEI_PLAYWRIGHT_ROOT", "TEI_BROWSER_BINARY"} {
+		if value, ok := os.LookupEnv(key); ok {
+			cmd.Env = append(cmd.Env, key+"="+value)
+		}
+	}
+	cmd.Stderr = os.Stderr
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = input.Close()
+		if cmd.ProcessState == nil {
+			_ = cmd.Wait()
+		}
+	}()
+	send := func(value any) {
+		t.Helper()
+		if err := json.NewEncoder(input).Encode(value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	initial := map[string]any{"url": p.appURL, "route": p.route, "rebound": p.reboundHost != ""}
+	if p.oidc != nil {
+		initial["oidc"], initial["initial"], initial["peer"] = p.oidc, "editor", "viewer"
+	} else {
+		initial["initial"], initial["peer"] = credentials(p.headers), credentials(p.peerHeaders)
+	}
+	send(initial)
+	events := json.NewDecoder(output)
+	var attempt string
+	read := func(phase string) {
+		t.Helper()
+		var event struct{ Phase, Attempt string }
+		if err := events.Decode(&event); err != nil || event.Phase != phase {
+			t.Fatalf("browser at %q, want %q: %v", event.Phase, phase, err)
+		}
+		if attempt == "" {
+			attempt = event.Attempt
+		}
+		if event.Attempt != attempt || !regexp.MustCompile("^[0-9a-f]{32}$").MatchString(attempt) {
+			t.Fatal("browser did not preserve its save attempt")
+		}
+		if p.attempts.Load() != before+1 || p.dropped.Load() != 1 {
+			t.Fatal("missing save, retry, or response not dropped")
+		}
+		p.assertDB(2)
+	}
+	read("lost")
+	p.drop.Store(false)
+	t.Log("browser: one POST, applied reply dropped, HTTP 502 HOST_OUTCOME_UNKNOWN; reload shows 35/v3, still unknown")
+	const record = "select to_jsonb(r)::text from public.tei_update_receipts r where operation_id=$1"
+	var saved string
+	if err := p.selectedDB.QueryRow(record, attempt).Scan(&saved); err != nil {
+		t.Fatal(err)
+	}
+	var acknowledged string
+	if err := p.selectedDB.QueryRow(`select (to_jsonb(r) || '{"pending_owner":null}'::jsonb)::text
+		from public.tei_update_receipts r where operation_id=$1 and pending_owner is not null`, attempt).Scan(&acknowledged); err != nil {
+		t.Fatalf("the committed save must be discoverable before any lookup: %v", err)
+	}
+	// Use the whole stored row, including timestamp and payload, as the
+	// counterexample. No reconstruction of the Host's binding in this test.
+	insert := func(db *sql.DB) {
+		t.Helper()
+		if _, err := db.Exec("insert into public.tei_update_receipts select * from jsonb_populate_record(null::public.tei_update_receipts,$1::jsonb)", saved); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func(db *sql.DB) {
+		t.Helper()
+		var deleted string
+		if err := db.QueryRow("delete from public.tei_update_receipts r where operation_id=$1 returning to_jsonb(r)::text", attempt).Scan(&deleted); err != nil || deleted != saved {
+			t.Fatalf("expected identical receipt: %v", err)
+		}
+	}
+	expectedReceipt := saved
+	expect := func(db *sql.DB, present bool) {
+		t.Helper()
+		var got string
+		err := db.QueryRow(record, attempt).Scan(&got)
+		if !present && err == sql.ErrNoRows {
+			return
+		}
+		if !present || err != nil || got != expectedReceipt {
+			t.Fatalf("unexpected receipt, want present=%v: %v", present, err)
+		}
+	}
+	checkHost := func(phase, want string) {
+		t.Helper()
+		select {
+		case got := <-p.lookupResults:
+			if strings.TrimSpace(got) != want {
+				t.Fatalf("%s: Host answered %q, want %q", phase, got, want)
+			}
+		default:
+			t.Fatalf("%s: lookup never reached Host", phase)
+		}
+	}
+	lookup := func(phase, want string, original, other bool) {
+		t.Helper()
+		expect(p.selectedDB, original)
+		expect(p.otherDB, other)
+		send(phase)
+		read(phase)
+		checkHost(phase, want)
+		t.Logf("browser: %s, Host %s, selected/other receipt present=%t/%t, no save retry", phase, want, original, other)
+		expect(p.selectedDB, original)
+		expect(p.otherDB, other)
+	}
+	// The receipt names the row, which its applied change already does, and
+	// stands a digest in for the price, the price read and the version.
+	var kept string
+	if err := p.selectedDB.QueryRow("select convert_from(resume_request,'UTF8') from public.tei_update_receipts where operation_id=$1", attempt).Scan(&kept); err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`^\{"key":\{"order_line_id":"3"\},"requestDigest":"[0-9a-f]{64}"\}$`).MatchString(kept) {
+		t.Fatalf("the receipt keeps more than the key and a digest: %s", kept)
+	}
+	// ask sends a lookup without the browser, with the headers of the signed lane. The generated endpoint answers it.
+	askRow := func(body map[string]any, wantStatus int, want string) {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := http.NewRequestWithContext(ctx, "POST", p.appURL+p.route+"/result", strings.NewReader(string(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header = p.headers.Clone()
+		r.Header.Set("X-Tei-Attempt", attempt)
+		r.Header.Set("X-Tei-Lookup", "1")
+		response, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		select {
+		case status := <-p.lookupResults:
+			if response.StatusCode != wantStatus || strings.TrimSpace(status) != want {
+				t.Fatalf("lookup %v: %s / %s, want %d / %s", body, response.Status, status, wantStatus, want)
+			}
+		default:
+			t.Fatal("the lookup did not reach Host")
+		}
+	}
+	ask := func(body map[string]any, wantStatus int, want string) {
+		t.Helper()
+		askRow(body, wantStatus, want)
+		p.assertDB(2)
+	}
+	stated := func() map[string]any {
+		return map[string]any{"order_line_id": "3", "unit_price": "35", "expectedVersion": "2", "expected": map[string]string{"unit_price": "25"}}
+	}
+	if p.oidc == nil {
+		// Replay neither the update nor its current version. Each negative probe
+		// asks the real generated endpoint for a differently bound attempt.
+		for field, value := range map[string]any{
+			"unit_price": "36", "expectedVersion": "3", "expected": map[string]string{"unit_price": "26"},
+		} {
+			body := stated()
+			body[field] = value
+			ask(body, http.StatusBadGateway, "409 LOOKUP_NOT_RECORDED")
+			t.Logf("changed %s with same attempt refused", field)
+		}
+	}
+	p.target.Store(p.otherHost)
+	lookup("same-tab", "409 WRITER_MISMATCH", true, false)
+	p.target.Store(p.outOfScopeHost)
+	lookup("same-tab-scope", "403 TARGET_OUT_OF_SCOPE", true, false)
+	p.target.Store(p.otherHost)
+	lookup("other", "409 WRITER_MISMATCH", true, false)
+	checkHost("other list", "409 WRITER_MISMATCH")
+	t.Log("browser: closed original tab, resumed the same attempt on order 1002 without a form or plaintext business input")
+	insert(p.otherDB)
+	lookup("copy", "409 WRITER_MISMATCH", true, true)
+	// A valid deployment of the original writer against a different database
+	// passes the route check. Its identical receipt must still be insufficient.
+	if p.reboundHost != "" {
+		p.target.Store(p.reboundHost)
+		lookup("rebound", "409 LOOKUP_NOT_RECORDED", true, true)
+	}
+	p.target.Store(p.selectedHost)
+	remove(p.selectedDB)
+	lookup("missing", "409 LOOKUP_NOT_RECORDED", false, true)
+	checkHost("missing list", "200 pending")
+	insert(p.selectedDB)
+	remove(p.otherDB)
+	// Preserve the stored identity, owner and result. Only what a resumed
+	// lookup reads is changed, to another line of the same order.
+	alter := func(path, value string) {
+		t.Helper()
+		if err := p.selectedDB.QueryRow(`update public.tei_update_receipts r
+			set resume_request=convert_to(jsonb_set(convert_from(resume_request,'UTF8')::jsonb,
+				$2::text[], to_jsonb($3::text), false)::text,'UTF8')
+			where operation_id=$1 returning to_jsonb(r)::text`, attempt, path, value).Scan(&expectedReceipt); err != nil || expectedReceipt == saved {
+			t.Fatalf("could not change the stored %s: %v", path, err)
+		}
+	}
+	restore := func() {
+		t.Helper()
+		if _, err := p.selectedDB.Exec(`update public.tei_update_receipts
+			set resume_request=(jsonb_populate_record(null::public.tei_update_receipts,$2::jsonb)).resume_request
+			where operation_id=$1`, attempt, saved); err != nil {
+			t.Fatal(err)
+		}
+		expectedReceipt = saved
+	}
+	alter("{key,order_line_id}", "4")
+	lookup("altered", "409 LOOKUP_NOT_RECORDED", true, false)
+	restore()
+	// The login entry takes no identity header, so these direct probes and the
+	// signed-out one belong to the lane without it.
+	if p.oidc == nil {
+		resume := map[string]any{"resume": true}
+		alter("{requestDigest}", strings.Repeat("0", 64))
+		ask(resume, http.StatusBadGateway, "409 LOOKUP_NOT_RECORDED")
+		restore()
+		readme, err := os.ReadFile("README.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Clearing the column after a retention period ends the lookup from another
+		// tab. It never says that the save did not happen, and the original request
+		// still confirms it from the rest of the receipt.
+		if _, err := p.selectedDB.Exec("update public.tei_update_receipts set resume_request=null where operation_id=$1", attempt); err != nil {
+			t.Fatal(err)
+		}
+		ask(resume, http.StatusBadGateway, "409 LOOKUP_NOT_RECORDED")
+		ask(stated(), http.StatusOK, "200 LOOKUP_CONFIRMED")
+		// The cleared row is still a candidate. It must neither be listed nor hide
+		// the rest of the list behind a failure.
+		list := func(want ...string) {
+			t.Helper()
+			r, err := http.NewRequestWithContext(ctx, "POST", p.appURL+p.route+"/result", strings.NewReader(`{"pending":true}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Header = p.headers.Clone()
+			r.Header.Set("X-Tei-Lookup", "1")
+			response, err := http.DefaultClient.Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			var got struct{ Attempts []string }
+			if err := json.NewDecoder(response.Body).Decode(&got); err != nil || response.StatusCode != http.StatusOK || strings.Join(got.Attempts, ",") != strings.Join(want, ",") {
+				t.Fatalf("pending list: %s %v, want %v: %v", response.Status, got.Attempts, want, err)
+			}
+			if status := <-p.lookupResults; status != "200 pending" {
+				t.Fatalf("pending list: Host answered %s", status)
+			}
+		}
+		list()
+		// The documented cleanup leaves a recent row alone. It also finishes a row
+		// whose request alone was cleared before, and keeps the rest of the receipt.
+		_, cleanup, _ := strings.Cut(string(readme), "~~~sql\nUPDATE public.tei_update_receipts SET resume_request")
+		cleanup, _, documented := strings.Cut(cleanup, "~~~")
+		if !documented {
+			t.Fatal("README.md does not state the cleanup")
+		}
+		clean := func(want int64) {
+			t.Helper()
+			done, err := p.selectedDB.Exec("UPDATE public.tei_update_receipts SET resume_request" + cleanup)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := done.RowsAffected(); err != nil || n != want {
+				t.Fatalf("documented cleanup changed %d rows, want %d: %v", n, want, err)
+			}
+		}
+		clean(0)
+		if _, err := p.selectedDB.Exec("update public.tei_update_receipts set recorded_at=recorded_at-interval '31 days' where operation_id=$1", attempt); err != nil {
+			t.Fatal(err)
+		}
+		clean(1)
+		clean(0)
+		var kept bool
+		if err := p.selectedDB.QueryRow(`select to_jsonb(r)-'recorded_at' = ($2::jsonb-'recorded_at') || '{"resume_request":null,"pending_owner":null}'
+			from public.tei_update_receipts r where operation_id=$1`, attempt, saved).Scan(&kept); err != nil || !kept {
+			t.Fatalf("documented cleanup must empty the two columns and nothing else: %v", err)
+		}
+		ask(stated(), http.StatusOK, "200 LOOKUP_CONFIRMED")
+		if _, err := p.selectedDB.Exec(`update public.tei_update_receipts r set recorded_at=s.recorded_at, pending_owner=s.pending_owner
+			from jsonb_populate_record(null::public.tei_update_receipts,$2::jsonb) s where r.operation_id=$1`, attempt, saved); err != nil {
+			t.Fatal(err)
+		}
+		restore()
+		list(attempt)
+		// Without the row its scope cannot be decided. The save is then neither
+		// confirmed nor called unrecorded, and one such row does not fail the list.
+		table, key := "public.order_lines", "order_line_id"
+		if p.legacy {
+			table, key = "public.legacy_items", "legacy_line_id"
+		}
+		var line string
+		if err := p.selectedDB.QueryRow("delete from " + table + " l where " + key + "=3 returning to_jsonb(l)::text").Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		askRow(resume, http.StatusBadGateway, "403 TARGET_OUT_OF_SCOPE")
+		askRow(stated(), http.StatusBadGateway, "403 TARGET_OUT_OF_SCOPE")
+		list()
+		if _, err := p.selectedDB.Exec("insert into "+table+" select * from jsonb_populate_record(null::"+table+",$1::jsonb)", line); err != nil {
+			t.Fatal(err)
+		}
+		list(attempt)
+		ask(resume, http.StatusOK, "200 LOOKUP_CONFIRMED")
+		t.Log("cleared resume_request: another tab gets no result, the original request still confirms")
+		lookup("signed-out", "401", true, false)
+	}
+	p.target.Store(p.deniedHost)
+	lookup("revoked", "403", true, false)
+	p.target.Store(p.outOfScopeHost)
+	// A resume request has no row key. A changed scope already fails the
+	// receipt owner check, before the original row could be reconstructed.
+	lookup("scope", "409 LOOKUP_NOT_RECORDED", true, false)
+	p.target.Store(p.selectedHost)
+	lookup("listed", "200 pending", true, false)
+	read("browser-exited")
+	if p.oidc != nil {
+		send("editor")
+		t.Log("original Chromium exited; a separate browser must authenticate again through Keycloak")
+	} else {
+		relogin := p.relogin()
+		if relogin.Get(normalStartHostHeader) == p.headers.Get(normalStartHostHeader) {
+			t.Fatal("relogin must use a fresh signed session")
+		}
+		send(credentials(relogin))
+		t.Log("original Chromium exited; issued a new signed session for a separate browser process")
+	}
+	// No local state remains. Even a caller who knows the exact attempt ID
+	// must not learn the result or remove it from the owner's pending list.
+	refuse := func(phase, host, list, known string, copied bool) {
+		t.Helper()
+		p.target.Store(host)
+		expect(p.selectedDB, true)
+		expect(p.otherDB, copied)
+		send(phase)
+		read(phase)
+		checkHost(phase, list)
+		checkHost(phase, known)
+		checkHost(phase, known)
+		expect(p.selectedDB, true)
+		expect(p.otherDB, copied)
+		t.Logf("browser: %s, no IDs disclosed (%s), known ID lookup and acknowledgement refused (%s), receipts unchanged", phase, list, known)
+	}
+	if p.oidc != nil {
+		p.target.Store(p.selectedHost)
+		rejectSessions := func(phase string) {
+			t.Helper()
+			send(phase)
+			read(phase)
+			if len(p.lookupResults) != 0 {
+				t.Fatalf("%s: revoked request reached Host", phase)
+			}
+			expect(p.selectedDB, true)
+			expect(p.otherDB, false)
+			t.Logf("Keycloak %s: pending, resume and acknowledge each returned 401; no Host lookup, both DBs unchanged", phase)
+		}
+		for _, action := range []string{"logout", "disable", "enable"} {
+			if action != "enable" {
+				phase := action + "-ready"
+				send(phase)
+				read(phase)
+				count := 3
+				if action == "disable" {
+					count += 3 // Keep the second group idle until after re-enabling the account.
+				}
+				for i := 0; i < count; i++ {
+					checkHost(phase, "200 pending")
+				}
+				if len(p.lookupResults) != 0 {
+					t.Fatalf("%s: extra Host lookup", phase)
+				}
+				expect(p.selectedDB, true)
+				expect(p.otherDB, false)
+				t.Logf("Keycloak %s: %d independent owner sessions listed the same attempt", phase, count)
+			}
+			p.changeAccount(t, action)
+			rejectSessions(action)
+		}
+		rejectSessions("dormant")
+		t.Log("Keycloak: three owner contexts made zero requests during disable; first requests after enable sent their original cookies")
+	}
+	refuse("peer", p.selectedHost, "200 pending", "409 LOOKUP_NOT_RECORDED", false)
+	refuse("wrong", p.otherHost, "409 WRITER_MISMATCH", "409 WRITER_MISMATCH", false)
+	insert(p.otherDB)
+	refuse("copied", p.otherHost, "409 WRITER_MISMATCH", "409 WRITER_MISMATCH", true)
+	if p.reboundHost != "" {
+		refuse("moved", p.reboundHost, "200 pending", "409 LOOKUP_NOT_RECORDED", true)
+	}
+	remove(p.otherDB)
+	refuse("denied", p.deniedHost, "403", "403", false)
+	p.target.Store(p.selectedHost)
+	lookup("discover", "200 pending", true, false)
+	// A list is not a grant. Revoke access before the user opens the
+	// listed result. The browser must not acknowledge a refused lookup.
+	p.target.Store(p.deniedHost)
+	lookup("revoked-after-list", "403", true, false)
+	p.target.Store(p.selectedHost)
+	send("original")
+	read("original")
+	checkHost("original", "200 LOOKUP_CONFIRMED")
+	checkHost("acknowledge", "200 acknowledged")
+	expectedReceipt = acknowledged
+	expect(p.selectedDB, true)
+	expect(p.otherDB, false)
+	t.Log("browser: fresh login confirmed the original attempt, automatic acknowledgement changed pending_owner to NULL only")
+	lookup("empty", "200 pending", true, false)
+	_ = input.Close()
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("browser: %v", err)
+	}
+	if p.attempts.Load() != before+1 || len(p.lookupResults) != 0 {
+		t.Fatal("extra save or lookup")
+	}
+	t.Log("browser: only authorized lookup on original target confirmed the saved operation; reopening order 1001 showed 35 without a pending lookup")
+}
+
+// startOIDC pins the public signing key selected by run-oidc-writer.sh
+// and shares that exact session configuration with every browser-facing Host.
+// Only the browser receives the synthetic login credentials, via stdin.
+func (p *writerProbe) startOIDC(t *testing.T, configPath string) []byte {
+	t.Helper()
+	required := func(key string) string {
+		t.Helper()
+		value := os.Getenv("TEI_OIDC_" + key)
+		if value == "" {
+			t.Fatalf("missing TEI_OIDC_%s", key)
+		}
+		return value
+	}
+	decode := func(name string) *big.Int {
+		t.Helper()
+		raw, err := base64.RawURLEncoding.DecodeString(required(name))
+		if err != nil {
+			t.Fatalf("invalid RSA parameter %s", name)
+		}
+		return new(big.Int).SetBytes(raw)
+	}
+	exponent := decode("E")
+	if exponent.BitLen() > 31 {
+		t.Fatal("invalid RSA exponent")
+	}
+	der, err := x509.MarshalPKIXPublicKey(&rsa.PublicKey{N: decode("N"), E: int(exponent.Int64())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := readDeclaredUpdateStartupConfig(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Session.Issuer = required("ISSUER")
+	cfg.Session.ClientID = required("CLIENT_ID")
+	cfg.Session.Algorithm = "RS256"
+	cfg.Session.KeyID = required("KID")
+	cfg.Session.PublicKey = base64.RawURLEncoding.EncodeToString(der)
+	editor, viewer := required("EDITOR_SUB"), required("VIEWER_SUB")
+	if editor == viewer {
+		t.Fatal("fixture requires distinct Keycloak subjects")
+	}
+	cfg.Links = map[string]string{editor: cfg.Links["editor"], viewer: cfg.Links["viewer"]}
+	parsed, err := url.Parse(required("REDIRECT_URI"))
+	if err != nil || parsed.Scheme != "http" || parsed.Hostname() != "127.0.0.1" || parsed.Port() == "" || parsed.Path != "/callback" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		t.Fatal("expected the disposable loopback callback")
+	}
+	issuer, err := url.Parse(cfg.Session.Issuer)
+	if err != nil || issuer.Scheme != "http" || issuer.Hostname() != "127.0.0.1" || issuer.Port() == "" || issuer.Path != "/realms/writer" || issuer.User != nil || issuer.RawQuery != "" || issuer.Fragment != "" {
+		t.Fatal("expected the disposable Keycloak realm")
+	}
+	origin := "http://" + parsed.Host
+	handler, err := newOIDCBrowser(cfg, origin, p.appURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", parsed.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(handler)
+	_ = server.Listener.Close()
+	server.Listener = listener
+	server.Start()
+	t.Cleanup(server.Close)
+	if server.URL != origin {
+		t.Fatal("browser listener does not match registered redirect")
+	}
+	p.appURL = origin
+	p.oidc = map[string]string{"issuer": cfg.Session.Issuer, "editor": required("EDITOR_PASSWORD"), "viewer": required("VIEWER_PASSWORD")}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// changeKeycloakAccount changes only the editor of the disposable writer
+// realm. Keep the management token here, out of the browser and its logs.
+func changeKeycloakAccount(t *testing.T, action, secret string) {
+	t.Helper()
+	issuer, err := url.Parse(os.Getenv("TEI_OIDC_ISSUER"))
+
+	if err != nil || issuer.Scheme != "http" || issuer.Hostname() != "127.0.0.1" ||
+		issuer.Port() == "" || issuer.User != nil || issuer.Path != "/realms/writer" ||
+		issuer.RawQuery != "" || issuer.Fragment != "" || secret == "" ||
+		os.Getenv("TEI_OIDC_EDITOR_SUB") != "00000000-0000-4000-8000-000000000101" {
+		t.Fatal("requires the disposable writer realm on loopback")
+	}
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	var grant struct {
+		Token string `json:"access_token"`
+	}
+	call := func(method, path, body string, status int, result any) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, "http://"+issuer.Host+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal("invalid fixture request")
+		}
+		if grant.Token == "" {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		} else {
+			req.Header.Set("Authorization", "Bearer "+grant.Token)
+			if body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("Keycloak %s %s failed", method, path)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != status {
+			t.Fatalf("Keycloak %s %s: HTTP %d, want %d", method, path, resp.StatusCode, status)
+		}
+		if result != nil && json.NewDecoder(resp.Body).Decode(result) != nil {
+			t.Fatalf("invalid Keycloak response to %s %s", method, path)
+		}
+	}
+	form := url.Values{
+		"grant_type":    {"client_credentials"},
+		"client_id":     {"writer-fixture"},
+		"client_secret": {secret},
+	}
+	call(http.MethodPost, "/realms/writer/protocol/openid-connect/token", form.Encode(), http.StatusOK, &grant)
+	if grant.Token == "" {
+		t.Fatal("Keycloak did not return a fixture grant")
+	}
+	const editor = "/admin/realms/writer/users/00000000-0000-4000-8000-000000000101"
+	var user struct {
+		ID            string `json:"id"`
+		Username      string `json:"username"`
+		FirstName     string `json:"firstName"`
+		LastName      string `json:"lastName"`
+		Email         string `json:"email"`
+		EmailVerified bool   `json:"emailVerified"`
+		Enabled       *bool  `json:"enabled"`
+	}
+	observe := func() (bool, int) {
+		t.Helper()
+		user.Enabled = nil
+		call(http.MethodGet, editor, "", http.StatusOK, &user)
+		if user.ID != "00000000-0000-4000-8000-000000000101" || user.Username != "editor" || user.Enabled == nil {
+			t.Fatal("unexpected editor representation")
+		}
+		var sessions []json.RawMessage
+		call(http.MethodGet, editor+"/sessions", "", http.StatusOK, &sessions)
+		if sessions == nil {
+			t.Fatal("missing Keycloak session list")
+		}
+		return *user.Enabled, len(sessions)
+	}
+	enabled, count := observe()
+	switch action {
+	case "logout":
+		if count == 0 {
+			t.Fatal("no live editor session to log out")
+		}
+		call(http.MethodPost, editor+"/logout", "", http.StatusNoContent, nil)
+	case "disable", "enable":
+		if action == "disable" && count < 6 {
+			t.Fatal("expected three active and three dormant sessions before disabling")
+		}
+		if enabled == (action == "enable") {
+			t.Fatalf("editor already in requested state for %s", action)
+		}
+		// Include the existing profile in PUT so that changes to required
+		// fields cannot force an unrelated profile update at the next login.
+		*user.Enabled = action == "enable"
+		body, err := json.Marshal(user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call(http.MethodPut, editor, string(body), http.StatusNoContent, nil)
+	default:
+		t.Fatalf("unknown editor action %q", action)
+	}
+	after, remaining := observe()
+	t.Logf("Keycloak editor %s: enabled %t -> %t, sessions %d -> %d", action, enabled, after, count, remaining)
+	if action == "logout" {
+		if after != enabled || remaining != 0 {
+			t.Fatal("logout did not clear editor sessions while preserving account state")
+		}
+	} else if after == enabled || remaining != 0 {
+		t.Fatalf("%s did not change account state or retained old sessions", action)
+	}
+}
+
+// normalStartHandler is the declared update's Host without the session around it.
+func normalStartHandler(t *testing.T, db *sql.DB, root string) (operations.DeclaredUpdate, webcomposition.DeclaredUpdateHandler) {
+	t.Helper()
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mappings, err := command.PostgresMappingsFromWorld(loaded.World)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := saveunit.NewPostgresStore(db, command.WorldSemantics{World: loaded.World}, mappings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return update, webcomposition.DeclaredUpdateHandler{Update: update, Revision: "r1", Invoker: command.Invoker{
+		World: loaded.World, Executor: command.PostgresDataExecutor{World: loaded.World, Store: store},
+		Authorizer: command.ReferenceAuthorizer{}, DurableStore: true,
+	}}
+}
+
+// publishedAnswer returns a check that a JSON answer is one the document of the
+// operation states. A create may be posted to the Host itself, which also refuses
+// in plain text; the generated application answers in JSON only.
+func publishedAnswer(t *testing.T, root, route, operation string) func(raw string) {
+	t.Helper()
+	api, err := operations.OperationAPIWorkspace(root, "order_entry", operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]any{"schema": api.Components.Schemas[operation+"Output"], "paths": api.Paths})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Schema struct {
+			Required   []string
+			Properties map[string]struct {
+				Type string
+				Enum []string
+			}
+		}
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `json:"$ref"`
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &document); err != nil {
+		t.Fatal(err)
+	}
+	content := document.Paths[route]["post"].Responses["default"].Content
+	if _, plain := content["text/plain"]; plain != (operation == noteOperation) {
+		t.Fatalf("the route %s answers in plain text: %v", route, plain)
+	}
+	if got := content["application/json"].Schema.Ref; got != "#/components/schemas/"+operation+"Output" {
+		t.Fatalf("the route %s answers %q", route, got)
+	}
+	return func(raw string) {
+		t.Helper()
+		var answer map[string]string
+		if err := json.Unmarshal([]byte(raw), &answer); err != nil {
+			t.Errorf("the answer %s is no object of texts: %v", raw, err)
+		}
+		for _, name := range document.Schema.Required {
+			if answer[name] == "" {
+				t.Errorf("the answer %s has no %s, which the document promises", raw, name)
+			}
+		}
+		for name, value := range answer {
+			stated := document.Schema.Properties[name]
+			if stated.Type != "string" || stated.Enum != nil && !slices.Contains(stated.Enum, value) {
+				t.Errorf("the document does not state %s=%q of the answer %s", name, value, raw)
+			}
+		}
+	}
+}
+
+// publishedRequest is what a caller reads to write a request: the items to send
+// and, for each, the values its schema admits and the attribute it writes. That
+// attribute must be the one the persistence declares for the column read back.
+func publishedRequest(t *testing.T, root, table, operation string) (required []string, admits func(item, value string) bool, attribute func(item string) string) {
+	t.Helper()
+	api, err := operations.OperationAPIWorkspace(root, "order_entry", operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(api.Components.Schemas[operation+"Input"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	type values struct {
+		Type, Pattern, Format string
+		MinLength             int
+		MaxLength             *int
+		AnyOf                 []values
+		Attribute             string `json:"x-tei-attribute"`
+	}
+	var schema struct {
+		Required   []string
+		Properties map[string]values
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared := map[string]string{}
+	for _, mapping := range loaded.World.Persistence {
+		if mapping.Table == table {
+			for _, column := range mapping.Columns {
+				declared[column.Column] = string(column.Attribute)
+			}
+		}
+	}
+	for item, property := range schema.Properties {
+		if (declared[item] != "" || property.Attribute != "") && property.Attribute != declared[item] {
+			t.Errorf("%s: the document names the attribute %q, the column of %s holds %q", item, property.Attribute, table, declared[item])
+		}
+	}
+	var admit func(v values, value string) bool
+	admit = func(v values, value string) bool {
+		layout := map[string]string{"date": time.DateOnly, "date-time": time.RFC3339}[v.Format]
+		if _, err := time.Parse(layout, value); layout != "" && err != nil {
+			return false
+		}
+		return regexp.MustCompile(v.Pattern).MatchString(value) && len([]rune(value)) >= v.MinLength &&
+			(v.MaxLength == nil || len([]rune(value)) <= *v.MaxLength) &&
+			(v.AnyOf == nil || slices.ContainsFunc(v.AnyOf, func(one values) bool { return admit(one, value) }))
+	}
+	return schema.Required, func(item, value string) bool {
+		return schema.Properties[item].Type == "string" && admit(schema.Properties[item], value)
+	}, func(item string) string { return schema.Properties[item].Attribute }
+}
+
+// checkPublishedValue holds the document, the Host and the database each to the
+// expectation written by hand from ATTRIBUTE_OPERATION_CONTRACT section 3.2, so
+// that a mistake the document and the Host share does not pass as agreement.
+func checkPublishedValue(t *testing.T, item, attribute, value, want string, admitted bool, status int, stored string) {
+	t.Helper()
+	took := status == http.StatusOK
+	if admitted != (want != notWritten) || took != admitted || took && stored != want || !took && stored != notWritten {
+		t.Errorf("%s=%q (%s): want %q; the schema admits it: %v, the Host answers %d, the database holds %q", item, value, attribute, want, admitted, status, stored)
+	}
+}
+
+func thePublishedUpdateRequestIsWhatTheHostTakes(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	root := normalStartWorkspace(t)
+	update, handler := normalStartHandler(t, db, root)
+	required, admits, attribute := publishedRequest(t, root, "public.order_lines", normalStartOperationID)
+	send := func(change func(map[string]any)) (int, string) {
+		t.Helper()
+		if _, err := db.Exec(`update public.order_lines set unit_price = 7, row_version = 1 where order_line_id = 3`); err != nil {
+			t.Fatal(err)
+		}
+		known := map[string]any{"order_line_id": "3", "unit_price": "25", "expected": map[string]string{"unit_price": "7"}, "expectedVersion": "1"}
+		// The generated application's route adds the Workspace revision.
+		body := map[string]any{"workspaceRevision": "r1"}
+		for _, name := range required {
+			body[name] = known[name]
+		}
+		change(body)
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer := httptest.NewRecorder()
+		handler.ServeHTTP(answer, httptest.NewRequest(http.MethodPost, update.Route, bytes.NewReader(raw)))
+		var stored string
+		if err := db.QueryRow(`select unit_price::text from public.order_lines where order_line_id = 3`).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		if stored == "7" {
+			stored = notWritten
+		}
+		return answer.Code, stored
+	}
+	for item, values := range map[string]map[string]string{
+		"unit_price": {"25": "25", ".5": "0.5", "5.": "5", "+1": "1", "-1": "-1", "0": "0",
+			"": notWritten, "1e3": notWritten, "1,5": notWritten, "NaN": notWritten, ".": notWritten},
+		"order_line_id": {"3": "25", "": notWritten, "x": notWritten},
+	} {
+		for value, want := range values {
+			status, stored := send(func(body map[string]any) { body[item] = value })
+			checkPublishedValue(t, item, attribute(item), value, want, admits(item, value), status, stored)
+		}
+	}
+	for _, name := range required {
+		if status, stored := send(func(body map[string]any) { delete(body, name) }); status == http.StatusOK || stored != notWritten {
+			t.Errorf("without the required %s the Host answers %d, the database holds %q", name, status, stored)
+		}
+	}
+}
+
+// A create refuses an empty required text, so an update must not empty one. A
+// row that already holds an empty text can still be saved unchanged.
+func aRequiredTextCannotBeEmptied(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	root := normalStartWorkspace(t)
+	for path, edit := range map[string][2]string{
+		"semantic/sales/order.tei":                               {"attribute itemCode type std.code\n", "attribute itemCode type std.code required\n"},
+		"semantic/sales/line-actions.tei":                        {"unit_price std.money", "item_code std.code"},
+		"applications/order-entry/patterns/line-update.tei":      {"unit_price", "item_code"},
+		"applications/order-entry/patterns/line-update-http.tei": {"unit_price", "item_code"},
+		"databases/sales-core/contracts/order-line.tei":          {"write sales.order_line.unit_price", "write sales.order_line.item_code"},
+	} {
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), edit[0]) {
+			t.Fatalf("%s does not hold %q", path, edit[0])
+		}
+		if err := os.WriteFile(full, []byte(strings.ReplaceAll(string(raw), edit[0], edit[1])), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update, handler := normalStartHandler(t, db, root)
+	for _, c := range []struct {
+		stored, sent string
+		applied      bool
+		saved        string
+	}{
+		{"C-300", "", false, "C-300|1"},
+		{"C-300", "D-400", true, "D-400|2"},
+		{"", "", true, "|1"},
+	} {
+		if _, err := db.Exec(`update public.order_lines set item_code = $1::text, row_version = 1 where order_line_id = 3`, c.stored); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(map[string]any{"order_line_id": "3", "item_code": c.sent,
+			"expected": map[string]string{"item_code": c.stored}, "expectedVersion": "1", "workspaceRevision": "r1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer := httptest.NewRecorder()
+		handler.ServeHTTP(answer, httptest.NewRequest(http.MethodPost, update.Route, bytes.NewReader(raw)))
+		var saved string
+		if err := db.QueryRow(`select item_code||'|'||row_version from public.order_lines where order_line_id = 3`).Scan(&saved); err != nil {
+			t.Fatal(err)
+		}
+		if (answer.Code == http.StatusOK) != c.applied || saved != c.saved {
+			t.Errorf("stored %q, sent %q: %d %s, the row holds %s", c.stored, c.sent, answer.Code, answer.Body, saved)
+		}
+	}
+}
+
+// generatedApp generates the application that serves operation with the normal
+// CLI, starts it in front of the Host and returns its address.
+func generatedApp(t *testing.T, root, operation, hostURL string) string {
+	t.Helper()
+	cli := declaredUpdateBuildCLI(t)
+	dest := filepath.Join(t.TempDir(), "app")
+	out, err := exec.Command(cli, "target",
+		"-workspace", root, "-out", dest, "-module", "example.com/normal-start-proof",
+		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
+		"-operation", operation, "-build", "-no-checkout",
+	).CombinedOutput()
+	if err != nil {
+		t.Fatalf("normal CLI target -operation: %v\n%s", err, out)
+	}
+	var envelope struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			BinaryPath string `json:"binaryPath"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(out, &envelope); err != nil || !envelope.OK || envelope.Result.BinaryPath == "" {
+		t.Fatalf("normal CLI target did not answer an OK envelope: %v\n%s", err, out)
+	}
+	binary := filepath.Join(dest, envelope.Result.BinaryPath)
+	if _, err := os.Stat(binary); err != nil {
+		t.Fatalf("the normal CLI binary %s is not present: %v", binary, err)
+	}
+	// The published name has no platform extension; copy the CLI-generated
+	// executable to an executable name this platform can start.
+	contents, err := os.ReadFile(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appBinary := filepath.Join(t.TempDir(), "app.exe")
+	if err := os.WriteFile(appBinary, contents, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	appAddress := freeLoopbackAddress(t)
+	app := exec.Command(appBinary, "-serve")
+	app.Env = append(os.Environ(),
+		"TEI_TARGET_ADDR="+appAddress,
+		"TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"),
+		"TEI_TARGET_HOST_URL="+hostURL,
+	)
+	var stderr bytes.Buffer
+	app.Stderr = &stderr
+	if err := app.Start(); err != nil {
+		t.Fatalf("start the CLI-generated binary: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = app.Process.Kill()
+		_, _ = app.Process.Wait()
+	})
+	normalStartWaitHTTP(t, "http://"+appAddress+"/healthz", 20*time.Second)
+	return appAddress
+}
+
+// The entry page may say "refused" only for a code the shared classification
+// holds to be answered before anything is written.
+func TestTheEntryPageRefusesOnlyWhatIsAnsweredBeforeAWrite(t *testing.T) {
+	_, list, _ := strings.Cut(declaredCreateScript, "const refusals = [")
+	list, _, found := strings.Cut(list, "]")
+	codes := regexp.MustCompile(`"([A-Z_]+)"`).FindAllStringSubmatch(list, -1)
+	if !found || len(codes) == 0 {
+		t.Fatal("the page lists no refusals")
+	}
+	for _, code := range codes {
+		view, err := operationresultdisplay.Classify(operationresultdisplay.DeclaredUpdateAnswerEvidence("rejected", code[1], "", operationresultdisplay.ReadOutcome{}))
+		if err != nil || view.Category != operationresultdisplay.CategoryKnownRejection && view.Category != operationresultdisplay.CategoryKnownConflict {
+			t.Errorf("%s: %s %v", code[1], view.Category, err)
+		}
+	}
+}
+
 // Only a standard update can name its writer. A create that names one must stop
 // the start, not serve a page that saves without the check it asked for.
 func TestADeclaredCreateThatNamesAWriterStopsTheStart(t *testing.T) {
@@ -1510,348 +3617,6 @@ func TestADeclaredCreateThatNamesAWriterStopsTheStart(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("writer %q: err=%v, want %q", tc.writer, err, tc.want)
 		}
-	}
-}
-
-// A Capability input whose name is bound to another attribute is refused where
-// the declaration becomes a declared update: CLI generation and Host wiring.
-// The positive declaration is exercised by the existing generated-app -> Host
-// tests.
-func TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring(t *testing.T) {
-	root := normalStartWorkspace(t)
-	patternPath := filepath.Join(root, "applications", "order-entry", "patterns", "line-update-http.tei")
-	raw, err := os.ReadFile(patternPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const original = "            input unit_price sales.order_line.unit_price\n"
-	const misbound = "            input unit_price sales.order_line.quantity\n"
-	if strings.Count(string(raw), original) != 1 {
-		t.Fatalf("line-update-http does not hold the original unit_price binding exactly once")
-	}
-	if err := os.WriteFile(patternPath, []byte(strings.Replace(string(raw), original, misbound, 1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// The misbound declaration still loads and validates; only the update
-	// derivation refuses it, before either entry can generate or listen.
-	loaded, err := workspace.Load(root)
-	if err != nil {
-		t.Fatalf("the misbound declaration no longer reaches the derivation boundary: %v", err)
-	}
-	db := normalStartDB(t)
-	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
-	want := "input unit_price is bound to attribute sales.order_line.quantity"
-	_, err = buildDeclaredUpdateWiring(
-		configPath, "order_entry", loaded, root,
-		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
-	)
-	if err == nil || !strings.Contains(err.Error(), want) ||
-		!strings.Contains(err.Error(), "request field named unit_price is attribute sales.order_line.unit_price") {
-		t.Fatalf("Host wiring error=%v, want the misbound Capability input refused with both attributes", err)
-	}
-
-	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
-	cli := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		cli += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", cli, "./cmd/tei")
-	build.Dir = repo
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build tei CLI: %v\n%s", err, out)
-	}
-	dest := filepath.Join(t.TempDir(), "app")
-	out, err := exec.Command(cli, "target",
-		"-workspace", root, "-out", dest, "-module", "example.com/misbound-proof",
-		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
-		"-operation", normalStartOperationID, "-build", "-no-checkout",
-	).CombinedOutput()
-	if err == nil {
-		t.Fatalf("CLI generated a misbound declared update: %s", out)
-	}
-	if !strings.Contains(string(out), want) {
-		t.Fatalf("CLI generation error does not name the misbinding: %v\n%s", err, out)
-	}
-}
-
-// An attribute that the Contract permits writing but no Capability input names
-// is not this operation's request field. It is removed from the request
-// projection, so CLI generation and Host wiring stay usable for operations
-// sharing that write scope, while an explicit memo field is refused before any
-// write instead of being silently dropped.
-func TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest(t *testing.T) {
-	root := normalStartWorkspace(t)
-	edit := func(path, old, replacement string) {
-		t.Helper()
-		full := filepath.Join(root, filepath.FromSlash(path))
-		raw, err := os.ReadFile(full)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Count(string(raw), old) != 1 {
-			t.Fatalf("%s does not hold %q exactly once", path, old)
-		}
-		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), old, replacement, 1)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// Add a writable attribute to the Contract and mapping but to no Capability
-	// input or command binding. It stays a permitted Database Contract write,
-	// but this operation's request must not offer it.
-	edit("semantic/sales/order.tei",
-		"    attribute version type std.integer\n}",
-		"    attribute version type std.integer\n    attribute memo type std.text\n}")
-	edit("databases/sales-core/persistence/order-line.tei",
-		"    column sales.order_line.version -> row_version storage int64 required\n",
-		"    column sales.order_line.version -> row_version storage int64 required\n    column sales.order_line.memo -> memo storage varchar optional\n")
-	edit("databases/sales-core/contracts/order-line.tei",
-		"    write sales.order_line.unit_price\n",
-		"    write sales.order_line.unit_price\n    write sales.order_line.memo\n")
-	loaded, err := workspace.Load(root)
-	if err != nil {
-		t.Fatalf("the write-scope declaration no longer reaches the derivation boundary: %v", err)
-	}
-	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
-	if err != nil {
-		t.Fatalf("a shared write scope whose Capability omits memo must derive: %v", err)
-	}
-	if _, offered := update.Mutable["memo"]; offered {
-		t.Fatalf("DeclaredUpdate.Mutable still offers memo: %v", update.Mutable)
-	}
-	if update.Mutable["unit_price"] != "sales.order_line.unit_price" {
-		t.Fatalf("the supported mutable field unit_price is missing: %v", update.Mutable)
-	}
-	db := normalStartDB(t)
-	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
-	_, err = buildDeclaredUpdateWiring(
-		configPath, "order_entry", loaded, root,
-		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
-	)
-	if err != nil {
-		t.Fatalf("Host wiring must still accept the shared write scope: %v", err)
-	}
-	index, err := workspace.BuildSourceIndex(root, loaded)
-	if err != nil {
-		t.Fatal(err)
-	}
-	revision := sourceindex.ModelRevision(index)
-	bodyText := `{"order_line_id":"3","unit_price":"25","memo":"x","expected":{"unit_price":"0"},"expectedVersion":"1"}`
-	var body map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(bodyText), &body); err != nil {
-		t.Fatal(err)
-	}
-	if _, status, answer := webcomposition.ValidateDeclaredUpdateRequest(update, revision, body); status != http.StatusBadRequest ||
-		answer == nil || answer.Code != "INVALID_REQUEST" || !strings.Contains(answer.Message, "field memo is not part of this operation") {
-		t.Fatalf("explicit memo field: status=%d answer=%+v, want 400 INVALID_REQUEST naming memo", status, answer)
-	}
-	delete(body, "memo")
-	body["workspaceRevision"], _ = json.Marshal(revision)
-	if _, status, answer := webcomposition.ValidateDeclaredUpdateRequest(update, revision, body); status != 0 || answer != nil {
-		t.Fatalf("the supported request without memo: status=%d answer=%+v", status, answer)
-	}
-
-	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
-	cli := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		cli += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", cli, "./cmd/tei")
-	build.Dir = repo
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build tei CLI: %v\n%s", err, out)
-	}
-	dest := filepath.Join(t.TempDir(), "app")
-	out, err := exec.Command(cli, "target",
-		"-workspace", root, "-out", dest, "-module", "example.com/write-scope-only-proof",
-		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
-		"-operation", normalStartOperationID, "-build", "-no-checkout",
-	).CombinedOutput()
-	if err != nil {
-		t.Fatalf("CLI must generate the shared-write-scope operation without memo in its request: %v\n%s", err, out)
-	}
-}
-
-func declaredUpdateProjectionInputNames(t *testing.T, world ir.World) (formField, preconditionField, dialogueField, apiField bool) {
-	t.Helper()
-	form, err := operations.BuildOperationForm(world, "order_entry", core.CanonicalID(normalStartOperationID))
-	if err != nil {
-		t.Fatalf("form: %v", err)
-	}
-	for _, field := range form.Fields {
-		if string(field.Name) == "unit_price" && !field.ReadOnly {
-			formField = true
-		}
-	}
-	for _, pre := range form.ReadPreconditions {
-		for _, name := range pre.Fields {
-			if string(name) == "unit_price" {
-				preconditionField = true
-			}
-		}
-	}
-	channel, err := operations.BuildDialogueChannel(world, "order_entry", core.CanonicalID(normalStartOperationID))
-	if err != nil {
-		t.Fatalf("dialogue: %v", err)
-	}
-	for _, slot := range channel.Slots {
-		if string(slot.Name) == "unit_price" && !slot.ReadOnly {
-			dialogueField = true
-		}
-	}
-	api, err := operations.BuildOperationAPI(world, "order_entry", core.CanonicalID(normalStartOperationID))
-	if err != nil {
-		t.Fatalf("api: %v", err)
-	}
-	schema, _ := api.Components.Schemas[api.Operation+"Input"].(map[string]any)
-	props, _ := schema["properties"].(map[string]any)
-	if _, ok := props["unit_price"]; ok {
-		apiField = true
-	}
-	return
-}
-
-func declaredUpdateBuildCLI(t *testing.T) string {
-	t.Helper()
-	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
-	cli := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		cli += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", cli, "./cmd/tei")
-	build.Dir = repo
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build tei CLI: %v\n%s", err, out)
-	}
-	return cli
-}
-
-func declaredUpdateGenerate(t *testing.T, cli, root string) ([]byte, error) {
-	t.Helper()
-	dest := filepath.Join(t.TempDir(), "app")
-	return exec.Command(cli, "target",
-		"-workspace", root, "-out", dest, "-module", "example.com/binding-contract-proof",
-		"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres",
-		"-operation", normalStartOperationID, "-build", "-no-checkout",
-	).CombinedOutput()
-}
-
-// A Capability input whose name differs from the attribute it is bound to is
-// still that attribute's binding. The update scope and the API/Form/Dialogue/
-// ReadPreconditions all name the attribute's field, but the generated route can
-// only send the Capability's own input names: it is refused before generation
-// and before Host wiring, not silently mis-written.
-func TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused(t *testing.T) {
-	root := normalStartWorkspace(t)
-	edit := func(path, old, replacement string) {
-		t.Helper()
-		full := filepath.Join(root, filepath.FromSlash(path))
-		raw, err := os.ReadFile(full)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Count(string(raw), old) != 1 {
-			t.Fatalf("%s does not hold %q exactly once", path, old)
-		}
-		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), old, replacement, 1)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	edit("semantic/sales/line-actions.tei", "    input unit_price std.money\n", "    input price std.money\n")
-	edit("applications/order-entry/patterns/line-update.tei",
-		"            input unit_price sales.order_line.unit_price\n",
-		"            input price sales.order_line.unit_price\n")
-	edit("applications/order-entry/patterns/line-update-http.tei",
-		"            input unit_price sales.order_line.unit_price\n",
-		"            input price sales.order_line.unit_price\n")
-	loaded, err := workspace.Load(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	contract, err := operations.BuildOperationContract(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
-	if err != nil {
-		t.Fatalf("contract: %v", err)
-	}
-	if contract.UpdateScope == nil || !contract.UpdateScope.Derived {
-		t.Fatalf("the aliased binding lost the derived scope: %+v", contract.UpdateScope)
-	}
-	scoped := false
-	for _, attribute := range contract.UpdateScope.Attributes {
-		if attribute == "sales.order_line.unit_price" {
-			scoped = true
-		}
-	}
-	if !scoped {
-		t.Fatalf("an input bound under another name left the update scope: %v", contract.UpdateScope.Attributes)
-	}
-	formField, preconditionField, dialogueField, apiField := declaredUpdateProjectionInputNames(t, loaded.World)
-	if !formField || !preconditionField || !dialogueField || !apiField {
-		t.Fatalf("the projections do not agree on the aliased attribute's field: form=%v expected=%v dialogue=%v api=%v",
-			formField, preconditionField, dialogueField, apiField)
-	}
-	want := "Capability sales.update_line input price is not a Key or client-mutable field of the declared update request"
-	if _, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID)); err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("the alias declaration must be refused before the route can be generated: %v", err)
-	}
-	db := normalStartDB(t)
-	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
-	if _, err := buildDeclaredUpdateWiring(
-		configPath, "order_entry", loaded, root,
-		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
-	); err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("Host wiring error=%v, want the alias declaration refused before listening", err)
-	}
-	cli := declaredUpdateBuildCLI(t)
-	out, err := declaredUpdateGenerate(t, cli, root)
-	if err == nil || !strings.Contains(string(out), want) {
-		t.Fatalf("CLI generation must refuse the alias declaration and name the capability input: err=%v\n%s", err, out)
-	}
-}
-
-// A Pattern may bind only some of a Capability's inputs. An unbound input keeps
-// its attribute-local name, which is the request field's own attribute; the
-// projections and normal generation/Host wiring agree on it.
-func TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput(t *testing.T) {
-	root := normalStartWorkspace(t)
-	patternPath := filepath.Join(root, "applications", "order-entry", "patterns", "line-update.tei")
-	raw, err := os.ReadFile(patternPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const bound = "            input unit_price sales.order_line.unit_price\n"
-	if strings.Count(string(raw), bound) != 1 {
-		t.Fatalf("line-update does not hold the unit_price binding exactly once")
-	}
-	if err := os.WriteFile(patternPath, []byte(strings.Replace(string(raw), bound, "", 1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := workspace.Load(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	formField, preconditionField, dialogueField, apiField := declaredUpdateProjectionInputNames(t, loaded.World)
-	if !formField || !preconditionField || !dialogueField || !apiField {
-		t.Fatalf("the projections do not agree on the unbound input's attribute field: form=%v expected=%v dialogue=%v api=%v",
-			formField, preconditionField, dialogueField, apiField)
-	}
-	update, err := operations.DeriveDeclaredUpdate(loaded.World, "order_entry", core.CanonicalID(normalStartOperationID))
-	if err != nil {
-		t.Fatalf("a partially bound update must derive: %v", err)
-	}
-	if update.Mutable["unit_price"] != "sales.order_line.unit_price" {
-		t.Fatalf("the unbound input did not resolve by its attribute-local name: %v", update.Mutable)
-	}
-	db := normalStartDB(t)
-	configPath, authzPath, _, _ := normalStartCommandConfig(t, root)
-	if _, err := buildDeclaredUpdateWiring(
-		configPath, "order_entry", loaded, root,
-		legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil,
-	); err != nil {
-		t.Fatalf("Host wiring refused a partially bound update: %v", err)
-	}
-	cli := declaredUpdateBuildCLI(t)
-	if out, err := declaredUpdateGenerate(t, cli, root); err != nil {
-		t.Fatalf("CLI refused to generate a partially bound update: %v\n%s", err, out)
 	}
 }
 
@@ -1956,3 +3721,5 @@ func TestThePublishedCreateRequestNamesWhatTheHostTakes(t *testing.T) {
 		})
 	}
 }
+
+const notWritten = "not written"

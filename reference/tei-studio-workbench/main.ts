@@ -155,9 +155,11 @@ function showAccepted(result: RequiredCellAcceptance) {
   status.dataset.savedSourceFingerprint = saved.sourceFingerprint;
   status.dataset.savedSnapshotFingerprint = saved.snapshotFingerprint;
   status.dataset.decisionRecord = result.decisionRecord ?? "";
+  const unrecorded = result.warnings?.includes("DECISION_RECORD_FAILED")
+    ? "ただし受理の記録を残せませんでした。" : "";
   showSaveStatus(
     `保存しました：${saved.sourcePath}（${saved.attributeId} required=${saved.required}）。` +
-    `再読込したSourceの指紋 ${saved.sourceFingerprint}、Snapshot ${saved.snapshotFingerprint}。`, "saved");
+    `再読込したSourceの指紋 ${saved.sourceFingerprint}、Snapshot ${saved.snapshotFingerprint}。${unrecorded}`, "saved");
 }
 async function acceptRequired() {
   const reviewed = reviewedChange;
@@ -177,14 +179,16 @@ async function acceptRequired() {
     unknownAccept = { workspaceID: workspaceId, candidateFingerprint };
     element("lookup-required").hidden = false;
   }
-  showSaveStatus("保存できません：" + describeFailure(reply.failure), unknownAccept ? "unknown" : "refused");
+  showSaveStatus((unknownAccept ? "保存できたか分かりません：" : "保存できません：") + describeFailure(reply.failure), unknownAccept ? "unknown" : "refused");
 }
 async function lookupRequired() {
   const pending = unknownAccept;
   if (!pending || !saveClient) return;
   const reply = await saveClient.lookup(pending.workspaceID, pending.candidateFingerprint);
   if (!reply.ok || !reply.value) {
-    showSaveStatus("照会できません：" + describeFailure(reply.failure), "unknown");
+    const next = reply.failure?.code === "REQUIRED_CELL_ACCEPT_OUTCOME_UNKNOWN"
+      ? " 受理が実行中でなければ、定義ファイルを確かめてから、Studioを起動し直してください。" : "";
+    showSaveStatus("照会できません：" + describeFailure(reply.failure) + next, "unknown");
     return;
   }
   if (reply.value.state === "accepted" && reply.value.saved) {

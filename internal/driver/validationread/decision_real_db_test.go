@@ -73,7 +73,7 @@ func TestDecisionAppliesToRowsFromARealDatabase(t *testing.T) {
 
 	read, err := detail.ApplyDecision(allocationDecision(), map[string]core.CanonicalID{
 		"allocation": allocation,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("the decision was refused: %v", err)
 	}
@@ -121,7 +121,7 @@ func TestDecisionNamesAColumnTheQueryDidNotReturn(t *testing.T) {
 
 	read, err := detail.ApplyDecision(allocationDecision(), map[string]core.CanonicalID{
 		"allocation": allocation,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("the decision was refused: %v", err)
 	}
@@ -146,7 +146,7 @@ func TestDecisionIsRefusedForAnItemTheRowsDoNotCarry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := detail.ApplyDecision(allocationDecision(), map[string]core.CanonicalID{"allocation": unknown}); err == nil {
+	if _, err := detail.ApplyDecision(allocationDecision(), map[string]core.CanonicalID{"allocation": unknown}, nil); err == nil {
 		t.Fatal("the decision was applied over an item the rows do not carry")
 	}
 }
@@ -158,7 +158,7 @@ func TestDecisionIsRefusedWhenAnInputIsNotMapped(t *testing.T) {
 	executor := membershipExecutor(t)
 	detail := readMembers(t, executor, "members", "D1", validationeval.CoverageComplete)
 
-	if _, err := detail.ApplyDecision(allocationDecision(), nil); err == nil {
+	if _, err := detail.ApplyDecision(allocationDecision(), nil, nil); err == nil {
 		t.Fatal("the decision was applied with no item named for its input")
 	}
 }
@@ -172,7 +172,7 @@ func TestDecisionReadKeepsTheCoverageOfTheRead(t *testing.T) {
 
 	read, err := detail.ApplyDecision(allocationDecision(), map[string]core.CanonicalID{
 		"allocation": allocation,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("the decision was refused: %v", err)
 	}
@@ -226,7 +226,7 @@ func TestDecisionFirstPolicyTakesTheTablesOrderOnRowsFromARealDatabase(t *testin
 
 	unique, err := detail.ApplyDecision(overlappingDecision(syntax.DecisionHitPolicyUnique), map[string]core.CanonicalID{
 		"allocation": allocation,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("the unique decision was refused: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestDecisionFirstPolicyTakesTheTablesOrderOnRowsFromARealDatabase(t *testin
 
 	first, err := detail.ApplyDecision(overlappingDecision(syntax.DecisionHitPolicyFirst), map[string]core.CanonicalID{
 		"allocation": allocation,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("the first decision was refused: %v", err)
 	}

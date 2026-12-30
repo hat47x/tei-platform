@@ -34,6 +34,9 @@ import (
 //	  TEI_SAVEUNIT_PG_CONFIRM_ISOLATED=tei_saveunit_e2e \
 //	  go test ./internal/saveunit -run TestPostgresSaveUnitAgainstIsolatedPostgres -v
 func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
+	t.Run("an update that changes nothing keeps the version", unchangedUpdateKeepsTheVersion)
+	t.Run("an immutable column is compared by value", immutableColumnIsComparedByValue)
+	t.Run("an immutable moment keeps its instant in every zone", immutableMomentKeepsItsInstant)
 	const databaseName = "tei_saveunit_e2e"
 	dsn := os.Getenv("TEI_SAVEUNIT_PG_DSN")
 	if dsn == "" {
