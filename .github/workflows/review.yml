@@ -7,7 +7,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "0ef0f1661c", fetch-depth: 0}
+        with: {ref: "0ef0f1661cabfccd682bbe9d7b672852ef4b9dc1", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
@@ -33,7 +33,7 @@ jobs:
       TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "fc454e0030", fetch-depth: 0}
+        with: {ref: "fc454e0030832e390498f6ebb898b662af6c8d45", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
