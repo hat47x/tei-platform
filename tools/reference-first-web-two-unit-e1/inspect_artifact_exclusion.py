@@ -219,19 +219,21 @@ RUNTIME_EXPECTED = (
     # The display-text route answers a message in the language the user asked
     # for. The leaf table shape (messagedecl) travels in the startup input, and
     # the resolver (messageresolve) matches the requested tag and substitutes a
-    # delegated column's current text. Both are runtime coverage of the API
-    # unit: the Target imports messageresolve for the route, and messagedecl is
+    # delegated column's current text. The resolver now lives under the artifact
+    # itself (#8529), so the artifact-owned boundary below covers it and it is
+    # not a TEI dependency to list. messagedecl remains runtime coverage: it is
     # the shape both the loader's projection and the resolver read. Measured on
     # feat/display-text-route f0c3bf8a19: `go list -deps -tags
     # tei_order_only,tei_api_only ./tools/reference-first-web-target` shows
-    #   tei/tools/reference-first-web-target -> tei/internal/messageresolve
-    #   tei/internal/messageresolve -> tei/internal/messagedecl
+    #   tei/tools/reference-first-web-target -> tei/internal/messagedecl
     # Neither pulls the Workspace loader or the syntax parser: the frozen-World
     # closure check (tei/internal/(workspace|syntax) absent) still passes.
     "tei/internal/messagedecl",
-    "tei/internal/messageresolve",
-    "tei/tools/reference-first-web-target/sharedprojection",
 )
+# Both API profiles build ./tools/reference-first-web-target. This boundary
+# is policy, not a package list inferred from the candidate's metadata.
+ARTIFACT_OWN_PREFIX = "tei/tools/reference-first-web-target/"
+
 # Sanity: the binary must really be a linked Go program with the runtime core.
 REQUIRED_PRESENT = ("tei/internal/driver",)
 
@@ -275,6 +277,10 @@ def analyze_symbols(names, profile="json-api"):
                 intrusion[pkg] = intrusion.get(pkg, 0) + 1
             elif pkg in RUNTIME_EXPECTED:
                 runtime[pkg] = runtime.get(pkg, 0) + 1
+            elif pkg.startswith(ARTIFACT_OWN_PREFIX):
+                # FORBIDDEN was already checked on the whole symbol. Other
+                # package tokens in this symbol are still classified normally.
+                continue
             elif not any(p.search(pkg) for _i, p, _w in FORBIDDEN):
                 unexpected[pkg] = unexpected.get(pkg, 0) + 1
     if profile == "frozen-world":
@@ -332,6 +338,8 @@ def table_problems():
               "TYPE_ONLY_LINKAGE": TYPE_ONLY_LINKAGE}
     problems = []
     for name, table in sorted(tables.items()):
+        for pkg in sorted({p for p in table if p.startswith(ARTIFACT_OWN_PREFIX)}):
+            problems.append("%s lists artifact-local package %s" % (name, pkg))
         for pkg in sorted({p for p in table if table.count(p) > 1}):
             problems.append("%s lists %s more than once" % (name, pkg))
     names = sorted(tables)
@@ -355,9 +363,12 @@ def effective_allowance(policy=None, packages=None):
     base = ["main.main"] + [p + ".Run" for p in policy["REQUIRED_PRESENT"]]
     analyze = policy["analyze_symbols"]
     allowance = {}
+    own_prefix = policy.get("ARTIFACT_OWN_PREFIX")
     for profile in policy["PROFILES"]:
         table = {}
         for pkg in sorted(packages):
+            if own_prefix and pkg.startswith(own_prefix):
+                continue
             kinds = [kind for kind, probe in sorted(SYMBOL_KINDS.items())
                      if analyze(base + [probe.format(pkg=pkg)], profile)["passed"]]
             if kinds:
@@ -507,14 +518,19 @@ def main(argv=None):
     parser.add_argument("--go", default=os.environ.get("TEI_GO", "go"))
     parser.add_argument("--out", help="write the JSON receipt here too")
     args = parser.parse_args(argv)
+    if args.compare_to_policy:
+        baseline = runpy.run_path(args.compare_to_policy)
+        candidate = globals()
+        prefix = candidate.get("ARTIFACT_OWN_PREFIX")
+        if not prefix or baseline.get("ARTIFACT_OWN_PREFIX") != prefix:
+            sys.stderr.write("artifact-owned prefix differs from trusted parent policy\n")
+            return 1
     if args.write_allowance or args.compare_to_policy:
         problems = table_problems()
         if problems:
             sys.stderr.write("\n".join(problems) + "\n")
             return 1
     if args.compare_to_policy:
-        baseline = runpy.run_path(args.compare_to_policy)
-        candidate = globals()
         packages = allowance_packages(baseline) | allowance_packages(candidate)
         diff = compare_allowance(effective_allowance(baseline, packages),
                                  effective_allowance(candidate, packages))

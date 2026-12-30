@@ -40,7 +40,7 @@ probeの宣言と要素単位で比較するようにしました。パーサは
 
 ## 実エンジンから実データを取り込んだ（GAME-07）
 
-**このprobeは初めて、実際に動かしたエンジンが生成したデータを読みます。** Godot 4.7.2 を headless で起動し、	ests/tei_step_observation_runner.gd から観測を書き出しました。
+**このprobeは初めて、実際に動かしたエンジンが生成したデータを読みます。** Godot 4.7.2 を headless で起動し、`tests/tei_step_observation_runner.gd` から観測を書き出しました。
 
 ```
 godot --headless --path <vs-bear-simulator> \
@@ -56,7 +56,7 @@ godot --headless --path <vs-bear-simulator> \
 
 **これは転記fixtureとは別種のデータです。** 転記した4ファイルはゲームが元から持っていたもので、上流と照合でき、古びます。この実行結果は**1回の観測**で、そのときは正しかったというだけです。すべての実行がそうだとは示しません。
 
-**エンジン側に足したもの：** 	ests/tei_step_observation_runner.gd（読み取り専用の観測ツール、製品挙動を変えない）。probeにはコピーを置いていません。二箇所に置くとずれるからです。手順は上記コマンドに書いてあります。
+**エンジン側に足したもの：** `tests/tei_step_observation_runner.gd`（読み取り専用の観測ツール、製品挙動を変えない）。probeにはコピーを置いていません。二箇所に置くとずれるからです。手順は上記コマンドに書いてあります。
 
 ## 宣言の根拠は「本番コードの定数」に置く
 

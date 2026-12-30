@@ -480,7 +480,7 @@ func Correspondence() Table {
 			"varchar is bounded by the provider (Oracle's VARCHAR2(255)); a longer text is refused, not truncated, so text-to-varchar is a convention with a limit",
 			"an integer column refuses no fraction: a caller that writes 1.5 into int8 gets 2 back with no error (measured on PostgreSQL 17.12), and a decimal column stores it as 1.500; std.integer is therefore a convention on the written form, not an exact type",
 			"a json column does not return the document as written when the provider chose the normalizing type: PostgreSQL's `jsonb` reorders keys and drops duplicate keys (measured on PostgreSQL 17.12), while `json` keeps the text; since both realize the same storage type, a declaration cannot say which one it will get",
-			"a blank-padded character column is not a text storage: char(10) reads 'ab  ' back as 'ab' with length 2 because a blank-padded column strips the trailing blanks (measured on PostgreSQL 17.12), while text and varchar keep them; so char and bpchar describe std.text without naming a storage",
+			"a blank-padded character column is not a text storage: char(10) reads 'ab  ' back as 'ab' with length 2 because a blank-padded column strips the trailing blanks (measured on PostgreSQL 17.12), while text and varchar keep them; that is SQL's own answer, and the driver hands a client the text padded to the width, so TEI's PostgreSQL reads remove the trailing U+0020 of a bpchar result column; so char and bpchar describe std.text without naming a storage",
 			"a case-insensitive text column is not the text storage: citext keeps 'AbC' as written and compares it case-insensitively, so 'AbC'::citext = 'abc'::citext is true while 'AbC'::text = 'abc'::text is false (measured on PostgreSQL 17.12); a rule that compares text is decided differently, so citext describes std.text without naming a storage",
 		},
 		AuthorityLimits: []string{
@@ -681,11 +681,13 @@ var PhysicalTypes = []PhysicalType{
 	{Name: "boolean", Storage: persistence.StorageBoolean},
 	{Name: "bool", Storage: persistence.StorageBoolean},
 	{Name: "date", Storage: persistence.StorageDate},
-	{Name: "timestamp", Storage: persistence.StorageDateTimeTZ},
-	{Name: "timestamp without time zone", Storage: persistence.StorageDateTimeTZ},
+	// A moment is an instant, so only the types that CARRY a zone describe one.
+	// `timestamp`, `timestamp without time zone` and `datetime` hold a wall clock
+	// whose zone the column does not keep: adopting them as a moment would have
+	// the product guess the zone, which the moment canonical form refuses
+	// (#8981).
 	{Name: "timestamptz", Storage: persistence.StorageDateTimeTZ},
 	{Name: "timestamp with time zone", Storage: persistence.StorageDateTimeTZ},
-	{Name: "datetime", Storage: persistence.StorageDateTimeTZ},
 	{Name: "json", Storage: persistence.StorageJSON},
 	{Name: "jsonb", Storage: persistence.StorageJSON},
 	// Binary: the column is binary, and no storage type carries it. A

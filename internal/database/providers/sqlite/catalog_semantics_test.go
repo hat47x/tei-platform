@@ -206,6 +206,29 @@ func TestSQLiteProviderReportsRowidAliasAndWithoutRowidAsNotNull(t *testing.T) {
 	}
 }
 
+// PRAGMA table_info leaves out generated columns, so a plan added a column the
+// table already had.
+func TestSQLiteProviderReadsGeneratedColumns(t *testing.T) {
+	db := openTestSQLite(t)
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE o (
+		id INTEGER PRIMARY KEY,
+		twice INTEGER GENERATED ALWAYS AS (id * 2) STORED,
+		thrice INTEGER AS (id * 3) VIRTUAL,
+		note TEXT
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	table, _ := introspectSQLite(t, db).Table("main.o")
+	var got []string
+	for _, column := range table.Columns {
+		got = append(got, column.Name+" "+column.PhysicalType)
+	}
+	if want := "id INTEGER, twice INTEGER, thrice INTEGER, note TEXT"; strings.Join(got, ", ") != want {
+		t.Fatalf("columns=%q, want %q", got, want)
+	}
+}
+
 // TestSQLiteProviderReadsTablesWhoseNamesNeedQuoting checks the PRAGMA argument
 // form.
 //

@@ -8,4 +8,5 @@ import "net/http"
 // build variants. An API-only binary does not register this route.
 func registerOrderPresentationRoute(mux *http.ServeMux, server *webTargetServer) {
 	mux.HandleFunc("/custom-submit", server.handleCustomSubmit)
+	mux.HandleFunc(customSubmitResultPrefix, server.handleCustomSubmitResult)
 }

@@ -20,9 +20,10 @@
 // carries a known warning).
 
 import * as assert from "node:assert/strict";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { applyRenamePlan } from "./applyPlan";
+import { applyRenamePlan, renamePlan } from "./applyPlan";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -60,6 +61,103 @@ function findDeclaration(
   const column = lines[line].indexOf(identifier);
   assert.ok(column >= 0, `\`${declaration}\` has no \`${identifier}\` to probe`);
   return { line, column };
+}
+
+/** Every file of the Workspace on disk, so "nothing was written" can be compared. */
+function filesOnDisk(root: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const name of fs.readdirSync(root, { recursive: true }) as string[]) {
+    const file = path.join(root, name);
+    if (fs.statSync(file).isFile()) {
+      out[name] = fs.readFileSync(file, "latin1");
+    }
+  }
+  return out;
+}
+
+/**
+ * The rename a person decides to apply, through the real editor: a rename with
+ * usages in another file resolves to the intended definition, and every case
+ * that cannot be shown safe leaves the disk and the buffers alone (#9317).
+ */
+async function checkRenameApply(workspace: string): Promise<void> {
+  const file = (name: string) => path.join(workspace, "semantic", "sales", name);
+  const open = (name: string) => vscode.workspace.openTextDocument(vscode.Uri.file(file(name)));
+  const probe = await open("rename-probe.tei");
+  const rules = await open("rename-probe-rules.tei");
+  const planner = (document: vscode.TextDocument, needle: string, newName: string) => {
+    const position = document.positionAt(document.getText().indexOf(needle));
+    return () =>
+      vscode.commands.executeCommand<renamePlan>(
+        "tei.rename.plan",
+        document.uri,
+        { line: position.line, character: position.character },
+        newName,
+      );
+  };
+  const rewrite = async (document: vscode.TextDocument, from: string, to: string) => {
+    const start = document.getText().indexOf(from);
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(document.uri, new vscode.Range(document.positionAt(start), document.positionAt(start + from.length)), to);
+    assert.ok(await vscode.workspace.applyEdit(edit));
+  };
+  const refuses = async (name: string, reason: RegExp, attempt: () => Promise<unknown>) => {
+    const disk = filesOnDisk(workspace);
+    const buffers = [probe.getText(), rules.getText()];
+    await assert.rejects(attempt, reason, name);
+    assert.deepEqual([probe.getText(), rules.getText()], buffers, `${name}: a buffer changed`);
+    assert.deepEqual(filesOnDisk(workspace), disk, `${name}: a file changed`);
+    console.log(`E1-EDITOR-PASS rename-refused (${name})`);
+  };
+  const apply = async (plan: () => Thenable<renamePlan>) => applyRenamePlan(await plan(), plan);
+
+  const threshold = planner(probe, "threshold", "minReading");
+  const planned = await threshold();
+
+  // The same position holds another identifier in the unsaved buffer.
+  await rewrite(probe, "threshold", "alternate");
+  await refuses("unsaved buffer, new plan", /differs from the saved file/, () => apply(threshold));
+  await refuses("unsaved buffer, plan made before the edit", /differs from the saved file/, () => applyRenamePlan(planned, threshold));
+  // A caller whose replan does not look again still meets the buffer check.
+  await refuses("unsaved buffer, replan not asked", /unsaved or no longer holds/, () => applyRenamePlan(planned, async () => planned));
+  await rewrite(probe, "alternate", "threshold");
+  assert.ok(await probe.save());
+
+  fs.writeFileSync(file("bom-probe.tei"), "\uFEFFnamespace sales\n\ndata BomProbe {\n    attribute bomId type std.identifier\n}\n");
+  const bom = await open("bom-probe.tei");
+  assert.ok(!bom.getText().startsWith("\uFEFF"), "the editor kept the byte order mark in the buffer");
+  await refuses("byte order mark", /differs from the saved file|byte order mark/, () => apply(planner(bom, "bomId", "bomKey")));
+  // Without the mark the open buffer and the file agree again.
+  fs.writeFileSync(file("bom-probe.tei"), bom.getText());
+
+  await refuses("a rule outside keeps the old identity", /renamed Source fails validation/, () => apply(planner(probe, "RenameProbe", "OtherProbe")));
+  await rewrite(probe, "    attribute capacity", "    attribute Threshold type std.integer\n    attribute capacity");
+  assert.ok(await probe.save());
+  await refuses("the identity is declared twice", /DUPLICATE_SEMANTIC_ELEMENT/, () => apply(threshold));
+  await rewrite(probe, "    attribute Threshold type std.integer\n", "");
+  assert.ok(await probe.save());
+  fs.writeFileSync(file("broken-probe.tei"), "namespace sales\n\nvalidation sales.rename_probe.broken positive {\n    attribute sales.rename_probe.missing\n}\n");
+  await refuses("the Workspace already fails validation", /before the rename fails validation/, () => apply(threshold));
+  fs.rmSync(file("broken-probe.tei"));
+
+  assert.ok(await apply(threshold), "the editor refused a verified rename");
+  assert.ok((await probe.save()) && (await rules.save()));
+  assert.match(fs.readFileSync(file("rename-probe.tei"), "utf8"), /attribute minReading type/);
+  const usages = [...rules.getText().matchAll(/sales\.rename_probe\.min_reading/g)];
+  assert.equal(usages.length, 2, rules.getText());
+  const declared = probe.positionAt(probe.getText().indexOf("minReading"));
+  for (const usage of usages) {
+    const found = await vscode.commands.executeCommand<Array<vscode.Location | vscode.LocationLink>>(
+      "vscode.executeDefinitionProvider",
+      rules.uri,
+      rules.positionAt(usage.index + 1),
+    );
+    assert.equal(found.length, 1);
+    const [uri, range] = "targetUri" in found[0] ? [found[0].targetUri, found[0].targetRange] : [found[0].uri, found[0].range];
+    assert.equal(path.basename(uri.fsPath), "rename-probe.tei");
+    assert.equal(range.start.line, declared.line);
+  }
+  console.log("E1-EDITOR-PASS rename-applied (1 declaration, 2 usages in another file, both resolve to it)");
 }
 
 export async function run(): Promise<void> {
@@ -372,12 +470,14 @@ export async function run(): Promise<void> {
   const probeDocLines = probeDoc.getText().split("\n");
   const probeDeclLine = probeDocLines.findIndex((l) => l.startsWith("operator sales.emoji_probe:"));
   const probeDeclColumn = probeDocLines[probeDeclLine].indexOf("sales.emoji_probe");
-  const plan = await vscode.commands.executeCommand<Record<string, unknown>>(
-    "tei.rename.plan",
-    probeUri,
-    { line: probeDeclLine, character: probeDeclColumn },
-    "sales.probe_renamed",
-  );
+  const requestPlan = () =>
+    vscode.commands.executeCommand<Record<string, unknown>>(
+      "tei.rename.plan",
+      probeUri,
+      { line: probeDeclLine, character: probeDeclColumn },
+      "sales.probe_renamed",
+    );
+  const plan = await requestPlan();
   const complete = plan && (plan as { complete?: boolean }).complete === true;
   const occurrenceCount =
     plan && (plan as { occurrences?: unknown[] }).occurrences
@@ -389,7 +489,10 @@ export async function run(): Promise<void> {
   if (!complete) {
     console.log("E1-EDITOR-INFO the subject's plan is partial; the apply is skipped");
   } else {
-    const applied = await applyRenamePlan(plan as unknown as Parameters<typeof applyRenamePlan>[0]);
+    const applied = await applyRenamePlan(
+      plan as unknown as Parameters<typeof applyRenamePlan>[0],
+      requestPlan as unknown as Parameters<typeof applyRenamePlan>[1],
+    );
     assert.ok(applied, "the editor refused the edit for a complete plan");
     // The buffer changed: the declared spelling is replaced with the new one.
     const after = probeDoc.getText();
@@ -406,6 +509,11 @@ export async function run(): Promise<void> {
     );
   }
 
+
+  // The applied edit is unsaved, and no plan is given while a buffer differs
+  // from its file.
+  assert.ok(await probeDoc.save(), "the renamed document could not be saved");
+  await checkRenameApply(workspace);
 
   // ---- 7. code actions: the quick-fix path -------------------------------
   //

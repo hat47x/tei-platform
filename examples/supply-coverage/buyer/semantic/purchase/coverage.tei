@@ -1,11 +1,5 @@
 namespace purchase
 
-// ����i�������j�̋Ɩ����f���B���v�E�݌ɁE���ׂ͎��Ђ̎��f�[�^�ł���A
-// �����񓚁iQuotedSupply�j�͉��u�̋����҂���ϑ������l��󂯂���̂ł���B
-// �i�ځE�P�ʁE�v���ł�3�����ʂ̑g�ł���A�ǂꂪ�H������Ă�񓚂�
-// ���̍s�̎��v�ɂ͑Ή����Ȃ��i�ďo�����̖����Ή������ۂ���B���
-// tools/reference-remote-supply �̎������Œ肷��j�B
-
 data Demand {
     attribute item_code type std.code
     attribute unit type std.code
@@ -26,10 +20,6 @@ data Receipt {
     attribute received_on type std.date
 }
 
-// ���u�̋����҂���ϑ������񓚂��̂����L�^�B���p���̊����iquote_valid_until�j
-// �͋����҂����g�̌�b�ŏq�ׂ�l�ł���A����������ǂ�Ŋ����؂��
-// ���ς��𔭒��Ɏg��Ȃ����f�����i�Q�Ǝ����� tools/reference-remote-supply
-// �̎������Œ肷��BTEI�̋@�\�Ƃ��Ă͖������f�͈̔́j�B
 data QuotedSupply {
     attribute item_code type std.code
     attribute unit type std.code
@@ -39,9 +29,11 @@ data QuotedSupply {
     attribute quote_valid_until type std.date
 }
 
-// �����͋����񓚂Ƃ͕ʂ�Operation�ł���B�񓚂͌��ςł���m��ł͂Ȃ��B
-// �c��s���𔭒����邩�͏���̔��f�ł���A����0�̔����͒l�̋K�񂪋��ۂ���B
 data PurchaseRequest {
+    candidate-key PurchaseRequestIdentity {
+        field purchase.purchase_request.request_id
+    }
+    attribute request_id type std.identifier
     attribute item_code type std.code
     attribute unit type std.code
     attribute requested_version type std.identifier
@@ -50,14 +42,16 @@ data PurchaseRequest {
 }
 
 capability purchase.purchase_request.request {
-    input request purchase.purchase_request
+    input request_id std.identifier
+    input item_code std.code
+    input unit std.code
+    input requested_version std.identifier
+    input quantity std.integer
+    input sourced_from std.code
     output purchase.purchase_request
     effect create purchase.purchase_request
 }
 
-// 発注数量は正である。0個や負数の発注は発注として受理されない——不足が
-// ゼロなら発注する行為そのものがない。例の表は purchase-rules.tei.md が
-// 運び、独立Expectedを手決めで固定する。
 validation purchase.purchase_request.quantity_positive positive {
     attribute purchase.purchase_request.quantity
 }

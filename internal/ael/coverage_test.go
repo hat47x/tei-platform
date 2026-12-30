@@ -71,6 +71,53 @@ func TestScanCoversTheWholeTreeWhenRootsNameTheRepositoryRoot(t *testing.T) {
 	}
 }
 
+// TestAllowedEdgesPermitAnActualProductionImport proves the allowance is used
+// by a scanned production file, not just accepted as an unused declaration.
+func TestAllowedEdgesPermitAnActualProductionImport(t *testing.T) {
+	root := writeRepo(t, map[string]string{
+		"product/product.go":     "package product\n",
+		"witness/witness.go":     "package witness\n\nfunc Value() int { return 1 }\n",
+		"product/use_witness.go": "package product\n\nimport \"tei/witness\"\n\nvar _ = witness.Value\n",
+	})
+	declaration := parseDeclaration(t, `{
+	  "version": "tei.ael/v0",
+	  "name": "fixture",
+	  "roots": ["."],
+	  "components": [
+	    {"id": "product", "layer": "low", "paths": ["product"]},
+	    {"id": "witness", "layer": "high", "paths": ["witness"]}
+	  ],
+	  "dependencies": {
+	    "layers": [
+	      {"id": "low", "mayDependOn": []},
+	      {"id": "high", "mayDependOn": []}
+	    ],
+	    "allowedEdges": [{"from": "product", "to": "witness", "reason": "production witness"}]
+	  }
+	}`)
+	graph, err := Scan(root, declaration)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	report := Check(declaration, "ael/fixture.json", "sha256:00", graph)
+	if got := findingsWithCode(report, "AEL_FORBIDDEN_DEPENDENCY"); len(got) != 0 {
+		t.Fatalf("allowed production import was rejected: %+v", got)
+	}
+	if report.Summary.Packages != 2 || report.Status != "clean" {
+		t.Fatalf("report = %+v, want clean report for both owned packages", report)
+	}
+
+	// Negative control: the same scanned import must be rejected when its
+	// explicit allowance is removed.
+	blocked := *declaration
+	blocked.Dependencies.AllowedEdges = nil
+	refused := Check(&blocked, "ael/fixture.json", "sha256:00", graph)
+	violations := findingsWithCode(refused, "AEL_FORBIDDEN_DEPENDENCY")
+	if len(violations) != 1 || violations[0].File != "product/use_witness.go" || violations[0].Line != 3 {
+		t.Fatalf("negative control findings = %+v, want the concrete production import", violations)
+	}
+}
+
 // TestAllowedEdgesPermitOneNamedPairAcrossLayers holds the narrow escape
 // hatch: a layer order that forbids a pair can still allow one component pair,
 // and the pair stays narrow rather than widening the layer.

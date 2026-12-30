@@ -212,6 +212,16 @@ func runAELVerifyCommand(args []string, out io.Writer) (int, error) {
 
 func writeAELVerifyText(out io.Writer, report ael.VerifyReport) {
 	fmt.Fprintf(out, "ael verify: root=%s declaration=%s\n", report.Root, report.Declaration.Path)
+	fmt.Fprintf(out, "module=%s\n", report.Module)
+	fmt.Fprintf(out, "scope: roots=%s files=%d build-tagged-skipped=%d nested-modules=%d excluded-directories=%d\n",
+		strings.Join(report.Scope.Roots, ","), report.Scope.Files,
+		report.Scope.FilesExcludedByBuild, len(report.Scope.NestedModules), report.Scope.ExcludedDirectories)
+	if len(report.Scope.NestedModules) > 0 {
+		fmt.Fprintf(out, "nested-modules-not-scanned: %s\n", strings.Join(report.Scope.NestedModules, ", "))
+	}
+	if len(report.Scope.ReadNestedModules) > 0 {
+		fmt.Fprintf(out, "nested-modules-read: %s\n", strings.Join(report.Scope.ReadNestedModules, ", "))
+	}
 	fmt.Fprintf(out, "verifications=%d passed=%d failed=%d not-run=%d\n",
 		report.Summary.Total, report.Summary.Passed, report.Summary.Failed, report.Summary.NotRun)
 	fmt.Fprintf(out, "status: %s\n", report.Status)
@@ -246,12 +256,24 @@ func declarationDisplayPath(root, declarationPath string) string {
 
 func writeAELCheckText(out io.Writer, report ael.Report) {
 	fmt.Fprintf(out, "ael check: root=%s declaration=%s\n", report.Root, report.Declaration.Path)
+	fmt.Fprintf(out, "module=%s\n", report.Module)
 	fmt.Fprintf(out, "packages=%d components=%d rules=%d findings=%d errors=%d warnings=%d\n",
 		report.Summary.Packages, report.Summary.Components, report.Summary.Rules,
 		report.Summary.Findings, report.Summary.Errors, report.Summary.Warnings)
 	fmt.Fprintf(out, "scope: roots=%s files=%d build-tagged-skipped=%d nested-modules=%d excluded-directories=%d\n",
 		strings.Join(report.Scope.Roots, ","), report.Scope.Files,
 		report.Scope.FilesExcludedByBuild, len(report.Scope.NestedModules), report.Scope.ExcludedDirectories)
+	// A count alone hides which trees were skipped. A declaration can own a
+	// path that contains another module, so naming those directories is what
+	// lets a reader tell "clean" from "read".
+	if len(report.Scope.NestedModules) > 0 {
+		fmt.Fprintf(out, "nested-modules-not-scanned: %s\n", strings.Join(report.Scope.NestedModules, ", "))
+	}
+	// The same applies to the other side: which nested modules the declaration
+	// opted into reading is part of what the result covers.
+	if len(report.Scope.ReadNestedModules) > 0 {
+		fmt.Fprintf(out, "nested-modules-read: %s\n", strings.Join(report.Scope.ReadNestedModules, ", "))
+	}
 	fmt.Fprintf(out, "status: %s\n", report.Status)
 	for _, finding := range report.Findings {
 		location := finding.File

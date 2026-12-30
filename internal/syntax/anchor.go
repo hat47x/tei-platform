@@ -132,9 +132,10 @@ func ContractQueryDeclarationAnchor(src, queryName string) (Anchor, error) {
 }
 
 // skipContractQuerySignatureBody skips a Contract Query signature body
-// (`{ (input <name> type <type> | result <type> <cardinality>)* }`) whose
+// (`{ (input <name> type <type> [optional] | result <type> <cardinality>)* }`) whose
 // grammar, per parseContractQuerySignature, contains no nested braces.
 func skipContractQuerySignatureBody(lx *Lexer) error {
+	afterInput := false
 	for {
 		t, err := lx.Next()
 		if err != nil {
@@ -146,10 +147,16 @@ func skipContractQuerySignatureBody(lx *Lexer) error {
 		if t.Kind == TokenEOF {
 			return fmt.Errorf("unterminated contract query signature body")
 		}
+		// `optional` may only follow an input's type.
+		if afterInput && t.Kind == TokenIdent && t.Text == "optional" {
+			afterInput = false
+			continue
+		}
 		if t.Kind != TokenIdent || (t.Text != "input" && t.Text != "result") {
 			return fmt.Errorf("expected contract query signature member at %d:%d, got %q", t.Start.Line, t.Start.Column, t.Text)
 		}
-		if t.Text == "input" {
+		afterInput = t.Text == "input"
+		if afterInput {
 			if _, err := expectLexerIdent(lx, "contract query input name"); err != nil {
 				return err
 			}

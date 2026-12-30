@@ -126,6 +126,13 @@ const (
 	// resultCodeMigrationApplyFailed is for a plan whose statements started
 	// to run and did not finish. Part of the plan may have been applied.
 	resultCodeMigrationApplyFailed = "MIGRATION_APPLY_FAILED"
+	// resultCodeMigrationModelDiffers is for a version that was applied and
+	// recorded as the last one, on a database that is still not what the model
+	// states.
+	resultCodeMigrationModelDiffers = "MIGRATION_MODEL_DIFFERS"
+	// resultCodeMigrationModelNotCompared is for a version that was applied and
+	// recorded, when whether the database is what the model states is not known.
+	resultCodeMigrationModelNotCompared = "MIGRATION_MODEL_NOT_COMPARED"
 	// The decision command's own codes (order 6 of #6961). A semantic miss is
 	// separate from a bad argument: a caller that asked about an operator the
 	// Workspace does not state fixes the operator name, and one that asked
@@ -236,6 +243,14 @@ func resultSchemaVersion(command string) string {
 		return decideResponseSchemaVersion
 	case "decisions":
 		return decisionsResponseSchemaVersion
+	case "plugin-plan":
+		// #7155 PR2 changes the plan and flag/action surface together; the
+		// outer CLI envelope version is independent from the inner Plan record.
+		return "tei.cli.plugin-plan/v1"
+	case "plugin-plan-recheck":
+		// The result's checked-word/input contract changed independently from
+		// the Plan DTO, so its envelope carries its own version.
+		return "tei.cli.plugin-plan-recheck/v1"
 	}
 	return "tei.cli." + command + "/v0"
 }

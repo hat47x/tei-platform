@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
-
 	"tei/internal/threeelement"
 	"tei/internal/threeelementpg"
 )

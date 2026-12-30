@@ -32,7 +32,11 @@ func approvalComponentOperation(t *testing.T) core.CanonicalID {
 	if err != nil {
 		t.Fatalf("load the shipped example workspace: %v", err)
 	}
-	report, err := standardcomponent.Resolve(loaded.World, loaded.StandardComponents, loaded.StandardBindings)
+	components, bindings, err := workspace.ReadStandardDeclarations(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := standardcomponent.Resolve(loaded.World, components, bindings)
 	if err != nil {
 		t.Fatalf("resolve the example's standard components: %v", err)
 	}

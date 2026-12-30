@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"tei/internal/command"
-	"tei/internal/core"
 	"tei/internal/execution"
 	"tei/internal/runlog"
 	"tei/internal/semantic"
@@ -34,9 +33,7 @@ func runPlanResolver(inputs runPlanInputs, plan semantic.RunPlan, keyValues []st
 	}
 	store, err := command.OpenDurableLifecycle(path)
 	if err != nil {
-		return execution.ResolveFromLifecycle(
-			failingLifecycleLookup{reason: fmt.Sprintf("-lifecycle %s: %v", path, err)},
-			func(core.CanonicalID) string { return "cmd" })
+		return failingRunPlanLookup(fmt.Sprintf("-lifecycle %s: %v", path, err))
 	}
 	runKey := runlog.RunKey(string(plan.ID), keyValues)
 	var last runlog.Record
@@ -44,22 +41,9 @@ func runPlanResolver(inputs runPlanInputs, plan semantic.RunPlan, keyValues []st
 	if journal != nil {
 		record, ok, readErr := journal.Last(runKey)
 		if readErr != nil {
-			return execution.ResolveFromLifecycle(
-				failingLifecycleLookup{reason: fmt.Sprintf("-run-log %s: %v", inputs.RunLogPath, readErr)},
-				func(core.CanonicalID) string { return "cmd" })
+			return failingRunPlanLookup(fmt.Sprintf("-run-log %s: %v", inputs.RunLogPath, readErr))
 		}
 		last, found = record, ok
 	}
 	return execution.ResolveFromReceipts(store, runKey, last, found)
-}
-
-// failingLifecycleLookup is a LifecycleLookup that cannot read anything. It
-// exists so a broken state file becomes a reported lookup failure instead of a
-// silent "not applied".
-type failingLifecycleLookup struct {
-	reason string
-}
-
-func (f failingLifecycleLookup) Attempt(string) (command.Attempt, bool) {
-	return command.Attempt{}, false
 }

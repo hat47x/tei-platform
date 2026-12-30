@@ -429,6 +429,20 @@ func requiredFacet(attribute semantic.Attribute, input ContractField, key bool) 
 	return facet
 }
 
+// requiredValueSources reports whether the required sources ask for a value
+// that cannot be empty. "operation-input" asks for the request item itself and
+// is stated by the API's required array; a create input the operation alone
+// names may still be sent empty (date and number as NULL, text as empty text).
+// Only the attribute's own requirement and the business key require a value.
+func requiredValueSources(sources []string) bool {
+	for _, source := range sources {
+		if source == "attribute" || source == "business-key" {
+			return true
+		}
+	}
+	return false
+}
+
 // editableFacet states whether the operation may write the attribute's stored
 // value, from the write basis of each kind (ADR-0051 §2.5):
 //
@@ -656,12 +670,13 @@ func attributeContractFacets(contract OperationContract) map[core.CanonicalID]At
 }
 
 // readOnlyForFacet renders the facet for a form control. A read operation's key is
-// typed by the caller even though the operation writes nothing, so "not writable"
-// is not the same as "the control refuses input". Every other operation shows a
-// control as read-only exactly when the contract states the attribute is not
-// writable by it.
+// typed by the caller even though the operation writes nothing, and a create
+// takes the first value of a required immutable attribute even though no later
+// update may change it. "Not writable" is not the same as "the control refuses
+// input". Every other operation shows a control as read-only exactly when the
+// contract states the attribute is not writable by it.
 func readOnlyForFacet(facet AttributeOperationContract, kind string) bool {
-	if kind == "read" {
+	if kind == "read" || kind == "create" {
 		return false
 	}
 	return !facet.Editable.Editable

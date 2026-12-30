@@ -119,7 +119,7 @@ func TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL(t *testing.T) {
 	if text := observed[0].Attributes["sales.order_line.quantity"]; text != "2.500" {
 		t.Fatalf("numeric(12,3) 2.5 arrived as %q", text)
 	}
-	expectedDates := []string{"2026-04-01T00:00:00Z", "", "2026-04-03T00:00:00Z"}
+	expectedDates := []string{"2026-04-01", "", "2026-04-03"}
 	for i, want := range expectedDates {
 		value, held := observed[i].Attributes["sales.order_line.shipped_on"]
 		if want == "" {
@@ -128,8 +128,7 @@ func TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL(t *testing.T) {
 			}
 			continue
 		}
-		day, ok := value.(time.Time)
-		if !held || !ok || day.Format(time.RFC3339) != want {
+		if !held || value != any(want) {
 			t.Fatalf("row %d shipped_on=%#v, want %s", i, value, want)
 		}
 	}
@@ -227,8 +226,8 @@ func readPostgresMembers(t *testing.T, executor sqlquery.Executor, queryName, de
 func TestDatesAndEmptyValuesAreReadFromPostgreSQL(t *testing.T) {
 	db := openValidationReadPostgres(t)
 	// The session zone is set away from UTC on purpose: a date must stay the
-	// day that was stored, whatever zone the connection is in. The driver
-	// hands a date over as midnight UTC.
+	// day that was stored, whatever zone the connection is in. The runner
+	// hands a date column over as its YYYY-MM-DD text.
 	if _, err := db.Exec("set time zone 'Asia/Tokyo'"); err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +236,7 @@ func TestDatesAndEmptyValuesAreReadFromPostgreSQL(t *testing.T) {
 
 	d1, raw := readPostgresMembers(t, executor, "members", "D1", validationeval.CoverageComplete)
 	first := raw.Rows[0].Attributes
-	if day, isTime := first[startsOn].(time.Time); !isTime || day.Format(time.RFC3339) != "2026-04-01T00:00:00Z" {
+	if first[startsOn] != any("2026-04-01") {
 		t.Fatalf("a date column arrived as %T %v", first[startsOn], first[startsOn])
 	}
 	if kind := fmt.Sprintf("%T %T %T", first[seatID], first[allocation], first[personID]); kind != "int64 string string" {
@@ -284,7 +283,7 @@ func TestDatesAndEmptyValuesAreReadFromPostgreSQL(t *testing.T) {
 
 	// A timestamptz where a calendar date is declared. The driver hands a
 	// timestamptz over in the zone of this process, whatever the zone of the
-	// session, and a date as midnight UTC. The stored moment 2026-03-31
+	// session, and the runner leaves it as that moment. The stored moment 2026-03-31
 	// 15:00 UTC is therefore a midnight on a machine nine hours ahead and a
 	// time of day on a machine in UTC: the reader takes the first as
 	// 2026-04-01 and refuses the second. The same row, two answers. The

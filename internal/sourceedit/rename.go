@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 
+	"tei/core/identity"
 	"tei/internal/sourceindex"
 )
 
@@ -33,6 +34,12 @@ type RenameOccurrence struct {
 	// Role says what this occurrence is: the subject's own declaration, or a
 	// place that reads it.
 	Role sourceindex.Role `json:"role"`
+	// Replacement is the exact bytes that take the place of Text. A declaration
+	// is rewritten to the author's new spelling; a usage names the subject by its
+	// qualified identity, so it keeps its qualifier and only its last segment
+	// becomes the identity form of the new name. Writing the bare new name into a
+	// usage would break the Source, so the apply uses this field and nothing else.
+	Replacement string `json:"replacement"`
 }
 
 // RenamePlan is the set of places one logical identifier appears in.
@@ -50,6 +57,10 @@ type RenamePlan struct {
 	Declared string `json:"declared"`
 	// To is the identifier the plan proposes. It is not applied anywhere.
 	To string `json:"to"`
+	// NewID is the qualified identity the subject has after the rename. It is
+	// what every usage will read, and what a check of the applied Source looks
+	// the subject up by.
+	NewID string `json:"newId"`
 	// Occurrences lists every place the identifier is written, ordered by
 	// artifact path and then by byte offset.
 	Occurrences []RenameOccurrence `json:"occurrences"`
@@ -216,6 +227,43 @@ func PlanRename(input RenamePlanInput, subject sourceindex.Subject, to string) (
 		}
 	}
 
+	// A usage is written as the qualified identity, so its new spelling is the
+	// same qualifier with the identity segment of the new name. The identity form
+	// comes from the one derivation the parser uses; the plan refuses when the
+	// declaration's own spelling does not derive the old segment, because then
+	// the rule that links the written name to the identity is not known.
+	//
+	// A subject whose declaration is itself written qualified has one spelling
+	// everywhere, so the new name is that spelling in every place.
+	replacementID := to
+	if strings.Contains(declared, ".") {
+		// The new name is the whole qualified spelling, so it must keep the
+		// subject's namespace and add no level: a bare `x2` would leave a usage
+		// that names nothing, and a deeper path changes where the subject lives.
+		dot := strings.LastIndex(subject.ID, ".")
+		if dot < 0 || !strings.HasPrefix(to, subject.ID[:dot+1]) || strings.Contains(to[dot+1:], ".") {
+			return RenamePlan{}, fmt.Errorf(
+				"%s is written qualified, so the new identifier must be written %s<name> (got %q)",
+				subject.ID, subject.ID[:max(dot, 0)+1], to,
+			)
+		}
+		// It is written as is in every place, so it must already be an identity.
+		if _, err := identity.ParseCanonicalID(to); err != nil {
+			return RenamePlan{}, fmt.Errorf("the new identifier cannot name %s: %w", subject.ID, err)
+		}
+	} else {
+		var err error
+		if replacementID, err = renamedIdentity(subject.ID, declared, to); err != nil {
+			return RenamePlan{}, err
+		}
+	}
+	for index := range occurrences {
+		occurrences[index].Replacement = replacementID
+		if occurrences[index].Role == sourceindex.RoleDefinition && !strings.Contains(declared, ".") {
+			occurrences[index].Replacement = to
+		}
+	}
+
 	// The new name must not already name a different subject. Two subjects
 	// with one identity would make the meaning ambiguous.
 	//
@@ -241,6 +289,15 @@ func PlanRename(input RenamePlanInput, subject sourceindex.Subject, to string) (
 				to,
 				reference.Subject.Kind,
 				reference.Subject.ID,
+			)
+		}
+	}
+
+	for _, reference := range input.Index.References {
+		if reference.Subject.Kind == subject.Kind && reference.Subject != subject && reference.Subject.ID == replacementID {
+			return RenamePlan{}, fmt.Errorf(
+				"the new identifier %q would give %s the identity %s, which another %s already has",
+				to, subject.ID, replacementID, subject.Kind,
 			)
 		}
 	}
@@ -281,6 +338,7 @@ func PlanRename(input RenamePlanInput, subject sourceindex.Subject, to string) (
 		From:            subject.ID,
 		Declared:        declared,
 		To:              to,
+		NewID:           replacementID,
 		Occurrences:     occurrences,
 		Artifacts:       artifacts,
 		Uncovered:       uncovered,
@@ -342,6 +400,30 @@ func findUncoveredOccurrences(
 		}
 	}
 	return uncovered
+}
+
+// renamedIdentity returns the qualified identity the subject has after the
+// rename: the same qualifier, with the identity segment of the new name.
+//
+// It fails closed. The segment of a name is derived (`orderedQty` is
+// `ordered_qty`), and the derivation is only trusted when the declaration the
+// plan reads from the bytes derives the segment the identity has today.
+func renamedIdentity(id, declared, to string) (string, error) {
+	dot := strings.LastIndex(id, ".")
+	segment, err := identity.SymbolToSegment(to)
+	if err != nil {
+		return "", fmt.Errorf("the new identifier %q cannot be an identity segment: %w", to, err)
+	}
+	if declared != id {
+		current, err := identity.SymbolToSegment(declared)
+		if err != nil || current != id[dot+1:] {
+			return "", fmt.Errorf(
+				"the declaration %q does not derive the segment %q of %s, so the usages cannot be renamed safely",
+				declared, id[dot+1:], id,
+			)
+		}
+	}
+	return id[:dot+1] + segment, nil
 }
 
 // localName returns the name a subject is written as at one place.

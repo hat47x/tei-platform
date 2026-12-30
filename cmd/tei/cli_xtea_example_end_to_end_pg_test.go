@@ -201,6 +201,101 @@ func TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck(t *testing
 		t.Fatalf("the rows TEI wrote are judged violated: %+v", result)
 	}
 
+	// The delete is refused as a whole while a payment restricts it, and reaches
+	// only the declared rows once it does not (#6058, #1129).
+	for _, command := range [][]string{
+		{"order_entry.order_create", "sales.create_order", "order_id=9002", "status=open", "order_date=2026-12-09"},
+		{"order_entry.line_create", "sales.create_line", "order_line_id=9102", "order_id=9002", "quantity=5"},
+		{"order_entry.payment_create", "sales.create_payment", "payment_id=9201", "order_id=9001"},
+	} {
+		args := []string{"view", "-workspace", workspace, "-application", "order_entry",
+			"-pattern", command[0], "-command", command[1], "-period-state", periodState,
+			"-execute", "-postgres-store", "-format", "json"}
+		for _, input := range command[2:] {
+			args = append(args, "-input", input)
+		}
+		if code, out := run(t, args...); code != 0 {
+			t.Fatalf("%s failed: code=%d out=%s", command[1], code, out)
+		}
+	}
+	// Every write statement on the three tables advances a sequence. A sequence
+	// is not rolled back, so an attempt that was undone is still counted.
+	exec("drop sequence if exists public.xtea_write_attempts")
+	exec("create sequence public.xtea_write_attempts")
+	exec(`create or replace function public.xtea_count_write() returns trigger language plpgsql as
+		$$ begin perform nextval('public.xtea_write_attempts'); return null; end $$`)
+	for _, table := range []string{"public.xtea_orders", "public.xtea_order_lines", "public.xtea_payments"} {
+		exec("create trigger count_write before insert or update or delete on " + table +
+			" for each statement execute function public.xtea_count_write()")
+	}
+	t.Cleanup(func() {
+		// Registered after the table cleanup, so this runs first and the triggers
+		// still depend on the function.
+		_, _ = db.ExecContext(context.Background(), "drop function if exists public.xtea_count_write() cascade")
+		_, _ = db.ExecContext(context.Background(), "drop sequence if exists public.xtea_write_attempts")
+	})
+	observe := func(t *testing.T) (rows string, attempts int) {
+		t.Helper()
+		if err := db.QueryRowContext(ctx, `select
+			coalesce((select string_agg(o::text, ' ' order by order_id) from public.xtea_orders o), '') || ' | ' ||
+			coalesce((select string_agg(l::text, ' ' order by order_line_id) from public.xtea_order_lines l), '') || ' | ' ||
+			coalesce((select string_agg(p::text, ' ' order by payment_id) from public.xtea_payments p), ''),
+			(select case when is_called then last_value else 0 end from public.xtea_write_attempts)`).Scan(&rows, &attempts); err != nil {
+			t.Fatalf("read the three tables: %v", err)
+		}
+		return rows, attempts
+	}
+	deleteOrder := func(orderID string, extra ...string) []string {
+		return append([]string{"view", "-workspace", workspace,
+			"-application", "order_entry", "-pattern", "order_entry.order_delete",
+			"-command", "sales.delete_order",
+			"-input", "order_id=" + orderID, "-input", "order_date=2026-12-09",
+			"-format", "json"}, extra...)
+	}
+	commit := []string{"-period-state", periodState, "-execute", "-postgres-store"}
+	for _, refusal := range []struct {
+		name     string
+		args     []string
+		code     int
+		says     []string
+		attempts bool
+	}{
+		{"checking the command without executing it", deleteOrder("9001"), 0, []string{"sales.delete_order"}, false},
+		{"an actor without the capability", deleteOrder("9001", append([]string{"-allow-capability", "sales.create_order"}, commit...)...),
+			1, []string{"COMMAND_UNAUTHORIZED"}, false},
+		{"a payment that restricts the delete", deleteOrder("9001", commit...), 1, []string{"payment_order"}, true},
+		{"an order that does not exist", deleteOrder("9999", commit...), 1, nil, true},
+	} {
+		t.Run("nothing is removed by "+refusal.name, func(t *testing.T) {
+			before, attemptsBefore := observe(t)
+			code, out := run(t, refusal.args...)
+			after, attemptsAfter := observe(t)
+			t.Logf("exit=%d write attempts=%d out=%s", code, attemptsAfter-attemptsBefore, out)
+			if code != refusal.code {
+				t.Errorf("exit=%d, want %d", code, refusal.code)
+			}
+			for _, want := range refusal.says {
+				if !strings.Contains(out, want) {
+					t.Errorf("the answer does not contain %q", want)
+				}
+			}
+			if after != before {
+				t.Errorf("rows changed\nbefore: %s\nafter:  %s", before, after)
+			}
+			if attempted := attemptsAfter > attemptsBefore; attempted != refusal.attempts {
+				t.Errorf("write attempted=%t, want %t", attempted, refusal.attempts)
+			}
+		})
+	}
+	code, out = run(t, "view", "-workspace", workspace,
+		"-application", "order_entry", "-pattern", "order_entry.payment_delete",
+		"-command", "sales.delete_payment",
+		"-input", "payment_id=9201", "-input", "order_id=9001",
+		"-execute", "-postgres-store", "-format", "json")
+	if code != 0 {
+		t.Fatalf("the payment delete failed: code=%d out=%s", code, out)
+	}
+
 	// on-delete enforced: deleting the order through TEI removes its line from
 	// the database.
 	code, out = run(t, "view", "-workspace", workspace,
@@ -221,6 +316,16 @@ func TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck(t *testing
 	}
 	if lines != 0 {
 		t.Fatalf("the cascade left %d line(s) behind; the policy is not enforced", lines)
+	}
+	var remaining string
+	if err := db.QueryRowContext(ctx, `select
+		(select string_agg(order_id::text, ',') from public.xtea_orders) || '/' ||
+		(select string_agg(order_line_id::text, ',') from public.xtea_order_lines) || '/' ||
+		(select count(*)::text from public.xtea_payments)`).Scan(&remaining); err != nil {
+		t.Fatalf("read what the delete left: %v", err)
+	}
+	if remaining != "9002/9102/0" {
+		t.Fatalf("remaining orders/lines/payments=%s, want only the other order and its line (9002/9102/0)", remaining)
 	}
 
 	result = readRows(t)

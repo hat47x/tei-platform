@@ -55,7 +55,15 @@ func (p *Parser) parseContractQuerySignature(name string) (database.QueryContrac
 			if err != nil {
 				return queryContract, p.errAt(typeTok, err.Error())
 			}
-			queryContract.Inputs = append(queryContract.Inputs, database.QueryInput{Name: inputName, Type: typeRef})
+			input := database.QueryInput{Name: inputName, Type: typeRef}
+			// `optional` after the type marks an input the caller may leave out,
+			// spelled as on an application Query. It says nothing about how a
+			// provider's SQL tests for the omitted value.
+			if marker, err := p.peek(); err == nil && marker.Kind == TokenIdent && marker.Text == "optional" {
+				_, _ = p.next()
+				input.Nullable = true
+			}
+			queryContract.Inputs = append(queryContract.Inputs, input)
 
 		case "result":
 			if hasResult {

@@ -7,10 +7,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"io"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 
 	"tei/internal/application"
 	apprelease "tei/internal/application/release"
@@ -105,6 +106,16 @@ func main() {
 		}
 		return
 	}
+	if command == "relation-query" {
+		code, err := runRelationQueryCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "model" {
 		code, err := runModelCommand(os.Args[2:], os.Stdout)
 		if err != nil {
@@ -147,6 +158,16 @@ func main() {
 	}
 	if command == "self-build" {
 		code, err := runSelfBuildCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "dsl" {
+		code, err := runDslCommand(os.Args[2:], os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -516,7 +537,7 @@ func main() {
 	graphSemanticIntent := fs.String("intent", "", "graph -edit: file holding a JSON semantic intent to propose")
 	graphEditMode := fs.Bool("edit", false, "graph: answer an edit (needs -placement plus -layout-ops or -intent)")
 	providerName := fs.String("provider", "", "database provider")
-	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it; project-index: json or text")
+	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it; project-index: json or text; adoption-plan: json, or text for -aspect tables, relations and next-actions")
 	projectIndexTrace := fs.String("trace", "", "project-index: feature ID whose reading path is projected instead of the whole feature map")
 	migrationVersion := fs.String("version", "", "migration version/id")
 	applicationID := fs.String("application", "", "application canonical ID")
@@ -591,7 +612,7 @@ func main() {
 	var runPlanInputPairs pathList
 	fs.Var(&runPlanInputPairs, "input", "run-plan: name=value for one declared key; repeatable")
 	var runPlanOperationPairs pathList
-	fs.Var(&runPlanOperationPairs, "operation-input", "run-plan: with -execute, name=value for one operation input (the capability's input names); repeatable")
+	fs.Var(&runPlanOperationPairs, "operation-input", "run-plan: with -execute, name=value for one operation input (the capability's input names); an update or a delete in a real database also states what was read as expected:<attribute>=<value>, expected_null:<attribute>= or expected_version=<version>; repeatable")
 	runPlanID := fs.String("run-plan", "", "run-plan: the declared plan ID, or its short name")
 	runPlanBusinessDate := fs.String("business-date", "", "run-plan: derive the key values from this business date (YYYY-MM-DD) instead of -input")
 	runPlanTimeZone := fs.String("time-zone", "", "run-plan: IANA zone the business date is read in; required with -business-date")
@@ -647,8 +668,8 @@ func main() {
 	pluginInventoryDiagnose := fs.Bool("diagnose", false, "plugin-inventory: report only rows that carry a reason code")
 	pluginPlanTargetLock := fs.String("target-lock", "", "plugin-plan: target resolved plugin lock JSON (update)")
 	pluginPlanSourceIndex := fs.String("source-index", "", "plugin-plan: optional source-index file whose fingerprint binds the plan snapshot")
-	pluginPlanRecheckPath := fs.String("recheck-plan", "", "plugin-plan-recheck: the recorded plan JSON (the CLI output or its result) to recheck against the facts that hold now; -plan is the same path for this command")
-	pluginPackageVerifyPath := fs.String("package", "", "plugin-package-verify: exact SB-1 package bytes to verify; plugin-plan -action install: the verified package the plan would add")
+	pluginPlanRecheckPath := fs.String("recheck-plan", "", "plugin-plan-recheck: plan JSON to compare with the facts that hold now; -plan is the same path for this command")
+	pluginPackageVerifyPath := fs.String("package", "", "plugin-package-verify/plugin-package-adoption: exact SB-1 package bytes to verify")
 	materializeIntentPath := fs.String("build-intent", "", "plugin-package-materialize: BuildIntent JSON that names the plugin and its sources")
 	materializeCatalogPath := fs.String("build-catalog", "", "plugin-package-materialize: build catalog JSON; its directory is the source root")
 	materializeWrite := fs.Bool("write", true, "plugin-package-materialize: write -out; false is a dry run that still re-reads and verifies")
@@ -665,11 +686,11 @@ func main() {
 	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
 	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
-	pluginPackageSignaturePath := fs.String("signature", "", "plugin-package-verify/plugin-plan install/plugin-package-adoption: publisher signature sidecar JSON; empty means the signature is not checked and stays in notEstablished")
+	pluginPackageSignaturePath := fs.String("signature", "", "plugin-package-verify/plugin-package-adoption: publisher signature sidecar JSON; empty means the signature is not checked and stays in notEstablished")
 	var pluginTrustedKeys pathList
-	pluginTrustedKeysPath := fs.String("trusted-keys", "", "plugin-package-verify/plugin-plan install/plugin-package-adoption: trust-directory JSON the caller vouches for whole; repeatable -trusted-key and this file are both supply sources; requires -signature")
-	pluginRevocationsPath := fs.String("revocations", "", "plugin-package-verify/plugin-plan install/plugin-package-adoption: revocation list JSON of withdrawn keys; a signing key on the list refuses the signature; requires -signature")
-	fs.Var(&pluginTrustedKeys, "trusted-key", "plugin-package-verify/plugin-plan install/plugin-package-adoption: publisher=hexkey pairs the caller vouches for; repeatable; requires -signature")
+	pluginTrustedKeysPath := fs.String("trusted-keys", "", "plugin-package-verify/plugin-package-adoption: trust-directory JSON; repeatable -trusted-key and this file are both inputs; requires -signature")
+	pluginRevocationsPath := fs.String("revocations", "", "plugin-package-verify/plugin-package-adoption: revocation list JSON; a signing key on the list refuses the signature; requires -signature")
+	fs.Var(&pluginTrustedKeys, "trusted-key", "plugin-package-verify/plugin-package-adoption: publisher=hexkey pairs the caller vouches for; repeatable; requires -signature")
 	pluginPackageCurrentPath := fs.String("current", "", "plugin-package-switch: current SB-1 package bytes")
 	pluginPackageTargetPath := fs.String("target", "", "plugin-package-switch: target SB-1 package bytes")
 	catalogSearchCapabilityKind := fs.String("capability-kind", "", "plugin-catalog-search: match plugins declaring this capability kind")
@@ -684,7 +705,7 @@ func main() {
 	targetPluginLockPath := fs.String("target-plugin-lock", "", "plugin lock for a new recovery run; defaults to -plugin-lock")
 	runID := fs.String("run-id", "", "durable deployment run ID")
 	attemptPath := fs.String("attempt", "", "deployment executor result JSON")
-	actionID := fs.String("action", "", "durable deployment action ID; plugin-plan action: disable|remove|delete-data|convert-data|update|enable|install")
+	actionID := fs.String("action", "", "durable deployment action ID; plugin-plan action: disable|remove|delete-data|convert-data|update|enable")
 	reason := fs.String("reason", "", "operator reason")
 	recoveryStrategy := fs.String("strategy", "", "recovery strategy: retry|forward-fix|rollback|manual")
 	targetSolutionID := fs.String("target-solution", "", "recovery target solution release ID")
@@ -711,18 +732,28 @@ func main() {
 		return
 	}
 
-	// #7099: a flag the command does not accept must be reported as that, before
-	// any command-specific required-flag check runs. Nine commands return early
-	// (below) and never reached the envelope reporting further down, so `-bogus`
-	// came back as "requires -package" and the caller added the missing flag
-	// without learning the unknown one had been dropped. This block was already
-	// here, further down; it runs here too so the early-return commands see it.
-	if isResultEnvelopeCommand(command) && parseErr != nil {
-		code, writeErr := emitResult(os.Stdout, resultFailure(command, resultCodeInvalidArgument, parseErr), 2)
-		if writeErr != nil {
-			fmt.Fprintln(os.Stderr, writeErr)
+	// #7099/#8509: an argument the command does not accept is reported as that,
+	// before any command-specific required-flag check and before an early
+	// dispatch reads its inputs. The accepted-flag table
+	// (cli_flag_contract.go) is the one source of "which flags this command
+	// reads", so it is checked right after Parse for every command, not only
+	// for the commands that reach the shared guard further down: a command
+	// that dispatched early used to accept a recognized but unrelated flag and
+	// drop it, so `plugin-catalog-search -signature x` and `-out x` both exited
+	// 0 without reading the flag. The refusal is one answer for every command:
+	// INVALID_ARGUMENT naming the offending flag, exit 2 (#6961). Running it
+	// here also means an unreadable input file cannot hide the argument error.
+	//
+	// `validate -json` keeps its own parse-error answer further down
+	// (invalidJSONValidationParse); its JSON contract predates the envelope and
+	// must not change here.
+	if !jsonValidationRequested {
+		if parseErr == nil {
+			parseErr = validateSelectedReadOnlyFlags(fs, command)
 		}
-		os.Exit(code)
+		if parseErr != nil {
+			refuseArgumentError(command, parseErr)
+		}
 	}
 
 	// external-contract reads one external API document without loading a
@@ -1238,7 +1269,7 @@ func main() {
 		if recordedPlanPath == "" && len(planPaths) > 0 {
 			recordedPlanPath = planPaths[0]
 		}
-		code, err := pluginPlanRecheckJSON(os.Stdout, recordedPlanPath, *workspacePath, *worldPath, *pluginPackageVerifyPath, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, fs.NArg())
+		code, err := pluginPlanRecheckJSON(os.Stdout, recordedPlanPath, *workspacePath, *worldPath, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1248,7 +1279,7 @@ func main() {
 		return
 	}
 	if command == "plugin-plan" {
-		code, err := pluginPlanJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *actionID, *pluginInventoryID, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, *pluginPackageVerifyPath, *pluginPackageSignaturePath, pluginTrustedKeys, *pluginTrustedKeysPath, *pluginRevocationsPath, fs.NArg())
+		code, err := pluginPlanJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *actionID, *pluginInventoryID, *pluginLockPath, *pluginPlanTargetLock, *pluginPlanSourceIndex, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1667,7 +1698,7 @@ func main() {
 	// to a command that never reads -world. The command answers argument
 	// problems in its own result envelope (#6642).
 	if command == "adoption-plan" {
-		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, adoptionObservedPaths, *adoptionPreviousPath, *adoptionAspectFlag, *adoptionCandidateSetPath, fs.NArg())
+		code, err := adoptionPlan(os.Stdout, *workspacePath, adoptionObservedPaths, *adoptionPreviousPath, *adoptionAspectFlag, *adoptionCandidateSetPath, *desiredSchemaFormat, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1958,15 +1989,7 @@ func main() {
 			os.Exit(2)
 		}
 		dbid := canonicalOrExit("database", *databaseID)
-		db, ok := findDatabase(w, dbid)
-		if !ok {
-			fmt.Fprintln(os.Stderr, unknownDatabaseMessage(w, *databaseID))
-			os.Exit(2)
-		}
-		if db.Ownership != database.OwnershipManagedHere {
-			fmt.Fprintf(os.Stderr, "database %s is %s; TEI does not own its migration lifecycle\n", dbid, db.Ownership)
-			os.Exit(2)
-		}
+		managedDatabaseOrExit(w, dbid)
 		pid := environment.DatabaseProvider(*providerName)
 		if !pid.Known() || pid == environment.ProviderGeneric {
 			fmt.Fprintln(os.Stderr, unsupportedProviderMessage(string(pid)))
@@ -1988,6 +2011,23 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
+		diff, kept, err := migration.KeepUnmapped(diff, actual)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		for _, item := range kept {
+			fmt.Fprintf(os.Stderr, "kept %s: the database has it, no mapping names it, and TEI cannot tell who created it. To remove it, write the DROP in the version yourself\n", item)
+		}
+		for _, item := range diff.Undeclared {
+			reason := item.Reason
+			if slices.ContainsFunc(diff.Changes, func(change schemadiff.Change) bool {
+				return change.Kind == schemadiff.DropForeignKey && change.Table == item.Table && change.ForeignKey.Name == item.ObjectName
+			}) {
+				reason = "matching the mapping means dropping the foreign key, and that action goes with it. A mapping cannot state one"
+			}
+			fmt.Fprintf(os.Stderr, "not compared %s %s on %s (%s): the database has %q: %s\n", item.Kind, item.ObjectName, item.Table, strings.Join(item.Columns, ", "), item.ActualValue, reason)
+		}
 		// The version carries the observation the plan was made against, and
 		// the fingerprint comes from the one function the apply also uses: a
 		// plan's based-on and the apply's pre-run observation are only
@@ -1997,6 +2037,12 @@ func main() {
 		if fpErr != nil {
 			fmt.Fprintln(os.Stderr, fpErr)
 			os.Exit(2)
+		}
+		if pid == environment.ProviderPostgres {
+			if err := postgres.RefuseForeignKeyTypes(desired, diff); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
 		}
 		m, err := migration.Plan(*migrationVersion, dbid, basedOn, diff, pid)
 		if err != nil {
@@ -2073,11 +2119,32 @@ func main() {
 		}
 	case "migration-fingerprint":
 		validateOrExit(w)
-		if *databaseID == "" || *migrationVersion == "" {
-			fmt.Fprintln(os.Stderr, "-database and -version are required")
+		if *databaseID == "" || (*migrationVersion == "") == (*actualPath == "") {
+			fmt.Fprintln(os.Stderr, "-database and one of -version or -actual are required")
 			os.Exit(2)
 		}
 		dbid := canonicalOrExit("database", *databaseID)
+		if *actualPath != "" {
+			// The line a version written by hand needs to start from this
+			// observation; plan-migration writes the same one (ADR-0049, decision 3).
+			managedDatabaseOrExit(w, dbid)
+			var actual physical.SchemaSnapshot
+			if err := decodeJSONFile(*actualPath, &actual); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			if actual.Database != dbid {
+				fmt.Fprintf(os.Stderr, "the observation is of database %q, not %q; observe it with db-introspect -database %s\n", actual.Database, dbid, dbid)
+				os.Exit(2)
+			}
+			basedOn, err := migration.ObservationFingerprint(actual)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			fmt.Printf("based-on %q\n", basedOn)
+			return
+		}
 		m, ok := findMigration(w, dbid, *migrationVersion)
 		if !ok {
 			fmt.Fprintf(os.Stderr, "unknown migration %s for database %s\n", *migrationVersion, dbid)
@@ -2101,6 +2168,7 @@ func main() {
 			os.Exit(2)
 		}
 		dbid := canonicalOrExit("database", *databaseID)
+		managedDatabaseOrExit(w, dbid)
 		pid := environment.DatabaseProvider(*providerName)
 		if !pid.Known() || pid == environment.ProviderGeneric {
 			fmt.Fprintln(os.Stderr, unsupportedProviderMessage(string(pid)))
@@ -2612,11 +2680,6 @@ func main() {
 	case "index":
 		validateOrExit(w)
 		writeJSON(index.Build(w))
-	case "relation-query":
-		if err := runRelationQueryCommand(os.Args[2:], os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
 	default:
 		flag.Usage()
 		os.Exit(2)
@@ -2945,6 +3008,22 @@ func findSolutionRelease(w ir.World, id core.CanonicalID, version string) (relea
 	return releaseplan.Definition{}, false
 }
 
+// managedDatabaseOrExit stops a command that reads the difference between the
+// mapping and the database as a pending change. Only a managed-here database
+// has a desired schema: on any other, what the mapping omits belongs to the
+// database's owner and is not a removal.
+func managedDatabaseOrExit(w ir.World, id core.CanonicalID) {
+	db, ok := findDatabase(w, id)
+	if !ok {
+		fmt.Fprintln(os.Stderr, unknownDatabaseMessage(w, string(id)))
+		os.Exit(2)
+	}
+	if db.Ownership != database.OwnershipManagedHere {
+		fmt.Fprintf(os.Stderr, "database %s is %s; TEI does not own its migration lifecycle. Read how the mapping covers it with adoption-plan\n", id, db.Ownership)
+		os.Exit(2)
+	}
+}
+
 func findApplicationRelease(w ir.World, applicationID core.CanonicalID, version string) (apprelease.Definition, bool) {
 	for _, r := range w.ApplicationReleases {
 		if r.Application == applicationID && r.Version == version {
@@ -2997,7 +3076,7 @@ func upsertState(states []release.StateSnapshot, state release.StateSnapshot) []
 // part of a persistence mapping today, so the statements carry no numeric(p,s);
 // the definitions do not declare it and this must not guess it.
 func desiredSchemaSQL(snap physical.SchemaSnapshot, provider environment.DatabaseProvider) ([]string, error) {
-	diff, err := schemadiff.Compare(snap, physical.SchemaSnapshot{Database: snap.Database})
+	diff, err := migration.CompareApplicationSchema(snap, physical.SchemaSnapshot{Database: snap.Database}, provider)
 	if err != nil {
 		return nil, err
 	}

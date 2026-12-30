@@ -1,4 +1,6 @@
-# 適合性と切替に、信頼の段を置く（2026-12-12）
+# 適合性と切替に、信頼の段を置いた観測（2026-12-12）
+
+> Historical CLI evidence from before #7155 Plan v1. This report’s stated `plugin-plan -action install` admission boundary is retired. The raw Conformance and Switch observations remain valid for those separately versioned commands; this README is not current Plan guidance.
 
 - 対象: 設計 [PLUGIN_TRUST_IN_CONFORMANCE_2026-12-12.md](../../design/PLUGIN_TRUST_IN_CONFORMANCE_2026-12-12.md)（実装済み）
 - 位置づけ: **実CLIの観測**。前の証跡（[PLUGIN_TRUST_INTO_DECISION の証跡](../PLUGIN_TRUST_DECISION_2026-12-11/README.md)）は検査入口と決定の入口を通した。この証跡は、**総合判断の入口（適合性レポート）と切替**が同じ信頼材料を受け、署名の段が正直に出ることを通す

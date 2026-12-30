@@ -14,12 +14,16 @@ func TestLoadStandardComponentCompositionWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	if len(loaded.StandardComponents) != 2 || len(loaded.StandardBindings) != 2 {
-		t.Fatalf("components=%d bindings=%d", len(loaded.StandardComponents), len(loaded.StandardBindings))
+	components, bindings, err := workspace.ReadStandardDeclarations(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(components) != 2 || len(bindings) != 2 {
+		t.Fatalf("components=%d bindings=%d", len(components), len(bindings))
 	}
 	var organization standardcomponent.Component
 	var loginBinding standardcomponent.Binding
-	for _, component := range loaded.StandardComponents {
+	for _, component := range components {
 		if component.ID == "tei.std.organization" {
 			organization = component
 		}
@@ -30,7 +34,7 @@ func TestLoadStandardComponentCompositionWorkspace(t *testing.T) {
 	if organization.ItemGroups[1].Data != "org.assignment" {
 		t.Fatalf("assignment group data=%q", organization.ItemGroups[1].Data)
 	}
-	for _, binding := range loaded.StandardBindings {
+	for _, binding := range bindings {
 		if binding.Component == "tei.std.login" {
 			loginBinding = binding
 		}
@@ -45,7 +49,7 @@ func TestLoadStandardComponentCompositionWorkspace(t *testing.T) {
 		t.Fatalf("alias items=%d in %+v", aliases, loginBinding.Items)
 	}
 
-	report, err := standardcomponent.Resolve(loaded.World, loaded.StandardComponents, loaded.StandardBindings)
+	report, err := standardcomponent.Resolve(loaded.World, components, bindings)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}

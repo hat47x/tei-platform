@@ -79,7 +79,7 @@ function createForm(overrides = {}) {
     fields: [
       {name: "order_id", label: "orderId", type: "sales.order_id", control: "text", required: true, key: true},
       {name: "ordered_on", label: "orderedOn", type: "std.date", control: "date", required: true},
-      {name: "ordered_at", label: "orderedAt", type: "std.datetime", control: "datetime-local", required: true},
+      {name: "ordered_at", label: "orderedAt", type: "std.datetime", control: "text", required: true},
       {name: "total", label: "total", type: "std.money", control: "number", required: true},
       {name: "status", label: "status", type: "sales.order_status", control: "text", values: ["open", "closed"]},
     ],
@@ -100,7 +100,7 @@ function createForm(overrides = {}) {
 // as the wrong widget; the checks below report it, and this test says which set
 // the mapping was written for.
 test("control and role vocabularies are the ones the Go derivation emits", () => {
-  assert.deepEqual([...CONTROL_KINDS], ["text", "number", "date", "datetime-local", "time", "checkbox", "detail-set"]);
+  assert.deepEqual([...CONTROL_KINDS], ["text", "number", "date", "time", "checkbox", "detail-set"]);
   assert.deepEqual([...FIELD_ROLES], ["detail-set", "detail-digest"]);
   assert.deepEqual([...AUTONOMY_CLASSES], ["unattended", "attended", "human-gated"]);
   assert.ok(OPERATION_KINDS.includes("save_collection"));
@@ -386,7 +386,7 @@ test("form plan renders the contract's controls and flags", () => {
   assert.deepEqual(controls, {
     order_id: "text",
     ordered_on: "date",
-    ordered_at: "datetime-local",
+    ordered_at: "text",
     total: "number",
     status: "text",
   });
@@ -933,6 +933,75 @@ test("the flat field flags must agree with the facet the screen shows", () => {
   assert.equal(plan.ok, false);
   assert.ok(plan.problems.includes("FACET_VALUES_MISMATCH:status"));
   assert.ok(plan.problems.includes("FACET_REQUIRED_MISMATCH:status"));
+});
+
+test("a create flat required flag is the value requirement from the attribute and business-key sources", () => {
+  // operation-input asks for the request item (the API required array names
+  // every create input); the flat flag says whether the value may be empty.
+  const rows = [
+    {label: "operation input only", sources: ["operation-input"], facetRequired: true, flat: false, ok: true},
+    {label: "attribute required", sources: ["attribute", "operation-input"], facetRequired: true, flat: true, ok: true},
+    {label: "business key", sources: ["operation-input", "business-key"], facetRequired: true, flat: true, ok: true},
+    {label: "not required at all", sources: [], facetRequired: false, flat: false, ok: true},
+    {label: "flat claims a value is required", sources: ["operation-input"], facetRequired: true, flat: true, ok: false,
+      problem: "FACET_REQUIRED_MISMATCH:status"},
+    {label: "flat hides an attribute requirement", sources: ["attribute"], facetRequired: true, flat: false, ok: false,
+      problem: "FACET_REQUIRED_MISMATCH:status"},
+    {label: "facet flag disagrees with its own sources", sources: ["operation-input"], facetRequired: false, flat: false, ok: false,
+      problem: "FACET_REQUIRED_MISMATCH:status"},
+    {label: "source outside the closed set", sources: ["vendor"], facetRequired: true, flat: false, ok: false,
+      problem: "UNKNOWN_REQUIRED_SOURCE:status:vendor"},
+  ];
+  for (const row of rows) {
+    const facet = attributeFacet({required: {required: row.facetRequired, sources: row.sources}});
+    const form = createForm({
+      fields: [{name: "status", attribute: "sales.order.status", control: "text", required: row.flat, attributeContract: facet}],
+    });
+    const plan = planOperationForm(form);
+    assert.equal(plan.ok, row.ok, row.label + ": " + plan.problems);
+    if (row.problem) assert.ok(plan.problems.includes(row.problem), row.label + ": " + plan.problems);
+  }
+});
+
+test("a non-create form still requires the flat required flag to equal the facet flag", () => {
+  // The split between presence and value is the create form's rule only.
+  const facet = attributeFacet({required: {required: true, sources: ["operation-input"]}});
+  const form = createForm({
+    kind: "update",
+    operation: "order_entry.update.sales.order",
+    updateScope: {derived: true, attributes: ["sales.order.status"]},
+    fields: [{name: "status", attribute: "sales.order.status", control: "text", required: false, attributeContract: facet}],
+  });
+  const plan = planOperationForm(form);
+  assert.equal(plan.ok, false);
+  assert.ok(plan.problems.includes("FACET_REQUIRED_MISMATCH:status"), plan.problems);
+});
+
+test("the application screen plan carries the create required mismatch from its placed form", () => {
+  const facet = attributeFacet({required: {required: true, sources: ["operation-input"]}});
+  const form = createForm({
+    fields: [{name: "status", attribute: "sales.order.status", control: "text", required: true, attributeContract: facet}],
+  });
+  const screen = {
+    effect: "read-only", application: "app",
+    authorityLimits: ["screen-is-composed-from-operation-forms-only", "screen-is-not-execution-authority", "placement-does-not-create-an-operation"],
+    screens: [{target: "sales.order", kind: "maintenance", title: "Order", operations: [
+      {id: form.operation, kind: "create", form},
+    ]}],
+    navigation: [], unplaced: [],
+  };
+  const plan = planApplicationScreen(screen);
+  assert.equal(plan.ok, false);
+  assert.ok(plan.problems.includes(form.operation + ":FACET_REQUIRED_MISMATCH:status"), plan.problems);
+});
+
+test("a synthetic field without an attribute facet keeps its flat required flag", () => {
+  // detail_digest has no attribute identity; the create split must not demand
+  // a facet for it or weaken the existing required check.
+  const form = createForm({fields: [{name: "detail_digest", control: "text", required: true, readOnly: true, role: "detail-digest"}]});
+  const plan = planOperationForm(form);
+  assert.equal(plan.ok, true, plan.problems);
+  assert.equal(plan.readOnlyFields[0].required, true);
 });
 
 test("surface plan carries declared replacements and conflicts", () => {

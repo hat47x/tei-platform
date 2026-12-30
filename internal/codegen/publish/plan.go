@@ -78,7 +78,7 @@ func prepare(dir string, gen Generation, hostAware bool) (prepared, error) {
 	}
 
 	out := prepared{Current: current, Files: gen.Files, InputJSON: inputJSON, ManifestJSON: manifestJSON}
-	previous, _, exists, err := readPrevious(dir)
+	previous, _, exists, err := ReadPrevious(dir)
 	if err != nil {
 		// In a Host directory the absence of a generation manifest is the
 		// normal state: the Host had its own files before this placement. The

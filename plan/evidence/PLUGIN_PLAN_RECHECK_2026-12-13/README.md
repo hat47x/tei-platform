@@ -1,4 +1,6 @@
-# 計画の事実集合を、適用の前に照合する（2026-12-13）
+# 当時の計画snapshotを照合した観測（2026-12-13）
+
+> Historical CLI evidence from before #7155 Plan/Recheck v1. Rows 04/05 record the old install/incoming recheck contract, and all raw JSON remains unchanged as dated output. Current Recheck v1 versions the changed six-word report; it rejects v0 plan envelopes as unsupported.
 
 - 対象: 設計 [PLUGIN_PLAN_SNAPSHOT_RECHECK_2026-12-12.md](../../design/PLUGIN_PLAN_SNAPSHOT_RECHECK_2026-12-12.md)（実装済み）
 - 位置づけ: **実CLIの観測**。前の証跡（[PLUGIN_TRUST_DECISION_2026-12-11](../PLUGIN_TRUST_DECISION_2026-12-11/README.md)・[PLUGIN_TRUST_CONFORMANCE_2026-12-12](../PLUGIN_TRUST_CONFORMANCE_2026-12-12/README.md)）は信頼の材料を計画と総合判断へ通した。この証跡は、**計画が記録した事実集合が今も同じか**を答える入口を通す

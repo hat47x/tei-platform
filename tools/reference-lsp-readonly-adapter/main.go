@@ -422,6 +422,11 @@ func (s *server) handle(request rpcRequest) (*rpcResponse, []notification) {
 	default:
 		response.Error = &rpcError{Code: -32601, Message: "method not found: " + request.Method}
 	}
+	// A nil answer is a null result. Left out, the response has neither a result
+	// nor an error, and a real client rejects it.
+	if response.Error == nil && response.Result == nil {
+		response.Result = explicitNull{}
+	}
 	return response, nil
 }
 
@@ -874,7 +879,7 @@ func (s *server) documentSymbol(params json.RawMessage) (any, error) {
 	grouped := map[sourceindex.Subject]*entry{}
 	order := []sourceindex.Subject{}
 	for _, ref := range index.References {
-		if ref.ArtifactPath != rel {
+		if ref.ArtifactPath != rel || ref.Role == sourceindex.RoleUsage {
 			continue
 		}
 		existing, found := grouped[ref.Subject]

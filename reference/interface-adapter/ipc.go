@@ -51,38 +51,56 @@ func (s *IPCServer) Invocations() int {
 	return s.invoked
 }
 
-// IPCAdapter is the client side of the Desktop adapter.
+// IPCAdapter is the client side of the Desktop adapter. A frame does not name the
+// request it answers, so one connection carries one call at a time.
 type IPCAdapter struct {
 	Conn net.Conn
 }
 
-// Execute sends one typed request and reads the typed result.
+// Execute sends one typed request and reads the typed result. When the answer is
+// lost it returns the error together with a failure whose effect is unknown. It
+// then closes the connection, also after an answer that contradicts itself or the
+// request: a late answer, or the rest of a request sent in part, must not be read
+// as part of the next call.
 func (a IPCAdapter) Execute(request Request) (Result, error) {
-	if err := writeIPCFrame(a.Conn, request); err != nil {
-		return Result{}, err
+	frame, err := encodeIPCFrame(request)
+	if err != nil {
+		return notSent(err)
+	}
+	if _, err := a.Conn.Write(frame); err != nil {
+		_ = a.Conn.Close()
+		return answerLost(err.Error()), err
 	}
 	var result Result
 	if err := readIPCFrame(a.Conn, &result); err != nil {
-		return Result{}, err
+		_ = a.Conn.Close()
+		return answerLost(err.Error()), err
+	}
+	if !result.answers(request) {
+		_ = a.Conn.Close()
+		return answerLost("the peer sent no result for this request"), nil
 	}
 	return result, nil
 }
 
 func writeIPCFrame(w io.Writer, value any) error {
-	encoded, err := json.Marshal(value)
+	frame, err := encodeIPCFrame(value)
 	if err != nil {
 		return err
 	}
-	if len(encoded) > maxIPCFrame {
-		return fmt.Errorf("interface adapter: IPC frame is too large")
-	}
-	header := make([]byte, 4)
-	binary.BigEndian.PutUint32(header, uint32(len(encoded)))
-	if _, err := w.Write(header); err != nil {
-		return err
-	}
-	_, err = w.Write(encoded)
+	_, err = w.Write(frame)
 	return err
+}
+
+func encodeIPCFrame(value any) ([]byte, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	if len(encoded) > maxIPCFrame {
+		return nil, fmt.Errorf("interface adapter: IPC frame is too large")
+	}
+	return append(binary.BigEndian.AppendUint32(nil, uint32(len(encoded))), encoded...), nil
 }
 
 func readIPCFrame(r io.Reader, value any) error {

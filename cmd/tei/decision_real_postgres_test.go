@@ -165,8 +165,9 @@ type decisionViewReport struct {
 			File      string `json:"file"`
 			HitPolicy string `json:"hitPolicy"`
 			Inputs    []struct {
-				Name string `json:"name"`
-				Item string `json:"item"`
+				Name        string   `json:"name"`
+				Item        string   `json:"item"`
+				DerivedFrom []string `json:"derivedFrom"`
 			} `json:"inputs"`
 		} `json:"decisionTables"`
 		DecisionPerRow map[string]map[string]struct {
@@ -176,6 +177,11 @@ type decisionViewReport struct {
 			Rows    []int    `json:"rows"`
 			Missing []string `json:"missing"`
 			Unread  []string `json:"unread"`
+			Derived []struct {
+				Input     string `json:"input"`
+				Value     string `json:"value"`
+				Undecided string `json:"undecided"`
+			} `json:"derived"`
 		} `json:"decisionPerRow"`
 		DecisionNotApplied []struct {
 			Operator string `json:"operator"`

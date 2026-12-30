@@ -1,4 +1,6 @@
-# 計画の事実集合を、適用の前に照合する（2026-12-12）
+# 計画の事実集合を、現在の宣言と照合する（2026-12-12、v0 proposal）
+
+> **当時のv0出力の設計記録です。** #7155 PR2では `install` と incoming snapshot/trustをPlanから除き、未実在SettingsVersionも除去しました。実装されたRecheck v1は6語（declaration/source fingerprint/source provenance/plugin lock/target lock/permission）の比較で、`tei.cli.plugin-plan-recheck/v1` と `tei.operations.plugin-plan-recheck/v1` を出します。v0とv1の保存planを相互移行する互換shimはありません。歴史的実測rawは変更しません。
 
 Issue: [#2550](https://github.com/hat47x/tei-platform/issues/2550)・[#2553](https://github.com/hat47x/tei-platform/issues/2553)・[#4377](https://github.com/hat47x/tei-platform/issues/4377)
 

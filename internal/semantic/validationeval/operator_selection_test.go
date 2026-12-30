@@ -461,6 +461,18 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "no cutoff input", values: cutoffValues("2026-04-01", ""), wantErr: true},
 			{name: "text is not a day", values: map[string]semantic.OperatorValue{"value": {Text: textValue("2026-04-01")}, "cutoff": {Text: textValue("2026-04-02")}}, wantErr: true},
 		},
+		"tei.text.blank": {
+			{name: "empty text", values: map[string]semantic.OperatorValue{"value": {Text: textValue("")}}, want: true},
+			{name: "fixed-length padding", values: map[string]semantic.OperatorValue{"value": {Text: textValue("       ")}}, want: true},
+			{name: "a value", values: map[string]semantic.OperatorValue{"value": {Text: textValue("P000001")}}},
+			{name: "a padded value", values: map[string]semantic.OperatorValue{"value": {Text: textValue(" P1    ")}}},
+			{name: "tab", values: map[string]semantic.OperatorValue{"value": {Text: textValue("\t")}}},
+			{name: "newline", values: map[string]semantic.OperatorValue{"value": {Text: textValue("\n")}}},
+			{name: "carriage return", values: map[string]semantic.OperatorValue{"value": {Text: textValue("\r")}}},
+			{name: "no-break space", values: map[string]semantic.OperatorValue{"value": {Text: textValue("\u00a0")}}},
+			{name: "full-width space", values: map[string]semantic.OperatorValue{"value": {Text: textValue("\u3000")}}},
+			{name: "no text", values: map[string]semantic.OperatorValue{}, wantErr: true},
+		},
 		"tei.text.non-empty": {
 			{name: "empty text", values: map[string]semantic.OperatorValue{"value": {Text: textValue("")}}},
 			{name: "space is a character", values: map[string]semantic.OperatorValue{"value": {Text: textValue(" ")}}, want: true},

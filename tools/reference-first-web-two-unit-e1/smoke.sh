@@ -90,12 +90,12 @@ cmp "$temp/proxied-manifest.json" "$temp/api-manifest.json"
 # HTTP host. Credentials are synthetic fixture inputs, never written to the
 # measurement, browser asset, or logs by this runner.
 form_body='loginId=legacy-order-editor&credential=editor-secret&from=2026-09-18T08%3A30%3A00Z&row=0'
-direct_status="$(curl --noproxy '*' -sS --max-time 10 -o "$temp/direct.html" -w '%{http_code}' \
+direct_status="$(curl --noproxy '*' -sS --location --max-redirs 1 --max-time 10 -o "$temp/direct.html" -w '%{http_code}' \
   -H 'Content-Type: application/x-www-form-urlencoded' \
-  -X POST --data "$form_body" "http://127.0.0.1:$api_port/custom-submit")"
-browser_status="$(curl --noproxy '*' -sS --max-time 10 -o "$temp/browser-post.html" -w '%{http_code}' \
+  --data "$form_body" "http://127.0.0.1:$api_port/custom-submit")"
+browser_status="$(curl --noproxy '*' -sS --location --max-redirs 1 --max-time 10 -o "$temp/browser-post.html" -w '%{http_code}' \
   -H "Origin: $browser" -H 'Content-Type: application/x-www-form-urlencoded' \
-  -X POST --data "$form_body" "$browser/custom-submit")"
+  --data "$form_body" "$browser/custom-submit")"
 [[ "$direct_status" == "$browser_status" ]] ||
   { echo "Browser and API form responses have different HTTP statuses" >&2; exit 1; }
 cmp "$temp/direct.html" "$temp/browser-post.html"

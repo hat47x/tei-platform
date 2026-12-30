@@ -84,7 +84,7 @@ func TestSaveMessageTextRefusesAFixedColumn(t *testing.T) {
 	}
 }
 
-// Approval flips the review state, so internal/messageresolve substitutes the
+// Approval flips the review state, so tools/reference-first-web-target/messageresolve substitutes the
 // operator's text for the design's.
 func TestApproveMessageTextFlipsTheReviewState(t *testing.T) {
 	store := &messageMemoryStore{texts: map[string]string{}, approved: map[string]bool{}}

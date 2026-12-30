@@ -118,16 +118,8 @@ func observeForIntrospect(ctx context.Context, providerName, dsn string) (enviro
 	if strings.TrimSpace(dsn) == "" {
 		return "", physical.SchemaSnapshot{}, errors.New("database DSN is required")
 	}
-	switch pid {
-	case environment.ProviderPostgres:
-		snapshot, err := introspectPostgres(ctx, dsn)
-		return pid, snapshot, err
-	case environment.ProviderSQLite:
-		snapshot, err := introspectSQLite(ctx, dsn)
-		return pid, snapshot, err
-	default:
-		return "", physical.SchemaSnapshot{}, fmt.Errorf("introspection is not implemented for provider %q", pid)
-	}
+	snapshot, err := introspectFor(ctx, pid, dsn, "")
+	return pid, snapshot, err
 }
 
 // writeIndentedJSON writes one JSON document the way the other CLI commands

@@ -156,6 +156,19 @@ func (p *Parser) ParseApplication() (application.Application, error) {
 				return a, err
 			}
 			a.PackageBindings = append(a.PackageBindings, application.PackageBinding{ID: packageID, Version: versionTok.Text})
+		case "time-zone":
+			_, _ = p.next()
+			if a.TimeZone != "" {
+				return a, p.errAt(t, "time-zone is declared more than once")
+			}
+			zoneTok, err := p.expect(TokenIdent)
+			if err != nil {
+				return a, err
+			}
+			if _, err := application.LoadTimeZone(zoneTok.Text); err != nil {
+				return a, p.errAt(zoneTok, err.Error())
+			}
+			a.TimeZone = zoneTok.Text
 		default:
 			// A pattern kind is the most likely reason someone writes a stray
 			// block here. Naming the placement is the difference between "this
@@ -170,7 +183,7 @@ func (p *Parser) ParseApplication() (application.Application, error) {
 			if misplaced := p.misplacedDeclaration(t, "in the application body"); misplaced != nil {
 				return a, misplaced
 			}
-			return a, p.errAt(t, "expected database, uses, or binds")
+			return a, p.errAt(t, "expected database, uses, binds, or time-zone")
 		}
 	}
 	return a, p.expectEOF()
@@ -1866,6 +1879,20 @@ func (p *Parser) ParsePersistence() (persistence.Mapping, error) {
 				return m, p.errAt(a, err.Error())
 			}
 			m.PrimaryKey = append(m.PrimaryKey, attr)
+		case "version":
+			_, _ = p.next()
+			a, err := p.expect(TokenIdent)
+			if err != nil {
+				return m, err
+			}
+			attr, err := core.ParseCanonicalID(a.Text)
+			if err != nil {
+				return m, p.errAt(a, err.Error())
+			}
+			if m.VersionAttribute != "" {
+				return m, p.errAt(a, "persistence mapping declares more than one version attribute")
+			}
+			m.VersionAttribute = attr
 		case "index", "unique-index":
 			unique := t.Text == "unique-index"
 			_, _ = p.next()
@@ -2019,7 +2046,7 @@ func (p *Parser) ParsePersistence() (persistence.Mapping, error) {
 			}
 			m.ForeignKeys = append(m.ForeignKeys, fk)
 		default:
-			return m, p.errAt(t, "expected database, semantic, table, column, primary-key, unique, index, unique-index, or foreign-key")
+			return m, p.errAt(t, "expected database, semantic, table, column, primary-key, version, unique, index, unique-index, or foreign-key")
 		}
 	}
 	return m, p.expectEOF()
@@ -2911,7 +2938,7 @@ func blockOnlyEntryHint(text string) string {
 		return "environment staging { ... ; bind <application>.<alias> -> <database-instance> }"
 	case "resource", "grant", "lease-policy", "deployment-executor", "observation-provider", "evidence-provider", "feature":
 		return "environment staging { ... ; " + text + " ... }"
-	case "column", "primary-key", "index":
+	case "column", "primary-key", "version", "index":
 		return "persist <database>.<id> { ... ; " + text + " ... }"
 	}
 	return ""

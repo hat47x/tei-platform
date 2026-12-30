@@ -1137,6 +1137,24 @@ func BuiltinImplementations() []NamedImplementation {
 			},
 		},
 		{
+			// tei.text.blank decides "the text holds nothing but blanks": the
+			// empty text, or U+0020 only, which is what a fixed-length column
+			// pads with. Tab, newline and the full-width space are characters
+			// somebody wrote, so they are not blanks here. It is not presence:
+			// a record that holds no value is read as `empty` only when the
+			// declaration states `absent as empty` (decision section 8.7).
+			ID:          "tei.text.blank",
+			Input:       semantic.OperatorInputText,
+			AbsentValue: absentEmptyText,
+			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
+				value := values["value"]
+				if value.Kind() != semantic.OperatorInputText {
+					return false, fmt.Errorf("blank requires a text input named value")
+				}
+				return strings.Trim(*value.Text, " ") == "", nil
+			},
+		},
+		{
 			ID:    "tei.text.non-empty",
 			Input: semantic.OperatorInputText,
 			Values: func(values map[string]semantic.OperatorValue) (bool, error) {

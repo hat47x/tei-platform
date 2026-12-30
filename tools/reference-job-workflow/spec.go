@@ -3,9 +3,11 @@
 //
 // It adds no second type system, second workflow semantics or second scheduler
 // to the product: a job definition only names existing steps (the deterministic
-// ETL slice, an operating-system command, or the tei CLI), the order between
-// them, and when the run is due. The run records what it actually observed and
-// never promotes an exit code to a business result.
+// ETL slice, an operating-system command, or the tei CLI), their dependencies,
+// and when the run is due. The runner executes dependency-ready steps serially
+// by default; an explicit bounded parallelism limit is an opt-in reference
+// feature. The run records what it actually observed and never promotes an exit
+// code to a business result.
 package jobflow
 
 import (
@@ -48,6 +50,11 @@ const (
 	// Worker and has no accepted-result path on the Control Plane's startup
 	// route.
 	KindEKI = "eki"
+	// KindFanout runs one command once per declared item. The item set is data,
+	// not a second DSL: each item object supplies extra argv and reaches the
+	// program as JOBFLOW_ITEM_JSON. One step's per-item results are aggregated;
+	// they are not promoted to a business result.
+	KindFanout = "fanout"
 )
 
 // Schedule kinds.
@@ -70,6 +77,7 @@ const (
 const (
 	PlaceholderRunKey       = "{{runKey}}"
 	PlaceholderRunDir       = "{{runDir}}"
+	PlaceholderArtifactDir  = "{{artifactDir}}"
 	PlaceholderBaseDir      = "{{baseDir}}"
 	PlaceholderStepID       = "{{stepID}}"
 	PlaceholderAttempt      = "{{attempt}}"
@@ -80,6 +88,7 @@ const (
 var placeholders = []string{
 	PlaceholderRunKey,
 	PlaceholderRunDir,
+	PlaceholderArtifactDir,
 	PlaceholderBaseDir,
 	PlaceholderStepID,
 	PlaceholderAttempt,
@@ -173,6 +182,14 @@ type Step struct {
 	// kind "eki".
 	EKI *EKIStep `json:"eki,omitempty"`
 
+	// Fan-out fields. ItemsFile is a JSON array of objects; each object's
+	// "args" array is appended to the step's argv and the whole object is
+	// passed to the program as JOBFLOW_ITEM_JSON. ItemsParallel bounds the
+	// number of items run at once inside this step (0 means the run's
+	// maxParallel, or 1 when that is serial).
+	ItemsFile     string `json:"itemsFile,omitempty"`
+	ItemsParallel int    `json:"itemsParallel,omitempty"`
+
 	// Outputs are the files this step is expected to produce. A declared
 	// output that is missing, or whose digest changes between the step and the
 	// verification, is a problem the verifier names.
@@ -215,11 +232,14 @@ type EKIObserveSpec struct {
 	Interval string `json:"interval,omitempty"`
 }
 
-// Limits bounds a run. The values are advisory unless the runner enforces
-// them; `design` reports which ones it will enforce.
+// Limits are enforced run bounds and design reports which ones are declared.
 type Limits struct {
 	MaxSteps    int    `json:"maxSteps,omitempty"`
 	MaxDuration string `json:"maxDuration,omitempty"`
+	// MaxParallel bounds the number of independent steps in one dependency
+	// level. Zero preserves serial execution; values above 1 opt into parallel
+	// execution in this reference runner only.
+	MaxParallel int `json:"maxParallel,omitempty"`
 }
 
 // LoadSpec reads one definition. It refuses trailing content, unknown fields
@@ -276,6 +296,9 @@ func (s Spec) Validate() error {
 	}
 	if s.Limits.MaxSteps < 0 {
 		return fmt.Errorf("limits.maxSteps is negative")
+	}
+	if s.Limits.MaxParallel < 0 || s.Limits.MaxParallel > 32 {
+		return fmt.Errorf("limits.maxParallel must be between 0 (serial) and 32")
 	}
 	if s.Limits.MaxDuration != "" {
 		if _, err := time.ParseDuration(s.Limits.MaxDuration); err != nil {
@@ -419,6 +442,34 @@ func (s *Step) validate() error {
 				return fmt.Errorf("step %q timeout: %w", s.ID, err)
 			}
 		}
+	case KindFanout:
+		if s.Program == "" {
+			return fmt.Errorf("step %q (fanout) requires program", s.ID)
+		}
+		if s.ItemsFile == "" {
+			return fmt.Errorf("step %q (fanout) requires itemsFile: the item set is data the step declares", s.ID)
+		}
+		if s.Shell {
+			return fmt.Errorf("step %q (fanout) does not take shell: each item runs as one argument vector", s.ID)
+		}
+		if len(s.Outputs) != 0 {
+			return fmt.Errorf("step %q (fanout) does not take outputs: one declared path cannot identify which item wrote it; the runner records an aggregate items.json instead", s.ID)
+		}
+		if s.ItemsParallel < 0 || s.ItemsParallel > 32 {
+			return fmt.Errorf("step %q itemsParallel must be between 0 and 32", s.ID)
+		}
+		if s.Workspace != "" || s.Input != "" || s.Rates != "" || s.OutDir != "" || s.Expected != "" ||
+			s.RateBaseCurrency != "" || s.RateFiscalYear != 0 || s.RateMonth != 0 {
+			return fmt.Errorf("step %q (fanout) carries etl fields the kind does not use", s.ID)
+		}
+		if s.EKI != nil {
+			return fmt.Errorf("step %q (fanout) carries an eki block the kind does not use", s.ID)
+		}
+		if s.Timeout != "" {
+			if _, err := time.ParseDuration(s.Timeout); err != nil {
+				return fmt.Errorf("step %q timeout: %w", s.ID, err)
+			}
+		}
 	case KindEKI:
 		if s.EKI == nil {
 			return fmt.Errorf("step %q (eki) requires an eki block", s.ID)
@@ -469,12 +520,13 @@ func (s *Step) validate() error {
 			}
 		}
 	default:
-		return fmt.Errorf("step %q has kind %q, want %q, %q or %q", s.ID, s.Kind, KindETL, KindCommand, KindTEI)
+		return fmt.Errorf("step %q has kind %q, want %q, %q, %q or %q", s.ID, s.Kind, KindETL, KindCommand, KindTEI, KindEKI)
 	}
 	for name := range s.Env {
 		switch strings.ToUpper(name) {
 		case "JOBFLOW_RUN_KEY", "JOBFLOW_JOB_ID", "JOBFLOW_SPEC_REVISION", "JOBFLOW_SPEC_DIGEST",
-			"JOBFLOW_ATTEMPT", "JOBFLOW_RUN_DIR", "JOBFLOW_BUSINESS_DATE":
+			"JOBFLOW_ATTEMPT", "JOBFLOW_RUN_DIR", "JOBFLOW_BUSINESS_DATE",
+			"JOBFLOW_ITEM_INDEX", "JOBFLOW_ITEM_JSON":
 			return fmt.Errorf("step %q env %q would override a value the runner owns", s.ID, name)
 		}
 	}
@@ -521,6 +573,7 @@ func (s *Step) templatedFields() []templatedField {
 		{what: "program", values: map[string]string{"program": s.Program}},
 		{what: "dir", values: map[string]string{"dir": s.Dir}},
 		{what: "arguments and environment", values: values},
+		{what: "itemsFile", values: map[string]string{"itemsFile": s.ItemsFile}},
 	}
 }
 
@@ -555,44 +608,60 @@ func checkTemplate(what, value string) error {
 	}
 }
 
-// Order returns the step order and levels of the dependency graph. Ties are
-// broken by declaration order, so two runs of the same definition produce the
-// same order instead of depending on a map iteration.
+// Order returns a stable topological order and dependency levels. A level is
+// the longest-path depth of a step, so every consumer is scheduled after all of
+// its prerequisites. Declaration order breaks ties within each level.
 func (s Spec) Order() ([]string, [][]string, error) {
-	index := make(map[string]int, len(s.Steps))
-	for i, step := range s.Steps {
-		index[step.ID] = i
-	}
 	remaining := make(map[string]int, len(s.Steps))
+	children := make(map[string][]string, len(s.Steps))
 	for _, step := range s.Steps {
 		remaining[step.ID] = len(step.DependsOn)
+		for _, dep := range step.DependsOn {
+			children[dep] = append(children[dep], step.ID)
+		}
 	}
-	order := make([]string, 0, len(s.Steps))
-	var levels [][]string
-	placed := make(map[string]bool, len(s.Steps))
-	for len(order) < len(s.Steps) {
-		var ready []string
-		for _, step := range s.Steps {
-			if placed[step.ID] || remaining[step.ID] != 0 {
-				continue
-			}
+	depth := make(map[string]int, len(s.Steps))
+	processed := make(map[string]bool, len(s.Steps))
+	var ready []string
+	for _, step := range s.Steps {
+		if remaining[step.ID] == 0 {
 			ready = append(ready, step.ID)
 		}
-		if len(ready) == 0 {
-			return nil, nil, fmt.Errorf("the dependency graph has a cycle among the remaining steps")
+	}
+	for len(ready) > 0 {
+		level := append([]string(nil), ready...)
+		for _, id := range level {
+			processed[id] = true
 		}
-		levels = append(levels, ready)
-		for _, id := range ready {
-			placed[id] = true
-			order = append(order, id)
-		}
-		for _, step := range s.Steps {
-			for _, dep := range step.DependsOn {
-				if placed[dep] {
-					remaining[step.ID]--
+		for _, id := range level {
+			for _, child := range children[id] {
+				remaining[child]--
+				if depth[child] < depth[id]+1 {
+					depth[child] = depth[id] + 1
 				}
 			}
 		}
+		var next []string
+		for _, step := range s.Steps {
+			if !processed[step.ID] && remaining[step.ID] == 0 {
+				next = append(next, step.ID)
+			}
+		}
+		ready = next
+	}
+	if len(processed) != len(s.Steps) {
+		return nil, nil, fmt.Errorf("the dependency graph has a cycle among the remaining steps")
+	}
+	levels := make([][]string, 0)
+	order := make([]string, 0, len(s.Steps))
+	for _, step := range s.Steps {
+		for len(levels) <= depth[step.ID] {
+			levels = append(levels, nil)
+		}
+		levels[depth[step.ID]] = append(levels[depth[step.ID]], step.ID)
+	}
+	for _, level := range levels {
+		order = append(order, level...)
 	}
 	return order, levels, nil
 }
@@ -621,6 +690,17 @@ func RawDigest(raw []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// artifactDirOf derives the run-scoped artifact directory from one attempt
+// directory. The directory is shared by every attempt of the same run key, so a
+// resumed attempt can address the outputs a carried step produced earlier.
+func artifactDirOf(runDir string) string {
+	clean := filepath.Clean(runDir)
+	if clean == "" || clean == "." {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(clean), "artifacts")
+}
+
 // Expand resolves the closed placeholder set for one step. A placeholder the
 // definition does not use is simply absent from the output; an unknown one was
 // already refused by Validate.
@@ -628,6 +708,7 @@ func (s Spec) Expand(value, runKey, runDir, baseDir, stepID string, attempt int,
 	replacer := strings.NewReplacer(
 		PlaceholderRunKey, runKey,
 		PlaceholderRunDir, filepath.Clean(runDir),
+		PlaceholderArtifactDir, artifactDirOf(runDir),
 		PlaceholderBaseDir, filepath.Clean(baseDir),
 		PlaceholderStepID, stepID,
 		PlaceholderAttempt, fmt.Sprint(attempt),
@@ -698,6 +779,10 @@ func (s Spec) Warnings() []string {
 		if step.Kind == KindCommand && step.Shell {
 			warnings = append(warnings,
 				fmt.Sprintf("step %q runs through a shell: quoting is the shell's, and the arguments are not auditable as a vector", step.ID))
+		}
+		if step.Kind == KindFanout {
+			warnings = append(warnings,
+				fmt.Sprintf("step %q runs one program per item from a data file: only the aggregate items.json is recorded as the step's observation, and per-item outputs outside the item directories are not verified", step.ID))
 		}
 	}
 	if s.Schedule != nil && s.Schedule.Kind != ScheduleManual && s.RunKey.Source != RunKeyBusinessDate {

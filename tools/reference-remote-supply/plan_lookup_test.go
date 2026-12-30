@@ -56,19 +56,20 @@ func planLookupBinding(t *testing.T, baseURL string) string {
 	return path
 }
 
-// unresolvedRunLog writes the run record of an earlier attempt whose only step
-// ended without saying whether its effect landed.
+// unresolvedRunLog records attempt 2, which only looked up an effect that
+// attempt 1 left unknown. The receiver fixture uses the sending attempt's key.
 func unresolvedRunLog(t *testing.T, keyValues []string) string {
 	t.Helper()
 	record := map[string]any{
-		"runKey":     runlog.RunKey("supply.answers", keyValues),
-		"planId":     "supply.answers",
-		"key":        keyValues,
-		"attempt":    1,
-		"fenceEpoch": 1,
-		"status":     "failed",
-		"steps":      []string{},
-		"unresolved": []string{"supply.answer.request"},
+		"runKey":             runlog.RunKey("supply.answers", keyValues),
+		"planId":             "supply.answers",
+		"key":                keyValues,
+		"attempt":            2,
+		"fenceEpoch":         2,
+		"status":             "blocked",
+		"steps":              []string{},
+		"unresolved":         []string{"supply.answer.request"},
+		"unresolvedAttempts": map[string]int{"supply.answer.request": 1},
 	}
 	encoded, err := json.Marshal(record)
 	if err != nil {
@@ -107,7 +108,7 @@ func runPlanAgainstReceiver(t *testing.T, binary, binding, runLog, observedMeans
 		"-lookup-binding", binding,
 		"-lookup-document", filepath.Join(exampleWorkspace(t), "published", "supply-answers.openapi.json"),
 		"-lookup-operation", "remote_supply.create.supply.inquiry",
-		"-lookup-key-template", "attempt-1/{operation}",
+		"-lookup-key-template", "attempt-{attempt}/{operation}",
 	}
 	if observedMeans != "" {
 		arguments = append(arguments, "-lookup-observed-means", observedMeans)

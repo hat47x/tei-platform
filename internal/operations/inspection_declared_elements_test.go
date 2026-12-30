@@ -48,6 +48,29 @@ func TestTheOlderSemanticKindsStayInspectable(t *testing.T) {
 	}
 }
 
+// TestAnOperatorContractIsInspectable pins the kind the comprehension surface
+// cites but the observation path used to refuse. An operator declares the inputs
+// a rule may bind after `is`; the Source Index carries its reference for a
+// Markdown authoring source, so before this kind was added a designer could read
+// the index and then get UNSUPPORTED_SUBJECT_KIND from `tei inspect` and
+// `tei source-index` for the same declaration — the same dead end #1130 closed
+// for periods, calendars, effect rules and run plans.
+func TestAnOperatorContractIsInspectable(t *testing.T) {
+	const kind = "semantic-operator"
+	if !operations.SupportedInspectionKind(kind) {
+		t.Errorf("%s is declared and indexed but inspect refuses it", kind)
+	}
+	listed := false
+	for _, advertised := range operations.InspectionSubjectKinds {
+		if advertised == kind {
+			listed = true
+		}
+	}
+	if !listed {
+		t.Errorf("%s is not advertised in InspectionSubjectKinds", kind)
+	}
+}
+
 // TestAnUndeclaredKindIsStillRefused keeps the set closed: widening it is not
 // the same as accepting anything.
 func TestAnUndeclaredKindIsStillRefused(t *testing.T) {

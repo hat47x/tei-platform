@@ -577,27 +577,25 @@ var (
 	}
 
 	pluginPlanRecheckCommandDecl = cliCommandDecl{
-		Name:            "plugin-plan-recheck",
-		Effect:          "read-only",
-		Required:        []string{"-plan", "-workspace or -world"},
-		Optional:        []string{"-package (a recorded install plan needs the same incoming package)", "-plugin-lock (a recorded plan made with a lock needs it)", "-target-lock", "-source-index", "-signature", "-trusted-key (repeatable; requires -signature)", "-trusted-keys <trust-directory JSON (requires -signature)>", "-revocations <revocation list JSON (requires -signature)>"},
-		Output:          "json; whether the facts a recorded plan was made from still hold, naming every field that moved; a movement is not a refusal, and applying stays a separate qualified operation",
-		SchemaVersion:   "tei.cli.plugin-plan-recheck/v0",
-		JSONContract:    "enveloped",
-		RepeatableFlags: []string{"-trusted-key"},
+		Name:          "plugin-plan-recheck",
+		Effect:        "read-only",
+		Required:      []string{"-plan", "-workspace or -world"},
+		Optional:      []string{"-plugin-lock (a plan made with this lock needs it)", "-target-lock (an update plan needs the same target lock)", "-source-index (when recorded provenance is source-index)"},
+		Output:        "json; whether the facts a recorded plan was made from still hold, naming every field that moved; a movement is not an error",
+		SchemaVersion: "tei.cli.plugin-plan-recheck/v1",
+		JSONContract:  "enveloped",
 	}
 
 	pluginPlanCommandDecl = cliCommandDecl{
-		Name:            "plugin-plan",
-		Effect:          "read-only",
-		Required:        []string{"exactly one of -workspace or -world", "-environment", "-action (install requires -package; the other actions require -plugin)"},
-		Optional:        []string{"-plugin-lock", "-target-lock (update only)", "-source-index", "-package (install: the verified SB-1 package the plan would add; never built from bytes the command has not read)", "-signature (install only: a checked-and-refused signature stops the plan)", "-trusted-key (install only; repeatable; requires -signature)", "-trusted-keys <trust-directory JSON (install only; requires -signature)>", "-revocations <revocation list JSON (install only; requires -signature)>"},
-		Output:          "json; a read-only change plan, not an application",
-		SchemaVersion:   "tei.cli.plugin-plan/v0",
-		JSONContract:    "enveloped",
-		RepeatableFlags: []string{"-trusted-key"},
-		ArgumentValues:  valueSets("plugin-plan"),
-		ArgumentType:    valueTypes("plugin-plan"),
+		Name:           "plugin-plan",
+		Effect:         "read-only",
+		Required:       []string{"exactly one of -workspace or -world", "-environment", "-action", "-plugin"},
+		Optional:       []string{"-plugin-lock", "-target-lock (update only)", "-source-index (supplied to reproduce the plan snapshot)"},
+		Output:         "json; a read-only preview for an explicit edit to the environment selection; does not edit Source or the shared lock",
+		SchemaVersion:  "tei.cli.plugin-plan/v1",
+		JSONContract:   "enveloped",
+		ArgumentValues: valueSets("plugin-plan"),
+		ArgumentType:   valueTypes("plugin-plan"),
 	}
 
 	pluginPackageSignCommandDecl = cliCommandDecl{
@@ -673,8 +671,8 @@ var (
 		Name:            "adoption-plan",
 		Effect:          "read-only",
 		Required:        []string{"-workspace", "-observed"},
-		Optional:        []string{"-aspect: tables for Data coverage (default), relations for foreign-key coverage, stages for the release-plan phase each object sits in, progress for a before/after comparison, next-actions for what a caller can do now, overview for several databases at once (repeat -observed), external-evidence for the analyzer candidates attached to the observed tables, model-candidate for the projection's candidate model per observed table", "-previous: the earlier snapshot -aspect progress compares against", "-candidate-set: the typed REA CandidateSet/v0 JSON -aspect external-evidence attaches"},
-		Output:          "json; one row per observed table or foreign key with its accepted-coverage state and smallest next increment; no Source, database or World change",
+		Optional:        []string{"-aspect: tables for Data coverage (default), relations for foreign-key coverage, stages for the release-plan phase each object sits in, progress for a before/after comparison, next-actions for what a caller can do now, overview for several databases at once (repeat -observed), external-evidence for the analyzer candidates attached to the observed tables, model-candidate for the projection's candidate model per observed table", "-previous: the earlier snapshot -aspect progress compares against", "-candidate-set: the typed REA CandidateSet/v0 JSON -aspect external-evidence attaches", "-format text: one line per object for -aspect tables, relations and next-actions; the other aspects stay JSON because their meaning is in the field names"},
+		Output:          "json; one row per observed table or foreign key with its accepted-coverage state and smallest next increment; no Source, database or World change. -format text writes the same tables, relations or next-actions report as one line per object, for a person",
 		SchemaVersion:   "tei.cli.adoption-plan/v0",
 		JSONContract:    "enveloped",
 		Modes:           []string{resultModeAdoptionTables, resultModeAdoptionRelations, resultModeAdoptionStages, resultModeAdoptionProgress, resultModeAdoptionActions, resultModeAdoptionOverview, resultModeAdoptionEvidence, resultModeAdoptionModel},
@@ -689,7 +687,7 @@ var (
 		Name:             "view",
 		Effect:           "read-only",
 		Required:         []string{"-workspace", "-application"},
-		Optional:         []string{"-format: text|json for -application alone or -package; text|json|html|xlsx|pdf for -environment with -pattern (print rejected; the media carry the read values); text|json|html|print|xlsx|pdf for a record, header-detail or browse -pattern; text|json for a command -pattern; a declared print-template whose asset is an XLSX workbook is used as the workbook's own form for -format xlsx and the document's field values fill the cells the asset names beside their labels", "at most one of -pattern, -package, -command", "-input and -execute with -command", "-reference-store with -execute", "-postgres-store with -execute: apply the declared effect to a real PostgreSQL database through the generic save mechanism; the DSN comes from TEI_COMMAND_STORE_PG_DSN", "-period-state with -execute", "-row-limit with -environment and a browse -pattern: how many rows the report keeps (default 200, 0 keeps every row); rows beyond it are counted, not kept", "-allow-capability with -execute", "-operation-log with -execute", "-lifecycle-state and -lifecycle-command with -execute", "-lifecycle-owner and -lifecycle-generation with -lifecycle-state", "-lifecycle-takeover with -lifecycle-state and -lifecycle-command", "-report-book and -report-font with -format pdf; -report-font names a .ttf the caller supplies and licenses", "-report-template-place with -format xlsx; -report-template-place below fills each field's value into the cell under the label that names it; right is the default", "-report-issued-at with a media format records the issuance of the rendered bytes and the face that carried the text", "-report-inquiry prints the delivery inquiry instead of rendering a medium; with -report-delivery-id, -report-delivery-chain and -report-issuance-chain"},
+		Optional:         []string{"-format: text|json for -application alone or -package; text|json|html|xlsx|pdf for -environment with -pattern (print rejected; the media carry the read values); text|json|html|print|xlsx|pdf for a record, header-detail or browse -pattern; text|json for a command -pattern; a reference -pattern with -environment takes text|json and -input <key attribute>=<value> for every key attribute of its Relation; a record -pattern whose lookup declares output with -environment takes text|json|html and the same key -input, and answers the proposed values without writing; its html is a new-entry page without a save, where -input <item>=<value> keeps a typed value over the proposal; a declared print-template whose asset is an XLSX workbook is used as the workbook's own form for -format xlsx and the document's field values fill the cells the asset names beside their labels", "at most one of -pattern, -package, -command", "-input and -execute with -command", "-reference-store with -execute", "-postgres-store with -execute: apply the declared effect to a real PostgreSQL database through the generic save mechanism; the DSN comes from TEI_COMMAND_STORE_PG_DSN", "-period-state with -execute", "-row-limit with -environment and a browse -pattern: how many rows the report keeps (default 200, 0 keeps every row); rows beyond it are counted, not kept", "-allow-capability with -execute", "-operation-log with -execute", "-lifecycle-state and -lifecycle-command with -execute", "-lifecycle-owner and -lifecycle-generation with -lifecycle-state", "-lifecycle-takeover with -lifecycle-state and -lifecycle-command", "-report-book and -report-font with -format pdf; -report-font names a .ttf the caller supplies and licenses", "-report-template-place with -format xlsx; -report-template-place below fills each field's value into the cell under the label that names it; right is the default", "-report-issued-at with a media format records the issuance of the rendered bytes and the face that carried the text", "-report-inquiry prints the delivery inquiry instead of rendering a medium; with -report-delivery-id, -report-delivery-chain and -report-issuance-chain"},
 		Output:           "text; json when -format json; html when -format html; print when -format print; an XLSX workbook when -format xlsx; a PDF when -format pdf (a successful medium is written to stdout as its own bytes with no envelope; a refused medium, like every other failure, is the JSON envelope on stdout with ok:false). A PDF that must carry text outside the built-in faces needs -report-font, because TEI embeds no font of its own",
 		SchemaVersion:    "tei.cli.view/v0",
 		JSONContract:     "enveloped",

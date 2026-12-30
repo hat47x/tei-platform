@@ -153,8 +153,55 @@ func TestTheTargetFoundationRunsFromOneShippedCLI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the placed executable did not answer a second record: %v\n%s", err, answer)
 	}
-	if got := strings.TrimSpace(string(answer)); got != "stock.item.quantity_positive:not-satisfied" {
-		t.Fatalf("the placed executable answered zero as %q, want %q", got, "stock.item.quantity_positive:not-satisfied")
+	ruleID, decision, ok := strings.Cut(strings.TrimSpace(string(answer)), ":")
+	if !ok || ruleID != "stock.item.quantity_positive" || decision != "not-satisfied" {
+		t.Fatalf("the placed executable answered zero as %q, want stock.item.quantity_positive:not-satisfied", answer)
+	}
+
+	// Follow this execution result into the same placement's records, then
+	// follow the generated member back to the checked Source declaration.
+	traceCommand := exec.Command(binary, "target", "-trace", "-out", host, "-workspace", workspaceRoot)
+	traceCommand.Dir = host
+	rawTrace, err := traceCommand.CombinedOutput()
+	if err != nil {
+		t.Fatalf("trace the placed generation: %v\n%s", err, rawTrace)
+	}
+	var traced traceEnvelope
+	if err := json.Unmarshal(rawTrace, &traced); err != nil || !traced.OK || traced.Mode != "trace" {
+		t.Fatalf("expected a successful trace: %v\n%s", err, rawTrace)
+	}
+	const memberPath = "quantity_is_positive.go"
+	const sourcePath = "semantic/stock/c-rules.tei.md"
+	linked := false
+	for _, rule := range traced.Result.Rules {
+		if rule.ID != ruleID {
+			continue
+		}
+		if rule.ArtifactPath != sourcePath || rule.Line != 6 || len(rule.Members) != 1 || rule.Members[0] != memberPath {
+			t.Fatalf("the reported decision traces to the wrong declaration or member: %+v", rule)
+		}
+		linked = true
+	}
+	if !linked {
+		t.Fatalf("the placed executable reported %q, which is absent from the trace", ruleID)
+	}
+	linked = false
+	for _, member := range traced.Result.Members {
+		if member.Path == memberPath && len(member.Subjects) == 1 && member.Subjects[0] == ruleID {
+			linked = true
+		}
+	}
+	if !linked {
+		t.Fatalf("member %s does not trace back to %s: %+v", memberPath, ruleID, traced.Result.Members)
+	}
+	linked = false
+	for _, source := range traced.Result.Sources {
+		if source.ID == ruleID && source.ArtifactPath == sourcePath && source.Line == 6 && source.Matches {
+			linked = true
+		}
+	}
+	if !linked {
+		t.Fatalf("the reverse trace did not confirm the original Source: %+v", traced.Result.Sources)
 	}
 	// Remove the Host-side copies before the next plan so the plan sees the
 	// generation the placement wrote, not the test's temporary files.

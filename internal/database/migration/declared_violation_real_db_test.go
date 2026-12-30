@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"tei/internal/database/migration"
+	"tei/internal/environment"
 	"tei/internal/syntax"
 )
 
@@ -48,6 +49,18 @@ func violationDefinition(t *testing.T, id string) migration.Definition {
 	return definition
 }
 
+// basedOnNow states the schema the database holds now, as plan-migration does.
+func basedOnNow(t *testing.T, db *sql.DB, definition migration.Definition) migration.Definition {
+	t.Helper()
+	fingerprint, err := migration.ObservationFingerprintFromDatabase(t.Context(), db,
+		environment.DatabaseInstance{Definition: definition.Database, Provider: environment.ProviderPostgres})
+	if err != nil {
+		t.Fatal(err)
+	}
+	definition.BasedOnActualFingerprint = fingerprint
+	return definition
+}
+
 // recordedVersions reads the applied versions from the database.
 func recordedVersions(t *testing.T, ctx context.Context, db *sql.DB) []string {
 	t.Helper()
@@ -85,7 +98,7 @@ func TestViolationRowsVerifyStepFailsWithoutRecordingHistory(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO public.violation_probe (id, note) VALUES ('v1', NULL)`); err != nil {
 		t.Fatalf("seed the violation: %v", err)
 	}
-	definition := violationDefinition(t, "20261212_101")
+	definition := basedOnNow(t, db, violationDefinition(t, "20261212_101"))
 	err := migration.ApplyDeclaredStepsInLockedTransaction(ctx, definition, []migration.Definition{definition}, db, "", currentDatabaseName(t, db), migration.DeclaredApplyPolicy{})
 	if err == nil {
 		t.Fatal("a verify step that returned a violation row applied successfully")
@@ -108,7 +121,7 @@ func TestViolationRowsVerifyStepRecordsHistoryWhenClean(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO public.violation_probe (id, note) VALUES ('v1', 'filled')`); err != nil {
 		t.Fatalf("seed the clean row: %v", err)
 	}
-	definition := violationDefinition(t, "20261212_102")
+	definition := basedOnNow(t, db, violationDefinition(t, "20261212_102"))
 	if err := migration.ApplyDeclaredStepsInLockedTransaction(ctx, definition, []migration.Definition{definition}, db, "", currentDatabaseName(t, db), migration.DeclaredApplyPolicy{}); err != nil {
 		t.Fatalf("a clean violations check refused the apply: %v", err)
 	}
@@ -127,7 +140,7 @@ func TestCancelledViolationCheckRecordsNothing(t *testing.T) {
 
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	definition := violationDefinition(t, "20261212_103")
+	definition := basedOnNow(t, db, violationDefinition(t, "20261212_103"))
 	err := migration.ApplyDeclaredStepsInLockedTransaction(cancelled, definition, []migration.Definition{definition}, db, "", currentDatabaseName(t, db), migration.DeclaredApplyPolicy{})
 	if err == nil {
 		t.Fatal("a cancelled apply succeeded")

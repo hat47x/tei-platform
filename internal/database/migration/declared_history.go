@@ -31,12 +31,6 @@ const historyTableDDL = `CREATE TABLE IF NOT EXISTS public.` + MigrationHistoryT
 	PRIMARY KEY ("database", "id")
 )`
 
-// historyTableAddServerIdentity adds the column to a table an earlier TEI
-// created. A database that already holds history keeps it, and the column
-// starts empty for rows written before the identity was recorded.
-const historyTableAddServerIdentity = `ALTER TABLE public.` + MigrationHistoryTable + `
-	ADD COLUMN IF NOT EXISTS "server_identity" text NOT NULL DEFAULT ''`
-
 // historyQueryer is the query surface reading the history needs. A connection
 // and a transaction both carry it: the fast-path read runs on the connection,
 // and the authoritative read runs inside the locked transaction (ADR-0049,
@@ -44,6 +38,7 @@ const historyTableAddServerIdentity = `ALTER TABLE public.` + MigrationHistoryTa
 type historyQueryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
 // ReadHistoryFromDatabase reads the applied-migration record TEI wrote for
@@ -55,9 +50,21 @@ type historyQueryer interface {
 // different answers — a permission failure must not be mistaken for a fresh
 // database, because a fresh database is exactly what an apply proceeds on.
 // The same holds when row level security applies to the current role: the rows
-// it hides look like migrations that never ran, so the history is
-// unestablished and refused.
+// it hides look like migrations that never ran. The rows are therefore read with
+// row_security off, which makes the server refuse the SELECT itself instead of
+// filtering it, however recently the policy was enabled.
 func ReadHistoryFromDatabase(ctx context.Context, db historyQueryer, database core.CanonicalID) (HistorySnapshot, error) {
+	// SET LOCAL lasts for one transaction, so the read needs one.
+	if pool, ok := db.(interface {
+		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+	}); ok {
+		tx, err := pool.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return HistorySnapshot{}, fmt.Errorf("read the migration history: %w", err)
+		}
+		defer tx.Rollback()
+		return ReadHistoryFromDatabase(ctx, tx, database)
+	}
 	var present *string
 	if err := db.QueryRowContext(ctx,
 		`SELECT to_regclass($1)::text`, "public."+MigrationHistoryTable).Scan(&present); err != nil {
@@ -66,21 +73,20 @@ func ReadHistoryFromDatabase(ctx context.Context, db historyQueryer, database co
 	if present == nil {
 		return HistorySnapshot{Database: database, Tool: ToolNative}, nil
 	}
-	// False for superusers, BYPASSRLS roles and an owner without FORCE.
-	var filtered bool
-	if err := db.QueryRowContext(ctx,
-		`SELECT pg_catalog.row_security_active($1::text::regclass)`, "public."+MigrationHistoryTable).Scan(&filtered); err != nil {
-		return HistorySnapshot{}, fmt.Errorf("read whether row level security filters the migration history: %w", err)
+	// The caller's transaction may go on to run migration statements, so the
+	// setting is put back after the read. A failed read aborts the transaction.
+	var previous string
+	if err := db.QueryRowContext(ctx, `SELECT pg_catalog.current_setting('row_security')`).Scan(&previous); err != nil {
+		return HistorySnapshot{}, fmt.Errorf("read the migration history: %w", err)
 	}
-	if filtered {
-		return HistorySnapshot{}, fmt.Errorf("the migration history is unestablished: row level security on public.%s applies to the current role, so rows may be hidden; connect as the table owner or a role with BYPASSRLS, or disable row level security on the table",
-			MigrationHistoryTable)
+	if _, err := db.ExecContext(ctx, `SET LOCAL row_security = off`); err != nil {
+		return HistorySnapshot{}, fmt.Errorf("read the migration history: %w", err)
 	}
 	rows, err := db.QueryContext(ctx,
 		`SELECT "database", "id", "state", "checksum", "applied_at", "tool", "description", "server_identity"
 		 FROM public.`+MigrationHistoryTable+` WHERE "database" = $1 ORDER BY "id"`, string(database))
 	if err != nil {
-		return HistorySnapshot{}, fmt.Errorf("read the migration history: %w", err)
+		return HistorySnapshot{}, unestablished(err)
 	}
 	defer rows.Close()
 	snapshot := HistorySnapshot{Database: database, Tool: ToolNative}
@@ -89,27 +95,43 @@ func ReadHistoryFromDatabase(ctx context.Context, db historyQueryer, database co
 		var state, tool string
 		if err := rows.Scan(&entry.Database, &entry.ID, &state, &entry.Checksum,
 			&entry.AppliedAt, &tool, &entry.Description, &entry.ServerIdentity); err != nil {
-			return HistorySnapshot{}, fmt.Errorf("read a migration history row: %w", err)
+			return HistorySnapshot{}, unestablished(err)
 		}
 		entry.State = AppliedState(state)
 		entry.Tool = Tool(tool)
 		snapshot.Entries = append(snapshot.Entries, entry)
 	}
 	if err := rows.Err(); err != nil {
-		return HistorySnapshot{}, fmt.Errorf("read the migration history: %w", err)
+		return HistorySnapshot{}, unestablished(err)
+	}
+	if err := rows.Close(); err != nil {
+		return HistorySnapshot{}, unestablished(err)
+	}
+	if _, err := db.ExecContext(ctx, `SELECT pg_catalog.set_config('row_security', $1, true)`, previous); err != nil {
+		return HistorySnapshot{}, unestablished(err)
 	}
 	return snapshot, nil
+}
+
+func unestablished(err error) error {
+	return fmt.Errorf("the migration history is unestablished: it cannot be confirmed that every row is visible to the current role: %w", err)
 }
 
 // EnsureHistoryTable creates the record table when it is absent, inside the
 // transaction the caller owns. A failed apply therefore leaves no table
 // behind, which keeps "TEI has applied something here" honest.
 func EnsureHistoryTable(ctx context.Context, tx *sql.Tx) error {
+	// CREATE TABLE IF NOT EXISTS needs CREATE on the schema even when the table exists.
+	var present *string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT to_regclass($1)::text`, "public."+MigrationHistoryTable).Scan(&present); err != nil {
+		return fmt.Errorf("read whether the migration history table exists: %w", err)
+	}
+	if present != nil {
+		return nil
+	}
 	if _, err := tx.ExecContext(ctx, historyTableDDL); err != nil {
 		return fmt.Errorf("create the migration history table: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, historyTableAddServerIdentity); err != nil {
-		return fmt.Errorf("add the server identity column to the migration history table: %w", err)
 	}
 	return nil
 }

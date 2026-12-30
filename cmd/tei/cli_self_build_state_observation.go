@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"time"
 )
 
 // This file records what the entry itself saw of the state directories and of the
@@ -194,22 +195,47 @@ type selfBuildProcessImage struct {
 	NotObserved string `json:"notObserved,omitempty"`
 }
 
-// observeProcessImage reads the image of a process this entry just started. It is
-// one reading taken right after the start: the process may replace its image
-// later, and that is not watched.
+// processImageWait bounds how long observeProcessImage waits for a started process
+// to stop showing this entry's own image. The longest seen on the CI runners was
+// under 5 ms (#9417).
+const processImageWait = time.Second
+
+// observeProcessImage reads the image of a process this entry just started. The
+// process may replace its image later, and that is not watched.
 func observeProcessImage(pid int, executable string) *selfBuildProcessImage {
 	if runtime.GOOS != "linux" {
 		return &selfBuildProcessImage{NotObserved: "the process image is read from /proc, which this entry only does on linux (this host is " + runtime.GOOS + ")"}
 	}
-	image, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "exe"))
+	own, err := os.Readlink("/proc/self/exe")
 	if err != nil {
-		return &selfBuildProcessImage{NotObserved: "the process image could not be read: " + err.Error()}
+		return &selfBuildProcessImage{NotObserved: "this entry's own image could not be read, so it cannot be told from the process image: " + err.Error()}
 	}
-	record := &selfBuildProcessImage{Path: image}
+	link := filepath.Join("/proc", strconv.Itoa(pid), "exe")
+	return processImageOf(func() (string, error) { return os.Readlink(link) }, own, executable, processImageWait)
+}
+
+// processImageOf reads the image until it is no longer own, this entry's image. A
+// successful start does not mean the process has already switched to its image:
+// for a moment /proc can still show the parent's (#9417). That reading says
+// nothing about the process, so it is never recorded as a mismatch.
+func processImageOf(read func() (string, error), own, executable string, wait time.Duration) *selfBuildProcessImage {
 	resolved, err := filepath.EvalSymlinks(executable)
 	if err != nil {
 		resolved = executable
 	}
-	record.MatchesExecutable = filepath.Clean(image) == filepath.Clean(resolved)
-	return record
+	deadline := time.Now().Add(wait)
+	for {
+		image, err := read()
+		if err != nil {
+			return &selfBuildProcessImage{NotObserved: "the process image could not be read: " + err.Error()}
+		}
+		matches := filepath.Clean(image) == filepath.Clean(resolved)
+		if image != own || matches {
+			return &selfBuildProcessImage{Path: image, MatchesExecutable: matches}
+		}
+		if !time.Now().Before(deadline) {
+			return &selfBuildProcessImage{NotObserved: "the process still showed this entry's own image after " + wait.String()}
+		}
+		time.Sleep(100 * time.Microsecond)
+	}
 }

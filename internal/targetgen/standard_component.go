@@ -165,9 +165,6 @@ func standardComponentReading(loaded standardComponentLoad, lowered map[core.Can
 			functions = append(functions, entry)
 		}
 	}
-	if len(functions) == 0 {
-		return nil, nil, nil
-	}
 	sort.Slice(functions, func(i, j int) bool {
 		if functions[i].Application != functions[j].Application {
 			return functions[i].Application < functions[j].Application
@@ -177,12 +174,18 @@ func standardComponentReading(loaded standardComponentLoad, lowered map[core.Can
 		}
 		return functions[i].Function < functions[j].Function
 	})
-	// The provenance goes into the input record through the existing external
-	// input shape: a later reader can see which resolved standard components
-	// the generation saw, without a new record field or a second ledger.
+	// Keep the resolved bindings in the fingerprint: two bindings can inject
+	// the same functions while supplying different attributes or Context.
+	// Keep the target's dispositions as well, without hashing unrelated World
+	// data or introducing a second resolver.
+	observed := struct {
+		Bindings    []standardcomponent.ApplicationBinding `json:"bindings"`
+		Diagnostics []standardcomponent.Diagnostic         `json:"diagnostics"`
+		Functions   []StandardFunctionReport               `json:"functions"`
+	}{report.Applications, report.Diagnostics, functions}
 	input := record.ExternalInput{
 		ID:     "standard-components",
-		Digest: record.Fingerprint(mustJSON(functions)),
+		Digest: record.Fingerprint(mustJSON(observed)),
 	}
 	return functions, []record.ExternalInput{input}, nil
 }

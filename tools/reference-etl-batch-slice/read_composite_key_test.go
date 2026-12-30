@@ -9,11 +9,15 @@ package etlbatchslice_test
 // escaping convention.
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"tei/internal/core"
+	"tei/internal/operations"
+	"tei/internal/semantic"
 	"tei/internal/workspace"
 	dataimportcheck "tei/tools/reference-data-import-check"
 	etlbatchslice "tei/tools/reference-etl-batch-slice"
@@ -106,5 +110,18 @@ func TestCompositeKeysThatCollideUnderASeparatorJoinStayDistinct(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no outcome names the x/y duplicate: %+v", reading.Outcomes)
+	}
+}
+
+func TestSeveralCandidateKeysRefuseTheRead(t *testing.T) {
+	data := &semantic.Data{ID: "s.d",
+		Attributes: []semantic.Attribute{{ID: "s.d.a", Symbol: "a"}, {ID: "s.d.b", Symbol: "b"}},
+		CandidateKeys: []semantic.CandidateKey{
+			{ID: "s.d.k1", Attributes: []core.CanonicalID{"s.d.a"}},
+			{ID: "s.d.k2", Attributes: []core.CanonicalID{"s.d.b"}},
+		}}
+	_, err := etlbatchslice.Read(data, nil, []byte("a\tb\n1\t2\n"), etlbatchslice.ReadOptions{})
+	if !errors.Is(err, operations.ErrAmbiguousRecordKey) {
+		t.Fatalf("err=%v, want the ambiguous identity key", err)
 	}
 }

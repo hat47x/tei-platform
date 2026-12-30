@@ -1,5 +1,5 @@
 query shop_catalog.product_detail {
-    input code std.identifier
+    input code std.code
     datasource shop
     sql postgres file "product_detail.sql"
     result {

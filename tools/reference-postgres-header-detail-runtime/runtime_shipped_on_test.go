@@ -84,12 +84,9 @@ func TestReferenceRuntimePreservesShippedOn(t *testing.T) {
 		t.Fatalf("runtime row count=%d want=%d", len(rows), len(wantShippedOn))
 	}
 	for i, row := range rows {
-		value, ok := row.Attributes["sales.order_line.shipped_on"].(time.Time)
-		if !ok {
-			t.Fatalf("OrderLine[%d].shipped_on type=%T want=time.Time", i, row.Attributes["sales.order_line.shipped_on"])
-		}
-		if got := value.Format("2006-01-02"); got != wantShippedOn[i] {
-			t.Errorf("OrderLine[%d].shipped_on=%s want=%s", i, got, wantShippedOn[i])
+		// A date column arrives as its YYYY-MM-DD text, not as a moment.
+		if got := row.Attributes["sales.order_line.shipped_on"]; got != any(wantShippedOn[i]) {
+			t.Errorf("OrderLine[%d].shipped_on=%#v want=%q", i, got, wantShippedOn[i])
 		}
 	}
 

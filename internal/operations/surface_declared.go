@@ -1,8 +1,10 @@
 package operations
 
 import (
+	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"tei/internal/application"
 	"tei/internal/core"
@@ -31,10 +33,22 @@ var DeclaredOperationKinds = []string{declaredCommandKind}
 // command Pattern is, when the capability's effect cannot be read as a standard
 // write) and the declared read/list of a known subject. They are never executed
 // through the surface: the surface stays a reading.
-const declaredPatternPolicy = `declared-pattern-priority/v1
+const declaredPatternPolicy = `declared-pattern-priority/v2
 browse -> list and record -> read, on the declared data
 command -> create or update, only when the referenced capability declares that
           effect on the same data and the derived operation is bound to it
+an update command whose capability names outcomes, or that declares a transition,
+is a named action operation:
+  its id is the command Pattern's id, its binding is the capability, it keeps
+  the capability's update effect on the same data, and it does not claim or
+  replace the single derived update
+a named action states its transition explicitly with an attribute, a source
+  state, a fixed target state, and zero or more rule ids in requires
+the source and fixed target values must fit the state attribute's declared
+  value vocabulary and primitive type; an unreadable type or out-of-domain
+  value is a missing-input gap
+outcome names never stand for state values; a missing or unresolved transition
+  is a missing-input gap and the action receives no standard operation contract
 reference -> read, header-detail -> list and read, on the relation target data
 a declaration replaces the derived operation of the same kind and target:
   origin becomes "overridden" and overriddenBy carries the pattern id
@@ -78,10 +92,11 @@ func relationTargets(world ir.World) map[core.CanonicalID]core.CanonicalID {
 // relation records the read-through that decided the subject, so the provenance
 // can be written into the declared operation's basis.
 type patternCandidate struct {
-	kind     string
-	target   core.CanonicalID
-	binding  string
-	relation core.CanonicalID
+	kind            string
+	target          core.CanonicalID
+	binding         string
+	relation        core.CanonicalID
+	namedTransition bool
 }
 
 // patternProblem is a declaration the rule cannot read as a derived operation.
@@ -192,6 +207,18 @@ func resolveDeclaredPattern(
 					" has no standard operation in this rule",
 			}}
 			return candidate, problem
+		}
+		// A named outcome on an update capability makes the command an authored
+		// action, not another spelling of the one generic update. The operation
+		// id is the Pattern's id, so two commands can keep their separate ids
+		// while both carry the same update effect. The source/target state and
+		// extra rules come only from the Pattern's transition clause; the caller
+		// validates them and never infers them from the outcome names.
+		if kind == "update" && (len(capability.Outcomes) > 0 || pattern.Transition != nil) {
+			return []patternCandidate{{
+				kind: kind, target: capability.Effect.Data, binding: string(pattern.Capability),
+				namedTransition: true,
+			}}, nil
 		}
 		return []patternCandidate{{
 			kind: kind, target: capability.Effect.Data, binding: string(pattern.Capability),
@@ -341,9 +368,12 @@ func MatchesDeclaredClaim(operation Operation, claim DeclaredPatternClaim) bool 
 // origin "declared" together with the gap that says what derivation was missing.
 //
 // Two declarations that claim one operation are reported as a conflict and
-// neither one is applied: the rule never picks a winner. It only reads: no
-// identifier, operation or acceptance is written back to the World, and the
-// result is not execution authority.
+// neither one is applied: the rule never picks a winner. An update command
+// whose capability names outcomes is a named action operation instead: it
+// keeps its own id and binding beside the shared update effect and does not
+// claim the one derived update. It only reads: no identifier, operation or
+// acceptance is written back to the World, and the result is not execution
+// authority.
 func applyDeclaredPatternLinks(
 	world ir.World,
 	app application.Application,
@@ -363,6 +393,7 @@ func applyDeclaredPatternLinks(
 
 	addedGaps := []SurfaceGap{}
 	claims := map[string][]declaredClaim{}
+	namedTransitions := []declaredClaim{}
 
 	// Phase 1: read every declaration, collect the operations it claims, and
 	// report the declarations (or parts of them) the rule could not read.
@@ -376,6 +407,9 @@ func applyDeclaredPatternLinks(
 		}
 		if hasInteractionEffects(pattern) {
 			for _, candidate := range candidates {
+				if candidate.namedTransition {
+					continue
+				}
 				addedGaps = append(addedGaps, SurfaceGap{
 					Target: string(candidate.target), Kind: candidate.kind, Reason: "out-of-scope",
 					Detail: "pattern " + string(pattern.ID) +
@@ -384,6 +418,12 @@ func applyDeclaredPatternLinks(
 			}
 		}
 		for _, candidate := range candidates {
+			if candidate.namedTransition {
+				namedTransitions = append(namedTransitions, declaredClaim{
+					patternID: string(pattern.ID), pattern: pattern, candidate: candidate,
+				})
+				continue
+			}
 			key := operationKey(candidate.kind, string(candidate.target))
 			claims[key] = append(claims[key], declaredClaim{
 				patternID: string(pattern.ID), pattern: pattern, candidate: candidate,
@@ -478,12 +518,325 @@ func applyDeclaredPatternLinks(
 		}
 	}
 
+	// A named update action keeps its own operation id even though it shares
+	// the update effect with another action. The standard update stays in the
+	// surface: these are additional named operations, not replacements for it.
+	// The declaration has no source state or guard slot yet, so the missing
+	// transition precondition is stated as a gap and is not guessed from the
+	// outcome name.
+	seenOperationIDs := map[string]bool{}
+	for i := range ops {
+		seenOperationIDs[ops[i].ID] = true
+	}
+	for _, claim := range namedTransitions {
+		target := string(claim.candidate.target)
+		templateIndex, ok := byKey[operationKey("update", target)]
+		if !ok {
+			addedGaps = append(addedGaps, SurfaceGap{
+				Target: target, Kind: "update", Reason: "missing-input",
+				Detail: "pattern " + claim.patternID +
+					" names a named update action, but no derived update operation on " +
+					target + " exists to carry the shared write contract",
+			})
+			continue
+		}
+		declaredTransition, problem := declaredTransitionForNamedAction(claim, index)
+		op := namedTransitionOperation(ops[templateIndex], claim, index)
+		if seenOperationIDs[op.ID] {
+			addedGaps = append(addedGaps, SurfaceGap{
+				Target: target, Kind: "update", Reason: "missing-input",
+				Detail: "named update action pattern " + claim.patternID +
+					" cannot keep its operation id because another operation already uses it",
+			})
+			continue
+		}
+		if problem == "" {
+			op.Transition = declaredTransition.Transition
+			op.TransitionGuards = declaredTransition.Guards
+			op.TransitionGuardReads = declaredTransition.GuardReads
+			seen := map[string]bool{}
+			for _, precondition := range op.Preconditions {
+				seen[precondition] = true
+			}
+			for _, required := range declaredTransition.Transition.Requires {
+				if !seen[string(required)] {
+					op.Preconditions = append(op.Preconditions, string(required))
+					seen[string(required)] = true
+				}
+			}
+			sort.Strings(op.Preconditions)
+		}
+		ops = append(ops, op)
+		seenOperationIDs[op.ID] = true
+		if problem != "" {
+			addedGaps = append(addedGaps, SurfaceGap{
+				Target: target, Kind: "update", Reason: "missing-input",
+				Detail: "pattern " + claim.patternID + " names an update action, but " + problem +
+					"; the operation id and shared effect are kept, while no transition precondition contract is derived",
+			})
+		}
+	}
+
 	gaps = append(gaps, addedGaps...)
 	gaps = dedupeGaps(gaps)
 	sortGaps(gaps)
 	conflicts = dedupeConflicts(conflicts)
 	sortConflicts(conflicts)
 	return ops, gaps, conflicts
+}
+
+// declaredTransitionForNamedAction reads only the explicit declaration on the
+// command Pattern. Outcome names are business results, not state values. An
+// absent or unresolved declaration returns a gap text; it never guesses a
+// source state, target state or guard.
+type transitionDeclaration struct {
+	Transition *application.Transition
+	Guards     []semantic.RuleDirectReads
+	GuardReads []core.CanonicalID
+}
+
+func declaredTransitionForNamedAction(claim declaredClaim, index surfaceIndex) (transitionDeclaration, string) {
+	declared := claim.pattern.Transition
+	if declared == nil {
+		return transitionDeclaration{}, "the declaration has no transition clause"
+	}
+	target, ok := index.data[claim.candidate.target]
+	if !ok {
+		return transitionDeclaration{}, "the transition target data is not declared"
+	}
+	attributes := map[core.CanonicalID]semantic.Attribute{}
+	for _, attribute := range target.Attributes {
+		attributes[attribute.ID] = attribute
+	}
+	if declared.Attribute == "" {
+		return transitionDeclaration{}, "the transition names no state attribute"
+	}
+	stateAttribute, ok := attributes[declared.Attribute]
+	if !ok {
+		return transitionDeclaration{}, "transition attribute " + string(declared.Attribute) + " is not an attribute of " + string(claim.candidate.target)
+	}
+	if declared.From == "" || declared.To == "" {
+		return transitionDeclaration{}, "the transition must state both its source state and fixed target state"
+	}
+	if problem := stateValueProblem(index.types, stateAttribute, declared.From); problem != "" {
+		return transitionDeclaration{}, "the transition source state " + problem
+	}
+	if problem := stateValueProblem(index.types, stateAttribute, declared.To); problem != "" {
+		return transitionDeclaration{}, "the transition fixed target state " + problem
+	}
+	requires := append([]core.CanonicalID(nil), declared.Requires...)
+	sort.Slice(requires, func(i, j int) bool { return requires[i] < requires[j] })
+	seen := map[core.CanonicalID]bool{}
+	declaredOperators := operatorsForIndex(index)
+	guards := make([]semantic.RuleDirectReads, 0, len(requires))
+	readSet := map[core.CanonicalID]bool{}
+	for _, id := range requires {
+		if seen[id] {
+			return transitionDeclaration{}, "transition requires validation " + string(id) + " more than once"
+		}
+		seen[id] = true
+		validation, ok := index.validations[id]
+		if !ok {
+			return transitionDeclaration{}, "transition requires validation " + string(id) + ", which is not declared"
+		}
+		if validation.Kind == semantic.ValidationOperator {
+			if _, ok := index.operators[validation.Operator]; !ok {
+				return transitionDeclaration{}, "transition requires validation " + string(id) + ", whose operator " + string(validation.Operator) + " is not declared"
+			}
+		}
+		reads, err := semantic.ProjectRuleDirectReads(validation, declaredOperators)
+		if err != nil {
+			return transitionDeclaration{}, "transition requires validation " + string(id) + ", whose stored read projection is unresolved: " + err.Error()
+		}
+		guardReads, problem := singleRowGuardReads(reads, attributes, claim.candidate.target)
+		if problem != "" {
+			return transitionDeclaration{}, "transition requires validation " + string(id) + ": " + problem
+		}
+		guards = append(guards, reads)
+		for _, attribute := range guardReads {
+			readSet[attribute] = true
+		}
+	}
+	guardReads := make([]core.CanonicalID, 0, len(readSet))
+	for attribute := range readSet {
+		guardReads = append(guardReads, attribute)
+	}
+	sort.Slice(guardReads, func(i, j int) bool { return guardReads[i] < guardReads[j] })
+	return transitionDeclaration{
+		Transition: &application.Transition{
+			Attribute: declared.Attribute,
+			From:      declared.From,
+			To:        declared.To,
+			Requires:  requires,
+		},
+		Guards:     guards,
+		GuardReads: guardReads,
+	}, ""
+}
+
+func operatorsForIndex(index surfaceIndex) []semantic.Operator {
+	ids := make([]core.CanonicalID, 0, len(index.operators))
+	for id := range index.operators {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	out := make([]semantic.Operator, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, index.operators[id])
+	}
+	return out
+}
+
+// singleRowGuardReads keeps only the existing Validation kinds and Operator
+// signatures that read attributes of the one saved row. The returned
+// attributes are the stored inputs an expected-state comparison must cover for
+// a decision made before the save to remain true in the same UPDATE. A rule
+// that reads relation rows is not made single-row here.
+func singleRowGuardReads(reads semantic.RuleDirectReads, attributes map[core.CanonicalID]semantic.Attribute, target core.CanonicalID) ([]core.CanonicalID, string) {
+	if reads.Relation != "" || reads.GroupBy != "" || reads.OpenEnded {
+		return nil, fmt.Sprintf("validation %s reads relation state, not one stored row", reads.Rule)
+	}
+	collected := make([]core.CanonicalID, 0, len(reads.Inputs)+1)
+	switch reads.Kind {
+	case semantic.ValidationPositive:
+		collected = append(collected, reads.Attribute)
+	case semantic.ValidationNotAfter, semantic.ValidationRequiredIf:
+		if reads.Compared == "" {
+			return nil, fmt.Sprintf("validation %s has no comparison attribute for its single-row guard read", reads.Rule)
+		}
+		collected = append(collected, reads.Attribute, reads.Compared)
+	case semantic.ValidationOperator:
+		for _, input := range reads.Inputs {
+			if input.OfEachRow {
+				return nil, fmt.Sprintf("validation %s reads every row of a relation through input %s, not one stored row", reads.Rule, input.Name)
+			}
+			if input.IsLiteral {
+				continue
+			}
+			if input.Attribute == "" {
+				return nil, fmt.Sprintf("validation %s input %s names neither a stored attribute nor a literal", reads.Rule, input.Name)
+			}
+			collected = append(collected, input.Attribute)
+		}
+		if len(collected) == 0 {
+			return nil, fmt.Sprintf("validation %s reads no stored attribute on the saved row", reads.Rule)
+		}
+	case semantic.ValidationRelationUnique, semantic.ValidationNoOverlap:
+		return nil, fmt.Sprintf("validation %s kind %s reads relation rows, not one stored row", reads.Rule, reads.Kind)
+	default:
+		return nil, fmt.Sprintf("validation %s kind %s is not a supported single-row guard", reads.Rule, reads.Kind)
+	}
+	sort.Slice(collected, func(i, j int) bool { return collected[i] < collected[j] })
+	unique := collected[:0]
+	for _, attribute := range collected {
+		if len(unique) > 0 && unique[len(unique)-1] == attribute {
+			continue
+		}
+		if _, ok := attributes[attribute]; !ok {
+			return nil, fmt.Sprintf("guard reads attribute %s, which is not an attribute of %s", attribute, target)
+		}
+		unique = append(unique, attribute)
+	}
+	return unique, ""
+}
+
+// stateValueProblem checks a declared state literal against the state
+// attribute's existing value vocabulary and type declaration. It does not
+// define a new validation language: it reads semantic.Type's own Values and
+// the parsers the semantic contract already uses for numbers, dates and
+// truths. If the type cannot be read, the transition stops rather than treating
+// an unchecked literal as compatible.
+func stateValueProblem(types map[core.CanonicalID]semantic.Type, attribute semantic.Attribute, value string) string {
+	if value == "" {
+		return "must not be empty"
+	}
+	if vocabulary, declared := semantic.EffectiveTypeValues(types, attribute.TypeRef); declared {
+		inDomain := false
+		for _, allowed := range vocabulary {
+			if value == allowed {
+				inDomain = true
+				break
+			}
+		}
+		if !inDomain {
+			return fmt.Sprintf("%q is outside the declared value domain of %s (%s)", value, attribute.TypeRef, strings.Join(vocabulary, ", "))
+		}
+	}
+	root := attribute.TypeRef
+	seen := map[core.CanonicalID]bool{}
+	for {
+		if seen[root] {
+			return fmt.Sprintf("cannot be checked because type %s has an alias cycle", attribute.TypeRef)
+		}
+		seen[root] = true
+		typ, known := types[root]
+		if !known {
+			return fmt.Sprintf("cannot be checked because type %s is not declared", root)
+		}
+		if typ.Kind != semantic.TypeAlias {
+			break
+		}
+		if typ.Underlying == "" {
+			return fmt.Sprintf("cannot be checked because alias %s names no underlying type", root)
+		}
+		root = typ.Underlying
+	}
+	switch root {
+	case "std.integer":
+		number, err := semantic.ParseOperatorCaseValue(value)
+		if err != nil || !number.IsInt() {
+			return fmt.Sprintf("%q is not an integer for type %s", value, attribute.TypeRef)
+		}
+	case "std.decimal", "std.money":
+		if _, err := semantic.ParseOperatorCaseValue(value); err != nil {
+			return fmt.Sprintf("%q is not a decimal for type %s", value, attribute.TypeRef)
+		}
+	case "std.date":
+		if _, err := semantic.ParseCalendarDate(value); err != nil {
+			return fmt.Sprintf("%q is not a calendar date for type %s", value, attribute.TypeRef)
+		}
+	case "std.boolean":
+		if _, err := semantic.ParseOperatorTruthValue(value); err != nil {
+			return fmt.Sprintf("%q is not a truth for type %s", value, attribute.TypeRef)
+		}
+	case "std.text", "std.code", "std.identifier", "std.datetime", "std.time", "std.binary", "std.json":
+		// These primitives have no narrower literal reader in this package.
+		// The declared value vocabulary above, when present, is still enforced.
+	default:
+		return fmt.Sprintf("cannot be checked because type %s has no transition-state value reader", attribute.TypeRef)
+	}
+	if attribute.MaxLength != nil && utf8.RuneCountInString(value) > *attribute.MaxLength {
+		return fmt.Sprintf("has %d characters, exceeding the declared max-length %d of %s", utf8.RuneCountInString(value), *attribute.MaxLength, attribute.TypeRef)
+	}
+	return ""
+}
+
+// namedTransitionOperation copies the standard update's typed contract fields
+// to an explicit action operation. It keeps a distinct operation id and its
+// own capability binding, while the effect stays the one shared update effect.
+// State and extra business conditions come only from the declared transition;
+// this helper does not infer them from outcome names.
+func namedTransitionOperation(base Operation, claim declaredClaim, index surfaceIndex) Operation {
+	op := base
+	op.ID = claim.patternID
+	op.Kind = "update"
+	op.Target = string(claim.candidate.target)
+	op.Origin = "derived"
+	op.OverriddenBy = ""
+	op.Inputs = append([]string(nil), base.Inputs...)
+	op.Preconditions = append([]string(nil), base.Preconditions...)
+	op.Effects = []string{"update:" + op.Target}
+	op.Concurrency = base.Concurrency
+	op.Binding = claim.candidate.binding
+	op.EffectRules = nil
+	if rules := index.effectRules[core.CanonicalID(claim.candidate.binding)]; len(rules) > 0 {
+		op.EffectRules = append([]string(nil), rules...)
+	}
+	op.Period = base.Period
+	op.PeriodRejects = append([]string(nil), base.PeriodRejects...)
+	op.Autonomy = declaredAutonomy(claim.pattern, "update", &base)
+	op.Basis = declaredBasis(claim.pattern, claim.candidate)
+	return op
 }
 
 // declaredOperationID names a declared operation. A derived counterpart would

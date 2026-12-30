@@ -57,9 +57,10 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/planning-cpm.log"
-          go test ./tools/reference-planning-cpm/ -count=1 -v -timeout 10m \
-            -run '^TestBaseFixtureMatchesTheHandComputedSchedule$|^TestResourceScenarioAddsTheConstraintInsteadOfCorrectingTheCPM$|^TestCycleIsRejectedAndNamed$|^TestTreatingParentsAsPrecedenceTurnsTheBaseFixtureIntoACycle$|^TestResourceBoundariesSingleTaskAndMilestone$|^TestTheSameInputComputesTheSameBytes$' \
-            2>&1 | tee -a "$log"
+          # BEGIN generated: ci-selection run "^TestBaseFixtureMatchesTheHandComputedSchedule$|^TestCycleIsRejectedAndNamed$|^TestResourceBoundariesSingleTaskAndMilestone$|^TestResourceScenarioAddsTheConstraintInsteadOfCorrectingTheCPM$|^TestTheSameInputComputesTheSameBytes$|^TestTreatingParentsAsPrecedenceTurnsTheBaseFixtureIntoACycle$"
+          go test -count=1 -v -timeout 10m -run '^TestBaseFixtureMatchesTheHandComputedSchedule$|^TestCycleIsRejectedAndNamed$|^TestResourceBoundariesSingleTaskAndMilestone$|^TestResourceScenarioAddsTheConstraintInsteadOfCorrectingTheCPM$|^TestTheSameInputComputesTheSameBytes$|^TestTreatingParentsAsPrecedenceTurnsTheBaseFixtureIntoACycle$' \
+            ./tools/reference-planning-cpm 2>&1 | tee -a "$log"
+          # END generated: ci-selection run "^TestBaseFixtureMatchesTheHandComputedSchedule$|^TestCycleIsRejectedAndNamed$|^TestResourceBoundariesSingleTaskAndMilestone$|^TestResourceScenarioAddsTheConstraintInsteadOfCorrectingTheCPM$|^TestTheSameInputComputesTheSameBytes$|^TestTreatingParentsAsPrecedenceTurnsTheBaseFixtureIntoACycle$"
           if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
             echo "a required CPM check skipped or failed:" >&2
             grep -E -- '^[[:space:]]*--- (SKIP|FAIL):' "$log" >&2
@@ -81,9 +82,10 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/solver.log"
-          go test ./tools/reference-solver-enumeration/ -count=1 -v -timeout 10m \
-            -run '^TestOptimalSolutionMatchesTheHandComputation$|^TestContradictoryConstraintsAreInfeasibleNotZero$|^TestSingleVariableProgram$|^TestTheSameInputProducesTheSameBytes$' \
-            2>&1 | tee -a "$log"
+          # BEGIN generated: ci-selection run "^TestContradictoryConstraintsAreInfeasibleNotZero$|^TestOptimalSolutionMatchesTheHandComputation$|^TestSingleVariableProgram$|^TestTheSameInputProducesTheSameBytes$"
+          go test -count=1 -v -timeout 10m -run '^TestContradictoryConstraintsAreInfeasibleNotZero$|^TestOptimalSolutionMatchesTheHandComputation$|^TestSingleVariableProgram$|^TestTheSameInputProducesTheSameBytes$' \
+            ./tools/reference-solver-enumeration 2>&1 | tee -a "$log"
+          # END generated: ci-selection run "^TestContradictoryConstraintsAreInfeasibleNotZero$|^TestOptimalSolutionMatchesTheHandComputation$|^TestSingleVariableProgram$|^TestTheSameInputProducesTheSameBytes$"
           if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
             echo "a required solver check skipped or failed:" >&2
             grep -E -- '^[[:space:]]*--- (SKIP|FAIL):' "$log" >&2
@@ -103,9 +105,10 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/doe.log"
-          go test ./tools/reference-doe-full-factorial/ -count=1 -v -timeout 10m \
-            -run '^TestFullFactorialHasFourConditionsAndEightRuns$|^TestEveryConditionAppearsOncePerReplicate$|^TestRandomizedRunOrderIsDeterministicPerSeed$|^TestTheSameInputProducesTheSameBytes$' \
-            2>&1 | tee -a "$log"
+          # BEGIN generated: ci-selection run "^TestEveryConditionAppearsOncePerReplicate$|^TestFullFactorialHasFourConditionsAndEightRuns$|^TestRandomizedRunOrderIsDeterministicPerSeed$|^TestTheSameInputProducesTheSameBytes$"
+          go test -count=1 -v -timeout 10m -run '^TestEveryConditionAppearsOncePerReplicate$|^TestFullFactorialHasFourConditionsAndEightRuns$|^TestRandomizedRunOrderIsDeterministicPerSeed$|^TestTheSameInputProducesTheSameBytes$' \
+            ./tools/reference-doe-full-factorial 2>&1 | tee -a "$log"
+          # END generated: ci-selection run "^TestEveryConditionAppearsOncePerReplicate$|^TestFullFactorialHasFourConditionsAndEightRuns$|^TestRandomizedRunOrderIsDeterministicPerSeed$|^TestTheSameInputProducesTheSameBytes$"
           if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
             echo "a required DOE check skipped or failed:" >&2
             grep -E -- '^[[:space:]]*--- (SKIP|FAIL):' "$log" >&2
@@ -125,9 +128,10 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/statistics.log"
-          go test ./tools/reference-statistics-sample/ -count=1 -v -timeout 10m \
-            -run '^TestMeanAndStdDevMatchTheHandComputation$|^TestNullValuesAreRefusedNotFoldedIntoZero$|^TestMissingValuesDoNotAffectTheComputation$|^TestEmptySampleIsRefusedNotZero$|^TestComputeIsDeterministic$' \
-            2>&1 | tee -a "$log"
+          # BEGIN generated: ci-selection run "^TestComputeIsDeterministic$|^TestEmptySampleIsRefusedNotZero$|^TestMeanAndStdDevMatchTheHandComputation$|^TestMissingValuesDoNotAffectTheComputation$|^TestNullValuesAreRefusedNotFoldedIntoZero$"
+          go test -count=1 -v -timeout 10m -run '^TestComputeIsDeterministic$|^TestEmptySampleIsRefusedNotZero$|^TestMeanAndStdDevMatchTheHandComputation$|^TestMissingValuesDoNotAffectTheComputation$|^TestNullValuesAreRefusedNotFoldedIntoZero$' \
+            ./tools/reference-statistics-sample 2>&1 | tee -a "$log"
+          # END generated: ci-selection run "^TestComputeIsDeterministic$|^TestEmptySampleIsRefusedNotZero$|^TestMeanAndStdDevMatchTheHandComputation$|^TestMissingValuesDoNotAffectTheComputation$|^TestNullValuesAreRefusedNotFoldedIntoZero$"
           if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
             echo "a required statistics check skipped or failed:" >&2
             grep -E -- '^[[:space:]]*--- (SKIP|FAIL):' "$log" >&2
@@ -148,9 +152,10 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/units.log"
-          go test ./tools/reference-unit-conversion/ -count=1 -v -timeout 10m \
-            -run '^TestMillimetreToMetre$|^TestKilometreToMetre$|^TestReverseDirection$|^TestIdentityConversion$|^TestIncompatibleUnitsAreRefused$|^TestNonFiniteValueIsRefused$|^TestZeroFactorIsRefused$' \
-            2>&1 | tee -a "$log"
+          # BEGIN generated: ci-selection run "^TestIdentityConversion$|^TestIncompatibleUnitsAreRefused$|^TestKilometreToMetre$|^TestMillimetreToMetre$|^TestNonFiniteValueIsRefused$|^TestReverseDirection$|^TestZeroFactorIsRefused$"
+          go test -count=1 -v -timeout 10m -run '^TestIdentityConversion$|^TestIncompatibleUnitsAreRefused$|^TestKilometreToMetre$|^TestMillimetreToMetre$|^TestNonFiniteValueIsRefused$|^TestReverseDirection$|^TestZeroFactorIsRefused$' \
+            ./tools/reference-unit-conversion 2>&1 | tee -a "$log"
+          # END generated: ci-selection run "^TestIdentityConversion$|^TestIncompatibleUnitsAreRefused$|^TestKilometreToMetre$|^TestMillimetreToMetre$|^TestNonFiniteValueIsRefused$|^TestReverseDirection$|^TestZeroFactorIsRefused$"
           if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
             echo "a required unit check skipped or failed:" >&2
             grep -E -- '^[[:space:]]*--- (SKIP|FAIL):' "$log" >&2
@@ -173,9 +178,10 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/state-machine.log"
-          go test ./tools/reference-state-machine/ -count=1 -v -timeout 10m \
-            -run '^TestTheDeclaredWalkIsAccepted$|^TestUndeclaredTransitionDoesNotMoveTheState$|^TestUnknownEventIsRefusedNotRouted$|^TestARejectLoopReturnsToDraft$|^TestMixedRefusalsReportEachPosition$' \
-            2>&1 | tee -a "$log"
+          # BEGIN generated: ci-selection run "^TestARejectLoopReturnsToDraft$|^TestMixedRefusalsReportEachPosition$|^TestTheDeclaredWalkIsAccepted$|^TestUndeclaredTransitionDoesNotMoveTheState$|^TestUnknownEventIsRefusedNotRouted$"
+          go test -count=1 -v -timeout 10m -run '^TestARejectLoopReturnsToDraft$|^TestMixedRefusalsReportEachPosition$|^TestTheDeclaredWalkIsAccepted$|^TestUndeclaredTransitionDoesNotMoveTheState$|^TestUnknownEventIsRefusedNotRouted$' \
+            ./tools/reference-state-machine 2>&1 | tee -a "$log"
+          # END generated: ci-selection run "^TestARejectLoopReturnsToDraft$|^TestMixedRefusalsReportEachPosition$|^TestTheDeclaredWalkIsAccepted$|^TestUndeclaredTransitionDoesNotMoveTheState$|^TestUnknownEventIsRefusedNotRouted$"
           if grep -Eq -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
             echo "a required state-machine check skipped or failed:" >&2
             grep -E -- '^[[:space:]]*--- (SKIP|FAIL):' "$log" >&2

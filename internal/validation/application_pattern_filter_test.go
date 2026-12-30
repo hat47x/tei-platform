@@ -50,6 +50,17 @@ func TestValidateBrowseFiltersRejectDuplicate(t *testing.T) {
 	}
 }
 
+func TestValidateBrowseFiltersRejectInitialWithoutParameter(t *testing.T) {
+	w := filterWorld()
+	w.Applications[0].Patterns[0].Filters[0].Initial = &application.FilterInitial{
+		DateSetting:         "businessDate",
+		SubtractDaysSetting: "fromOffsetDays",
+	}
+	if diagnosticByCode(validateApplicationPatterns(w), "APPLICATION_PATTERN_FILTER_INITIAL_REQUIRES_PARAMETER") == nil {
+		t.Fatal("an initial value without the filter parameter was accepted")
+	}
+}
+
 func TestValidateBrowseFiltersRejectOnNonBrowse(t *testing.T) {
 	w := filterWorld()
 	w.Applications[0].Patterns[0].Kind = application.PatternRecord

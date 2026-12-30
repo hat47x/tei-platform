@@ -5,14 +5,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
 
-// The recheck command is the applier's question asked before applying: are the
-// facts the plan was made from still the same. It reads a recorded plan, checks
-// the plan is the plan it says it is, rebuilds the facts through the planner's
-// own code path, and names every field that moved.
+// The recheck is a read-only comparison of a recorded preview with the facts
+// that hold now. It checks the recorded digest, rebuilds the same action through
+// the planner, and names fields that moved; it applies nothing.
 func TestRecheckCLIReportsMatchingFacts(t *testing.T) {
 	binary, repo, root := buildSignatureProbe(t)
 	reference := filepath.Join(repo, "reference", "workspace")
@@ -110,7 +110,7 @@ func TestRecheckCLINamesAMovementWithoutRefusing(t *testing.T) {
 
 // A recorded plan that does not carry the digest of its own content is refused:
 // the recheck would be comparing facts to something that was never a plan.
-func TestRecheckCLIRefusesAPlanThatIsNotThePlanItSays(t *testing.T) {
+func TestRecheckCLIRejectsTamperedAndUnsupportedPlanSchemas(t *testing.T) {
 	binary, repo, root := buildSignatureProbe(t)
 	reference := filepath.Join(repo, "reference", "workspace")
 
@@ -126,7 +126,7 @@ func TestRecheckCLIRefusesAPlanThatIsNotThePlanItSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	tampered := filepath.Join(root, "tampered.json")
-	if err := os.WriteFile(tampered, []byte(`{"schemaVersion":"tei.cli.plugin-plan/v0","ok":true,"result":{"schemaVersion":"tei.operations.plugin-plan/v0","action":"disable","environment":"development","requested":{"action":"disable","plugin":"tei.database.oracle","environment":"development"},"candidates":["tei.database.oracle"],"additional":[],"unchanged":["tei.database.postgres"],"optionalFeaturesLost":[],"optionalFeaturesGained":[],"optionalDependencyNotModelled":true,"unresolved":[],"cycles":[],"conflicts":[],"reasons":[],"confirmationRequired":true,"restartRequired":[],"regenerationRequired":[],"sourcesPreserved":true,"dataPreserved":true,"selectionChanged":false,"standardEditorAvailable":true,"snapshot":{"settingsVersion":null,"declarationFingerprint":"tampered","sourceFingerprint":"","pluginLockFingerprint":"","permission":"unknown"},"digest":"sha256:0000000000000000000000000000000000000000000000000000000000000000","authorityLimits":[],"notModelled":[]}}`), 0o644); err != nil {
+	if err := os.WriteFile(tampered, []byte(`{"schemaVersion":"tei.cli.plugin-plan/v1","ok":true,"result":{"schemaVersion":"tei.plugin-management.plan/v1","action":"disable","environment":"development","requested":{"action":"disable","plugin":"tei.database.oracle","environment":"development"},"candidates":["tei.database.oracle"],"additional":[],"unchanged":["tei.database.postgres"],"optionalFeaturesGained":[],"unresolved":[],"cycles":[],"conflicts":[],"reasons":[],"confirmationRequired":true,"restartRequired":[],"regenerationRequired":[],"sourcesPreserved":true,"dataPreserved":true,"selectionChanged":false,"standardEditorAvailable":true,"snapshot":{"declarationFingerprint":"tampered","sourceFingerprint":"","pluginLockFingerprint":"","permission":"unknown"},"digest":"sha256:0000000000000000000000000000000000000000000000000000000000000000","authorityLimits":[],"notModelled":[]}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	_ = content
@@ -139,31 +139,28 @@ func TestRecheckCLIRefusesAPlanThatIsNotThePlanItSays(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
 		t.Fatalf("the refusal must be one envelope: %v: %s", err, raw)
 	}
+	if envelope.SchemaVersion != "tei.cli.plugin-plan-recheck/v1" {
+		t.Fatalf("recheck envelope schema=%q", envelope.SchemaVersion)
+	}
 	if envelope.Error == nil || envelope.Error.Code != "INVALID_PLAN_DIGEST" {
-		t.Fatalf("the refusal must name the digest: %s", raw)
+		t.Fatalf("the tampered v1 refusal must name the digest: %s", raw)
 	}
-}
 
-// A recorded install plan without the same incoming package is an input problem,
-// not a fabricated movement: the recheck cannot rebuild a fact it was not given.
-func TestRecheckCLIRequiresTheIncomingPackageForAnInstallPlan(t *testing.T) {
-	binary, repo, root := buildSignatureProbe(t)
-	packagePath := installCLIFixture(t, root)
-	planPath := filepath.Join(root, "install-plan.json")
-	writePlanFromCLI(t, binary, repo, root, root, planPath,
-		"plugin-plan", "-workspace", root, "-environment", "development",
-		"-action", "install", "-package", packagePath)
-
-	raw, code := runRecheck(t, binary, repo, root, "-workspace", root, "-plan", planPath)
+	// A schema-v0 plan can have a valid v0 digest, but v1 deliberately has no
+	// migration: reject it as unsupported before diagnosing its old digest.
+	legacy := filepath.Join(root, "legacy-v0.json")
+	if err := os.WriteFile(legacy, []byte(`{"schemaVersion":"tei.cli.plugin-plan/v0","ok":true,"result":{"schemaVersion":"tei.plugin-management.plan/v0","action":"disable","environment":"development","requested":{"action":"disable","plugin":"tei.database.oracle","environment":"development"},"candidates":["tei.database.oracle"],"additional":[],"unchanged":["tei.database.postgres"],"optionalFeaturesLost":[],"optionalFeaturesGained":[],"optionalDependencyNotModelled":true,"unresolved":[],"cycles":[],"conflicts":[],"reasons":[],"confirmationRequired":true,"restartRequired":[],"regenerationRequired":[],"sourcesPreserved":true,"dataPreserved":true,"selectionChanged":false,"standardEditorAvailable":true,"snapshot":{"settingsVersion":null,"declarationFingerprint":"old","sourceFingerprint":"","pluginLockFingerprint":"","permission":"unknown"},"digest":"sha256:0000000000000000000000000000000000000000000000000000000000000000","authorityLimits":[],"notModelled":[]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raw, code = runRecheck(t, binary, repo, root, "-workspace", reference, "-plan", legacy)
 	if code != 2 {
-		t.Fatalf("an install recheck without -package must be an input problem: code=%d %s", code, raw)
+		t.Fatalf("legacy v0 Plan must be rejected explicitly: code=%d %s", code, raw)
 	}
-	var envelope cliResultEnvelope
 	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
-		t.Fatalf("the refusal must be one envelope: %v: %s", err, raw)
+		t.Fatalf("legacy refusal envelope: %v: %s", err, raw)
 	}
-	if envelope.Error == nil || envelope.Error.Code != "INVALID_ARGUMENT" {
-		t.Fatalf("the refusal must be an input problem: %s", raw)
+	if envelope.Error == nil || envelope.Error.Code != "INVALID_ARGUMENT" || !strings.Contains(envelope.Error.Message, "unsupported recorded plan envelope schemaVersion") {
+		t.Fatalf("legacy Plan must fail as unsupported schema rather than a tampered v1 digest: %s", raw)
 	}
 }
 
@@ -183,6 +180,24 @@ func TestRecheckCLIReadsTheSamePlanFlagAsThePlanner(t *testing.T) {
 	}
 	if !containsRecheckField(t, raw, "matches") {
 		t.Fatalf("the answer must carry the sameness field: %s", raw)
+	}
+	var envelope cliResultEnvelope
+	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.SchemaVersion != "tei.cli.plugin-plan-recheck/v1" {
+		t.Fatalf("recheck envelope schema=%q", envelope.SchemaVersion)
+	}
+	var report pluginPlanRecheckReport
+	if err := reMarshal(envelope.Result, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Recheck.SchemaVersion != "tei.operations.plugin-plan-recheck/v1" {
+		t.Fatalf("recheck operation schema=%q", report.Recheck.SchemaVersion)
+	}
+	wantChecked := []string{"declaration-fingerprint", "permission", "plugin-lock-fingerprint", "source-fingerprint", "source-fingerprint-provenance", "target-lock-fingerprint"}
+	if !reflect.DeepEqual(report.Recheck.Checked, wantChecked) {
+		t.Fatalf("recheck checked words=%v, want %v", report.Recheck.Checked, wantChecked)
 	}
 }
 
@@ -354,6 +369,43 @@ func TestRecheckCLIRefusesASubstitutedSourceProvenance(t *testing.T) {
 // An update plan is made from two locks. Without the recorded target lock a
 // recheck would vouch for a diff built from a different one, so it is an input
 // problem rather than a movement.
+func TestRecheckCLIDoesNotRequireTargetLockForDisableSnapshot(t *testing.T) {
+	binary, repo, root := buildSignatureProbe(t)
+	reference := filepath.Join(repo, "reference", "workspace")
+	planPath := filepath.Join(root, "disable-plan.json")
+	writePlanFromCLI(t, binary, repo, root, reference, planPath,
+		"plugin-plan", "-workspace", reference, "-environment", "development",
+		"-action", "disable", "-plugin", "tei.database.oracle")
+
+	raw, code := runRecheck(t, binary, repo, root, "-workspace", reference, "-plan", planPath)
+	if code != 0 {
+		t.Fatalf("a disable plan must recheck without any target lock: code=%d %s", code, raw)
+	}
+	result := decodeVerifyEnvelope(t, raw)
+	recheck := result["recheck"].(map[string]any)
+	if recheck["matches"] != true {
+		t.Fatalf("unchanged disable facts must match: %s", raw)
+	}
+	checked := recheckChecked(t, recheck)
+	targetLockChecked := false
+	for _, fact := range checked {
+		if fact == "target-lock-fingerprint" {
+			targetLockChecked = true
+		}
+	}
+	if !targetLockChecked {
+		t.Fatalf("the v1 recheck must retain its fixed six-word comparison vocabulary: checked=%v", checked)
+	}
+
+	// A caller cannot make the recheck consume a lock that the action does not
+	// use; reject it before attempting to open/parse this deliberately missing path.
+	unusedTargetLock := filepath.Join(root, "unused-target-lock.json")
+	raw, code = runRecheck(t, binary, repo, root, "-workspace", reference, "-plan", planPath, "-target-lock", unusedTargetLock)
+	if code != 2 || !containsRecheckText(t, raw, "only valid when rechecking an update plan") {
+		t.Fatalf("disable recheck must reject an irrelevant target lock as INVALID_ARGUMENT: code=%d %s", code, raw)
+	}
+}
+
 func TestRecheckCLIRequiresTheRecordedTargetLock(t *testing.T) {
 	binary, repo, root := buildSignatureProbe(t)
 	reference := filepath.Join(repo, "reference", "workspace")

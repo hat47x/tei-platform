@@ -189,6 +189,8 @@ func TestValidateDeclaresOnlyTheCodesThisTestReaches(t *testing.T) {
 		"DECLARED_CROSS_REF_NOT_PROJECTED",
 		"MANUAL_ACTIVITY_NAMES_FUNCTIONS",
 		"CROSS_REF_KIND_CONTRADICTS_ENDPOINTS",
+		// Reached by TestEveryEmittedCodeIsReachable.
+		"COMPOSITE_KEY_DUPLICATE_ATTRIBUTE", "KEY_DECLARATION_MISMATCH",
 	}
 	covered := map[string]bool{}
 	for _, code := range declared {
@@ -197,7 +199,7 @@ func TestValidateDeclaresOnlyTheCodesThisTestReaches(t *testing.T) {
 		}
 		covered[code] = true
 	}
-	if len(covered) != 41 {
+	if len(covered) != 43 {
 		t.Fatalf("this test lists %d codes; update it when Validate gains one", len(covered))
 	}
 }

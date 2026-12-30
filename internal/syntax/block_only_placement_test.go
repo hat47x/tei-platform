@@ -33,7 +33,7 @@ func TestBlockOnlyEntryAfterClosingBraceNamesTheBlock(t *testing.T) {
 // The hint must cover the entries that only exist inside a block, and must not
 // swallow an unknown token.
 func TestBlockOnlyEntryHintCoversBlockEntriesOnly(t *testing.T) {
-	for _, text := range []string{"bind", "resource", "grant", "lease-policy", "feature", "column", "primary-key", "index"} {
+	for _, text := range []string{"bind", "resource", "grant", "lease-policy", "feature", "column", "primary-key", "version", "index"} {
 		if blockOnlyEntryHint(text) == "" {
 			t.Errorf("%q has no hint although it only exists inside a block", text)
 		}

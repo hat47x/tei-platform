@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,9 +11,6 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/database/physical"
-	"tei/internal/database/provider"
-	"tei/internal/database/providers/postgres"
-	"tei/internal/database/providers/sqlite"
 	"tei/internal/database/schematosemantic"
 	"tei/internal/environment"
 )
@@ -38,17 +34,10 @@ func runDBIntrospectAs(ctx context.Context, providerName, dsn string, out io.Wri
 		return fmt.Errorf("%s", unsupportedDatabaseProviderMessage(string(pid)))
 	}
 
-	var snap physical.SchemaSnapshot
-	var err error
-
-	switch pid {
-	case environment.ProviderPostgres:
-		snap, err = introspectPostgresAs(ctx, dsn, databaseDefinition)
-	case environment.ProviderSQLite:
-		snap, err = introspectSQLite(ctx, dsn)
-	default:
-		return fmt.Errorf("introspection is not implemented for provider %q", pid)
-	}
+	// The provider table in builtin_providers.go is the only place a concrete
+	// provider is named, so the snapshot comes back from the one introspector
+	// this binary carries for pid.
+	snap, err := introspectFor(ctx, pid, dsn, databaseDefinition)
 	if err != nil {
 		return err
 	}
@@ -135,66 +124,6 @@ func writeDBIntrospectResult(
 		return fmt.Errorf("encode schema snapshot: %w", err)
 	}
 	return nil
-}
-
-func introspectPostgres(ctx context.Context, dsn string) (physical.SchemaSnapshot, error) {
-	return introspectPostgresAs(ctx, dsn, "")
-}
-
-// introspectPostgresAs observes a PostgreSQL database, stamping the snapshot
-// with the Database definition the caller says it belongs to.
-//
-// Without a definition the snapshot is stamped with the provider name, which
-// is what an ad-hoc introspection of an unnamed database can honestly say.
-// plan-migration compares the snapshot's Database with the definition it
-// plans for, so an observation meant to feed a plan must name that definition.
-func introspectPostgresAs(ctx context.Context, dsn, databaseDefinition string) (physical.SchemaSnapshot, error) {
-	if strings.TrimSpace(dsn) == "" {
-		return physical.SchemaSnapshot{}, errors.New("postgres DSN is required")
-	}
-	conn, err := sql.Open("pgx", dsn)
-	if err != nil {
-		return physical.SchemaSnapshot{}, fmt.Errorf("connect: %w", err)
-	}
-	defer conn.Close()
-
-	definition := databaseDefinition
-	if definition == "" {
-		definition = string(environment.ProviderPostgres)
-	}
-	instance := environment.DatabaseInstance{
-		ID:         core.MustCanonicalID(definition),
-		Definition: core.MustCanonicalID(definition),
-		Provider:   environment.ProviderPostgres,
-	}
-	p := postgres.Provider{Catalog: postgres.SQLCatalogReader{DB: conn}}
-	snapshot, err := provider.Introspect(ctx, p, instance)
-	if err != nil {
-		return snapshot, err
-	}
-	// The snapshot names the Database definition, not the instance: the
-	// definition is what the plan is made for, and a plan compares them.
-	snapshot.Database = core.MustCanonicalID(definition)
-	return snapshot, nil
-}
-
-func introspectSQLite(ctx context.Context, dsn string) (physical.SchemaSnapshot, error) {
-	if strings.TrimSpace(dsn) == "" {
-		return physical.SchemaSnapshot{}, errors.New("sqlite DSN is required")
-	}
-	conn, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return physical.SchemaSnapshot{}, fmt.Errorf("connect: %w", err)
-	}
-	defer conn.Close()
-
-	instance := environment.DatabaseInstance{
-		ID:         core.MustCanonicalID("sqlite.dev"),
-		Definition: core.MustCanonicalID("sqlite"),
-		Provider:   environment.ProviderSQLite,
-	}
-	p := sqlite.Provider{Catalog: sqlite.SQLCatalogReader{DB: conn}}
-	return provider.Introspect(ctx, p, instance)
 }
 
 // runDBIntrospectTo writes the observed schema where a caller named, or to out

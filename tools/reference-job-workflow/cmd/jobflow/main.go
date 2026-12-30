@@ -113,6 +113,12 @@ func runDesign(args []string, stdout, stderr io.Writer) int {
 			report.Schedule.Kind, report.Schedule.Every, report.Schedule.At,
 			report.Schedule.TimeZone, report.Schedule.CatchUp, report.Schedule.Overlap)
 	}
+
+	if report.Execution.Mode == "bounded-parallel" {
+		fmt.Fprintf(stdout, "execution: mode=%s maxParallel=%d\n", report.Execution.Mode, report.Execution.MaxParallel)
+	} else {
+		fmt.Fprintf(stdout, "execution: mode=serial\n")
+	}
 	fmt.Fprintf(stdout, "order: %s\n", strings.Join(report.Order, " -> "))
 	for _, step := range report.Steps {
 		fmt.Fprintf(stdout, "  [%s] %s", step.Kind, step.ID)
@@ -153,6 +159,7 @@ func runRun(args []string, stdout, stderr io.Writer, forceResume bool) int {
 	ekiURL := fs.String("eki-url", "", "EKI Control Plane base URL (default: EKI_CONTROL_URL)")
 	ekiTokenEnv := fs.String("eki-token-env", "", "environment variable holding the EKI bearer token (default: EKI_CONTROL_TOKEN)")
 	resume := fs.Bool("resume", forceResume, "resume the recorded attempt instead of refusing an existing run key")
+	dryRun := fs.Bool("dry-run", false, "compute the resume decision without running or writing a record")
 	asJSON := fs.Bool("json", false, "write one JSON run report")
 	resolve := multiFlag{}
 	fs.Var(&resolve, "resolve", "resolve an unknown step's effect: step=applied|not-applied (repeatable)")
@@ -172,6 +179,17 @@ func runRun(args []string, stdout, stderr io.Writer, forceResume bool) int {
 			return 2
 		}
 		resolutions[parts[0]] = parts[1]
+	}
+	if *dryRun {
+		if !forceResume {
+			fmt.Fprintf(stderr, "-dry-run is only for resume: it previews the decision instead of running\n")
+			return 2
+		}
+		return runResumePreview(jobflow.Options{
+			SpecPath: *specPath, BaseDir: *baseDir, JournalPath: *journalPath,
+			RunDirRoot: *runDirRoot, RunKey: *runKey, BusinessDate: *businessDate,
+			Resume: true, Resolutions: resolutions,
+		}, *asJSON, stdout, stderr)
 	}
 	ctx := context.Background()
 	if *timeout > 0 {
@@ -211,6 +229,53 @@ func runRun(args []string, stdout, stderr io.Writer, forceResume bool) int {
 	return code
 }
 
+func runResumePreview(options jobflow.Options, asJSON bool, stdout, stderr io.Writer) int {
+	report, err := jobflow.PreviewResume(options)
+	if asJSON {
+		encodeJSON(stdout, report)
+	} else {
+		fmt.Fprintf(stdout, "resume preview %s: %s next attempt %d\n", report.RunKey, report.Verdict, report.NextAttempt)
+		if len(report.Carried) > 0 {
+			fmt.Fprintf(stdout, "  %-8s %s\n", "carried", strings.Join(report.Carried, ","))
+		}
+		if len(report.Restart) > 0 {
+			fmt.Fprintf(stdout, "  %-8s %s\n", "restart", strings.Join(report.Restart, ","))
+		}
+		if len(report.Pending) > 0 {
+			fmt.Fprintf(stdout, "  %-8s %s\n", "pending", strings.Join(report.Pending, ","))
+		}
+		for _, detail := range report.PendingDetail {
+			hints := make([]string, 0, 4)
+			hints = append(hints, "status="+detail.Status)
+			if detail.ExitCode != nil {
+				hints = append(hints, fmt.Sprintf("exit=%d", *detail.ExitCode))
+			}
+			if detail.EKITaskID != "" {
+				hints = append(hints, "task="+detail.EKITaskID)
+			}
+			if len(detail.Outputs) > 0 {
+				hints = append(hints, fmt.Sprintf("outputs=%d", len(detail.Outputs)))
+			}
+			if detail.FanoutItems != nil {
+				hints = append(hints, fmt.Sprintf("items=%d/%d unknown=%d not-run=%d",
+					detail.FanoutItems.Succeeded, detail.FanoutItems.Total,
+					detail.FanoutItems.Unknown, detail.FanoutItems.NotRun))
+			}
+			fmt.Fprintf(stdout, "  lookup   %s %s\n", detail.StepID, strings.Join(hints, " "))
+		}
+		if report.Error != nil {
+			fmt.Fprintf(stdout, "  error: %s %s\n", report.Error.Code, report.Error.Message)
+		}
+	}
+	if err != nil {
+		if report.Verdict == jobflow.VerdictRefused {
+			return 3
+		}
+		fmt.Fprintf(stderr, "resume preview failed: %v\n", err)
+		return 1
+	}
+	return 0
+}
 func reportExitCode(report jobflow.RunReport, err error) int {
 	if err != nil {
 		if report.Verdict == jobflow.VerdictRefused {
@@ -293,9 +358,13 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	for _, row := range rows {
-		fmt.Fprintf(stdout, "%s attempt %d %-8s %s/%s steps=%d ok=%d failed=%d unknown=%d\n",
+		fmt.Fprintf(stdout, "%s attempt %d %-8s %s/%s steps=%d ok=%d failed=%d unknown=%d",
 			row.RunKey, row.Attempt, row.Verdict, row.SpecID, row.SpecRevision,
 			row.Steps, row.Succeeded, row.Failed, row.Unknown)
+		if len(row.PendingSteps) > 0 {
+			fmt.Fprintf(stdout, " resolve=%s", strings.Join(row.PendingSteps, ","))
+		}
+		fmt.Fprintln(stdout)
 	}
 	return 0
 }
@@ -332,8 +401,12 @@ func runOperate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "operate %s at %s: runs=%d lock=%t\n", report.JobID,
 			report.Now.Format(time.RFC3339), len(report.Runs), report.Lock.Present)
 		for _, row := range report.Runs {
-			fmt.Fprintf(stdout, "  %s attempt %d %-8s steps=%d ok=%d failed=%d unknown=%d\n",
+			fmt.Fprintf(stdout, "  %s attempt %d %-8s steps=%d ok=%d failed=%d unknown=%d",
 				row.RunKey, row.Attempt, row.Verdict, row.Steps, row.Succeeded, row.Failed, row.Unknown)
+			if len(row.PendingSteps) > 0 {
+				fmt.Fprintf(stdout, " resolve=%s", strings.Join(row.PendingSteps, ","))
+			}
+			fmt.Fprintln(stdout)
 		}
 		if report.Lock.Present {
 			fmt.Fprintf(stdout, "  lock held by pid %d on %s since %s (stale=%t)\n",

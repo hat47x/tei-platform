@@ -160,6 +160,7 @@ func Validate(w ir.World) []Diagnostic {
 	// SQLite holds one namespace and refuses to realize them, while PostgreSQL
 	// accepts several.
 	out = append(out, ValidateDeclaredNamespaceCount(w)...)
+	out = append(out, ValidatePersistenceVersionColumns(w)...)
 
 	pluginCatalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	seenPluginVersions := map[string]struct{}{}

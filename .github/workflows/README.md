@@ -1,6 +1,6 @@
 # GitHub Actions のワークフロー
 
-このリポジトリの CI は、ここに置いた 122 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
+このリポジトリの CI は、ここに置いた 127 本のワークフローで構成しています。**この表は各ファイルの `name:` と `on:` から生成しています。**各ワークフローが何を検査するかは、ファイル本体とその検査対象の文書を正とします。
 
 **この表は手で編集しません。** `go run ./tools/repository-workflow-inventory -write` で作り直し、`TestWorkflowReadmeMatchesTheWorkflowFiles` が生成物との一致を検査します。
 
@@ -66,6 +66,7 @@
 | [`tei-one-revision-capability.yml`](tei-one-revision-capability.yml) | TEI one-revision CLI and artifact real-reader witness | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-operations-manual-postgres-ci.yml`](tei-operations-manual-postgres-ci.yml) | TEI 運用手順書の期待と実PostgreSQL挙動の照合 | `pull_request` | はい |
 | [`tei-order-confirm-slice-postgres-ci.yml`](tei-order-confirm-slice-postgres-ci.yml) | TEI 受注確定の縦の検証（実PostgreSQL・検証専用） | `pull_request` | はい |
+| [`tei-order-data-realization-postgres-ci.yml`](tei-order-data-realization-postgres-ci.yml) | TEI 受注データ実現の通しを実PostgreSQLで検証 | `pull_request`, `push`, `schedule`, `workflow_dispatch` | はい |
 | [`tei-order-entry-postgres-ci.yml`](tei-order-entry-postgres-ci.yml) | TEI order_entry実PostgreSQL保存と別process読取（検証専用） | `pull_request` | はい |
 | [`tei-order-rollout-host-continuity.yml`](tei-order-rollout-host-continuity.yml) | TEI ホスト引き継ぎとリース失効の実PostgreSQL検証 | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-org-case-mapping-bridge-ci.yml`](tei-org-case-mapping-bridge-ci.yml) | TEI native organization CaseRecord persistence bridge | `push`, `pull_request`, `workflow_dispatch` | はい |
@@ -84,11 +85,14 @@
 | [`tei-ra2-browse-disposable-postgres.yml`](tei-ra2-browse-disposable-postgres.yml) | TEI RA-2 disposable PostgreSQL Browse reference | `pull_request` | はい |
 | [`tei-recipes-real-cli-node-ci.yml`](tei-recipes-real-cli-node-ci.yml) | TEI recipes real CLI to independent Node consumer | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-reference-domain-toolkits-ci.yml`](tei-reference-domain-toolkits-ci.yml) | TEI 専門分野の参照実装の手計算 Expected を名指しで検収する | `pull_request` | はい |
+| [`tei-reference-dsl-surface-ci.yml`](tei-reference-dsl-surface-ci.yml) | TEI参照DSL面の検証 | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-reference-project-advice-lit-browser-ci.yml`](tei-reference-project-advice-lit-browser-ci.yml) | TEI 案件Lit実Chrome参照検証 | `pull_request` | はい |
 | [`tei-reference-project-advice-lit-ci.yml`](tei-reference-project-advice-lit-ci.yml) | TEI 案件Go・Lit補助参照テスト | `pull_request` | はい |
 | [`tei-reference-regulation-governance-ci.yml`](tei-reference-regulation-governance-ci.yml) | TEI regulation governance reference | `pull_request`, `push` | はい |
+| [`tei-reference-tools-postgres-ci.yml`](tei-reference-tools-postgres-ci.yml) | TEI 参照ツールの未実行だった実PostgreSQL試験 | `pull_request`, `push`, `schedule`, `workflow_dispatch` | はい |
 | [`tei-reference-xtea-model-cli-ci.yml`](tei-reference-xtea-model-cli-ci.yml) | X-TEAモデルCLIの検査 | `pull_request`, `push` | はい |
 | [`tei-regulation-governance-postgres-ci.yml`](tei-regulation-governance-postgres-ci.yml) | TEI 規程ガバナンスの実PostgreSQL受入 | `pull_request` | はい |
+| [`tei-remote-supply-buyer-postgres-ci.yml`](tei-remote-supply-buyer-postgres-ci.yml) | TEI remote-supply buyer handoff against disposable PostgreSQL | `pull_request`, `push` | はい |
 | [`tei-repository-health-ci.yml`](tei-repository-health-ci.yml) | TEI PR・main 健全性確認 | `pull_request`, `push` | いいえ |
 | [`tei-repository-health-manual.yml`](tei-repository-health-manual.yml) | TEI 全体健全性の確認（手動） | `workflow_dispatch` | いいえ |
 | [`tei-rule-shape-stage-reentry.yml`](tei-rule-shape-stage-reentry.yml) | TEI rule-shape Stage1 to Stage2 generation | `pull_request`, `workflow_dispatch` | はい |
@@ -129,6 +133,7 @@
 | [`tei-windows-go-test-measurement.yml`](tei-windows-go-test-measurement.yml) | TEI Windows go test 実測（手動・自身の変更時のみ） | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-windows-go-test-survey.yml`](tei-windows-go-test-survey.yml) | TEI Windows go test 範囲確認 | `pull_request`, `workflow_dispatch` | はい |
 | [`tei-workspace-source-root-platform.yml`](tei-workspace-source-root-platform.yml) | TEI Workspace Source Root 対象別検証 | `pull_request`, `workflow_dispatch` | はい |
+| [`tei-writer-pair-postgres-ci.yml`](tei-writer-pair-postgres-ci.yml) | TEI 生成画面の保存と結果照会（二つの実PostgreSQL・実Chrome） | `workflow_dispatch`, `schedule`, `pull_request`, `push` | はい |
 | [`tei-xtea-driver-control-python-ci.yml`](tei-xtea-driver-control-python-ci.yml) | TEI X-TEA Driver control Python checks | `pull_request`, `push`, `workflow_dispatch` | はい |
 
 ## 絞り込みの意味

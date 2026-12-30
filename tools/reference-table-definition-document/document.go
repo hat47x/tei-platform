@@ -74,10 +74,23 @@ func Render(world ir.World) (Document, error) {
 		id := string(d.ID)
 		w("## %s（`%s`）\n\n", cell(d.Symbol), id)
 
-		cols := map[string]persistence.ColumnMapping{}
+		// A Data may have several mappings; each value then names its own.
+		type physical struct{ column, storage, null []string }
+		cols := map[string]*physical{}
 		for _, m := range mappings[id] {
 			for _, c := range m.Columns {
-				cols[string(c.Attribute)] = c
+				p := cols[string(c.Attribute)]
+				if p == nil {
+					p = &physical{}
+					cols[string(c.Attribute)] = p
+				}
+				owner := ""
+				if len(mappings[id]) > 1 {
+					owner = "（`" + string(m.ID) + "`）"
+				}
+				p.column = append(p.column, cell(c.Column)+owner)
+				p.storage = append(p.storage, string(c.Storage)+owner)
+				p.null = append(p.null, string(c.Nullability)+owner)
 			}
 		}
 		w("### 属性\n\n| 識別子 | 名称 | 型 | 物理列 | 格納型 | NULL |\n| --- | --- | --- | --- | --- | --- |\n")
@@ -91,8 +104,8 @@ func Render(world ir.World) (Document, error) {
 				typeCell += "（未解決）"
 			}
 			col, storage, null := "—", "—", "—"
-			if c, ok := cols[string(a.ID)]; ok {
-				col, storage, null = cell(c.Column), string(c.Storage), string(c.Nullability)
+			if p, ok := cols[string(a.ID)]; ok {
+				col, storage, null = strings.Join(p.column, "、"), strings.Join(p.storage, "、"), strings.Join(p.null, "、")
 			}
 			w("| `%s` | %s | %s | %s | %s | %s |\n", a.ID, cell(a.Symbol), typeCell, col, storage, null)
 		}

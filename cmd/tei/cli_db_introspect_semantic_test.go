@@ -173,15 +173,27 @@ func TestDBIntrospectSemanticRefusesUnknownProvider(t *testing.T) {
 	if err == nil {
 		t.Fatalf("an unknown provider was accepted: %s", out.String())
 	}
-	if !strings.Contains(err.Error(), "unsupported database provider") {
-		t.Fatalf("err=%v", err)
+	if !strings.Contains(err.Error(), "unsupported database provider") || !strings.Contains(err.Error(), "supported providers: postgres, sqlite") {
+		t.Fatalf("err=%v, want unsupported database provider with registered alternatives", err)
 	}
 	if out.Len() != 0 {
 		t.Fatalf("the command printed output before refusing: %s", out.String())
 	}
 }
 
-// An empty DSN is refused as an argument, not as a connection failure.
+// A database provider known to TEI but not registered for introspection is
+// refused by both entry points rather than being attempted or listed as usable.
+func TestDBIntrospectSemanticRefusesKnownProviderWithoutImplementation(t *testing.T) {
+	var out bytes.Buffer
+	err := runDBIntrospectSemantic(t.Context(), "oracle", "not-a-database", &out, false)
+	if err == nil || err.Error() != `introspection is not implemented for provider "oracle"` {
+		t.Fatalf("error=%v, want a known-but-unimplemented-provider refusal", err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("the command printed output before refusing: %s", out.String())
+	}
+}
+
 func TestDBIntrospectSemanticRequiresADSN(t *testing.T) {
 	var out bytes.Buffer
 	err := runDBIntrospectSemantic(t.Context(), "sqlite", "  ", &out, false)

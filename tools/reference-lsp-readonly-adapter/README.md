@@ -14,14 +14,14 @@ go build -o /tmp/tei-lsp ./tools/reference-lsp-readonly-adapter
 要求の例（各メッセージは `Content-Length` で枠取りします）:
 
 ```text
-initialize                     -> capabilities・serverInfo・positionEncoding: "utf-8"
+initialize                     -> capabilities・serverInfo・交渉で選んだ positionEncoding（"utf-8" か "utf-16"）
 initialized                    -> 通知。何もしない
 textDocument/didOpen           -> version と本文をメモリに保持し、publishDiagnostics を送る
 textDocument/didChange         -> より新しい version だけ受理し、publishDiagnostics を送り直す
 textDocument/didClose          -> メモリから破棄する
 textDocument/definition        -> 位置を含む Reference のうち role=="definition" を Location で返す
 textDocument/references        -> 同じ Subject の全出現を Location 配列で返す（includeDeclaration を尊重）
-textDocument/documentSymbol    -> ファイル内の Subject ごとに DocumentSymbol を返す
+textDocument/documentSymbol    -> このファイルの定義と、作成・実装などの Source 参照を Subject ごとに DocumentSymbol で返す。使用だけの Subject は含めない
 textDocument/hover             -> 位置の Subject の InspectSubject 結果を markdown のコードブロックで返す
 textDocument/completion        -> 直前の識別子を接頭辞として、宣言済み Subject ID を前方一致で返す（上限100件）
 shutdown                       -> result: null
@@ -42,11 +42,11 @@ exit                           -> 終了コード 0
 
 ## 位置の扱い（重要）
 
-**この実装は LSP 3.17 に従い `positionEncoding: "utf-8"` を宣言します。** `capabilities.positionEncodingProvider: true` と `InitializeResult.positionEncoding: "utf-8"` を返すため、宣言を尊重するクライアントは位置を **utf-8（バイト）基準**として扱い、非 ASCII を含む行でも正しく整列します。有効な UTF-8 ではバイト列のオフセットがそのまま utf-8 の符号単位になります。
+**この実装は LSP 3.17 に従い、`initialize` で位置の単位をクライアントと決めます。** クライアントが `general.positionEncodings` に `utf-8` を挙げれば `utf-8`、挙げなければ LSP の既定の `utf-16` を選び、`InitializeResult.positionEncoding` で答えます。受け取る位置も返す範囲も、選んだ単位で数えます。
 
-- `sourceindex.Position` は 1 始まりで、`Column` は**直前の LF の次のバイトを 1 とするバイト数**です。Adapter はこれを LSP の 0 始まりへ単純に 1 引いて変換します（`rangeToLSP`）。
-- クライアントから来る `position.character` は**行頭からのバイト数**として解釈します（`byteOffsetAt`）。行末を超える `character` はその行末へ丸めます。
-- 宣言を無視して UTF-16 のコード単位で位置をやり取りするクライアントでは、非 ASCII（日本語・絵文字など）を含む行で**位置がずれます**。この Adapter は UTF-16 への変換を行わないためです。この「宣言を無視するクライアント」の場合の整合は検証していません。
+- `sourceindex.Position` は 1 始まりで、`Column` は**直前の LF の次のバイトを 1 とするバイト数**です。Adapter はこれを LSP の 0 始まりへ直し、選んだ単位で数えます（`rangeView`）。
+- クライアントから来る `position.character` は、**行頭から選んだ単位で数えた数**として解釈します（`byteOffsetAtPosition`）。行末を超える `character` はその行末へ丸めます。
+- 答えた単位と違う単位で位置をやり取りするクライアントでは、非 ASCII（日本語・絵文字など）を含む行で**位置がずれます**。その場合の整合は検証していません。
 
 ## 入力の扱い
 
@@ -62,11 +62,11 @@ exit                           -> 終了コード 0
 
 - **未保存バッファの意味解析はしません。** 診断・definition・references・documentSymbol・hover は、すべて**保存済み Workspace の読み取り**に基づきます。didOpen/didChange の本文は version 管理と、補完の接頭辞を切り出すためだけにメモリに保持し、意味の解析には使いません。編集中の未保存内容に対する意味の答えは返しません。
 - **補完は「宣言済み Subject ID の接頭辞一致」だけです。** 位置の直前の識別子（ASCII 英数字・`_`・`.`・`-`）を接頭辞として、`operations.CatalogWorkspace` が返す宣言済み ID を前方一致で絞ります。空の接頭辞では何も返しません。上限は 100 件です。`kind` は `documentSymbol` と同じ写像（`symbolKindFor`）を使うため、同じ Subject 種別について二つの答えが食い違うことはありません。**意味・型に基づく補完、文脈を絞った候補の順位付け、候補の自動適用は実装していません。**
-- **改名（rename）・Code Action・書込み・自動適用は実装しません。** 読み取り専用です。
+- **Code Action・Workspaceへの書込み・自動適用は実装しません。** `textDocument/rename` は改名の**計画**を返すだけで、WorkspaceEdit は返しません。書いてよいかは、Workspace の外の一時コピーで CLI と同じ検証をして `applicable` と `refusal` で答えます。開いている本文が保存済みと違う間と、対象が BOM 付きの場合は、計画を返さずエラーにします。
 - **DAP（Debug Adapter Protocol）は扱いません。**
 - **製品採用を示しません。** これは入口の最小形を実測するための参照実装です。
 - **Java/C# などの実クライアント統合は検証していません。** 検証したのは本リポジトリのテストと、stdio で直接駆動した実バイナリだけです。
-- **位置符号化は `utf-8` のみを宣言します。** LSP 3.17 の `positionEncodingProvider` と `positionEncoding: "utf-8"` で宣言し、バイト基準の位置（= 有効な UTF-8 では utf-8 の符号単位）をそのまま返します。UTF-16 への変換は行いません。宣言を無視して UTF-16 位置を送るクライアントとの整合は検証していません。
+- **位置符号化は `utf-8` と `utf-16` だけです。** `utf-32` は選びません。答えた単位を無視するクライアントとの整合は検証していません。
 
 ## テスト
 
@@ -75,7 +75,8 @@ exit                           -> 終了コード 0
 - **フレーミング**（`framing_test.go`）: 1 バイトずつの分割読み、複数メッセージの連続、`Content-Length` のヘッダ大小文字、`Content-Length` 欠落・非数値の拒否、不正フレームの後に処理を続けること、shutdown→exit で `result: null` と終了、バッチ・`id: null` の拒否。
 - **version 単調性**（`version_test.go`）: 古い version の didChange が診断を再送せず、文書を巻き戻さないこと。未 open の文書への didChange を無視すること。
 - **位置変換**（`position_test.go`）: マルチバイト日本語・絵文字・CRLF・LF でバイト基準のオフセットになること。1 始まり→0 始まりの変換。
-- **initialize の位置符号化宣言**（`serve_integration_test.go` の `TestInitializeDeclaration`）: `capabilities.positionEncodingProvider == true` と `positionEncoding == "utf-8"` を返すこと。
+- **initialize の位置符号化の選択**（`serve_integration_test.go` の `TestInitializeDeclaration`）: クライアントが `utf-8` を挙げれば `utf-8`、何も挙げなければ `utf-16` を返すこと。
+- **utf-16 の位置**（`position_encoding_test.go`）: 日本語と BMP 外の文字が識別子の前にある行で、utf-16 の位置と範囲が utf-8 と同じバイトを指すこと。
 - **実 Workspace 結合**（`serve_integration_test.go`）: `../../reference/workspace` を使い、initialize→didOpen(`semantic/sales/order.tei`)→definition→references→documentSymbol→hover を流す。期待値は `workspace.Load` + `workspace.BuildSourceIndex` を直接呼んで作る（CLI 子プロセスは使わない）。Workspace 外 URI の無視と、`file://` のドライブレター・パーセント符号化も含む。
 - **診断**（`diagnostics_test.go`）: `semantic/sales/validation.tei` の warning が位置付きで出ること。きれいなファイルでは空配列を送ること。
 - **補完**（`completion_test.go`）: 接頭辞一致で候補を絞ること、空の接頭辞で 0 件になること、上限 100 件を超えないこと、`../../reference/workspace` に対して `sales.order` が候補に含まれること。
@@ -88,7 +89,7 @@ go test ./tools/reference-lsp-readonly-adapter/ -count=1
 
 - `gofmt -l`・`go vet`・`go test` が通ること。
 - 実バイナリをビルドし、`initialize`→`didOpen`（UTF-8 バイト列）→`definition`→`shutdown`→`exit` を stdio で流し、`publishDiagnostics` が返ることを確認した（[下記](#実測記録)）。
-- 確認したのは**このリポジトリのテストとローカル実行**だけです。実 Host・認可・開示範囲・UTF-16 クライアントとの整合は検証していません。
+- 確認したのは**このリポジトリのテストとローカル実行**だけです。実 Host・認可・開示範囲は検証していません。UTF-16 は試験だけで、実クライアントでは確かめていません。
 
 ## 実測記録
 

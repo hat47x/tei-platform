@@ -58,6 +58,16 @@ async function main() {
     ].join("\n"),
   );
 
+  // A renameable subject with usages in another file, for the apply check.
+  fs.writeFileSync(
+    path.join(workspace, "semantic", "sales", "rename-probe.tei"),
+    "namespace sales\n\ndata RenameProbe {\n    attribute probeId type std.identifier\n    attribute threshold type std.integer\n    attribute capacity type std.integer\n}\n",
+  );
+  fs.writeFileSync(
+    path.join(workspace, "semantic", "sales", "rename-probe-rules.tei"),
+    "namespace sales\n\nvalidation sales.rename_probe.first_ok positive {\n    attribute sales.rename_probe.threshold\n}\n\nvalidation sales.rename_probe.second_ok positive {\n    attribute sales.rename_probe.threshold\n}\n",
+  );
+
   // Build the server so the extension is configured with a real binary and
   // does not depend on `go run` resolving from inside the editor.
   const serverPath = path.join(tmp, process.platform === "win32" ? "tei-lsp.exe" : "tei-lsp");

@@ -1,4 +1,6 @@
-# 事実の出所を記録しない事実集合は、照合できない（2026-12-13）
+# 当時のPlanに事実の出所を追加した観測（2026-12-13）
+
+> Historical pre-Plan-v1 CLI evidence. The origin/target-lock principles remain in the current Plan v1 snapshot, but the old incoming-trust comparison vocabulary in raw Recheck outputs is retired. Raw JSON remains untouched and is not current Recheck v1 response data.
 
 - 対象: 設計 [PLUGIN_PLAN_FACT_PROVENANCE_2026-12-13.md](../../design/PLUGIN_PLAN_FACT_PROVENANCE_2026-12-13.md)（実装済み）
 - 位置づけ: **実CLIの観測**。前の証跡（[PLUGIN_PLAN_RECHECK_2026-12-13](../PLUGIN_PLAN_RECHECK_2026-12-13/README.md)）で照合の入口を作った。この証跡は、**その入口が代用ではなく拒否で答える**ことを通す

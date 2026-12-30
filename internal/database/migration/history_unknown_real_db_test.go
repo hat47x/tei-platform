@@ -1,6 +1,7 @@
 package migration_test
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"net/url"
@@ -155,4 +156,92 @@ func TestHistoryFilteredByRowSecurityIsUnestablishedOnRealPostgreSQL(t *testing.
 		t.Fatal(err)
 	}
 	refused("forced owner", as(owner))
+}
+
+// Row level security enabled by another session just before the rows are read
+// must not turn hidden rows into pending migrations.
+func TestHistoryRowSecurityEnabledBeforeTheRowReadIsRefusedOnRealPostgreSQL(t *testing.T) {
+	db, dsn := historyTestDBWithDSN(t)
+	if err := ensureHistoryTableTest(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	role := fmt.Sprintf("tei_rls_late_%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		for _, statement := range []string{"DROP OWNED BY " + role, "DROP ROLE " + role} {
+			if _, err := db.Exec(statement); err != nil {
+				t.Errorf("%s: %v", statement, err)
+			}
+		}
+	})
+	for _, statement := range []string{
+		"CREATE ROLE " + role + " LOGIN PASSWORD 'rls-test'",
+		"GRANT SELECT ON public.tei_migration_history TO " + role,
+		`INSERT INTO public.tei_migration_history ("database", "id", "state", "tool")
+			VALUES ('sales_core', '20261231_001', 'applied-succeeded', 'native')`,
+	} {
+		if _, err := db.Exec(statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal("invalid DSN")
+	}
+	u.User = url.UserPassword(role, "rls-test")
+	reader, err := sql.Open("pgx", u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reader.Close() })
+	database := core.MustCanonicalID("sales_core")
+	read := func() (*lateRowSecurity, migration.HistorySnapshot, error) {
+		tx, err := reader.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { tx.Rollback() })
+		late := &lateRowSecurity{Tx: tx}
+		history, err := migration.ReadHistoryFromDatabase(t.Context(), late, database)
+		return late, history, err
+	}
+	// The same statement is prepared and cached before the policy changes.
+	late, history, err := read()
+	if err != nil || len(history.Entries) != 1 {
+		t.Fatalf("before: entries=%d err=%v", len(history.Entries), err)
+	}
+	var setting string
+	if err := late.Tx.QueryRow("SELECT current_setting('row_security')").Scan(&setting); err != nil || setting != "on" {
+		t.Fatalf("row_security after the read: %q %v", setting, err)
+	}
+	late.Tx.Rollback()
+
+	tx, err := reader.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	late = &lateRowSecurity{Tx: tx, enable: func() error {
+		_, err := db.ExecContext(context.Background(), "ALTER TABLE public.tei_migration_history ENABLE ROW LEVEL SECURITY")
+		return err
+	}}
+	history, err = migration.ReadHistoryFromDatabase(t.Context(), late, database)
+	if late.enabled != nil {
+		t.Fatalf("enable row level security: %v", late.enabled)
+	}
+	if err == nil || !strings.Contains(err.Error(), "unestablished") || len(history.Entries) != 0 {
+		t.Fatalf("after: entries=%d err=%v", len(history.Entries), err)
+	}
+}
+
+type lateRowSecurity struct {
+	*sql.Tx
+	enable  func() error
+	enabled error
+}
+
+func (l *lateRowSecurity) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if l.enable != nil && strings.Contains(query, "ORDER BY") {
+		l.enabled = l.enable()
+	}
+	return l.Tx.QueryContext(ctx, query, args...)
 }

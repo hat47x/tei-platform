@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
-
 	"tei/internal/database/providers/postgres"
 	"tei/internal/environment"
 	"tei/internal/operations"

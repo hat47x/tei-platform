@@ -3,6 +3,7 @@ package schemadiff
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"tei/internal/database/physical"
@@ -85,6 +86,30 @@ type Diff struct {
 	Undeclared []UndeclaredAction `json:"undeclared,omitempty"`
 }
 
+// RequireResolved refuses a diff with an unresolved comparison, because a
+// migration rendered from it would leave that difference out. It names each one
+// with both values, so a person can find the declaration to correct.
+func RequireResolved(d Diff) error {
+	if len(d.Unresolved) == 0 {
+		return nil
+	}
+	state := func(value string, expression *physical.ProviderExpression) string {
+		if expression != nil {
+			value = expression.Source
+		}
+		if value == "" {
+			return "none"
+		}
+		return strconv.Quote(value)
+	}
+	items := make([]string, len(d.Unresolved))
+	for i, u := range d.Unresolved {
+		items[i] = fmt.Sprintf("%s %s on %s: %s: the mapping states %s, the database has %s", u.ObjectKind, u.ObjectName, u.Table, u.FieldPath,
+			state(u.DesiredValue, u.DesiredExpression), state(u.ActualValue, u.ActualExpression))
+	}
+	return fmt.Errorf("migration SQL rendering requires a fully resolved schema diff: %d unresolved comparison(s): %s", len(items), strings.Join(items, "; "))
+}
+
 // UndeclaredForeignKeyOnUpdate is a foreign key whose update-time action the
 // database enforces but the declaration language cannot express.
 const UndeclaredForeignKeyOnUpdate = "foreign-key-on-update"
@@ -98,21 +123,29 @@ const UndeclaredForeignKeyOnUpdate = "foreign-key-on-update"
 // would destroy a behaviour the author may rely on; reporting equality would
 // claim the model describes something it does not.
 type UndeclaredAction struct {
-	Kind        string `json:"kind"`
-	Table       string `json:"table"`
-	ObjectName  string `json:"objectName"`
-	FieldPath   string `json:"fieldPath"`
-	ActualValue string `json:"actualValue"`
-	Reason      string `json:"reason"`
+	Kind       string `json:"kind"`
+	Table      string `json:"table"`
+	ObjectName string `json:"objectName"`
+	// Columns tells apart keys whose name the database does not report (SQLite).
+	Columns     []string `json:"columns,omitempty"`
+	FieldPath   string   `json:"fieldPath"`
+	ActualValue string   `json:"actualValue"`
+	Reason      string   `json:"reason"`
 }
 
 func Compare(desired, actual physical.SchemaSnapshot) (Diff, error) {
 	if desired.Database != actual.Database {
 		return Diff{}, fmt.Errorf("schema database mismatch: desired %s actual %s", desired.Database, actual.Database)
 	}
+	if err := refuseNamesDifferingOnlyInCase(desired, actual); err != nil {
+		return Diff{}, err
+	}
 	d := Diff{Database: string(desired.Database)}
 	dTables := tableMap(desired)
 	aTables := tableMap(actual)
+	if err := refuseRepeatedDeclarations(desired); err != nil {
+		return Diff{}, err
+	}
 	var names []string
 	seen := map[string]struct{}{}
 	for n := range dTables {
@@ -160,6 +193,60 @@ func Compare(desired, actual physical.SchemaSnapshot) (Diff, error) {
 	return d, nil
 }
 
+// refuseNamesDifferingOnlyInCase refuses a declared name that more than one
+// observed object answers to. Names are compared without case, so one of the two
+// would stand for the other, and a change could be planned for the wrong one.
+func refuseNamesDifferingOnlyInCase(desired, actual physical.SchemaSnapshot) error {
+	check := func(kind string, declared, observed []string) error {
+		for _, name := range declared {
+			var same []string
+			for _, other := range observed {
+				if norm(other) == norm(name) {
+					same = append(same, strconv.Quote(other))
+				}
+			}
+			if len(same) > 1 {
+				return fmt.Errorf("the database has %s that differ only in case: %s. TEI compares names without case, so it cannot tell which one the declaration of %s means", kind, strings.Join(same, ", "), name)
+			}
+		}
+		return nil
+	}
+	names := func(s physical.SchemaSnapshot) (out []string) {
+		for _, table := range s.Tables {
+			out = append(out, table.QualifiedName())
+		}
+		return out
+	}
+	if err := check("tables", names(desired), names(actual)); err != nil {
+		return err
+	}
+	observed := tableMap(actual)
+	for _, table := range desired.Tables {
+		other := observed[norm(table.QualifiedName())]
+		if err := check("columns of "+table.QualifiedName(), columnNames(table), columnNames(other)); err != nil {
+			return err
+		}
+		if err := check("indexes on "+table.QualifiedName(), indexNames(table), indexNames(other)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func columnNames(table physical.Table) (out []string) {
+	for _, column := range table.Columns {
+		out = append(out, column.Name)
+	}
+	return out
+}
+
+func indexNames(table physical.Table) (out []string) {
+	for _, index := range table.Indexes {
+		out = append(out, index.Name)
+	}
+	return out
+}
+
 func diffTable(name string, desired, actual physical.Table) ([]Change, []UnresolvedComparison, []UndeclaredAction) {
 	var out []Change
 	var unresolved []UnresolvedComparison
@@ -180,6 +267,11 @@ func diffTable(name string, desired, actual physical.Table) ([]Change, []Unresol
 	for _, n := range names {
 		d, dok := dc[n]
 		a, aok := ac[n]
+		// A bare varchar states no length, so a length the database has is not a
+		// difference, and no other change of the column may drop it.
+		if dok && aok && norm(d.PhysicalType) == "pg_catalog.varchar" && strings.HasPrefix(norm(a.PhysicalType), "pg_catalog.varchar(") {
+			d.PhysicalType = a.PhysicalType
+		}
 		switch {
 		case dok && !aok:
 			cc := d
@@ -269,7 +361,7 @@ func diffUniqueConstraints(table string, desired, actual []physical.UniqueConstr
 			drops = append(drops, Change{Kind: DropUniqueConstraint, Table: table, UniqueConstraint: &uc})
 		}
 		for _, p := range pairs {
-			if nameDeclaredDifferently(p.desired.Name, p.desired.NameGenerated, p.actual.Name) {
+			if nameDeclaredDifferently(p.desired.Name, p.desired.NameGenerated || p.actual.NameGenerated, p.actual.Name) {
 				uc := p.desired
 				renames = append(renames, Change{Kind: RenameConstraint, Table: table, UniqueConstraint: &uc, BeforeName: strings.TrimSpace(p.actual.Name)})
 			}
@@ -316,6 +408,7 @@ func diffForeignKeys(table string, desired, actual []physical.ForeignKey) ([]Cha
 			Kind:        UndeclaredForeignKeyOnUpdate,
 			Table:       table,
 			ObjectName:  fk.Name,
+			Columns:     fk.Columns,
 			FieldPath:   "onUpdate",
 			ActualValue: action,
 			Reason:      "the declaration language states no update-time related-row policy, so this enforced action is undeclared: TEI neither rewrites it nor treats the model as describing it",
@@ -356,7 +449,7 @@ func diffForeignKeys(table string, desired, actual []physical.ForeignKey) ([]Cha
 				adds = append(adds, Change{Kind: AddForeignKey, Table: table, ForeignKey: &declared})
 				continue
 			}
-			if nameDeclaredDifferently(p.desired.Name, p.desired.NameGenerated, p.actual.Name) {
+			if nameDeclaredDifferently(p.desired.Name, p.desired.NameGenerated || p.actual.NameGenerated, p.actual.Name) {
 				fk := p.desired
 				renames = append(renames, Change{Kind: RenameConstraint, Table: table, ForeignKey: &fk, BeforeName: strings.TrimSpace(p.actual.Name)})
 			}

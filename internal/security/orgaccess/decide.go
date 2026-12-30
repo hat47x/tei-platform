@@ -82,7 +82,8 @@ func DecideApproval(data Dataset, delegations []Delegation, req ApprovalRequest)
 		return Decision{}, fmt.Errorf("orgaccess: expected quote digest is empty")
 	}
 
-	candidates, err := ResolveCandidates(data, req.Case, req.Policy, req.AsOf)
+	affiliations := indexAffiliations(data, req.AsOf)
+	candidates, err := resolveCandidates(data, req.Case, req.Policy, req.AsOf, affiliations)
 	if err != nil {
 		return Decision{}, err
 	}
@@ -127,6 +128,14 @@ func DecideApproval(data Dataset, delegations []Delegation, req ApprovalRequest)
 		return decision, nil
 	}
 
+	// Delegation supplies a candidate basis, not a current affiliation.
+	// Use the same Person and membership facts as direct candidacy.
+	if !affiliations.active[req.Actor] {
+		decision.Outcome = DecisionIneligible
+		decision.Reason = ReasonNotEligible
+		return decision, nil
+	}
+
 	active := ActiveDelegations(delegations, req.AsOf)
 	survivors := make([]Delegation, 0, len(active))
 	for _, delegation := range active {
@@ -140,6 +149,11 @@ func DecideApproval(data Dataset, delegations []Delegation, req ApprovalRequest)
 		// A delegation from a person who has left the organization, or whose
 		// approval role no longer resolves, does not survive.
 		if !candidates.HasCandidate(delegation.Grantor) {
+			continue
+		}
+		// The grantor remains the decision principal for eligibility. A
+		// delegation does not bypass role-based separation of duties.
+		if hasActiveRole(data, delegation.Grantor, req.Policy.ExcludedRoles, req.AsOf) {
 			continue
 		}
 		if delegation.Grantor == req.Case.Applicant {

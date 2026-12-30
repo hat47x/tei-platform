@@ -1,0 +1,24 @@
+{
+  "rows.musubi.json": {
+    "demo.metric.total_at_most": {
+      "state": "satisfied",
+      "reason": "rows-hold",
+      "coverage": "complete"
+    },
+    "demo.metric.mean_at_most": {
+      "state": "undecided",
+      "reason": "value-absent-at-row-3",
+      "coverage": "partial"
+    },
+    "demo.metric.codes_at_most": {
+      "state": "satisfied",
+      "reason": "rows-hold",
+      "coverage": "complete"
+    },
+    "demo.metric.code_non_empty": {
+      "state": "satisfied",
+      "reason": "rows-hold",
+      "coverage": "complete"
+    }
+  }
+}

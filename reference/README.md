@@ -48,6 +48,7 @@
 | [`derivation-validation/`](derivation-validation/README.md) | D15 導出値を用いる業務Validationの評価順・失敗境界 Reference（#1729） |
 | [`driver-scenarios/`](driver-scenarios/README.md) | Driver Scenario CLI generation — narrow Reference (#1180) |
 | [`dsl-language-plugin/`](dsl-language-plugin/README.md) | E1 — Language Pluginを通じたSemantic候補生成の最小Reference |
+| [`tei-dsl-surface/`](tei-dsl-surface/README.md) | 括弧省略Clojure系DSL・構造マクロ・型付き操作・Shellのread-only Reference（製品Parser/Loaderとの同値を独立Expectedで固定。意味受理・製品入力化は未判断） |
 | [`effect-fence/`](effect-fence/README.md) | 副作用確定時の権限検査 — 最小参照実装 |
 | [`external-adoption-authority/`](external-adoption-authority/README.md) | 外部アプリの契約を意味として取り込み、案件で受理するまで(`external-adoption-authority`) |
 | [`interface-adapter/`](interface-adapter/README.md) | UI Adapter境界の型付きハーネス（#1158 条件4・5） |

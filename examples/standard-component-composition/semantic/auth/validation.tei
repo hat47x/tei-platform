@@ -1,5 +1,0 @@
-﻿namespace auth
-
-validation auth.session.started_at_required positive {
-    attribute auth.session.started_at
-}

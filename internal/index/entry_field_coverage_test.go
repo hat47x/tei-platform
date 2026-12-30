@@ -53,6 +53,7 @@ var entryFieldCoverage = []struct {
 			"UniqueConstraints": "#4001: not carried by the entry type",
 			"Indexes":           "#4001: not carried by the entry type",
 			"ForeignKeys":       "#4001: not carried by the entry type",
+			"VersionAttribute":  "#9138: the version precondition belongs to the command/store path, not the reference index",
 		},
 	},
 }

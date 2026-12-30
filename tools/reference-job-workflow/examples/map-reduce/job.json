@@ -1,0 +1,102 @@
+{
+  "schemaVersion": "tei.reference.job-workflow/v0",
+  "id": "map-reduce-reference",
+  "revision": "1",
+  "description": "Generic non-business map/reduce example: 12 deterministic shards are processed with bounded local parallelism, then one reduce step checks the shard count and writes a total. The business expected total is computed independently by the test; this reference runner only orders and records the work.",
+  "runKey": { "source": "fixed", "value": "map-reduce-one" },
+  "limits": { "maxParallel": 4 },
+  "steps": [
+    {
+      "id": "reduce-all",
+      "kind": "command",
+      "dependsOn": ["chunk-00", "chunk-01", "chunk-02", "chunk-03", "chunk-04", "chunk-05", "chunk-06", "chunk-07", "chunk-08", "chunk-09", "chunk-10", "chunk-11"],
+      "program": "go",
+      "args": ["run", "{{baseDir}}/mapreduce.go", "-mode", "reduce", "-dir", "{{artifactDir}}/chunks", "-expect-files", "12", "-out", "{{artifactDir}}/total.txt"],
+      "outputs": [{ "name": "total", "path": "{{artifactDir}}/total.txt" }]
+    },
+    {
+      "id": "chunk-00",
+      "kind": "command",
+      "program": "go",
+      "args": ["run", "{{baseDir}}/mapreduce.go", "-mode", "map", "-seed", "0", "-out", "{{artifactDir}}/chunks/{{stepID}}.json"],
+      "outputs": [{ "name": "shard", "path": "{{artifactDir}}/chunks/{{stepID}}.json" }]
+    },
+    {
+      "id": "chunk-01",
+      "kind": "command",
+      "program": "go",
+      "args": ["run", "{{baseDir}}/mapreduce.go", "-mode", "map", "-seed", "1", "-out", "{{artifactDir}}/chunks/{{stepID}}.json"],
+      "outputs": [{ "name": "shard", "path": "{{artifactDir}}/chunks/{{stepID}}.json" }]
+    },
+    {
+      "id": "chunk-02",
+      "kind": "command",
+      "program": "go",
+      "args": ["run", "{{baseDir}}/mapreduce.go", "-mode", "map", "-seed", "2", "-out", "{{artifactDir}}/chunks/{{stepID}}.json"],
+      "outputs": [{ "name": "shard", "path": "{{artifactDir}}/chunks/{{stepID}}.json" }]
+    },
+    {
+      "id": "chunk-03",
+      "kind": "command",
+      "program": "go",
+      "args": ["run", "{{baseDir}}/mapreduce.go", "-mode", "map", "-seed", "3", "-out", "{{artifactDir}}/chunks/{{stepID}}.json"],
+      "outputs": [{ "name": "shard", "path": "{{artifactDir}}/chunks/{{stepID}}.json" }]
+    },
+    {
+      "id": "chunk-04",
+      "kind": "command",
+      "program": "go",
+      "args": ["run", "{{baseDir}}/mapreduce.go", "-mode", "map", "-seed", "4", "-out", "{{artifactDir}}/chunks/{{stepID}}.json"],
+      "outputs": [{ "name": "shard", "path": "{{artifactDir}}/chunks/{{stepID}}.json" }]
+    },
+    {
+      "id": "chunk-05",
+      "kind": "command",
+      "program": "go",
+      "args": ["run", "{{baseDir}}/mapreduce.go", "-mode", "map", "-seed", "5", "-out", "{{artifactDir}}/chunks/{{stepID}}.json"],
+      "outputs": [{ "name": "shard", "path": "{{artifactDir}}/chunks/{{stepID}}.json" }]
+    },
+    {
+      "id": "chunk-06",
+      "kind": "command",
+      "program": "go",
+      "args": ["run", "{{baseDir}}/mapreduce.go", "-mode", "map", "-seed", "6", "-out", "{{artifactDir}}/chunks/{{stepID}}.json"],
+      "outputs": [{ "name": "shard", "path": "{{artifactDir}}/chunks/{{stepID}}.json" }]
+    },
+    {
+      "id": "chunk-07",
+      "kind": "command",
+      "program": "go",
+      "args": ["run", "{{baseDir}}/mapreduce.go", "-mode", "map", "-seed", "7", "-out", "{{artifactDir}}/chunks/{{stepID}}.json"],
+      "outputs": [{ "name": "shard", "path": "{{artifactDir}}/chunks/{{stepID}}.json" }]
+    },
+    {
+      "id": "chunk-08",
+      "kind": "command",
+      "program": "go",
+      "args": ["run", "{{baseDir}}/mapreduce.go", "-mode", "map", "-seed", "8", "-out", "{{artifactDir}}/chunks/{{stepID}}.json"],
+      "outputs": [{ "name": "shard", "path": "{{artifactDir}}/chunks/{{stepID}}.json" }]
+    },
+    {
+      "id": "chunk-09",
+      "kind": "command",
+      "program": "go",
+      "args": ["run", "{{baseDir}}/mapreduce.go", "-mode", "map", "-seed", "9", "-out", "{{artifactDir}}/chunks/{{stepID}}.json"],
+      "outputs": [{ "name": "shard", "path": "{{artifactDir}}/chunks/{{stepID}}.json" }]
+    },
+    {
+      "id": "chunk-10",
+      "kind": "command",
+      "program": "go",
+      "args": ["run", "{{baseDir}}/mapreduce.go", "-mode", "map", "-seed", "10", "-out", "{{artifactDir}}/chunks/{{stepID}}.json"],
+      "outputs": [{ "name": "shard", "path": "{{artifactDir}}/chunks/{{stepID}}.json" }]
+    },
+    {
+      "id": "chunk-11",
+      "kind": "command",
+      "program": "go",
+      "args": ["run", "{{baseDir}}/mapreduce.go", "-mode", "map", "-seed", "11", "-out", "{{artifactDir}}/chunks/{{stepID}}.json"],
+      "outputs": [{ "name": "shard", "path": "{{artifactDir}}/chunks/{{stepID}}.json" }]
+    }
+  ]
+}

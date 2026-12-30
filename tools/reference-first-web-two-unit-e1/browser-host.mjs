@@ -265,7 +265,12 @@ const server = createServer(async (req, res) => {
     (req.method === "GET" && path.pathname === "/manifest.json" && !path.search) ||
     (req.method === "GET" && path.pathname === "/scenario/read") ||
     (req.method === "POST" && path.pathname === "/scenario/submit" && !path.search) ||
-    (legacyForm && req.method === "POST" && path.pathname === "/custom-submit" && !path.search)
+    (legacyForm && req.method === "POST" && path.pathname === "/custom-submit" && !path.search) ||
+    // The reference UI answers its POST with a 303 to an opaque, GET-only
+    // display receipt. Forward that read; the command route itself is still
+    // the only POST the legacy form can reach.
+    (legacyForm && req.method === "GET" &&
+      /^\/custom-submit\/result\/[A-Za-z0-9_-]+$/.test(path.pathname) && !path.search)
   );
   if (!allowed) {
     report(res, 404, "route is not part of this reference");
@@ -355,8 +360,15 @@ const server = createServer(async (req, res) => {
         report(res, 502, "API binding unknown");
         return;
       }
+      const location = upstream.headers.location;
+      if (legacyForm && location !== undefined &&
+          !/^\/custom-submit\/result\/[A-Za-z0-9_-]+$/.test(String(location))) {
+        report(res, 502, "API redirect is not the reference UI's GET display receipt");
+        return;
+      }
       res.writeHead(upstream.statusCode || 502, {
         ...header,
+        ...(legacyForm && location ? { "Location": String(location) } : {}),
         "Content-Type": upstream.headers["content-type"] || "application/octet-stream",
       });
       res.end(Buffer.concat(chunks));

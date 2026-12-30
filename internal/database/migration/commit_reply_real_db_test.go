@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -57,7 +58,8 @@ func (tx lostReplyTx) Commit() error {
 }
 
 func TestDeclaredCommitReplyLost(t *testing.T) {
-	for _, mode := range []string{"applied", "failed", "checksum", "locked", "reconnect", "other-database"} {
+	for _, mode := range []string{"applied", "failed", "checksum", "locked", "reconnect", "other-database",
+		"applied-separately", "not-committed", "other-server", "unidentified-server"} {
 		t.Run(mode, func(t *testing.T) {
 			db, dsn := historyTestDBWithDSN(t)
 			config, err := pgx.ParseConfig(dsn)
@@ -74,6 +76,14 @@ func TestDeclaredCommitReplyLost(t *testing.T) {
 						column = "checksum"
 					}
 					if _, err := db.Exec("UPDATE public.tei_migration_history SET " + column + "='failed'"); err != nil {
+						t.Fatal(err)
+					}
+				case "applied-separately":
+					if _, err := db.Exec("UPDATE public.tei_migration_history SET applied_at='2026-01-01T00:00:00Z'"); err != nil {
+						t.Fatal(err)
+					}
+				case "not-committed", "other-server", "unidentified-server":
+					if _, err := db.Exec("DELETE FROM public.tei_migration_history"); err != nil {
 						t.Fatal(err)
 					}
 				case "locked":
@@ -103,22 +113,65 @@ func TestDeclaredCommitReplyLost(t *testing.T) {
 			if mode == "reconnect" {
 				dsn = "postgres://user:private-marker@127.0.0.1:badport/db"
 			}
+			if address, ok := map[string]string{"other-server": "'10.9.9.9'", "unidentified-server": "NULL"}[mode]; ok {
+				// Only the new connection resolves this function before the built-in one.
+				if _, err := db.Exec("CREATE SCHEMA elsewhere; CREATE FUNCTION elsewhere.inet_server_addr() RETURNS inet LANGUAGE sql AS $$ SELECT " + address + "::inet $$"); err != nil {
+					t.Fatal(err)
+				}
+				u, err := url.Parse(dsn)
+				if err != nil {
+					t.Fatal("invalid test connection")
+				}
+				query := u.Query()
+				query.Set("search_path", "elsewhere,pg_catalog,public")
+				u.RawQuery = query.Encode()
+				dsn = u.String()
+			}
 			err = migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), def, nil, pool, dsn, config.Database, migration.DeclaredApplyPolicy{})
 			if !committed {
 				t.Fatalf("server never committed: %v", err)
 			}
+			wantRows := 1
+			if mode == "not-committed" || mode == "other-server" || mode == "unidentified-server" {
+				wantRows = 0
+			}
 			var rows int
-			if e := db.QueryRow("SELECT count(*) FROM public.tei_migration_history").Scan(&rows); e != nil || rows != 1 {
-				t.Fatal("missing durable history")
+			if e := db.QueryRow("SELECT count(*) FROM public.tei_migration_history").Scan(&rows); e != nil || rows != wantRows {
+				t.Fatalf("history holds %d rows, want %d: %v", rows, wantRows, e)
 			}
 			if mode == "applied" {
 				if err != nil {
 					t.Fatalf("committed version reported as failed: %v", err)
 				}
+			} else if mode == "not-committed" {
+				if err == nil || errors.Is(err, migration.ErrCommitOutcomeUnknown) || !strings.Contains(err.Error(), "no version recorded") {
+					t.Fatalf("a missing row on the same server is a failed commit: %v", err)
+				}
 			} else if !errors.Is(err, migration.ErrCommitOutcomeUnknown) || strings.Contains(err.Error(), "private-marker") {
 				t.Fatal("unconfirmed outcome must stay unknown without leaking connection details")
 			}
 		})
+	}
+}
+
+// A constraint checked at commit makes the database answer with an error. That is
+// a rollback it reported, even with no connection target to read the history from.
+func TestDeclaredCommitRefusedByDatabase(t *testing.T) {
+	db, _ := historyTestDBWithDSN(t)
+	def := migration.Definition{
+		ID: "20261227_001", Database: core.MustCanonicalID("sales_core"), Recovery: migration.RecoveryForwardFix,
+		Steps: []migration.Step{
+			{Kind: migration.StepSchema, SQL: &migration.SQLStep{Provider: environment.ProviderPostgres, Source: "CREATE TABLE public.commit_refused (id bigint UNIQUE DEFERRABLE INITIALLY DEFERRED)"}},
+			{Kind: migration.StepData, SQL: &migration.SQLStep{Provider: environment.ProviderPostgres, Source: "INSERT INTO public.commit_refused VALUES (4242), (4242)"}},
+		},
+	}
+	err := migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), def, nil, db, "", currentDatabaseName(t, db), migration.DeclaredApplyPolicy{})
+	if err == nil || errors.Is(err, migration.ErrCommitOutcomeUnknown) || !strings.Contains(err.Error(), "SQLSTATE 23505") || strings.Contains(err.Error(), "4242") {
+		t.Fatalf("a commit the database refused must be a rollback that names the cause and no row value: %v", err)
+	}
+	var unchanged bool
+	if err := db.QueryRow("SELECT to_regclass('public.commit_refused') IS NULL AND to_regclass('public.tei_migration_history') IS NULL").Scan(&unchanged); err != nil || !unchanged {
+		t.Fatalf("the refused commit left something behind: %v", err)
 	}
 }
 
@@ -178,6 +231,12 @@ func TestDeclaredApplyBoundaryEnforcesDriftAndConsent(t *testing.T) {
 				Provider: environment.ProviderPostgres, Source: "DELETE FROM public.consent_guard_probe",
 			}}},
 		}
+		// Naming a destructive version does not stand in for based-on.
+		if err := migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), definition, nil, db, dsn, currentDatabaseName(t, db),
+			migration.DeclaredApplyPolicy{AllowDestructive: true}); !errors.Is(err, migration.ErrDeclarationRefused) || !strings.Contains(err.Error(), "no migration history") {
+			t.Fatalf("a version without based-on ran on tables without history: %v", err)
+		}
+		definition = basedOnNow(t, db, definition)
 		apply := func(policy migration.DeclaredApplyPolicy) error {
 			return migration.ApplyDeclaredStepsInLockedTransaction(t.Context(), definition, nil, db, dsn, currentDatabaseName(t, db), policy)
 		}

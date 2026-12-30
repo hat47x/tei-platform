@@ -356,7 +356,11 @@ func (r *referenceCommandScenarioRunner) runAuthenticatedSubjectCommandWithEffec
 			if err := r.submitStore.Submit(invokeCtx, actualOrderID); err != nil {
 				result.Stage = "command-effect-failed"
 				if errors.Is(err, errOrderNotSubmittable) {
-					return capabilityinvoke.BusinessResult{}, errOrderNotSubmittable
+					// Keep the wrapped known-outcome sentinel (version conflict,
+					// denial, or replay) so the display can name the class
+					// without inventing a cause. errors.Is still matches the
+					// base errOrderNotSubmittable for existing callers.
+					return capabilityinvoke.BusinessResult{}, err
 				}
 				if errors.Is(err, errPhysicalSchemaNotReady) {
 					result.Stage = "physical-schema-not-ready"
@@ -446,7 +450,7 @@ func (r *referenceCommandScenarioRunner) runAuthenticatedSubjectCommandWithEffec
 			// A real-store Submit has already returned successfully. A later
 			// independent read failure cannot establish that the write rolled back.
 			// Keep the partial Command result and hide the Provider's connection details.
-			return result, errors.New("action completion unconfirmed; inspect authoritative state before retrying")
+			return result, errors.New(errOrderObservationAfterCommandText)
 		}
 		return result, err
 	}

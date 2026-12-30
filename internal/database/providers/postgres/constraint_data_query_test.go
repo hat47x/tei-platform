@@ -15,7 +15,7 @@ func TestConstraintDataQueriesQuoteIdentifiersAndReturnCountsOnly(t *testing.T) 
 	}
 
 	parent := RelationIdentity{Schema: "public", Name: "customers"}
-	got, err := missingReferenceQuery(table, []string{"x", "y"}, parent, []string{"p", "q"}, false)
+	got, err := missingReferenceQuery(table, []string{"x", "y"}, parent, []string{"p", "q"}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,11 +23,11 @@ func TestConstraintDataQueriesQuoteIdentifiersAndReturnCountsOnly(t *testing.T) 
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
-	got, err = missingReferenceQuery(table, []string{"x"}, parent, []string{"p"}, true)
+	got, err = missingReferenceQuery(table, []string{"x"}, parent, []string{"p"}, true, nil)
 	if err != nil || got != `SELECT count(*) FROM "public"."or""ders" AS child WHERE child."x" IS NOT NULL` {
 		t.Fatalf("empty-referenced query = %s err=%v", got, err)
 	}
-	if _, err := missingReferenceQuery(table, []string{"x"}, parent, nil, false); err == nil {
+	if _, err := missingReferenceQuery(table, []string{"x"}, parent, nil, false, nil); err == nil {
 		t.Fatal("expected column count mismatch")
 	}
 }

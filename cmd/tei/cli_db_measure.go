@@ -15,8 +15,6 @@ import (
 	"reflect"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
-
 	"tei/internal/core"
 	"tei/internal/database"
 	"tei/internal/driver"

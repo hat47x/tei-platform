@@ -53,7 +53,22 @@ type EntityChange struct {
 	// concurrent change is a business conflict rather than a silent overwrite.
 	// An empty map means the caller stated no expectation; the store must not
 	// read that as "match anything is fine" and must not invent a comparison.
+	// A server-bound scope may also name a relation source attribute that the
+	// mapping resolves to one declared relation-storage support column; that
+	// value is compared in the same UPDATE by its physical column.
 	ExpectedState map[core.CanonicalID]string
+	// ExpectedNullState names attributes the caller read as SQL NULL. The
+	// distinction matters for a precondition such as "the payment instruction
+	// is still absent": an empty string is a value and must not match NULL.
+	ExpectedNullState map[core.CanonicalID]bool
+	// ExpectedVersion is the business version the caller read before this
+	// update. A persistence mapping that declares a version column must receive
+	// it, compare it in the same UPDATE condition, and advance the column in the
+	// same statement. Nil means the caller stated no version; that is not "any
+	// version matches" for a Data that declares one.
+	// A delete of such a Data must state it too, and is compared in the same
+	// DELETE condition.
+	ExpectedVersion *string
 }
 
 // RelationChange describes an edge that must be applied with the parent.
@@ -178,7 +193,8 @@ type DetailSetRef struct {
 // DetailDigestReader is the optional capability a store needs in order to honour
 // a declared detailGuard digest. It reads the current digest of one detail set
 // inside the caller's transaction, so the comparison and the write happen in
-// one transaction and a concurrent change cannot slip between them.
+// one transaction. Which concurrent writers that keeps out is the store's to say
+// (PostgresStore.DetailDigest: those that lock the parent row).
 //
 // A store that does not implement this capability cannot honour the guard. The
 // Saver refuses a change that states an expected digest rather than applying it
@@ -775,15 +791,10 @@ func hookCode(id string) string {
 	return upper
 }
 
+// A save whose outcome is unknown is not transient: saving again may write twice.
 func isTransientSaveError(err error) bool {
 	var saveErr *SaveError
-	if errors.As(err, &saveErr) {
-		switch saveErr.Code {
-		case "SAVE_TRANSACTION_COMMIT_FAILED", "SAVE_PROVIDER_TRANSIENT":
-			return true
-		}
-	}
-	return false
+	return errors.As(err, &saveErr) && saveErr.Retryable() == failure.Retryable
 }
 
 func toPersistenceState(method string) PersistenceState {
@@ -1132,7 +1143,8 @@ func WithUnitOfWork(uow UnitOfWorkTx) SaverOption {
 	return func(s *Saver) { s.UnitOfWork = uow }
 }
 
-// WithMaxAttempts sets retry attempts.
+// WithMaxAttempts sets how often a transient failure is tried. A save whose
+// outcome is unknown is never repeated.
 func WithMaxAttempts(n int) SaverOption {
 	return func(s *Saver) { s.MaxAttempts = n }
 }

@@ -114,6 +114,7 @@ func TestApplyRenameRefusesASymlinkOutsideTheWorkspace(t *testing.T) {
 		Start:        0,
 		End:          len(usageSource),
 		Text:         usageSource[:len(usageSource)],
+		Replacement:  "replaced",
 		Role:         plan.Occurrences[0].Role,
 	})
 

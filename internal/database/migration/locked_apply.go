@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,6 +25,8 @@ const (
 // Schema and history checks always run inside the lock.
 type DeclaredApplyPolicy struct {
 	AllowDestructive bool
+	// Recorded, when set, receives the history row once it is committed.
+	Recorded *AppliedMigration
 }
 
 // ApplyDeclaredStepsInLockedTransaction applies a declared migration in one
@@ -108,7 +111,7 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		_ = tx.Rollback()
 		return err
 	}
-	if err := checkDeclaredApplyPolicy(ctx, tx, definition, history, offending, policy); err != nil {
+	if err := checkDeclaredApplyPolicy(ctx, tx, definition, declarations, history, offending, policy); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
@@ -160,9 +163,31 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		return fmt.Errorf("declared migration %s: %w", definition.ID, err)
 	}
 	if err := tx.Commit(); err != nil {
-		return committedOrLost(ctx, entry, dsn, expectedDatabase)
+		if refusedAtCommit(err) {
+			return fmt.Errorf("declared migration %s was rolled back at commit: %w", definition.ID, err)
+		}
+		if err := committedOrLost(ctx, entry, dsn, expectedDatabase); err != nil {
+			return err
+		}
+	}
+	if policy.Recorded != nil {
+		*policy.Recorded = entry
 	}
 	return nil
+}
+
+// refusedAtCommit reports that the database answered COMMIT with an error it only
+// gives when it rolls back: a constraint (23), a serialization failure, a deadlock,
+// or a deferred trigger's exception (P0). Any other error may come with a closed
+// connection, and 40003 says the completion is unknown, so the history decides.
+// The SQLSTATE is read without the driver's type: this package imports no driver.
+func refusedAtCommit(err error) bool {
+	var answer interface{ SQLState() string }
+	if !errors.As(err, &answer) {
+		return false
+	}
+	state := answer.SQLState()
+	return strings.HasPrefix(state, "23") || strings.HasPrefix(state, "P0") || state == "40001" || state == "40P01"
 }
 
 // ErrDeclarationRefused indicates that no migration SQL was attempted.
@@ -183,7 +208,7 @@ func checkPendingDeclaration(def Definition, declarations []Definition, history 
 		if err := ValidatePostgresVerifySteps(def); err != nil {
 			return fmt.Errorf("%w: %w", ErrDeclarationRefused, err)
 		}
-		return nil
+		return refuseUnreconciledHistory(def, declarations, history)
 	case RepoApplied:
 		if strings.TrimSpace(state.AppliedChecksum) == "" {
 			return fmt.Errorf("%w: migration %s has no recorded checksum; reconcile its history before proceeding", ErrDeclarationRefused, def.ID)
@@ -194,6 +219,45 @@ func checkPendingDeclaration(def Definition, declarations []Definition, history 
 	default:
 		return fmt.Errorf("%w: migration %s has history state %s; reconcile its history before proceeding", ErrDeclarationRefused, def.ID, state.State)
 	}
+}
+
+// refuseUnreconciledHistory refuses to add a version to a history that this
+// Workspace cannot account for: a version it does not declare, one that changed
+// after it ran, a failed one, or one without a checksum to compare (ADR-0049,
+// decision 2). The named version may depend on what those versions did.
+func refuseUnreconciledHistory(def Definition, declarations []Definition, history HistorySnapshot) error {
+	comparison, err := CompareHistory(def.Database, declarations, history)
+	if err != nil {
+		return err
+	}
+	var found []string
+	declare, reconcile := "", ""
+	for _, entry := range comparison.Entries {
+		reason := ""
+		switch {
+		case entry.State == RepoOrphanApplied:
+			reason = "this Workspace does not declare it"
+		case entry.State == RepoDiverged:
+			reason = "its declaration changed after it ran"
+		case entry.State == RepoFailed:
+			reason = "it is recorded as failed"
+		case entry.State == RepoApplied && strings.TrimSpace(entry.AppliedChecksum) == "":
+			reason = "it is recorded without a checksum"
+		default:
+			continue
+		}
+		if entry.State == RepoOrphanApplied || entry.State == RepoDiverged {
+			declare = ". Use a Workspace that declares the undeclared or changed versions as they ran, or apply to another database"
+		} else {
+			reconcile = ". Reconcile the history of the failed or unverifiable versions before proceeding"
+		}
+		found = append(found, fmt.Sprintf("%s (%s)", entry.ID, reason))
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: the migration history of %s does not match this Workspace, so version %s was not applied: %s%s%s",
+		ErrDeclarationRefused, def.Database, def.ID, strings.Join(found, ", "), declare, reconcile)
 }
 
 // checkAppliedParents follows only explicit dependencies. A parent's successful
@@ -275,6 +339,10 @@ func checkConnectedDatabase(ctx context.Context, tx *sql.Tx, expected string) er
 // Read committed gives the history query a fresh snapshot after lock acquisition,
 // even when the server defaults to repeatable read. Do not expose connection
 // errors here: they can contain credentials or other DSN details.
+//
+// The new connection may reach another server under the same database name. Only
+// the row this transaction wrote shows that it committed, and only the server it
+// ran on can show that it did not.
 func committedOrLost(ctx context.Context, entry AppliedMigration, dsn, expectedDatabase string) error {
 	unknown := func(reason string) error {
 		return fmt.Errorf("declared migration %s: %w (%s); reconcile history before retrying", entry.ID, ErrCommitOutcomeUnknown, reason)
@@ -304,14 +372,15 @@ func committedOrLost(ctx context.Context, entry AppliedMigration, dsn, expectedD
 	if err != nil {
 		return unknown("cannot read history")
 	}
-	for _, recorded := range history.Entries {
-		if recorded.ID != entry.ID {
-			continue
-		}
-		if recorded.State == AppliedSucceeded && recorded.Checksum == entry.Checksum && recorded.Tool == entry.Tool {
-			return nil
-		}
-		return unknown("history does not match the expected successful version")
+	if slices.Contains(history.Entries, entry) {
+		return nil
+	}
+	if slices.ContainsFunc(history.Entries, func(recorded AppliedMigration) bool { return recorded.ID == entry.ID }) {
+		return unknown("the history row of this version is not the one this apply wrote")
+	}
+	server, err := ConnectionServerIdentity(ctx, tx)
+	if err != nil || server == "" || server != entry.ServerIdentity {
+		return unknown("cannot verify that the history is on the server this apply ran on")
 	}
 	return fmt.Errorf("declared migration %s: commit failed; no version recorded under the history lock", entry.ID)
 }

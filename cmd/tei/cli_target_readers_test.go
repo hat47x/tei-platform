@@ -31,8 +31,9 @@ type targetReadersEnvelope struct {
 				Parameter string `json:"parameter"`
 				Nullable  bool   `json:"nullable"`
 			} `json:"inputs"`
-			Attributes []string `json:"attributes"`
-			SQL        string   `json:"sql"`
+			Attributes    []string `json:"attributes"`
+			KeyAttributes []string `json:"keyAttributes"`
+			SQL           string   `json:"sql"`
 		} `json:"readers"`
 		Boundary string `json:"boundary"`
 	} `json:"result"`
@@ -114,6 +115,9 @@ func TestTargetReadersListsTheDeclaredReaders(t *testing.T) {
 		}
 		if len(reader.Inputs) == 0 || len(reader.Attributes) == 0 || reader.SQL == "" {
 			t.Fatalf("the listing omits what the reader takes or fills: %+v", reader)
+		}
+		if len(reader.KeyAttributes) != 1 || reader.KeyAttributes[0] != "sales.order_line.order_line_id" {
+			t.Fatalf("the listing does not project the declared business key: %+v", reader.KeyAttributes)
 		}
 		if !strings.Contains(reader.SQL, "FROM public.order_lines") {
 			t.Fatalf("the listed SQL does not read the declared table:\n%s", reader.SQL)
