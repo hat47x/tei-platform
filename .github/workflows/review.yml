@@ -7,17 +7,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "66598c1770c04b1d004b1988606e5e8de0b2266e", fetch-depth: 0}
+        with: {ref: "cc37a4176e9762065c4ecbfdf8508fa97ec3ab81", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          R=origin/review/02-7154-20261224
-          git show $R:outcome/model.json > testdata/three-element/tei-self-model/model.json
-          for f in model.go diagnose.go diagnostic_coverage_test.go diagnostics_reachability_test.go; do git show $R:outcome/$f > internal/threeelement/$f; done
-          git show $R:outcome/d.md > plan/design/THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md
-          git show $R:outcome/a.go > cmd/tei/cli_three_element_fixture_diagnostics_test.go
-          echo "count gofmt [$(gofmt -l internal/threeelement)]"
-          go test -count=1 ./internal/threeelement/... ./cmd/tei >/tmp/g 2>&1; echo "count GOTEST exit=$?"
-          grep -E '^(ok|FAIL|--- FAIL)|_test.go:[0-9]+' /tmp/g | head -40 | sed 's/^ */count /' | cut -c1-500
+          git show origin/review/02-7154-20261224:outcome/derives_test.go > internal/operations/trace_workspace_derives_test.go
+          echo "count gofmt [$(gofmt -l internal/operations)]"
+          go test -count=1 -v -run '^(TestDecisionDerivationsLeaveOtherReadsAlone|TestTraceShowsWhatADecisionTableDerives)$' ./internal/operations >/tmp/t 2>&1; echo "count TEST exit=$?"
+          grep -E '^(=== RUN|--- |ok|FAIL)|_test.go:[0-9]+|\.go:[0-9]+:[0-9]+' /tmp/t | sed 's/^ */count /' | cut -c1-400
