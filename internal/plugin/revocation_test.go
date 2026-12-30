@@ -3,6 +3,7 @@ package plugin_test
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,8 +96,8 @@ func TestRevocationListReadIsDeterministicAndRefusesDuplicates(t *testing.T) {
 		SchemaVersion: plugin.RevocationListSchemaVersion,
 		FormatVersion: plugin.RevocationListFormatVersion,
 		Entries: []plugin.RevocationEntry{
-			{PublicKey: "aa"},
-			{PublicKey: "aa"},
+			{PublicKey: strings.Repeat("aa", 32)},
+			{PublicKey: strings.Repeat("aa", 32)},
 		},
 	}
 	raw, err := plugin.EncodePluginRevocationList(list)
@@ -111,7 +112,7 @@ func TestRevocationListReadIsDeterministicAndRefusesDuplicates(t *testing.T) {
 	ok := plugin.PluginRevocationList{
 		SchemaVersion: plugin.RevocationListSchemaVersion,
 		FormatVersion: plugin.RevocationListFormatVersion,
-		Entries:       []plugin.RevocationEntry{{PublicKey: "bb", Publisher: "publisher.revoke"}},
+		Entries:       []plugin.RevocationEntry{{PublicKey: strings.Repeat("bb", 32), Publisher: "publisher.revoke"}},
 	}
 	raw, err = plugin.EncodePluginRevocationList(ok)
 	if err != nil {
@@ -124,5 +125,52 @@ func TestRevocationListReadIsDeterministicAndRefusesDuplicates(t *testing.T) {
 	}
 	if supplyA[0] != supplyB[0] {
 		t.Fatalf("the same bytes must produce the same withdrawal set: %+v %+v", supplyA, supplyB)
+	}
+}
+
+// The same key bytes are one key however the hex is spelled (#7155): an
+// uppercase list still withdraws it, an uppercase trusted entry still binds it,
+// and two spellings are a repeated entry. A key that names no bytes is refused.
+func TestPublicKeyIdentityIgnoresHexCase(t *testing.T) {
+	evidence, key := revocationFixture(t)
+	upper := strings.ToUpper(key)
+
+	refused := evidence
+	if !plugin.ApplyRevocation(&refused, []plugin.RevocationEntry{{PublicKey: upper}}) {
+		t.Fatalf("an uppercase list entry must withdraw the key: %+v", refused)
+	}
+	binding := plugin.ProjectPublisherKeyBinding(evidence, []plugin.TrustedPublisherKey{{Publisher: "publisher.revoke", PublicKey: upper}})
+	if binding.Status != plugin.KeyBindingBound {
+		t.Fatalf("an uppercase trusted entry must bind the key: %+v", binding)
+	}
+
+	read := func(keys ...string) plugin.RevocationListEvidence {
+		t.Helper()
+		list := plugin.PluginRevocationList{
+			SchemaVersion: plugin.RevocationListSchemaVersion,
+			FormatVersion: plugin.RevocationListFormatVersion,
+		}
+		for _, k := range keys {
+			list.Entries = append(list.Entries, plugin.RevocationEntry{PublicKey: k})
+		}
+		encoded, err := plugin.EncodePluginRevocationList(list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := plugin.ReadPluginRevocationList(encoded)
+		return got
+	}
+	for _, tc := range []struct {
+		name, code string
+		keys       []string
+	}{
+		{"two spellings", plugin.RevocationListCodeDuplicateEntry, []string{key, upper}},
+		{"not a key", plugin.RevocationListCodeBadKey, []string{"zz"}},
+		{"short key", plugin.RevocationListCodeBadKey, []string{key[:62]}},
+	} {
+		got := read(tc.keys...)
+		if got.Accepted || len(got.Findings) == 0 || got.Findings[0].Code != tc.code {
+			t.Fatalf("%s: want %s, got %+v", tc.name, tc.code, got)
+		}
 	}
 }

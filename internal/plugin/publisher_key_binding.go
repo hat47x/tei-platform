@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"fmt"
+	"strings"
 )
 
 // KeyBindingSchemaVersion identifies the read-only projection produced by
@@ -102,7 +103,7 @@ func ProjectPublisherKeyBinding(evidence SignatureEvidence, trusted []TrustedPub
 	}
 	for i := range trusted {
 		entry := trusted[i]
-		if entry.PublicKey == evidence.PublicKey {
+		if samePublicKey(entry.PublicKey, evidence.PublicKey) {
 			out.Status = KeyBindingBound
 			out.BoundTo = &entry
 			return out
@@ -111,6 +112,11 @@ func ProjectPublisherKeyBinding(evidence SignatureEvidence, trusted []TrustedPub
 	out.Status = KeyBindingUnbound
 	return out
 }
+
+// samePublicKey reports whether two hex spellings name the same key bytes.
+// Hex digits are read without regard to case everywhere a key is verified, so
+// a comparison that honoured case would let a withdrawn key through (#7155).
+func samePublicKey(a, b string) bool { return strings.EqualFold(a, b) }
 
 // ParseTrustedPublisherKey parses a caller-supplied "publisher=hexkey" entry,
 // the form a CLI flag takes. The key must be a valid ed25519 public key; a

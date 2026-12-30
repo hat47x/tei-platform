@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"tei/internal/plugin"
@@ -88,7 +89,7 @@ func pluginTrustDirectoryJSON(out io.Writer, fromPath string, entryArgs []string
 	}
 	seen := map[string]bool{}
 	for _, entry := range directory.Entries {
-		seen[entry.Publisher+"="+entry.PublicKey] = true
+		seen[entry.Publisher+"="+strings.ToLower(entry.PublicKey)] = true
 	}
 	added := make([]string, 0, len(entryArgs))
 	for _, arg := range entryArgs {
@@ -97,11 +98,11 @@ func pluginTrustDirectoryJSON(out io.Writer, fromPath string, entryArgs []string
 			return resultInvalidArgument(out, "plugin-trust-directory", parseErr.Error())
 		}
 		pair := parsed.Publisher + "=" + parsed.PublicKey
-		if seen[pair] {
+		if seen[parsed.Publisher+"="+strings.ToLower(parsed.PublicKey)] {
 			return resultInvalidArgument(out, "plugin-trust-directory",
 				"the pair "+pair+" is already in the trust directory; adding it again would make the caller's intent two ways")
 		}
-		seen[pair] = true
+		seen[parsed.Publisher+"="+strings.ToLower(parsed.PublicKey)] = true
 		added = append(added, pair)
 		directory.Entries = append(directory.Entries, plugin.TrustDirectoryEntry{
 			Publisher: parsed.Publisher,
@@ -208,7 +209,7 @@ func pluginRevocationListJSON(out io.Writer, fromPath string, keyArgs []string, 
 	}
 	seen := map[string]bool{}
 	for _, entry := range list.Entries {
-		seen[entry.PublicKey] = true
+		seen[strings.ToLower(entry.PublicKey)] = true
 	}
 	added := make([]string, 0, len(keyArgs))
 	for _, arg := range keyArgs {
@@ -216,11 +217,11 @@ func pluginRevocationListJSON(out io.Writer, fromPath string, keyArgs []string, 
 		if parseErr != nil {
 			return resultInvalidArgument(out, "plugin-revocation-list", parseErr.Error())
 		}
-		if seen[key] {
+		if seen[strings.ToLower(key)] {
 			return resultInvalidArgument(out, "plugin-revocation-list",
 				"the key "+key+" is already in the revocation list; adding it again would make the caller's intent two ways")
 		}
-		seen[key] = true
+		seen[strings.ToLower(key)] = true
 		added = append(added, key)
 		list.Entries = append(list.Entries, plugin.RevocationEntry{
 			PublicKey: key,
