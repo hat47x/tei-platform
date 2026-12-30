@@ -322,7 +322,9 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	args := make([]any, 0, len(readerArguments))
 	for _, parameter := range readerArguments {
 		value, present := values[parameter]
-		if !present || value == nil {
+		// A blank optional field is an omitted condition: the screen always
+		// sends every field, and "" is not a value of a date or a number.
+		if !present || value == nil || (nullable[parameter] && value == "") {
 			if !nullable[parameter] {
 				return readerRead{}, fmt.Errorf("reader %s needs the input %q", readerID, parameter)
 			}
