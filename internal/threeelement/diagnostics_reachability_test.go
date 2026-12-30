@@ -55,6 +55,20 @@ func TestEveryDiagnosticCodeIsReachable(t *testing.T) {
 				CompositeKey: []string{"absent"}}}
 			return m
 		}},
+		{"COMPOSITE_KEY_DUPLICATE_ATTRIBUTE", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.DataElements = []DataElement{{ID: "d1", Name: "D1",
+				Attributes:   []DataAttribute{{ID: "a1", Name: "A1", Type: "text"}},
+				CompositeKey: []string{"a1", "a1"}}}
+			return m
+		}},
+		{"KEY_DECLARATION_MISMATCH", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.DataElements = []DataElement{{ID: "d1", Name: "D1",
+				Attributes:   []DataAttribute{{ID: "a1", Name: "A1", Type: "text", Key: true}, {ID: "a2", Name: "A2", Type: "text"}},
+				CompositeKey: []string{"a1", "a2"}}}
+			return m
+		}},
 		{"EMPTY_FUNCTION_ID", func() ThreeElementModel {
 			m := NewThreeElementModel("probe", "Probe")
 			m.FunctionElements = []FunctionElement{{Name: "no id"}}
