@@ -2,21 +2,21 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  tabledoc:
+  basis:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "5f21d4f1cce0b393b0833d72b9d192ac2c4eb1cc", fetch-depth: 0}
+        with: {ref: "f59a64b2709426fb2d82a3e911fbaab5216a0566", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          R=origin/review/02-7154-20261224; D=tools/reference-table-definition-document
-          git show $R:outcome/document.go > $D/document.go
-          git show $R:outcome/multi_mapping_test.go > $D/multi_mapping_test.go
-          echo "count gofmt [$(gofmt -l $D)]"
-          go vet ./$D/... ./tools/reference-design-output/...; echo "count vet exit=$?"
-          go test -count=1 ./$D/... ./tools/reference-design-output/... >/tmp/g 2>&1; echo "count exit=$?"
+          R=origin/review/02-7154-20261224
+          git show $R:outcome/confirmation.go > tools/sharedacceptance/confirmation.go
+          git show $R:outcome/basis_table_test.go > tools/sharedacceptance/basis_table_test.go
+          echo "count gofmt [$(gofmt -l tools/sharedacceptance)]"
+          go vet ./tools/sharedacceptance; echo "count vet exit=$?"
+          go test -count=1 -timeout 20m ./tools/sharedacceptance >/tmp/g 2>&1; echo "count exit=$?"
           grep -E '^(ok|FAIL|--- FAIL)|_test.go:[0-9]+' /tmp/g | head -30 | sed 's/^ */count /' | cut -c1-600
