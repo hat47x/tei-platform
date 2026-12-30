@@ -214,10 +214,12 @@ func TestAcceptedListFlagsAreRepeatable(t *testing.T) {
 		t.Fatal("no list flag found in main.go")
 	}
 	readsOne := map[string]string{"normalize-postgres-plan": "schema", "plugin-plan-recheck": "plan"}
-	for command, names := range selectedReadOnlyFlagAllowlist {
-		for _, name := range names {
-			if list[name] && !repeatableFlags[command][name] && readsOne[command] != name {
-				t.Errorf("%s accepts the list flag -%s but refuses it twice", command, name)
+	for _, table := range []map[string][]string{selectedReadOnlyFlagAllowlist, sharedFlagNamesForDispatch} {
+		for command, names := range table {
+			for _, name := range names {
+				if list[name] && !repeatableFlags[command][name] && readsOne[command] != name {
+					t.Errorf("%s accepts the list flag -%s but refuses it twice", command, name)
+				}
 			}
 		}
 	}

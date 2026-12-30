@@ -26,7 +26,7 @@ jobs:
           D=internal/database/migration
           git show $R:outcome/t_test.go > $D/history_unknown_real_db_test.go
           git show $R:outcome/rowsec.go.txt > $D/declared_history.go
-          git show $R:outcome/catalog.py | python3 -
+          git show $R:outcome/catalog.py | python3 - 2>&1 | sed 's/^Trace/count py Trace/; s/^AssertionError/count py AssertionError/'
           C=tools/repository-ci-selection/testdata/ci-selection-catalog.json
           go run ./tools/repository-ci-selection -generate -catalog-out $C >/tmp/g 2>&1; echo "count generate=$?"; tail -3 /tmp/g | sed 's/^/count g: /'
           go run ./tools/repository-ci-selection -catalog-out $C >/tmp/g 2>&1; echo "count rewrite=$?"
