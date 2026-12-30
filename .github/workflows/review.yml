@@ -21,14 +21,8 @@ jobs:
           go build -o /tmp/new ./cmd/tei; echo "count BUILD $?"
           t() { b=$1; w=$2; k=$3; i=$4; $b trace -workspace $w -scope semantic -subject-kind $k -subject-id $i -mode full -direction both >/tmp/o 2>&1; echo "count $(basename $b) $w $k $i exit=$? $(jq -c '{total, fp:(.snapshotFingerprint//null|tostring|.[0:16]), rel:([..|objects|select(has("from") and has("to"))|.relation]|group_by(.)|map({(.[0]):length})|add)}' /tmp/o 2>/dev/null || head -c 300 /tmp/o)"; }
           G=examples/regulation-governance; W=examples/shop-catalog
-          q() { $1 trace -workspace $2 -scope semantic -subject-kind $3 -subject-id $4 -mode full -direction both >/tmp/o 2>&1; }
-          for b in /tmp/base /tmp/new; do
-            q $b $W semantic-data shop.order; echo "count $(basename $b) SHOP $(jq -r .snapshotFingerprint /tmp/o) $(sha256sum < /tmp/o | cut -c1-16)"
-            q $b $G semantic-validation governance.exception.valid_to_is_stated; echo "count $(basename $b) REG $(jq -r .snapshotFingerprint /tmp/o)"
-          done
-          q /tmp/new $G semantic-operator governance.exception_coverage; echo "count KEYS $(jq -c 'keys' /tmp/o)"; echo "count NODE $(jq -c '[..|objects|select(.status? != null)]|group_by(.status+(.reason//""))|map({s:.[0].status,r:.[0].reason,n:length})' /tmp/o)"
-          run() { rm -rf /tmp/w; cp -r $G /tmp/w; /tmp/$1 rename-plan -workspace /tmp/w -subject-kind semantic-validation -subject-id governance.exception.approved_on_is_stated -new-name governance.exception.approved_on_present $2 >/tmp/r 2>&1; echo "count $1 RENAME $2 exit=$? $(jq -c '{ok, error:.error.message, edits:[..|objects|.path? // empty]|group_by(.)|map({(.[0]):length})|add}' /tmp/r)"; }
-          run base ""
-          run base -apply
-          /tmp/base validate -workspace /tmp/w >/tmp/v 2>&1; echo "count VALIDATE exit=$? $(grep -v 'DECISION_UNPROVED' /tmp/v | head -c 500 | tr '\n' ' ')"
-          grep -rn 'approved_on_is_stated' /tmp/w | cut -c1-120 | sed 's/^/count LEFT /'
+          cp -r $G /tmp/w
+          /tmp/base rename-plan -workspace /tmp/w -subject-kind semantic-validation -subject-id governance.exception.approved_on_is_stated -new-name governance.exception.approved_on_present >/tmp/r 2>&1; echo "count PLAN exit=$?"
+          jq -c '.result|del(.edits)' /tmp/r | cut -c1-1500 | sed 's/^/count /'
+          echo "count UNCOVERED $(jq -c '.result.uncovered' /tmp/r | cut -c1-900)"
+          echo "count DERIVES-IN-PLAN $(jq -c '[..|objects|select((.path? // "")|test("exception-coverage"))]' /tmp/r | cut -c1-600)"
