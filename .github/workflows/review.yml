@@ -2,9 +2,9 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  probe:
+  fields:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {ref: "f8bcde61575402aee01fb59cdcc63b4b01a8eec3", fetch-depth: 0}
@@ -13,6 +13,11 @@ jobs:
       - shell: bash
         run: |
           set +e
-          git show origin/review/02-7154-20261224:outcome/zz_probe_test.go > internal/codegen/decisiongen/zz_probe_test.go
-          go test -count=1 -v -run TestProbeCollisions ./internal/codegen/decisiongen >/tmp/g 2>&1; echo "count exit=$?"
-          grep -E 'PROBE|_test.go:[0-9]+|^(ok|FAIL)' /tmp/g | sed 's/^ */count /' | cut -c1-600
+          R=origin/review/02-7154-20261224
+          git show $R:outcome/v.go > internal/workspace/decision_codegen_verdict.go
+          git show $R:outcome/g.go > internal/codegen/decisiongen/decisiongen.go
+          git show $R:outcome/field_test.go > internal/codegen/decisiongen/field_test.go
+          echo "count gofmt [$(gofmt -l internal)]"
+          go vet ./internal/workspace ./internal/codegen/decisiongen; echo "count vet exit=$?"
+          go test -count=1 ./internal/workspace ./internal/codegen/... ./cmd/tei >/tmp/g 2>&1; echo "count exit=$?"
+          grep -E '^(ok|FAIL|--- FAIL)|_test.go:[0-9]+' /tmp/g | head -30 | sed 's/^ */count /' | cut -c1-500
