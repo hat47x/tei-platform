@@ -604,6 +604,9 @@ export function planOperationForm(form) {
   // it and writes the next one, so its attribute is never offered as a value.
   const version = (Array.isArray(form.readPreconditions) ? form.readPreconditions : [])
     .find((precondition) => precondition && precondition.role === "read-version");
+  // Without a version, the save compares the value read for each edited field.
+  const readState = (Array.isArray(form.readPreconditions) ? form.readPreconditions : [])
+    .some((precondition) => precondition && precondition.role === "read-state" && precondition.required === true);
 
   return {
     ok: problems.length === 0,
@@ -627,6 +630,7 @@ export function planOperationForm(form) {
     editFields: fields.filter((field) => !field.readOnly && field.role !== "detail-set" &&
       !(version && field.attribute === valueOf(version.attribute))),
     versionInput: version ? valueOf(version.name) : "",
+    asksReadValues: kind === "update" && readState && !version,
     readOnlyFields: fields.filter((field) => field.readOnly),
     actions,
     rules,
@@ -744,7 +748,9 @@ export function planDerivedRun(response) {
       return {ok: false, problems: ["MISSING_FAILURE_CODE"], ran: null};
     }
     // An unknown effect is not a refusal: the caller must look the result up,
-    // not resend. The plan keeps that flag so the panel can say so.
+    // not resend. The plan keeps that flag so the panel can say so. The renderer
+    // makes the two codes below itself, when the Host's reply did not arrive or
+    // could not be read: the Host may have saved by then.
     return {
       ok: true,
       problems: [],
@@ -754,7 +760,8 @@ export function planDerivedRun(response) {
         message: valueOf(failure.message),
         kind: valueOf(failure.kind),
         retryable: valueOf(failure.retryable),
-        effectUnknown: failure.effectUnknown === true,
+        effectUnknown: failure.effectUnknown === true ||
+          ["HOST_TRANSPORT_FAILURE", "INVALID_HOST_RESPONSE"].includes(failure.code),
         input: valueOf(failure.input),
       },
     };
