@@ -2,58 +2,45 @@ package decisiongen_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"tei/internal/codegen/decisiongen"
-	"tei/internal/core"
-	"tei/internal/semantic"
-	"tei/internal/syntax"
 	"tei/internal/workspace"
 )
 
-// probe: what breaks when tables share a package.
+// probe: does an authored source with two inputs differing only in underscores load?
 func TestProbeCollisions(t *testing.T) {
-	build := func(label string, tables ...workspace.DecisionTable) {
-		dir := t.TempDir()
-		write := func(name string, b []byte) {
-			if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-		write("go.mod", []byte("module decided\n\ngo 1.21\n"))
-		for i, table := range tables {
-			g, err := decisiongen.Generate(table, "rules")
-			if err != nil {
-				t.Logf("PROBE %s: generate %d: %v", label, i, err)
-				return
-			}
-			write("d"+string(rune('a'+i))+".go", g)
-		}
-		support, _ := os.ReadFile("support.go")
-		write("support.go", []byte(strings.Replace(string(support), "package decisiongen", "package rules", 1)))
-		cmd := exec.Command("go", "build", "./...")
-		cmd.Dir = dir
-		out, err := cmd.CombinedOutput()
-		t.Logf("PROBE %s: ok=%t %s", label, err == nil, strings.ReplaceAll(string(out), "\n", " | "))
+	src := filepath.Join("..", "..", "..", "examples", "decision-table")
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(src)); err != nil {
+		t.Fatal(err)
 	}
-	one := discountTable()
-	other := discountTable()
-	other.Operator = core.MustCanonicalID("purchase.fee_rate")
-	build("one table", one)
-	build("two different names", one, other)
-	left, right := discountTable(), discountTable()
-	left.Operator = core.MustCanonicalID("sales_tax.rate")
-	right.Operator = core.MustCanonicalID("sales.tax_rate")
-	build("same function name", left, right)
-	field := discountTable()
-	for _, name := range []string{"member__class", "member_class_"} {
-		x := field
-		x.Inputs = append([]workspace.DecisionInput{}, field.Inputs...)
-		x.Inputs[1] = workspace.DecisionInput{Name: name, Input: semantic.OperatorInputDeclaration{Name: name, Type: semantic.OperatorInputText}}
-		x.Rows = []workspace.DecisionTableRow{{Conditions: []workspace.DecisionCellValue{{Kind: syntax.DecisionCellExactValue, ExactValue: "a"}, {Kind: syntax.DecisionCellExactValue, ExactValue: "b"}}, Answer: "1"}}
-		build("fields member_class and "+name, x)
+	sales := filepath.Join(dir, "semantic", "sales")
+	edit := func(name, old, new string) {
+		b, _ := os.ReadFile(filepath.Join(sales, name))
+		s := strings.ReplaceAll(string(b), "\r\n", "\n")
+		if !strings.Contains(s, old) {
+			t.Fatalf("%s lacks %q", name, old)
+		}
+		os.WriteFile(filepath.Join(sales, name), []byte(strings.Replace(s, old, new, 1)), 0o644)
+	}
+	edit("operators.tei.md", "takes purchase_amount: number", "takes purchase_amount: number\n  takes purchase__amount: number")
+	b, _ := os.ReadFile(filepath.Join(sales, "shipping-band.tei.md"))
+	s := strings.ReplaceAll(string(b), "\r\n", "\n")
+	i := strings.Index(s, "| purchase_amount |")
+	s = s[:i] + "| purchase_amount | purchase__amount | answer |\n| --- | --- | --- |\n| 0 ..< 10000 | 0 .. | 500 |\n| 10000 .. | 0 .. | 300 |\n"
+	s = strings.Replace(s, " within purchase_amount 0 ..", "", 1)
+	os.WriteFile(filepath.Join(sales, "shipping-band.tei.md"), []byte(s), 0o644)
+	result, err := workspace.Load(dir)
+	if err != nil {
+		t.Logf("PROBE load error: %v", err)
+		return
+	}
+	t.Logf("PROBE loaded tables=%d issues=%v", len(result.DecisionTables), result.Issues)
+	for _, table := range result.DecisionTables {
+		_, err := decisiongen.Generate(table, "rules")
+		t.Logf("PROBE verdict=%+v generate=%v", workspace.DecisionCodegenVerdictFor(table), err)
 	}
 }
