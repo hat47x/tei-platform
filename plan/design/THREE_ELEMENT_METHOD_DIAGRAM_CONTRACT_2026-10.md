@@ -1705,6 +1705,8 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | **TE-MS-07** `tei commands` のサブコマンド表 | **満たされている** | 9件を返し、各件が `name`・`requiredFlags`・`optionalFlags`・`output` を持つ。`TestAdvertisedSubcommandOutputsAreTheDocumentedVersions` と `TestAdvertisedVersionsAreTheWrittenOnes`（**広告と実書きの一致**、PR #6533）が固定する |
 | **TE-MS-08** `go vet` の対象 | **満たされている** | `go vet ./internal/threeelement ./cmd/tei` が出力なしで通る |
 
+TE-MS-05の追記（2026-12-31）：上の表は2026-12-02時点の実測である。その後、`UnusedData`と影響の投影は同じ業務上の参照（§35.3の6種）を数える。物理の外部キー（`foreignKeys`）はどちらも数えず、義務（`obligations`）と行検査（`check-rows`）が扱う。外部キーの参照先が「未使用」「影響なし」に出ても、参照が無いことや削除できることの根拠にしない（[#6113](https://github.com/hat47x/tei-platform/issues/6113)の2026-12-31の暫定判断）。
+
 **未決は2項目（TE-MS-02 の呼び名・TE-MS-05 の定義）**で、いずれも「どちらが正しいか」ではなく「どちらを正本にするか」の判断である。**実装の穴は1件見つかり、直した**: `manual: true` と `functionIds` を同時に宣言した活動が無診断で受理されていた（`MANUAL_ACTIVITY_NAMES_FUNCTIONS` を追加）。これ以外の実装は壊れていない。
 
 ### 35.2 コーパスが主張し、テストが拒否するもの

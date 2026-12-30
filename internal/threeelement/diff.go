@@ -568,9 +568,10 @@ var impactKindList = []string{
 // AnalyzeImpact returns the elements the subject references and the elements that
 // reference it.
 //
-// The walk covers every declared reference kind this package can see — the same
+// The walk covers the declared business reference kinds — the same
 // kinds UnusedData counts (#6113) — so one model does not answer "unused" here and
-// "no dependency" there. It does not walk transitively, does not read Source
+// "no dependency" there. Physical ForeignKeys are not walked; obligations and
+// the row check deal with them, and Validate does not read them. It does not walk transitively, does not read Source
 // positions, and does not consult a runtime Consumer; AnalyzeChangeImpact states
 // those limits as data.
 func AnalyzeImpact(model ThreeElementModel, subjectID, subjectKind string) []ModelChangeImpact {
