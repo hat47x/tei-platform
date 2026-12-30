@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"fmt"
+	"go/token"
 	"strings"
 
 	"tei/internal/semantic"
@@ -74,7 +75,36 @@ func DecisionCodegenVerdictFor(table DecisionTable) DecisionCodegenVerdict {
 			)}
 		}
 	}
+	// Each input becomes one exported field of the generated record.
+	fields := map[string]string{}
+	for _, input := range table.Inputs {
+		field := DecisionFieldName(input.Name)
+		if !token.IsIdentifier(field) || !token.IsExported(field) {
+			return DecisionCodegenVerdict{Reason: fmt.Sprintf(
+				"入力 `%s` は Go の公開された項目名にできないので、下げられない", input.Name,
+			)}
+		}
+		if other, taken := fields[field]; taken {
+			return DecisionCodegenVerdict{Reason: fmt.Sprintf(
+				"入力 `%s` と `%s` は Go では同じ項目名 `%s` になるので、下げられない", other, input.Name, field,
+			)}
+		}
+		fields[field] = input.Name
+	}
 	return DecisionCodegenVerdict{Lowerable: true}
+}
+
+// DecisionFieldName is the Go field name the generator gives an input.
+func DecisionFieldName(name string) string {
+	var builder strings.Builder
+	for _, part := range strings.Split(name, "_") {
+		if part == "" {
+			continue
+		}
+		builder.WriteString(strings.ToUpper(part[:1]))
+		builder.WriteString(part[1:])
+	}
+	return builder.String()
 }
 
 // joinDecisionOperators writes the decisions an order names, in the order the
