@@ -354,7 +354,7 @@ func invocationAnswer(err error) (int, DeclaredUpdateAnswer) {
 	switch {
 	case err == nil:
 		return http.StatusOK, DeclaredUpdateAnswer{Status: "applied"}
-	case command.EffectMayBeUnknown(err):
+	case command.EffectMayBeUnknown(err), code == "COMMAND_EFFECT_UNKNOWN":
 		log.Printf("declared update effect unknown: %q", LogReason(err))
 		return http.StatusBadGateway, DeclaredUpdateAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "the change may have been applied; read the row before deciding, do not resend"}
 	// An Executor that wraps the save may have written before the conflict, and
@@ -369,6 +369,10 @@ func invocationAnswer(err error) (int, DeclaredUpdateAnswer) {
 		return http.StatusServiceUnavailable, DeclaredUpdateAnswer{Status: "rejected", Code: "ENVIRONMENT_PREREQUISITE_MISMATCH", Message: "default_transaction_isolation"}
 	default:
 		status := http.StatusBadRequest
+		if code == "COMMAND_RESOURCE_CONFLICT" {
+			// The database ended the save for another transaction.
+			status = http.StatusConflict
+		}
 		if code == "COMMAND_UNAUTHORIZED" {
 			// The authorizer's reason names the rule's action and resource, so
 			// it is not repeated to the caller.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"tei/internal/core"
@@ -487,9 +488,6 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 					resolved, resolveErr = catalog.ResolveEnvironmentWithLock(env, lock)
 				}
 			} else {
-				// The scoped path honors the capability requirements the plugins
-				// THIS environment selects declare. A requirement declared by an
-				// unselected plugin is not this environment's dependency.
 				resolved, resolveErr = catalog.ResolveEnvironmentScoped(env)
 			}
 			if resolveErr != nil {
@@ -508,19 +506,17 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 				// Each selected plugin's optional dependencies are projected so a
 				// caller reading the diagnostic sees what the environment would
 				// gain if they were satisfied. An unfilled optional dependency is
-				// not an error; this field only makes the two states visible.
+				// not an error; this field only makes the two states visible. The
+				// resolved plugins are the catalog here: a provider the
+				// resolution left out does not satisfy anything.
+				var set []plugin.Definition
 				for _, definition := range w.Plugins {
-					selected := false
-					for _, identity := range resolved.Plugins {
-						if identity.ID == definition.ID {
-							selected = true
-							break
-						}
+					if slices.Contains(resolved.Plugins, plugin.Identity{ID: definition.ID, Version: definition.Version}) {
+						set = append(set, definition)
 					}
-					if !selected {
-						continue
-					}
-					if report := plugin.ProjectOptionalDependencies(definition, catalog); len(report.Optional) > 0 {
+				}
+				for _, definition := range set {
+					if report := plugin.ProjectOptionalDependencies(definition, plugin.Catalog{Plugins: set}); len(report.Optional) > 0 {
 						detail.OptionalDependencies = append(detail.OptionalDependencies, report)
 					}
 				}
@@ -594,8 +590,6 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 				}
 				r, err = catalog.ResolveEnvironmentWithLock(env, lock)
 			} else {
-				// The scoped path honors the capability requirements the plugins
-				// THIS environment selects declare.
 				r, err = catalog.ResolveEnvironmentScoped(env)
 			}
 			if err != nil {
