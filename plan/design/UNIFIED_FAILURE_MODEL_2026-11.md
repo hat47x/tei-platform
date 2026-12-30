@@ -201,7 +201,7 @@ flowchart TD
   - 入口が外へ返すコードは、効果不明と同じ`COMMAND_EFFECT_UNKNOWN`にする。コードだけを受け取る側は、ほかのコードでは再送可か拒否と読んでしまう。確定していることは、文面と境界の答えに残す。
 - 何度送っても通らないのに「再送可」と答える失敗がある。桁あふれと、保存の前に見つかる必須の欠落・NULL・型の違いである。一覧にないものを業務の拒否へ倒すと、本当の障害を「要求が悪い」と伝えるため、一覧にないものは障害に倒す。後の三つは一覧に足せば直せる。
 
-標準の保存では、`40001`と`40P01`を競合と答える。COMMITより前に返ったものも、COMMITへの答えとして返ったものも同じである。どちらもDBが取り消したと言え、利用者がすることも、読み直して決め直すことだからである。**`40003`、番号のない失敗、効果不明の印が付いた失敗は、照会が先のままである。**証明できない部品から返った`40001`と`40P01`も、効果不明のままにする。TEIは、競合した保存を内部でやり直さない。前提を変えずにやり直すと、変わった行を利用者が見ないまま上書きし得る。決めた経緯と測った結果は[#8350](https://github.com/hat47x/tei-platform/issues/8350)にある。
+標準の保存では、`40001`と`40P01`を競合と答える。COMMITより前に返ったものも、COMMITへの答えとして返ったものも同じである。どちらもDBが取り消したと言え、利用者がすることも、読み直して決め直すことだからである。**COMMITへの答えが`40003`や番号のない失敗のとき、そして効果不明の印が付いた失敗は、照会が先のままである。**証明できない部品から返った`40001`と`40P01`も、効果不明のままにする。TEIは、競合した保存を内部でやり直さない。前提を変えずにやり直すと、変わった行を利用者が見ないまま上書きし得る。決めた経緯と測った結果は[#8350](https://github.com/hat47x/tei-platform/issues/8350)にある。
 
 いまの実装には、次の穴が残っている。
 
@@ -211,7 +211,7 @@ flowchart TD
 | `tei run-plan`の手順の実行は、「照会が先」でない失敗を、理由によらず`rejected`と表示する | 書く前の技術障害（取引を始められないなど）も、業務の拒否と同じに読める。書いていない点は正しいが、要求を直せば通ると読み違える |
 | 照会の結果を段階の記録へ反映する入口が、CLIとStudioにない | CLIの`-lifecycle-takeover`は、いまの実行部品ではいつも断る。結果を確かめた後も、記録は`unknown`のまま残る |
 | Studioから導出した書込みを動かす入口は、実行部品が返したエラーを、理由によらず「効果不明・照会が先」と答える | 二重の書込みは促さないので安全である。しかし、制約違反、列に入らない値、デッドロック、版の書き忘れも、利用者には「結果が分からない」としか伝わらない（[確認の記録](https://github.com/hat47x/tei-platform/pull/9512#issuecomment-8135334964)）。標準の`standardadapter`は、一回の書込みを一つの取引で行い、COMMITより前の失敗では巻き戻すので、証明できる側に入れる。**直すのは、入口の読み取り方だけではない。**部品が分類の付いたエラーを返し、Hostが標準の部品を包まずに組み込んだことも、入口に伝える。エラーの型だけを見て拒否と答えると、下の一つ目の反例になる。どちらも伝わらない間は、効果不明のままにする |
-| 一覧にない番号の一意制約違反は、まだ文面で判定する | 文面に同じ語を含む別のエラーを、重複と答え得る |
+| 番号が`23505`でない失敗も、文面に一意制約の語（`duplicate key`など）があれば、保存は重複と答える。番号を知っている別の種類の失敗も含む。`sqlgen.DatabaseFailure`は、番号が一覧にあれば番号で分け、一覧にない番号と番号のない失敗は文面で分ける | 別のエラーを、重複や業務の拒否と答え得る |
 | CLIの`tei collection-save`は、保存の失敗を理由によらず終了コード1の`COLLECTION_SAVE_FAILED`で答え、競合の結末は終了コード0で返す | 結果が分からない保存を、呼び出したスクリプトは「断られた」と読み、競合を「保存した」と読む。直した後の表は[保証の境界の3.1](https://github.com/hat47x/tei-platform/pull/9479)（暫定）にあり、試作の9場面は[実PostgreSQLで確かめられている](https://github.com/hat47x/tei-platform/pull/8917#issuecomment-8146958357) |
 | CLIの`tei run-plan -execute`と`tei view -execute`は、終了コードで結果不明を区別しない | `run-plan`は手順が拒否・失敗・結果不明で止まっても終了コード0と`ok: true`、`view`は実行の失敗がすべて1で返す。終了コードだけを見るスクリプトは、実行できた、または何も変わっていないと読む。コードの読み取りで、実行しては確かめていない。記録は[保証の境界の3.1](https://github.com/hat47x/tei-platform/pull/9479)にあり、直す担当は未定 |
 
@@ -226,7 +226,7 @@ flowchart TD
 | 引継ぎが断られたら、前の試行も拒否と記録する | 確定した保存を、未実施と読む | `TestARefusedTakeoverStaysUnknown` |
 | 証明できる部品を包んだ部品も、同じに信用する | 包んだ部品が先に書いた行を、「書いていない」と報告する | `TestOnlyTheAdapterItselfProvesARefusal` |
 | 確定した後に必須の記録が残せなかった失敗を、「再送可」か拒否と答える | 確定した行が、再送で二重になる。または未実施と読む | `TestTheCapstoneKeepsTheCommittedRowWhenTheRequiredAuditRecordCannotBeStored`、`TestAKnownEffectIsNeitherUnknownNorRejected`、`TestAdaptersAgreeOnWhyAnOperationFailed`、`TestTheHostNeverCallsACommittedSaveRefused`、`TestACommittedButUnrecordedStepIsNotCalledARefusal` |
-| COMMITの失敗をすべて「書いていない」と読む、または成否の分からないCOMMITを自動でやり直す | 確定した行が二重になる。または未実施と読む | `TestACommitWhoseOutcomeIsUnknownIsNotSavedAgain` |
+| COMMITの失敗をすべて「書いていない」と読む、または成否の分からないCOMMITを自動でやり直す | 確定した行が二重になる。または未実施と読む | `TestACommitWhoseOutcomeIsUnknownIsNotSavedAgain`（偽の取引を使う試験で、実DBでの確認ではない。必須試験の一覧にも入っていない） |
 | 効果不明より先に、拒否の種類を見る | 成否の分からないCOMMITを、拒否と報告する | `TestAnUnknownEffectIsNeverProvenUnwritten` |
 
 ### 2.5 畳む側は分類を落とさない
