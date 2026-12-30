@@ -23,6 +23,7 @@ func TestCheckAcceptsValuesOfTheDeclaredTypes(t *testing.T) {
 		{"std.datetime", "2026-12-10T09:30:00Z"},
 		{"std.money", "1200 JPY"},
 		{"std.json", `{"threshold": 5}`},
+		{"std.json", " true "},
 		{"std.binary", "SGVsbG8="},
 	}
 	for _, c := range cases {
@@ -41,6 +42,12 @@ func TestCheckRefusesMismatchedValues(t *testing.T) {
 		{"std.integer", "3.5"},
 		{"std.integer", "1,000"},
 		{"std.decimal", "abc"},
+		{"std.decimal", "Inf"},
+		{"std.decimal", "1p5"},
+		{"std.money", "Inf JPY"},
+		{"std.money", "1200 1?x"},
+		{"std.json", "not json"},
+		{"std.json", `{"a": 1} {"b": 2}`},
 		{"std.boolean", "yes"},
 		{"std.code", "two words"},
 		{"std.code", ""},

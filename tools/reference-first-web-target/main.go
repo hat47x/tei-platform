@@ -252,6 +252,13 @@ func runCombinedWebTargetWithHost(ctx context.Context, wiring webHostWiring, arg
 		}
 		return fmt.Errorf("WORKSPACE_INVALID: %s has validation errors\n%s", *workspacePath, strings.Join(lines, "\n"))
 	}
+	// Settings this deployment does not supply, or supplies in a form the design
+	// cannot read, stop the start here rather than failing a later request.
+	settings, err := resolveProcessSettings(loaded.SettingsStartupInput())
+	if err != nil {
+		return fmt.Errorf("WEB_SETTINGS_UNRESOLVED: %w", err)
+	}
+	log.Printf("TEI %s: %s", appID, settings.Startup.Summary())
 	projection, err := buildWebTargetProjection(loaded.World, projectionConfig{
 		HandoverBaselineID:         *baselineID,
 		BaselineRepositoryRevision: *baselineRev,

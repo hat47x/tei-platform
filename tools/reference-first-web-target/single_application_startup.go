@@ -13,7 +13,6 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/ir"
-	"tei/internal/settingsenv"
 )
 
 // singleApplicationConfig contains startup inputs, not a new declaration of
@@ -84,7 +83,7 @@ func runSingleApplicationTarget(application string, factory singleApplicationRun
 	// A frozen-World build has no Workspace to inspect, so the generic check
 	// reports FrozenWorld rather than a silent pass. A failed check stops the
 	// process before the listener binds.
-	settings, err := resolveStartupSettings(startup, startupEnvironmentSource(startup), settingsenv.SecretDelivery(""))
+	settings, err := resolveProcessSettings(startup)
 	if err != nil {
 		return fmt.Errorf("resolve deployment settings: %w", err)
 	}
