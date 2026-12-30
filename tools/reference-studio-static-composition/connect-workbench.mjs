@@ -261,12 +261,16 @@ export const WORKBENCH_UNKNOWN_ANSWER_CLOSURE = Object.freeze({
   'reference/tei-studio-workbench/source-save.test.mjs': '4fb309753426220614efc54c794418882920d532',
 });
 
+// #8350: the screen now says when an accepted change has no Decision record,
+// and what to do about an unknown outcome. Only main.ts differs.
+export const WORKBENCH_UNRECORDED_NOTICE_HEAD = 'b12472cdbda410d0df94fa21d86d56077d2b5901';
+export const WORKBENCH_UNRECORDED_NOTICE_MAIN_BLOB = 'd24af07e56f5e759a8befea0feb46856023ebdd0';
 // #8911: settings projection lifetime and its fail-closed Reader. The prior
 // composition pin stays immutable; the new source and its regression tests
 // are named explicitly rather than permitting an arbitrary checkout.
 // Supersedes the unmerged #8911 candidate after the secret-mark type review.
 export const WORKBENCH_SETTINGS_SCOPE_HEAD = 'f8ea030c65cd319d43134359764caa4f0dacddb2';
-export const WORKBENCH_SETTINGS_SCOPE_MAIN_BLOB = '4e47309f07d024778f6a3442dd78c89b33ed0e37';
+export const WORKBENCH_SETTINGS_SCOPE_MAIN_BLOB = '6094acf43d737ed69d36e88e622f980a80def3e2';
 export const WORKBENCH_SETTINGS_SCOPE_CLOSURE = Object.freeze({
   ...WORKBENCH_UNKNOWN_ANSWER_CLOSURE,
   'reference/tei-studio-workbench/settings-design-view.ts': '3fd7dd3150dc17e734421b763b9855d2bdf6024a',
@@ -461,6 +465,13 @@ export const WORKBENCH_PINS = Object.freeze([
     closureBlobs: WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE}),
   Object.freeze({head: WORKBENCH_UNKNOWN_ANSWER_HEAD,
     mainBlob: WORKBENCH_UNKNOWN_ANSWER_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_UNKNOWN_ANSWER_CLOSURE}),
+  Object.freeze({head: WORKBENCH_UNRECORDED_NOTICE_HEAD,
+    mainBlob: WORKBENCH_UNRECORDED_NOTICE_MAIN_BLOB,
     commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
     commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',

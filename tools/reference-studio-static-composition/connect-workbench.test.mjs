@@ -24,7 +24,7 @@ import {
   WORKBENCH_SETTINGS_DESIGN_VIEW_HEAD, WORKBENCH_RECIPES_V7_FIELDS_HEAD, WORKBENCH_RECIPES_V7_FIELDS_CLOSURE,
   WORKBENCH_RECIPES_WORKSPACE_SCOPE_HEAD, WORKBENCH_RECIPES_WORKSPACE_SCOPE_CLOSURE,
   WORKBENCH_RECIPES_COMPOSITION_APPLICATION_HEAD, WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE,
-  WORKBENCH_UNKNOWN_ANSWER_HEAD,
+  WORKBENCH_UNKNOWN_ANSWER_HEAD, WORKBENCH_UNRECORDED_NOTICE_HEAD,
   WORKBENCH_SETTINGS_SCOPE_HEAD,
   WORKBENCH_SETTINGS_TABLE_SECTION_HEAD, WORKBENCH_SETTINGS_TABLE_SECTION_CLOSURE,
   WORKBENCH_RECIPES_SECTION_HEAD, WORKBENCH_RECIPES_SECTION_CLOSURE,
@@ -51,7 +51,7 @@ function historicalSource(path, root) {
 
 test('historical Workbench pins and exact PR1 candidate reject unknown revisions', () => {
   const historicalPins = WORKBENCH_PINS.slice(0, 12);
-  assert.equal(WORKBENCH_PINS.length, 27);
+  assert.equal(WORKBENCH_PINS.length, 28);
   assert.deepEqual(historicalPins.map(pin => pin.graphBlob),
     [undefined, undefined, ...Array(10).fill('436c7d07c56802dbbc6d1dfeb1251470fca75cf6')]);
   const candidate = WORKBENCH_PINS[12];
@@ -399,13 +399,17 @@ test('new generated Inspector closure is qualified separately from historical na
       [path, await historicalSource(path, root)])));
   assert.equal(inspectPinnedDependencies(
     compositionApplication, commandSource, responsesSource, graphSource, compositionApplicationClosure), true);
-  // #8911 changed main.ts after this revision, so its own bytes are a snapshot.
   const unknownAnswer = WORKBENCH_PINS.find(value => value.head === WORKBENCH_UNKNOWN_ANSWER_HEAD);
   assert.ok(unknownAnswer);
+  assert.equal(pinnedWorkbenchRevision(await readFile(
+    new URL('./testdata/unrecorded-notice-before/main.ts.snapshot', import.meta.url), 'utf8'), graphSource), unknownAnswer);
+  // #8911 changed main.ts after this revision, so its own bytes are a snapshot.
+  const unrecordedNotice = WORKBENCH_PINS.find(value => value.head === WORKBENCH_UNRECORDED_NOTICE_HEAD);
+  assert.ok(unrecordedNotice);
   assert.equal(pinnedWorkbenchRevision(
-    await readFile(new URL('./testdata/settings-scope-before/main.ts.snapshot', import.meta.url), 'utf8'), graphSource), unknownAnswer);
-  assert.equal(inspectPinnedDependencies(unknownAnswer, commandSource, responsesSource, graphSource,
-    Object.fromEntries(await Promise.all(Object.keys(unknownAnswer.closureBlobs).map(async path =>
+    await readFile(new URL('./testdata/settings-scope-before/main.ts.snapshot', import.meta.url), 'utf8'), graphSource), unrecordedNotice);
+  assert.equal(inspectPinnedDependencies(unrecordedNotice, commandSource, responsesSource, graphSource,
+    Object.fromEntries(await Promise.all(Object.keys(unrecordedNotice.closureBlobs).map(async path =>
       [path, await readFile(new URL(path, root), 'utf8')])))), true);
   // The newest pin is the one the checkout itself qualifies.
   const settingsScope = WORKBENCH_PINS.find(value => value.head === WORKBENCH_SETTINGS_SCOPE_HEAD);
