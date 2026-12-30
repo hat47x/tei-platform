@@ -7,11 +7,31 @@ archive_image() {
     if [[ ${TEI_HISTORY_VM:-} == 1 ]]; then mode=--serve; fi
     [[ $archive =~ ^[a-f0-9]{64}$ && $(docker inspect -f '{{index .Config.Labels "tei.receipt"}}' "$archive") == "$mode" ]] || exit 1
     docker exec -u postgres "$archive" sh -ec '
-        # Keep the stateless transport out of the file snapshot.
+        # Never move a listening socket across mounts. Check the exact file
+        # set and contents in both directions while the database is quiescent.
         if [ "$2" = --serve ]; then
+            inode=$(stat -c %i /retention/append.sock)
+            case "$1" in
+              save) mkdir /tmp/before; cp -a /retention/*-* /tmp/before/; src=/tmp/before ;;
+              rewind) src=/tmp/before; dst=/tmp/latest ;;
+              recover) src=/tmp/latest; dst=/tmp/old ;;
+              *) exit 2 ;;
+            esac
+            if [ "$1" != save ]; then
+                test -d "$src"
+                mkdir "$dst"
+                mv /retention/*-* "$dst/"
+                cp -a "$src"/*-* /retention/
+            fi
+            for path in /retention/* "$src"/*; do
+                if [ "$path" = /retention/append.sock ]; then continue; fi
+                name=${path##*/}
+                test -f "$src/$name" && test -f "/retention/$name" || exit 1
+                cmp "$src/$name" "/retention/$name"
+            done
             test -S /retention/append.sock
-            mv /retention/append.sock /tmp/append.sock
-            trap "mv /tmp/append.sock /retention/append.sock" EXIT
+            test "$(stat -c %i /retention/append.sock)" = "$inode"
+            exit 0
         fi
         case "$1" in
           save) test ! -e /tmp/before; cp -a /retention /tmp/before; diff -r /tmp/before /retention; exit ;;
