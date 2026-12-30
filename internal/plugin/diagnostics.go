@@ -30,6 +30,9 @@ const (
 	DiagnosticIncompatibleTransitive = "PLUGIN_RESOLVE_INCOMPATIBLE_TRANSITIVE"
 	// The dependency graph contains a cycle.
 	DiagnosticDependencyCycle = "PLUGIN_RESOLVE_DEPENDENCY_CYCLE"
+	// The environment resolves two plugins that provide a capability one of its
+	// plugins requires.
+	DiagnosticDuplicateCapabilityProvider = "PLUGIN_RESOLVE_DUPLICATE_CAPABILITY_PROVIDER"
 	// The environment selection list was rejected as a whole. The specific
 	// reason is the wrapped inner diagnostic, so a caller reports the whole
 	// chain rather than only the outer code.
