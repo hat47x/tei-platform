@@ -356,7 +356,7 @@ sequenceDiagram
 | 入口 | 読んだ値の渡し方 | 欠けているときの答え |
 | --- | --- | --- |
 | Studio | 画面が、変える項目ごとに「読んだときの値」を尋ね、`expected:<属性>` で送る。未入力は送らない。空の文字だったこと（文字の項目だけ）と、値がなかったこと（NULL）は、それぞれのチェックで述べる | `PRECONDITION_REQUIRED`。書込みサービスを呼ばない（7.1の7）。標準アダプター（`internal/standardadapter`）も同じ規則で断る |
-| CLI（`tei view -command … -execute -postgres-store`、`tei run-plan -store-dsn`） | `tei view` は `-input expected:<属性>=値`、`tei run-plan` は `-operation-input expected:<属性>=値`（`run-plan` の `-input` は計画のキー専用）。値がなかったときは、同じ旗で `expected_null:<属性>=` | `INVALID_COMMAND_INPUT`。何も書かない（`PostgresDataExecutor`） |
+| CLI（`tei view -command … -execute -postgres-store`、`tei run-plan -store-dsn`） | `tei view` は `-input expected:<属性>=値`、`tei run-plan` は `-operation-input expected:<属性>=値`（`run-plan` の `-input` は計画のキー専用）。値がなかったときは、同じ旗で `expected_null:<属性>=` | `tei view` は `INVALID_COMMAND_INPUT` で失敗する。`tei run-plan` は `ok: true`・終了コード0のまま、その段を `rejected` とし、`detail` を同じコードで始める。どちらもその更新は書かない（`PostgresDataExecutor`） |
 | 生成したWeb画面とHostの保存入口 | 要求の `expected` | `PRECONDITION_REQUIRED`（`reference/web-composition/go-host/declared_update.go`） |
 
 - **未入力・空の文字・NULL**：この3つを区別する。未入力は、読んだ値を述べていない。値がなかったことも、読んだ値である。空の文字とは別に扱い、保存済みの値がNULLの行だけに一致させる。生成したWeb画面のHostは、比べる値としてのNULLをまだ受け取らない。

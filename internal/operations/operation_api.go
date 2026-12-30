@@ -465,8 +465,9 @@ func apiForContract(world ir.World, applicationID core.CanonicalID, contract Ope
 	if contract.Kind == "update" {
 		// The generated update entry requires the reserved read-value object
 		// ("expected") for ordinary updates, while a transition may omit it
-		// because its fixed state is bound by the server. Both forms accept it
-		// when mutable inputs are sent. Only client-mutable input names may be
+		// because its fixed state is bound by the server, unless it can also change
+		// other items on a route the Host runs (made required below). Both forms
+		// accept it when mutable inputs are sent. Only client-mutable input names may be
 		// keys; a server-fixed transition input is never offered here.
 		expectedProperties := map[string]any{}
 		for _, name := range mutableInputNames {
