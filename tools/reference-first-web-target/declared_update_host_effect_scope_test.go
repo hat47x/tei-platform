@@ -433,19 +433,19 @@ func TestScopeRaceBetweenScopeSelectAndUpdate(t *testing.T) {
 		go func() { done <- save("3", "25", "0") }()
 
 		var pid int
-		var query, waitType, waitEvent, notUpdate string
+		var query, waitType, waitEvent, other string
 		deadline := time.Now().Add(20 * time.Second)
 		for {
 			err := db.QueryRow(`select pid, query, coalesce(wait_event_type,''), coalesce(wait_event,'')
 				from pg_stat_activity where datname = current_database() and $1::int = any(pg_blocking_pids(pid))`,
 				blockerPID).Scan(&pid, &query, &waitType, &waitEvent)
-			if err == nil && strings.HasPrefix(strings.ToLower(query), "update ") {
+			if err == nil && waitsOnTheRow(query) {
 				break
 			}
 			if err == nil {
 				// The activity snapshot is older than the lock check, so it can still
-				// show the statement that ran before the UPDATE. Look again.
-				notUpdate = query
+				// show the statement that ran before. Look again.
+				other = query
 			} else if err != sql.ErrNoRows {
 				t.Fatal(err)
 			}
@@ -455,7 +455,7 @@ func TestScopeRaceBetweenScopeSelectAndUpdate(t *testing.T) {
 			default:
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("no UPDATE became blocked by the blocker; last other blocked statement: %q", notUpdate)
+				t.Fatalf("neither the UPDATE nor the row lock before it became blocked; last other blocked statement: %q", other)
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
@@ -841,19 +841,19 @@ func TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate(t *testing.T) {
 		go func() { done <- scopeGuardDo(request) }()
 
 		var pid int
-		var query, waitType, waitEvent, notUpdate string
+		var query, waitType, waitEvent, other string
 		deadline := time.Now().Add(20 * time.Second)
 		for {
 			err := db.QueryRow(`select pid, query, coalesce(wait_event_type,''), coalesce(wait_event,'')
 				from pg_stat_activity where datname = current_database() and $1::int = any(pg_blocking_pids(pid))`,
 				blockerPID).Scan(&pid, &query, &waitType, &waitEvent)
-			if err == nil && strings.HasPrefix(strings.ToLower(query), "update ") {
+			if err == nil && waitsOnTheRow(query) {
 				break
 			}
 			if err == nil {
 				// The activity snapshot is older than the lock check, so it can still
-				// show the statement that ran before the UPDATE. Look again.
-				notUpdate = query
+				// show the statement that ran before. Look again.
+				other = query
 			} else if err != sql.ErrNoRows {
 				t.Fatal(err)
 			}
@@ -863,7 +863,7 @@ func TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate(t *testing.T) {
 			default:
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("no UPDATE became blocked by the blocker; last other blocked statement: %q", notUpdate)
+				t.Fatalf("neither the UPDATE nor the row lock before it became blocked; last other blocked statement: %q", other)
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
@@ -957,4 +957,12 @@ func TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate(t *testing.T) {
 		}
 		unchanged(t, "version-only change", replacedLine(before, "3|1001|approved|NULL|v2"))
 	})
+}
+
+// waitsOnTheRow recognizes the two statements of a save that may wait for the
+// row: the UPDATE, and the row lock before it. Both carry the same WHERE, so the
+// caller checks the same conditions on either.
+func waitsOnTheRow(query string) bool {
+	query = strings.ToLower(query)
+	return strings.HasPrefix(query, "update ") || strings.HasSuffix(query, "for no key update")
 }

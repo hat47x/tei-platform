@@ -8,7 +8,6 @@ import (
 	"tei/internal/graphview"
 	"tei/internal/modelref"
 	"tei/internal/modelref/diagrambridge"
-	"tei/internal/operations"
 )
 
 // #6961 acceptance 6: `tei commands` names the graph row's closed value sets,
@@ -32,7 +31,7 @@ func graphCatalogRecord(t *testing.T) cliCommandRecord {
 
 func TestGraphCatalogAdvertisesItsClosedValueSets(t *testing.T) {
 	record := graphCatalogRecord(t)
-	kinds := slices.Concat(operations.TraceSubjectKinds, diagrambridge.DiagramSubjectKinds)
+	kinds := slices.Concat(graphSubjectKinds, diagrambridge.DiagramSubjectKinds)
 	want := map[string][]string{
 		"subject-kind":    kinds,
 		"to-subject-kind": kinds,
