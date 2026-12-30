@@ -1324,6 +1324,12 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 			return shelfPost(t, route, sessionKey, csrfIssuer, "editor", map[string]any{"note_code": "Z-1", "urgent": "false", "due": "", "weight": "", "memo": "", "seen": seen})
 		}
 		refused("a date-time without an offset", send("2027-01-31T08:15"), http.StatusBadRequest, "INVALID_COMMAND_INPUT", first+"db")
+		// The caller gets the refusal back, so it names the item and never the value.
+		choice := shelfPost(t, route, sessionKey, csrfIssuer, "editor", map[string]any{"note_code": "Z-2", "urgent": "false", "due": "", "weight": "", "memo": "purple", "seen": ""})
+		refused("a choice nobody declared", choice, http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", first+"db")
+		if strings.Contains(choice.raw, "purple") || !strings.Contains(choice.raw, "sales.shelf_note.memo") {
+			t.Fatalf("a choice nobody declared: %s", choice.raw)
+		}
 		if got, rows := send("2027-01-31T08:15:00-05:00"), first+"db Z-1|f|null|null|[]|2027-01-31 13:15|db"; got.status != http.StatusOK || stored() != rows {
 			t.Fatalf("a stated offset: status=%d body=%s rows=%s", got.status, got.raw, stored())
 		}
