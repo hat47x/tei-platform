@@ -466,6 +466,93 @@ func TestStudioLookupSaysNotRecordedBeforeAnyAccept(t *testing.T) {
 	f.unchanged(t, root)
 }
 
+// "not recorded" while an Accept is still running would read as "not saved".
+func TestStudioLookupDuringAnAcceptIsUnknown(t *testing.T) {
+	root := copyDefinition(t)
+	f := newSaveFixture(t, []string{root}, writeGrant(t, root, nil))
+	plan := mustPlan(t, f, "workspace-1")
+	var during RequiredCellAcceptanceResponse
+	acceptCandidate = func(root string, candidate []byte, review string) (sharedacceptance.Decision, error) {
+		during = f.bridge.LookupRequiredCellChange("workspace-1", plan.CandidateFingerprint)
+		return sharedacceptance.Accept(root, candidate, review)
+	}
+	t.Cleanup(func() { acceptCandidate = sharedacceptance.Accept })
+	f.bridge.AcceptRequiredCellChange("workspace-1", plan.CandidateFingerprint, plan.ReviewFingerprint)
+	if during.OK || during.Failure == nil || !during.Failure.EffectUnknown {
+		t.Fatalf("lookup during Accept: %+v %+v", during.Value, during.Failure)
+	}
+}
+
+// No Decision record does not settle an Accept that was started: the Source may
+// still hold a write that was not restored or not recorded.
+func TestStudioKeepsAnUnknownOutcomeWithoutADecisionRecord(t *testing.T) {
+	for name, accept := range map[string]func() (sharedacceptance.Decision, error){
+		"reply lost": func() (sharedacceptance.Decision, error) {
+			return sharedacceptance.Decision{}, errors.New("reply lost")
+		},
+		"rollback incomplete": func() (sharedacceptance.Decision, error) {
+			return sharedacceptance.Decision{Decision: "refused", SourceChanged: true}, nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := copyDefinition(t)
+			f := newSaveFixture(t, []string{root}, writeGrant(t, root, nil))
+			plan := mustPlan(t, f, "workspace-1")
+			calls := 0
+			acceptCandidate = func(string, []byte, string) (sharedacceptance.Decision, error) {
+				calls++
+				return accept()
+			}
+			t.Cleanup(func() { acceptCandidate = sharedacceptance.Accept })
+
+			got := f.bridge.AcceptRequiredCellChange("workspace-1", plan.CandidateFingerprint, plan.ReviewFingerprint)
+			if got.OK || failureCode(got.Failure) != codeOutcomeUnknown || !got.Failure.EffectUnknown {
+				t.Fatalf("accept: %+v", got.Failure)
+			}
+			look := f.bridge.LookupRequiredCellChange("workspace-1", plan.CandidateFingerprint)
+			if look.OK || failureCode(look.Failure) != codeOutcomeUnknown || !look.Failure.EffectUnknown {
+				t.Fatalf("lookup: %+v %+v", look.Value, look.Failure)
+			}
+			again := f.bridge.AcceptRequiredCellChange("workspace-1", plan.CandidateFingerprint, plan.ReviewFingerprint)
+			if failureCode(again.Failure) != codeOutcomeUnknown || calls != 1 {
+				t.Fatalf("resent (%d calls): %+v", calls, again.Failure)
+			}
+		})
+	}
+}
+
+// The Source is accepted but its record could not be stored.
+func TestStudioLookupKeepsAnAcceptedResultWithoutItsRecord(t *testing.T) {
+	root := copyDefinition(t)
+	f := newSaveFixture(t, []string{root}, writeGrant(t, root, nil))
+	plan := mustPlan(t, f, "workspace-1")
+	acceptCandidate = func(root string, candidate []byte, review string) (sharedacceptance.Decision, error) {
+		decision, err := sharedacceptance.Accept(root, candidate, review)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record, found, err := sharedacceptance.LookupDecision(root, plan.CandidateFingerprint)
+		if err != nil || !found {
+			t.Fatalf("record: %v %v", found, err)
+		}
+		if err := os.Remove(filepath.Join(root, filepath.FromSlash(record.Path))); err != nil {
+			t.Fatal(err)
+		}
+		decision.RecordPath = ""
+		return decision, nil
+	}
+	t.Cleanup(func() { acceptCandidate = sharedacceptance.Accept })
+
+	got := f.bridge.AcceptRequiredCellChange("workspace-1", plan.CandidateFingerprint, plan.ReviewFingerprint)
+	if !got.OK {
+		t.Fatalf("accept: %+v", got.Failure)
+	}
+	look := f.bridge.LookupRequiredCellChange("workspace-1", plan.CandidateFingerprint)
+	if !look.OK || look.Value.State != "accepted" || look.Value.Saved == nil {
+		t.Fatalf("lookup: %+v %+v", look.Value, look.Failure)
+	}
+}
+
 // The grant is a file an operator writes by hand (the CI driver writes it as
 // literal JSON), so its schema identifier is a contract: the exact v0 name is
 // read, and a file naming any other version is refused rather than guessed at.
