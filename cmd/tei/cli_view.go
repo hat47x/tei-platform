@@ -166,7 +166,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	var allowedCapabilities inputFlag
 	fs.Var(&allowedCapabilities, "allow-capability", "capability allowed by the reference authorizer; repeatable")
 	var inputPairs inputFlag
-	fs.Var(&inputPairs, "input", "command input as name=value; repeatable")
+	fs.Var(&inputPairs, "input", "command input as name=value; an update or a delete in a real database also states what was read as expected:<attribute>=<value>, expected_null:<attribute>= or expected_version=<version>; repeatable")
 	format := fs.String("format", "text", "text, json, html, print, xlsx or pdf")
 	// The inquiry is a print-out, not a render: it reads the delivery records a
 	// caller keeps and answers what is known. It needs no -workspace and no

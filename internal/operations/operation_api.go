@@ -36,18 +36,17 @@ const OperationAPISchemaVersion = "tei.operations.operation-api/v0"
 const OperationAPIOpenAPIVersion = "3.1.0"
 
 // OperationAPITransportBindingNotDerived is the value x-tei-transport.binding
-// carries today. The contract declares what an operation takes and answers, not
-// how a caller reaches it: no path, verb, media type or security scheme is
-// declared anywhere the derivation can read, so none is invented here.
+// carries for an operation whose command declares no `bind http-api`: no route is
+// invented for it.
 const OperationAPITransportBindingNotDerived = "not-derived"
 
 // OperationAPI is the OpenAPI-shaped projection of one operation contract.
 //
 // It answers "what does this operation take and give back, in a form an external
-// client generator can read" and it answers nothing about where that operation is
-// published. `paths` is therefore always the empty object and `x-tei-transport`
-// says why: a document that carried an invented `POST /orders/{id}` would be read
-// as a deployed endpoint and as permission to call it.
+// client generator can read". `paths` holds the route its command declares and is
+// the empty object without one, and `x-tei-transport` says which: a document that
+// carried an invented `POST /orders/{id}` would be read as a deployed endpoint and
+// as permission to call it.
 //
 // The parts that ARE derived are the request and response schemas: each contract
 // field is turned into a JSON Schema from the semantic type the World declares,
@@ -67,7 +66,7 @@ type OperationAPI struct {
 	// verbatim, so a reader never has to look up the contract to know what kind
 	// of operation this is or which capability is bound to it.
 	XTeiOperation APIOperationRef `json:"x-tei-operation"`
-	// XTeiTransport states that no route is derived, with the reason. It is
+	// XTeiTransport states whether a route is declared, with the reason. It is
 	// present on every document so an empty `paths` object is never read as
 	// "this operation is published nowhere" or "it takes no input".
 	XTeiTransport APITransport `json:"x-tei-transport"`
@@ -521,6 +520,9 @@ func apiForContract(world ir.World, applicationID core.CanonicalID, contract Ope
 	responseSchema := apiObjectSchema(responseProperties, nil)
 	answersWhatHappened := generated && bound != nil
 	if answersWhatHappened {
+		out.Unresolved = append(out.Unresolved, rowInputGaps(world, contract)...)
+	}
+	if answersWhatHappened {
 		responseSchema = hostAnswerSchema()
 		answer := out.Paths[bound.Route][bound.Method].Responses["default"].(map[string]any)
 		answer["description"] = "what happened to the row; the row itself is not returned"
@@ -854,6 +856,45 @@ func routeRunsOnHost(world ir.World, applicationID core.CanonicalID, contract Op
 	return err == nil
 }
 
+// ReasonRowInputNotInRequest marks an input that takes a whole row, which the
+// declared route's request cannot carry.
+const ReasonRowInputNotInRequest = "row-input-not-in-request"
+
+// rowInputGaps names an input a declared create or update cannot be sent. The
+// request states attributes only, so a row of any declared Data never arrives:
+// an update is refused for the missing input, and the Host does not start with
+// such a create. Other entrances can still run the operation.
+func rowInputGaps(world ir.World, contract OperationContract) []ProjectionGap {
+	capability, ok := capabilityFor(world, core.CanonicalID(contract.Binding))
+	if (contract.Kind != "update" && contract.Kind != "create") || !ok || capability.Effect == nil {
+		return nil
+	}
+	rows := map[core.CanonicalID]bool{}
+	for _, namespace := range world.Semantics {
+		for _, data := range namespace.Data {
+			rows[data.ID] = true
+		}
+	}
+	// An input named like an attribute the request states is filled by it.
+	stated := map[core.LocalName]bool{}
+	for _, input := range contract.Inputs {
+		if name, ok := localNameFor(input.Attribute); ok {
+			stated[name] = true
+		}
+	}
+	var gaps []ProjectionGap
+	for _, input := range capability.Inputs {
+		if rows[input.Type] && !stated[input.Name] {
+			gaps = append(gaps, ProjectionGap{
+				Subject: string(input.Name),
+				Reason:  ReasonRowInputNotInRequest,
+				Detail:  "a request to the declared route cannot carry this row input, so that route cannot run this operation",
+			})
+		}
+	}
+	return gaps
+}
+
 // hostAnswerSchema is the answer TEI's Host and the generated application give to
 // a declared create or update (DeclaredUpdateAnswer of the Host).
 func hostAnswerSchema() map[string]any {
@@ -1099,8 +1140,8 @@ const ApplicationAPISchemaVersion = "tei.operations.application-api/v0"
 // not express.
 //
 // Two things this document deliberately does NOT do. It does not invent routes:
-// `paths` is empty for the same reason the per-operation document's is, and
-// every operation says so in its own `x-tei-transport`. And it does not
+// `paths` holds only the routes commands declare, and every operation says in
+// its own `x-tei-transport` whether it has one. And it does not
 // renumber the business outcomes into HTTP status codes: an outcome named
 // `conflict` is a business refusal, and a consumer that mapped it to 409 would
 // have invented a transport contract TEI never declared.
@@ -1230,9 +1271,9 @@ func BuildApplicationAPI(world ir.World, applicationID core.CanonicalID) (Applic
 		})
 		// The entry above says how its caller reaches the operation; this
 		// document's paths must say the same thing, or one document would state
-		// the route twice and disagree with itself. Two operations claiming one
-		// route+method cannot share the address, so the document is refused
-		// rather than letting one overwrite the other.
+		// the route twice and disagree with itself. One route holds one
+		// operation, also under another method: a second one refuses the document
+		// rather than overwriting the first.
 		for route, item := range doc.Paths {
 			if _, exists := out.Paths[route]; exists {
 				return ApplicationAPI{}, fmt.Errorf(
