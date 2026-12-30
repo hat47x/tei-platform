@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -162,12 +163,24 @@ func TestOrderedDecisionIsAppliedToSerializedRows(t *testing.T) {
 			t.Errorf("line %s %s: derived = %+v, want has_quantity %s", want.line, want.operator, got.Derived, want.derived)
 		}
 	}
+	// The rows carry quantity. An earlier decision supplies band, so no item does.
+	stated := map[string]int{}
 	for _, table := range report.Result.DecisionTables {
 		for _, input := range table.Inputs {
-			if input.Name == "band" && input.Item != "" {
-				t.Errorf("%s: band comes from the earlier decision, but the read names item %s", table.Operator, input.Item)
-			}
+			stated[fmt.Sprintf("%s %s=%s", table.Operator, input.Name, input.Item)]++
 		}
+	}
+	for _, want := range []string{
+		"sales.quantity_band quantity=sales.order_line.quantity",
+		"sales.final_rate quantity=sales.order_line.quantity",
+		"sales.final_rate band=",
+		"sales.band_charge band=",
+	} {
+		if stated[want] != 1 {
+			t.Errorf("the read states %q %d times, want once: %v", want, stated[want], stated)
+		}
+	}
+	for _, table := range report.Result.DecisionTables {
 		if table.Operator != "sales.line_charge" {
 			continue
 		}
