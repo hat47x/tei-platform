@@ -49,6 +49,7 @@ else
 fi
 pair_timeout=12m
 if [[ ${TEI_ISSUER_VM:-} == 1 ]]; then pair_timeout=16m; fi
+if [[ ${TEI_VOLUME_VM:-} == 1 ]]; then pair_timeout=23m; fi
 go test ./tools/reference-first-web-target -run '^TestGeneratedWriterPair$' -v -count=1 -timeout="$pair_timeout" | tee "$log"
 # A skipped subtest leaves the test itself passing.
 if grep -E '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then

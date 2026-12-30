@@ -18,10 +18,10 @@ const launch = () => chromium.launch({ executablePath, headless: true, args: ["-
 let browser = await launch(), device;
 const sessions = new Set();
 // Closing and opening a browser context has no timeout of its own.
-const within = (step, work) => {
+const within = (step, work, timeout = 20000) => {
   let timer;
   return Promise.race([work, new Promise((_, reject) => {
-    timer = setTimeout(() => { console.error("browser step did not finish: " + step); reject(Error(step + " did not finish")); }, 20000);
+    timer = setTimeout(() => { console.error("browser step did not finish: " + step); reject(Error(step + " did not finish")); }, timeout);
   })]).finally(() => clearTimeout(timer));
 };
 const navigate = async (page, destination, user, renewals = 0) => {
@@ -471,6 +471,7 @@ try {
   console.error("writer recovery browser failure", error);
   throw error;
 } finally {
-  if (device) await within("close device", device.close());
+  // Two sequential Docker cleanup calls each allow 30 s, in addition to CDP close.
+  if (device) await within("close device", device.close(), 90000);
   else await browser.close();
 }
