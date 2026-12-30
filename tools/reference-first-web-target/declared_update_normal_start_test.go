@@ -2157,7 +2157,7 @@ func checkWriterRelease(t *testing.T, p *writerProbe) {
 		t.Helper()
 		var event struct{ Phase string }
 		if err := events.Decode(&event); err != nil || event.Phase != phase {
-			t.Fatalf("browser at %q, want %q: %v", event.Phase, phase, err)
+			t.Fatalf("browser at %q, want %q: %v (context: %v)", event.Phase, phase, err, ctx.Err())
 		}
 		table, key := "public.order_lines", "order_line_id"
 		if p.legacy {
@@ -2502,6 +2502,10 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	}
 	if p.vm != nil {
 		timeout = 10 * time.Minute
+		if os.Getenv("TEI_ISSUER_VM") == "1" {
+			// The browser remains open through six guest snapshots and restores.
+			timeout = 13 * time.Minute
+		}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
