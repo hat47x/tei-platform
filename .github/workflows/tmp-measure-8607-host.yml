@@ -1,0 +1,33 @@
+name: measure-8607-duplicate-key-host
+on:
+  push:
+    branches: [review/01-8607-duplicate-key-host-20261230]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tei
+          POSTGRES_PASSWORD: tei_integration_only
+          POSTGRES_DB: tei_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tei -d tei_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEI_TEST_POSTGRES_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable
+      TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -count=1 -v ./tools/reference-first-web-target -run '^TestMeasure8607DuplicateKeyThroughGeneratedHost$'
