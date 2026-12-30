@@ -16,6 +16,7 @@ on:
       # The job runs `go test ./cmd/tei`, so the package's directory must be in
       # the filter: a change to the CLI alone must start this job too.
       - 'cmd/tei/**'
+      - 'internal/referenceread/**'
       - 'internal/workspace/**'
       - 'internal/validation/**'
       - 'internal/semantic/**'

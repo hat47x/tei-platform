@@ -20,6 +20,7 @@ on:
       - 'testdata/stock-ledger/**'
       - 'tools/readme-bdd/**'
       - 'cmd/tei/**'
+      - 'internal/referenceread/**'
       - 'internal/workspace/**'
       - 'internal/validation/**'
       - 'internal/semantic/**'

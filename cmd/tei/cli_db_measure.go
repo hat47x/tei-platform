@@ -9,10 +9,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/big"
 	"os"
 	"path/filepath"
-	"reflect"
 	"time"
 
 	"tei/internal/core"
@@ -467,75 +465,4 @@ func attributeRowsEqual(a, b map[string]any) bool {
 		}
 	}
 	return true
-}
-
-// equalDBCallValue compares represented scalar values, not rounded
-// approximations. JSON decimals retain their spelling; binary floats have
-// their exact represented value, not an inferred decimal meaning. Numeric
-// text is still text. No tolerance or semantic type is inferred here.
-func equalDBCallValue(a, b any) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	// Keep the ordinary integer path allocation-free.
-	if integerA, ok := a.(int64); ok {
-		if integerB, ok := b.(int64); ok {
-			return integerA == integerB
-		}
-	}
-	numberA, numericA := numericDBCallValue(a)
-	numberB, numericB := numericDBCallValue(b)
-	if numericA || numericB {
-		return numericA && numericB && numberA != nil && numberB != nil && numberA.Cmp(numberB) == 0
-	}
-	if textA, ok := textDBCallValue(a); ok {
-		textB, okB := textDBCallValue(b)
-		return okB && textA == textB
-	}
-	if booleanA, ok := a.(bool); ok {
-		booleanB, okB := b.(bool)
-		return okB && booleanA == booleanB
-	}
-	return reflect.DeepEqual(a, b)
-}
-
-// numericDBCallValue distinguishes a non-numeric value from a numeric
-// representation that cannot be compared (nil rational). In particular,
-// non-finite floats and unparseable numbers must not fall through to text or
-// reflect equality.
-func numericDBCallValue(value any) (*big.Rat, bool) {
-	switch number := value.(type) {
-	case int:
-		return new(big.Rat).SetInt64(int64(number)), true
-	case int32:
-		return new(big.Rat).SetInt64(int64(number)), true
-	case int64:
-		return new(big.Rat).SetInt64(number), true
-	case float32:
-		return new(big.Rat).SetFloat64(float64(number)), true
-	case float64:
-		return new(big.Rat).SetFloat64(number), true
-	case json.Number:
-		if !json.Valid([]byte(number)) {
-			return nil, true
-		}
-		parsed, ok := new(big.Rat).SetString(string(number))
-		if !ok {
-			return nil, true
-		}
-		return parsed, true
-	default:
-		return nil, false
-	}
-}
-
-func textDBCallValue(value any) (string, bool) {
-	switch text := value.(type) {
-	case string:
-		return text, true
-	case []byte:
-		return string(text), true
-	default:
-		return "", false
-	}
 }
