@@ -2,48 +2,16 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  cli:
+  state:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "0ef0f1661cabfccd682bbe9d7b672852ef4b9dc1", fetch-depth: 0}
+        with: {ref: "e54043d0246e651d8cf314906afdea34c5b64529", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          R=origin/review/02-7154-20261224
-          git show $R:outcome/main.go.txt > cmd/tei/main.go
-          git show $R:outcome/m_test.go > cmd/tei/cli_db_realization_plan_measurement_test.go
-          go test -count=1 ./cmd/tei >/tmp/all 2>&1; echo "count CLI exit=$?"; grep -E -- '--- FAIL|_test.go:[0-9]+:|\.go:[0-9]+:[0-9]+|^ok|^FAIL' /tmp/all | grep -v 'unset\|not run' | sed 's/^ */count cli /' | head -12 | cut -c1-300
-          gofmt -l cmd/tei | sed 's/^/count gofmt cli /'
-          for f in cmd/tei/main.go cmd/tei/cli_db_realization_plan_measurement_test.go; do gofmt $f | gzip -9 | base64 -w 400 | sed "s#^#count f:$f #"; done
-  history:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:16
-        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
-        ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 5s --health-retries 10
-    env:
-      TEI_TEST_POSTGRES_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable
-      TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "fc454e0030832e390498f6ebb898b662af6c8d45", fetch-depth: 0}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
-      - shell: bash
-        run: |
-          set +e
-          R=origin/review/02-7154-20261224
-          D=internal/database/migration
-          git show $R:outcome/hist.go.txt > $D/declared_history.go
-          git show $R:outcome/h_test.go > $D/history_unknown_real_db_test.go
-          go test -p 1 -count=1 -v ./$D ./cmd/tei >/tmp/all 2>&1; echo "count HIST exit=$?"
-          echo "count HIST pass=$(grep -c -- '--- PASS' /tmp/all) fail=$(grep -c -- '--- FAIL' /tmp/all) skip=$(grep -c -- '--- SKIP' /tmp/all)"
-          grep -E -- '--- FAIL|history_unknown_real_db_test.go:[0-9]+|--- PASS: TestHistoryRowSecurity' /tmp/all | sed 's/^ */count hist /' | head -10 | cut -c1-400
-          gofmt -l $D | sed 's/^/count gofmt hist /'; go vet ./$D; echo "count vet=$?"
+          git show origin/review/02-7154-20261224:outcome/state.sh > /tmp/state.sh
+          bash /tmp/state.sh
