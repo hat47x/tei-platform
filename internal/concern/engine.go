@@ -544,17 +544,21 @@ func (e Engine) finish(ctx context.Context, result Result, err error) (Result, e
 			// lookup-first instruction above. The original failure stays the
 			// cause.
 			effectUnknown := effectUnknown || failure.EffectMayBeUnknown(err)
-			return result, newError(
+			failed := newError(
 				"CONCERN_RECORD_FAILED",
 				err.Error()+" (a required record could not be stored)",
 				err, failure.TechnicalFailure, retry, effectUnknown,
 			)
+			failed.Records = result.Records
+			return result, failed
 		}
-		return result, newError(
+		failed := newError(
 			"CONCERN_RECORD_FAILED",
 			"a required record could not be stored after the operation ran",
 			sinkErr, failure.TechnicalFailure, retry, effectUnknown,
 		)
+		failed.Records = result.Records
+		return result, failed
 	}
 	return result, err
 }
