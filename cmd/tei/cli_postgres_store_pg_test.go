@@ -248,6 +248,25 @@ func TestCLIAppliesADeclaredEffectToRealPostgres(t *testing.T) {
 		}
 	})
 
+	// Measurement for #9595: what the real save does with reserved names the
+	// view entry accepts by their shape. Every run states the right read values
+	// too, so only the extra name can refuse it.
+	t.Run("measure reserved names", func(t *testing.T) {
+		for _, extra := range []string{"expected:bogus=x", "expected_null:bogus=", "expected_version=1"} {
+			code, out := run(t, "view", "-workspace", workspace,
+				"-application", "order_entry", "-pattern", "order_entry.order_update",
+				"-command", "sales.update_order_status",
+				"-input", "order_id=9001", "-input", "status=cancelled", "-input", "expected:status=open",
+				"-input", "order_date=2026-12-07", "-input", "expected:order_date=2026-12-07",
+				"-input", extra, "-period-state", periodState, "-execute", "-postgres-store", "-format", "json")
+			var status string
+			if err := db.QueryRowContext(ctx, `select status from public.xtea_orders where order_id = 9001`).Scan(&status); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("MEASURE %s: exit=%d stored=%s %s", extra, code, status, strings.Join(strings.Fields(out), " "))
+		}
+	})
+
 	t.Run("a declared update changes only the column it names", func(t *testing.T) {
 		code, out := run(t, "view", "-workspace", workspace,
 			"-application", "order_entry", "-pattern", "order_entry.order_update",
