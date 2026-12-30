@@ -557,6 +557,9 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 	for range 2 {
 		applied(object{"line_number": "7", "expected": read("25", "7"), "expectedVersion": "3"}, "3|1001|7|C-300|5.00|25.00||v3")
 	}
+	// They do not shut out a save sent before them: it states the same version,
+	// so it still applies when it arrives late.
+	applied(object{"line_number": "8", "expected": read("25", "7"), "expectedVersion": "3"}, "3|1001|8|C-300|5.00|25.00||v4")
 }
 
 // A Capability input whose name is bound to another attribute is refused where
