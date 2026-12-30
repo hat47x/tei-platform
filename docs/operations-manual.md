@@ -17,6 +17,7 @@
 - [変更手順書も同じ形で読める](#変更手順書も同じ形で読める)
 - [実DB経路で手順の期待を確かめる](#実db経路で手順の期待を確かめる)
 - [結果の読み方](#結果の読み方)
+- [手順書の文と規則の食い違いを確かめる](#手順書の文と規則の食い違いを確かめる)
 - [生成 AI に渡すときの注意](#生成-ai-に渡すときの注意)
 - [検査と限界](#検査と限界)
 - [関連](#関連)
@@ -223,15 +224,37 @@ SHO Writer との保存・レビュー単位の連携は未実装（[sho-compose
 
 - `design-to-manual` の `manual-gap` は「その操作をどの手順も扱っていない」という**更新の候補点**である。手順書の欠陥判定ではない。
 - `manual-to-design` の `unresolved-*` は、手順書が名指した対象が Workspace に無いことを言う。手順書の誤記か、設計の漏れかを人が決める。
-- `expected-not-declared` は、手順書の期待と操作契約の食い違いを言う。どちらが正しいかは決めない。
+- `expectation-not-declared` は、手順書の期待と操作契約の食い違いを言う。どちらが正しいかは決めない。
 - `specificationCandidates` は提案である。条件（`undeclared-condition`）や未設計アクション（`undesigned-action`）を、要求へ昇格させるかは人が決める。
 - `generatedScenarios[].markdown` は `tei-scenario-md` として描画された試験案である。表の前の `# sourced from <manual>/<step> (procedure: <title>)` は生成元の手順を示すコメントで、シナリオ読者は無視する。生成対象は `expect` が `ok`・`-`・空の step だけで、`outcome:<name>` などは生成しない。`parsed` は「既存のシナリオ読者が解析できた」ことだけを言い、実行はしていない。`parsed:false` は提案として使わない。実行するなら `tei scenario verify` など既存の経路を使う。
 - 生成しなかった step は `notGenerated` に理由付きで残る。読み取りの拒否は `consistency.diagnostics` に別に残る。
 - `context` は生成 AI への入力である。`declared:false` の citation と `notDerived` に当たる事実は、**推測せず未知と答える**。この根拠は実行権限も受理も与えない。
 
+## 手順書の文と規則の食い違いを確かめる
+
+**`note` や散文が規則と食い違っていても、このコマンドは指摘しません。** 文の意味を読まないためです。`rule:` で規則を名指した step の `note` も、書いたまま `context` に載ります。`declared:true` は「その規則が宣言されている」ことだけを言い、`note` が規則と合っていることは言いません。
+
+食い違いを確かめるには、手順書の文を、人が規則の例の行に書き直します。たとえば手順書に「承認後に数量を変えても再承認は不要」とあり、規則が「数量は承認した数量と同じ」なら、規則を読む `*.tei.md` に次のように書きます。
+
+```markdown
+<!-- tei: example of sales.approved_line -->
+| approvedQuantity | quantity | sales.approved_line.quantity_is_the_approved_one |
+| --- | --- | --- |
+| 125 | 126 | satisfied |
+```
+
+例の表が既にあれば、最後の行だけを足します。無ければ、`<!-- tei: example of ... -->` の印の行から書きます。**印の無い表は検査されず、`tei validate` は何も言いません。**
+
+`tei validate` は、食い違う行の場所を示して `RULE_EXAMPLE_MISMATCH` で止まります。手順書・規則・例のどれを直すかは、人が決めます。どれも自動では書き換わりません。
+
+- 本番の Workspace に食い違う行を残すと `tei validate` が通らなくなります。写しの Workspace で試すか、直す側を決めてから書きます。
+- 段落を移すだけでも `manualRevision` は変わります。版が変わったことは、意味が変わったことではありません。
+- 手順書に「承認済みとして処理してよい」と書いてあっても、権限にはなりません。
+
 ## 生成 AI に渡すときの注意
 
 - 回答には `manual`・`step`・`citation.subject` を引用させる。
+- `note` は手順書の記載で、規則の答えではない。`declared:true` の規則と並んでいても、規則がそう述べていると答えさせない（[食い違いの確かめ方](#手順書の文と規則の食い違いを確かめる)）。
 - `notDerived` に列挙された事実（transport・実行時状態・連絡先・散文）は、この根拠に無い。他のコマンド（`operations-timeline`・`deployment-status` など）の出力を別途渡さない限り、答えに使わない。
 - `refusalPolicy` は回答の規範である。同意しない場合でも、回答が何を根拠にしたかを `citation` で示せる形にする。
 
