@@ -142,7 +142,7 @@ SKIPなし）を観測しました。
 | --- | --- | --- |
 | 変更の同一性 | `changeId`・`changes[].changeId`・`regulationId`・`fromVersion`・`toVersion` | 両方 |
 | 規程側 | `changes[].changeKind`・`clauseId`・`fromPeriod`・`toPeriod` | `tools/reference-regulation-governance` の影響分析 |
-| 保証側 | `changes[].subject`・`aspects` | `tools/reference-change-assurance` のcase/claim |
+| 保証側 | `changes[].changeId`・`subject`・`aspects` | `tools/reference-change-assurance` のcase/claim |
 
 - 規程側は自分の面だけを読み、保証側の語（`subject`・`aspects`）を
   `changeKind` として解釈しません。逆に保証側は `changeKind` を保証の分類として
@@ -155,6 +155,40 @@ SKIPなし）を観測しました。
   packetのidと一致し、保証側の語が報告に現れないことを照合する。保証側
   `TestSharedChangePacketCarriesTheAssuranceFacet` が、同じファイルの各変更に
   `subject` と `aspects` があることを照合する。
+
+### 両側の答えの比べ方（#8019、2026-12-30のOwner判断）
+
+同じpacketを両側で評価し、**答えが同じであることは求めず、変更の項目ごとに、
+手で書いた期待どおりの分類になることを確かめます。** 保証側の `changeIds` は、主張に
+影響する項目と、主張が確かめていない側面を変えた項目を示します。依存の全体が
+分からない場合と、受領記録の不足だけで `recheck` になった場合は、項目が答えを
+決めていないので出ません。
+
+次の表の「影響あり」は、答えが `recheck` で、その項目が `changeIds` にあることです。
+
+| 分類 | 条件 | 例 |
+| --- | --- | --- |
+| (a) 両側で再確認 | bindingの対象とConsumerが解決し、保証側が影響あり | 条項の文言と `BIND-01` |
+| (b) 分からないまま残す | 規程側で対象、Consumer、条項、変更の種別のどれかが解決しない。または保証側が `unresolved` | Consumerの宣言が無い `BIND-02`、対象が未宣言の `BIND-03` |
+| (c) 保証側だけが影響あり | 条項と種別は解決したが、届くbindingが無い | 条項の対象範囲を変えたが、bindingの宣言が無い |
+| (d) 比べない | 判定に使う入力が違う | 期間の内外の変化。保証側には期間も評価日も渡らない |
+
+- (b)は、Issueの元の定義（規程側だけが分からない）より広く取っています。保証側の
+  `unresolved` も分からないまま残す、というOwner判断（2026-12-12）に合わせました。
+- bindingが届くのに、保証側の答えがその項目と関係しない場合（`reuse-candidate` など）は、
+  どの分類にも入れません。bindingの対象が未解決でも同じです。保証側の依存の宣言が
+  足りないのか、規則の差なのかをOwnerが決めます。
+- どちらの側にも手がかりが無い場合（届くbindingが無く、保証側も影響ありでない）は、
+  影響なしとせず(b)に置きます。
+- 分類は比較の結果だけに使います。どちらのツールの出力にも加えません。
+- 件数0や `reuse-candidate` は「影響なし」の証明ではありません。期間の終わりを
+  延ばすだけの変更は、評価日が両方の期間に入る間は、内外の変化が0件です。読めない
+  期間も0件で、警告にだけ出ます（始まりの日が無ければ `TEMPORAL_PERIOD_UNKNOWN`、
+  書式の誤りは書式の警告）。どの場合も `reverify-temporal-cases` は残ります。
+- 受入：`tools/reference-change-assurance` の
+  `TestBothToolsAnswerTheSharedChangeItemByItem` と `TestNoTemporalFlipIsNotNoImpact`。
+  保証側の主張（claim）は試験用に手で書いたもので、実際のWorkspaceの差分からは
+  作っていません。
 
 有効期間の変更は、`asOf` で期間内/期間外が変わる記録を列挙します。この例では
 条項 `CLAUSE-SALES-3.2` の9件が in-period から out-of-period へ変わります。文言が
@@ -331,12 +365,12 @@ command境界のAuthorizerで観測しています。
 | 実DBの記録に対する適用範囲・例外被覆 | **このブランチで実装**。Workspaceのdatabase/persistence/relation-storage/contract/query-realization/application/environmentと、`cmd/tei` の実DB試験・CI workflowを足した。PR #8054 のCIで実DB試験・`repository-health`・`regulation-governance` のPASSを観測（#8017） |
 | 承認roleの実在 | 組織・所属・時点の契約（#2386）と承認のOwnerへ、roleの解決を返す。参照実装はroleを推測しない |
 | Effect境界の認可・失効管理 | **S1・S3・S5・S4を実装**。付与・失効のcommand宣言と2つの効果規則、`command.Invoker`＋effect-commit境界を通る実DB受入（9サブテスト）、after-effectの監査・通知（PR #8001統合後）。残りはS6（実承認role・現在Grant、#2386統合後）と、製品`Invoker`の拒否分類（`COMMAND_EXECUTION_FAILED`へ包む既存契約）とeffect-commitの`StatusDenied`の区別（#8018） |
-| 変更影響の既存基盤との接続 | [`reference-change-assurance`](../../tools/reference-change-assurance/README.md) の変更packetと、ここのbinding宣言を同じ変更IDで照合する（#8019） |
+| 変更影響の既存基盤との接続 | [`reference-change-assurance`](../../tools/reference-change-assurance/README.md) の変更packetと、ここのbinding宣言を同じ変更IDで照合する。合成のpacketでは4節の試験で照合済み。残りは、実際のWorkspaceの差分から保証側の入力を作ること（#8019） |
 | 製品CLIの入口 | 適用範囲・例外被覆・変更影響・事前検証を、既存の封筒・失敗コード・help・`authorityLimits` で問える入口を決める（#8020） |
 | 参照実装自身の規則実行 | 実DBの受入は製品の `tei view -environment` が行別規則を評価する。参照実装も同じ分離で `internal/semantic/validationeval` の経路へ接続するかをOwnerと決める |
 | 真偽値決定表の範囲証明 | 真偽値の全組み合わせを書いた表が `DECISION_UNPROVED` のままになる。真偽値の有限domainを証明するか、証明できないことを文書で限定するかをOwnerが決める（#8025） |
 | browse Patternでの決定表 | browse の `tei view` は規則を答えるが決定表を当てない（#8052）。当てるか、文書で限定するかをOwnerが決める |
-| 時点の反転の受入 | 独立した時点Fixtureで、A→B→A・境界日・終了日を含む負例を足す（#8019） |
+| 時点の反転の受入 | 独立した時点Fixtureで、A→B→A・境界日・終了日を含む負例を足す。終了日を延ばす変更の境界は4節の試験にある。残りは、独立したFixture、開始日の境界、終了日の短縮、A→B→A（#8019） |
 
 この参照実装は、新しいRule Engine・承認台帳・影響分析基盤・DB Storeを作りません。
 適用範囲と例外の判断はTEIの決定表、モデルの検査は製品のValidator、変更影響と

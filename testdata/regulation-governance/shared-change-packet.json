@@ -20,6 +20,13 @@
       "toPeriod": "2027-01-01..2028-03-31",
       "subject": "rule:approval.threshold",
       "aspects": ["meaning"]
+    },
+    {
+      "changeId": "CHG-ITEM-3",
+      "changeKind": "clause-scope",
+      "clauseId": "CLAUSE-SALES-4.1",
+      "subject": "data:governance.exception",
+      "aspects": ["binding"]
     }
   ]
 }

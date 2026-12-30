@@ -28,8 +28,8 @@ func TestImpactReadsTheSharedChangePacket(t *testing.T) {
 	if err := json.Unmarshal(data, &change); err != nil {
 		t.Fatalf("the shared change packet is not one Change: %v", err)
 	}
-	if change.ChangeID != "CHG-2026-1209" || len(change.Changes) != 2 {
-		t.Fatalf("shared change = %+v, want CHG-2026-1209 with two items", change)
+	if change.ChangeID != "CHG-2026-1209" || len(change.Changes) != 3 {
+		t.Fatalf("shared change = %+v, want CHG-2026-1209 with three items", change)
 	}
 	report, err := Impact(model, packet, change)
 	if err != nil {
@@ -61,10 +61,10 @@ func TestImpactReadsTheSharedChangePacket(t *testing.T) {
 			t.Fatalf("the governance report carries the assurance word %q", assuranceWord)
 		}
 	}
-	// The governance facet still drives the answer: a clause-text change and an
-	// effective-period change are two items, and the declared bindings are
-	// followed.
-	if report.Counts.Changes != 2 || report.Counts.AffectedBindings == 0 {
-		t.Fatalf("counts = %+v, want two changes and at least one affected binding", report.Counts)
+	// The governance facet still drives the answer: the clause-text,
+	// effective-period and clause-scope changes are three items, and the declared
+	// bindings are followed.
+	if report.Counts.Changes != 3 || report.Counts.AffectedBindings == 0 {
+		t.Fatalf("counts = %+v, want three changes and at least one affected binding", report.Counts)
 	}
 }
