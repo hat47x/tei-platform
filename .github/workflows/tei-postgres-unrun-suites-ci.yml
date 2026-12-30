@@ -1796,39 +1796,45 @@ jobs:
           )
           # END generated: ci-selection required
           for name in "${required[@]}"; do
-            grep -Eq -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
+            # A subtest name may hold "." and other ERE characters; match it literally.
+            pattern="$(printf '%s' "$name" | sed 's/[][\.^$*+?(){}|]/\\&/g')"
+            grep -Eq -- "^[[:space:]]*--- PASS: ${pattern} \(" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
           done
-          # Before/after x three orders. Chrome must actually receive the DOM;
-          # simply installing a browser or skipping the optional test is not PASS.
-          browser_count="$(grep -Fc 'actual Chrome DOM verified for order' "$log" || true)"
-          test "$browser_count" -eq 6 || {
-            echo "Chrome DOM receipts: $browser_count; expected six" >&2
-            exit 1
+          # Chrome must actually receive the DOM; installing a browser or
+          # skipping the optional test is not PASS. Every expected receipt must
+          # appear exactly once, and no other receipt of the same kind: a count
+          # alone accepts a repeated case that hides a missing one.
+          receipts() {
+            local kind="$1" found wanted
+            shift
+            found="$( (grep -F -- "$kind" "$log" || true) | sed "s/^.*${kind}/${kind}/" | sed 's/[[:space:]]*$//' | LC_ALL=C sort)"
+            wanted="$(printf '%s\n' "$@" | LC_ALL=C sort)"
+            test "$found" = "$wanted" || {
+              printf 'receipts for "%s" differ.\nexpected:\n%s\nfound:\n%s\n' "$kind" "$wanted" "$found" >&2
+              exit 1
+            }
           }
-          # The first Web Target must reach Chrome through HTTP; the CLI's
-          # static HTML Chrome test and the HTTP body assertion are separate.
-          guide_count="$(grep -Fc 'first-change guide steps 0-5 verified end to end' "$log" || true)"
-          test "$guide_count" -eq 1 || {
-            echo "first-change guide end-to-end receipt: $guide_count; expected one" >&2
-            exit 1
-          }
+          # Before/after x three orders.
+          dom='actual Chrome DOM verified for order'
+          dom_test=TestDestinationOrderChangeReadViaCLIFromPostgres
+          receipts "$dom" \
+            "$dom 1001 ($dom_test/before/1001)" "$dom 1002 ($dom_test/before/1002)" "$dom 1003 ($dom_test/before/1003)" \
+            "$dom 1001 ($dom_test/after/1001)" "$dom 1002 ($dom_test/after/1002)" "$dom 1003 ($dom_test/after/1003)"
           # Two orders from the shipped binary and two from the documented
           # go run: all four must originate at the *real* visible Web form.
-          shipped_form_count="$(grep -Fc 'actual shipped form Chrome submission verified for order' "$log" || true)"
-          test "$shipped_form_count" -eq 4 || {
-            echo "shipped form Chrome receipts: $shipped_form_count; expected four" >&2
-            exit 1
-          }
-          rule_change_chrome_count="$(grep -Fc 'actual rule-change Chrome DOM verified for order 1001' "$log" || true)"
-          test "$rule_change_chrome_count" -eq 2 || {
-            echo "rule-change Chrome DOM receipts: $rule_change_chrome_count; expected two (before and after)" >&2
-            exit 1
-          }
-          first_web_chrome_count="$(grep -Fc 'actual first Web HTTP Chrome DOM verified for order 1001' "$log" || true)"
-          test "$first_web_chrome_count" -eq 1 || {
-            echo "first Web real PostgreSQL HTTP Chrome DOM receipt is missing" >&2
-            exit 1
-          }
+          form='actual shipped form Chrome submission verified for order'
+          form_test=TestFirstChangeGuideRunsEndToEnd
+          receipts "$form" \
+            "$form 1001 ($form_test/selected-order-1001)" "$form 1002 ($form_test/selected-order-1002)" \
+            "$form 1001 ($form_test/documented-step-5-go-run/published-go-run-order-1001)" \
+            "$form 1002 ($form_test/documented-step-5-go-run/published-go-run-order-1002)"
+          rule='actual rule-change Chrome DOM verified for order'
+          receipts "$rule" "$rule 1001 (stage before)" "$rule 1001 (stage after)"
+          # A single expected receipt: a count already tells missing from repeated.
+          for single in 'first-change guide steps 0-5 verified end to end' \
+            'actual first Web HTTP Chrome DOM verified for order 1001'; do
+            test "$(grep -Fc -- "$single" "$log" || true)" -eq 1 || { echo "expected exactly one receipt: ${single}" >&2; exit 1; }
+          done
 
       - name: 検証後の変更を検出
         if: always()
