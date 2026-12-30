@@ -7,19 +7,18 @@ import (
 	"testing"
 )
 
-// The three-element CLI exits 0 when it produced a response and 2 when the
-// arguments or the input failed. A structural problem (ok:false with diagnostics)
-// still exits 0, which is easy to misread as success through the exit code alone.
-// The guide states the rule; the contract states the same. These expectations keep
-// both in place and keep them consistent with each other.
-
-// The guide says ok:false does not change the exit code and tells the reader what
-// to check instead.
+// Structural errors in validate and refusals under -gate are different:
+// validate can exit 0 with ok:false, while a gate can exit 3 with ok:true.
 func TestGettingStartedSaysStructuralProblemsDoNotChangeTheExitCode(t *testing.T) {
 	section := threeElementGuideSection(t, readGettingStarted(t))
 
 	for _, need := range []string{
-		"終了コードは **0（応答を返した）か 2（引数・読込みの失敗）だけ**",
+		"`three-element validate`", "終了コード0", "終了コード2", "終了コード3",
+		"`dev-check -gate`", "`result.mergeBlocking`",
+		"`obligation-regression -gate`", "`removed`",
+		"`result.gateRefused`", "`ok:true`",
+		"`dev-check -gate` の終了コード0は、行に問題がないという意味ではありません",
+		"`result.clean` は `false`", "`result.rowViolations`",
 		"`ok:false` を終了コードで判定しないでください",
 		"`severity:\"error\"`",
 	} {

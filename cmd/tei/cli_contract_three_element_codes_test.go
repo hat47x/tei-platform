@@ -8,17 +8,9 @@ import (
 	"testing"
 )
 
-// The CLI contract states the three-element exit codes and error codes. Two claims
-// in it were wrong: it promised exit code 1 with MODEL_INVALID, and the command
-// only ever exits 0 or 2 (validate reports structural problems in the response,
-// not through the exit code). A published contract that names a code nothing emits
-// teaches a consumer to wait for something that never happens. These expectations
-// read the contract and the implementation, so the two cannot drift silently.
-
-const (
-	threeElementExitClaim      = "終了コードは0と2だけで"
-	threeElementNoModelInvalid = "`MODEL_INVALID`は宣言しない"
-)
+// Structural diagnostics are not a MODEL_INVALID failure. The two opt-in
+// gates can refuse a change even though a report was produced.
+const threeElementNoModelInvalid = "`MODEL_INVALID`は宣言しない"
 
 // literalFailureCodes returns the error codes the three-element subcommands pass to
 // their failure writers, read from the command sources.
@@ -121,8 +113,8 @@ func failureCodeConstants(t *testing.T) map[string]string {
 	return constants
 }
 
-// The contract says the command uses only exit codes 0 and 2, and does not promise
-// MODEL_INVALID.
+// Check the exit column itself: the result column already described the gates
+// while the exit column still claimed only 0 and 2 were possible.
 func TestCLIContractStatesTheThreeElementExitCodesTruthfully(t *testing.T) {
 	raw, err := os.ReadFile(cliContractPath)
 	if err != nil {
@@ -130,12 +122,24 @@ func TestCLIContractStatesTheThreeElementExitCodesTruthfully(t *testing.T) {
 	}
 	row := cliContractRow(t, string(raw), "| `three-element` |")
 
-	if !strings.Contains(row, threeElementExitClaim) {
-		t.Errorf("the CLI contract does not state that three-element exits only 0 or 2")
+	exitColumn := threeElementExitColumn(t, row)
+	for _, need := range []string{
+		"0:", "2:", "3:", "`dev-check -gate`", "`obligation-regression -gate`",
+		"`result.gateRefused`", "`ok:true`", threeElementNoModelInvalid,
+	} {
+		if !strings.Contains(exitColumn, need) {
+			t.Errorf("three-element exit column is missing %q", need)
+		}
 	}
-	if !strings.Contains(row, threeElementNoModelInvalid) {
-		t.Errorf("the CLI contract does not say that MODEL_INVALID is not declared")
+}
+
+func threeElementExitColumn(t *testing.T, row string) string {
+	t.Helper()
+	columns := strings.Split(row, "|")
+	if len(columns) < 5 {
+		t.Fatal("the contract row does not have the expected columns")
 	}
+	return columns[4]
 }
 
 // Every code the contract names for three-element is one the command can actually
@@ -149,11 +153,7 @@ func TestCLIContractNamesOnlyRealThreeElementCodes(t *testing.T) {
 	row := cliContractRow(t, string(raw), "| `three-element` |")
 
 	// Only the codes in the exit-code column are statements about the command.
-	columns := strings.Split(row, "|")
-	if len(columns) < 5 {
-		t.Fatalf("the contract row does not have the expected columns")
-	}
-	exitColumn := columns[4]
+	exitColumn := threeElementExitColumn(t, row)
 
 	emitted := literalFailureCodes(t)
 	if len(emitted) == 0 {
