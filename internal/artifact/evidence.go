@@ -260,8 +260,9 @@ var renameFile = os.Rename
 // only replaces or removes what an earlier publication wrote and nobody has
 // changed since: an artifact the previous evidence.json lists with the same
 // digest, an evidence.json of this schema, and a manifest.json that verifies.
-// A file under a name to be published that is none of these, and does not
-// already hold the new bytes, refuses the publication before anything moves.
+// A file under a name to be published that is none of these refuses the
+// publication before anything moves, even if it already holds the new bytes:
+// taking it over would let a later publication delete it.
 // A failed move puts the previous files back. manifest.json leaves first and
 // arrives last, but this is not atomic: a reader must check every member against
 // the manifest and refuse a mismatch.
@@ -292,7 +293,7 @@ func PublishStage(stageDir, outDir string) error {
 		if info.IsDir() {
 			return fmt.Errorf("publication refused, nothing was changed: %s is a directory where a file is to be published", target)
 		}
-		if !publishedByUs(target, name, previous) && !sameContent(target, filepath.Join(stageDir, name)) {
+		if !publishedByUs(target, name, previous) {
 			return fmt.Errorf("publication refused, nothing was changed: %s is not a file an earlier publication wrote, or it was changed since; move it away or publish to another directory", target)
 		}
 		aside = append(aside, name)
@@ -383,12 +384,6 @@ func publishedByUs(path, name string, previous map[string]string) bool {
 	}
 	digest, err := fileDigest(path)
 	return err == nil && previous[name] != "" && digest == previous[name]
-}
-
-func sameContent(a, b string) bool {
-	x, errX := fileDigest(a)
-	y, errY := fileDigest(b)
-	return errX == nil && errY == nil && x == y
 }
 
 // VerifyStagedSet checks that the files in dir are the given set, and that the

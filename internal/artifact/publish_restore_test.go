@@ -129,7 +129,8 @@ func TestPublishStageKeepsFilesItDoesNotOwn(t *testing.T) {
 		{"same name, not listed", with(publishedSet(t, "R1", map[string]string{"b.md": "R1"}), "a.md", "mine"), true, nil},
 		{"same name, listed but edited", with(r1, "a.md", "edited"), true, nil},
 		{"same name, publication without a file list", legacy, true, nil},
-		{"same bytes, publication without a file list", with(legacy, "a.md", "R2"), false, with(r2, "b.md", "R1")},
+		{"same bytes, publication without a file list", with(legacy, "a.md", "R2"), true, nil},
+		{"same bytes, no previous publication", map[string]string{"a.md": "R2"}, true, nil},
 		{"manifest of someone else", map[string]string{"manifest.json": `{"name":"app"}`}, true, nil},
 		{"evidence of someone else", map[string]string{"evidence.json": `{}`}, true, nil},
 	} {
