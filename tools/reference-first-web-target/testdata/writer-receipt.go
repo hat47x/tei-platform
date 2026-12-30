@@ -12,6 +12,12 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--record" {
+		if !submit(liveEndpoint, false) {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--check" {
 		if !submit(liveEndpoint, true) {
 			os.Exit(1)
@@ -54,7 +60,11 @@ type frontier map[string]mark
 
 func serve(watch bool) {
 	// Pin the writer's original mount before exposing the socket.
-	if os.Chdir("/retention") != nil {
+	dir := "/retention"
+	if watch && os.Getenv("TEI_GUEST_CHANNEL") == "1" {
+		dir = "/guard"
+	}
+	if os.Chdir(dir) != nil {
 		return
 	}
 	addr := endpoint

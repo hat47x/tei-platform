@@ -152,17 +152,19 @@ SQL
         done
         # Preserve revocations outside both the identity and application images.
         local archive_volume channel
-        start_receipt_archive archive archive_volume watch
+        local mode=watch live=1
+        if [[ ${TEI_CHANNEL_VM:-} == 1 ]]; then mode=serve; live=0; fi
+        start_receipt_archive archive archive_volume "$mode"
         channel=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/channel"}}{{.Name}}{{end}}{{end}}' "$archive")
         [[ $channel =~ ^[a-f0-9]{64}$ ]]
         export TEI_GUARD_ARCHIVE="$archive"
         business_password=$(openssl rand -hex 32)
         business=$(POSTGRES_PASSWORD="$business_password" docker run --rm -d --network "$network" \
             --network-alias writer-business -p 127.0.0.1::5432 --label tei.physical=guard \
-            -e PGDATA=/var/lib/postgresql/data/live -v "$archive_volume:/retention:ro" -v "$channel:/channel:ro" -e TEI_LIVE_RECEIPT=1 \
+            -e PGDATA=/var/lib/postgresql/data/live -v "$archive_volume:/retention:ro" -v "$channel:/channel:ro" -e TEI_LIVE_RECEIPT="$live" \
             -v "$sink_dir/tei-retain:/usr/local/bin/tei-retain:ro" -e TEI_REMOTE_RECEIPT=1 \
             -e POSTGRES_PASSWORD -e POSTGRES_DB=guard postgres:17.12-alpine sh -ec '
-                test -S /channel/live.sock
+                if [ "$TEI_LIVE_RECEIPT" = 1 ]; then test -S /channel/live.sock; else test -S /retention/append.sock; fi
                 docker-entrypoint.sh postgres "$@" & wait $! || :
                 exec tail -f /dev/null' sh -c "cluster_name=$(openssl rand -hex 16)")
         export TEI_SURVIVOR_FIXTURE="$business"
@@ -190,6 +192,24 @@ SQL
         docker exec -i "$fence" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d fence <testdata/writer-checkpoint.sql
         docker exec -i "$fence" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d fence <testdata/writer-retention.sql
         docker exec -i "$fence" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d fence <testdata/writer-fence.sql
+        if [[ ${TEI_CHANNEL_VM:-} == 1 ]]; then
+            local send_channel read_channel
+            send_channel=$(openssl rand -hex 24)
+            read_channel=$(openssl rand -hex 24)
+            docker exec -i "$fence" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d fence <<SQL
+CREATE ROLE channel_append LOGIN PASSWORD '$send_channel';
+CREATE ROLE channel_reader LOGIN PASSWORD '$read_channel';
+SQL
+            docker exec -i "$fence" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d fence <testdata/writer-channel.sql
+            docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <<SQL
+CREATE EXTENSION postgres_fdw;
+CREATE SERVER channel_write FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'writer-fence', dbname 'fence', connect_timeout '3');
+CREATE SERVER channel_read FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'writer-fence', dbname 'fence', connect_timeout '3', keep_connections 'false');
+CREATE USER MAPPING FOR CURRENT_USER SERVER channel_write OPTIONS (user 'channel_append', password '$send_channel');
+CREATE USER MAPPING FOR CURRENT_USER SERVER channel_read OPTIONS (user 'channel_reader', password '$read_channel');
+SQL
+            docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <testdata/writer-channel-link.sql
+        fi
         docker exec -i "$proof" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d proof <<SQL
 CREATE EXTENSION postgres_fdw;
 CREATE SERVER guard_write FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'writer-business', dbname 'guard', connect_timeout '3');

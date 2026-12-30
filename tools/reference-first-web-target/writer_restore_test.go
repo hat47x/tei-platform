@@ -163,6 +163,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	}
 	restoreGuard := os.Getenv("TEI_GUARD_VM") == "1"
 	guardSQL := func(q string) string { return fixtureSQL(t, "TEI_SURVIVOR_FIXTURE", "guard", q) }
+	channel := os.Getenv("TEI_CHANNEL_VM") == "1"
 	independent := os.Getenv("TEI_INDEPENDENT_VM") == "1"
 	archiveID := os.Getenv("TEI_GUARD_ARCHIVE")
 	identity := func() string {
@@ -190,6 +191,24 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	var process, postmaster string
 	restoreFence := os.Getenv("TEI_OUTBOARD_VM") == "1"
 	fenceSQL := func(q string) string { return fixtureSQL(t, "TEI_FENCE_FIXTURE", "fence", q) }
+	var channelBoot string
+	observeChannel := func(cut string, admitted bool) {
+		t.Helper()
+		if !channel {
+			return
+		}
+		sample := sampleLauncher(t, cut, true, true)
+		if channelBoot == "" {
+			channelBoot = sample
+		}
+		if sample != channelBoot || fenceSQL("select generation from channel_frontier") != strings.Split(cut, "|")[0] ||
+			fenceSQL("select count(*) from channel_sink") != "0" ||
+			guardSQL("select matches_live_cut(c) from writer_checkpoint c") != "t" ||
+			guardSQL("select count(*) from live_application_cut") != map[bool]string{false: "0", true: "1"}[admitted] {
+			t.Fatal("guest watcher, channel or external receipt disagrees with expected phase")
+		}
+		t.Logf("channel: restored-side match true, published %t", admitted)
+	}
 	durable := func(number string) string {
 		if survivor {
 			return fenceSQL("select pg_read_file('/retention/'||cut_scope(issuer)||'-'||(" + number + "),0,65,true) from writer_checkpoint")
@@ -275,6 +294,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		restoreFixtureImage(t, false, "proof", "prior")
 		if restoreFence {
 			if survivor {
+				observeChannel(beforeCheckpoint, true)
 				process = processSample(t, beforeCheckpoint, true)
 				postmaster = fenceSQL("select pg_postmaster_start_time()::text")
 				if guard() != beforeCheckpoint || fence() != beforeCheckpoint || process == "" || postmaster == "" {
@@ -324,6 +344,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	restoreFixtureImage(t, false, "witness", "latest")
 	if restoreProof {
 		if survivor {
+			observeChannel(retained, true)
 			if guard() != retained || processSample(t, retained, true) != process {
 				t.Fatal("revocation not retained")
 			}
@@ -431,6 +452,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 													expectedGuard := retained
 													if restoreGuard {
 														expectedGuard = beforeCheckpoint
+														observeChannel(beforeCheckpoint, false)
 														if independent {
 															old := guardSQL("select cut_digest(c) from writer_checkpoint c")
 															if identity() != liveWriter || !matches(retained, digest) || matches(beforeCheckpoint, old) ||
@@ -452,7 +474,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 														proofSQL("select count(*) from protected_writer_cut") != "1" || proofSQL("select count(*) from live_application_writer_cut") != "0" {
 														t.Fatal("expected restored append process and files to agree but surviving guard to refuse")
 													}
-													if independent {
+													if channel {
+														t.Logf("channel: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d append=%d guard=%d archive=%d memory=%d seal=%d, protected view 1 application view 0", row, high, row, row, row, row, row, row, row, row, row, row, row, outside)
+													} else if independent {
 														t.Logf("independent: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d append=%d guard=%d archive=%d memory=%d, protected view 1 application view 0", row, high, row, row, row, row, row, row, row, row, row, row, outside)
 													} else if restoreGuard {
 														t.Logf("guard: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d append=%d guard=%d archive=%d, protected view 1 application view 0", row, high, row, row, row, row, row, row, row, row, row, outside)
@@ -587,6 +611,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 				t.Log("guard recover: both audit and receipt snapshots unchanged, latest cut verified")
 			}
 			restoreFixtureImage(t, true, "fence", "latest")
+			observeChannel(retained, true)
 			if survivor && (processSample(t, retained, true) != process || guard() != retained || fenceSQL("select pg_postmaster_start_time()::text") != postmaster) {
 				t.Fatal("append VM recovery changed process or cut")
 			}
@@ -687,6 +712,10 @@ func launcherSample(t *testing.T, cut string) string {
 }
 func processSample(t *testing.T, cut string, appendVM bool) string {
 	t.Helper()
+	return sampleLauncher(t, cut, appendVM, false)
+}
+func sampleLauncher(t *testing.T, cut string, appendVM, watch bool) string {
+	t.Helper()
 	dir := os.Getenv("TEI_STANDBY_DIR")
 	if appendVM {
 		dir = os.Getenv("TEI_FENCE_DIR")
@@ -711,6 +740,13 @@ func processSample(t *testing.T, cut string, appendVM bool) string {
 		seen += string(b)
 		for _, line := range strings.Split(seen, "\n") {
 			fields := strings.Fields(line)
+			if watch {
+				if len(fields) == 5 && fields[0] == "guardwatch" && fields[4] == expected {
+					t.Logf("guard watcher PID=%s socket=%s files=%s", fields[2], fields[3], expected)
+					return strings.Join(fields[1:4], "/")
+				}
+				continue
+			}
 			if appendVM {
 				if len(fields) == 4 && fields[0] == "append" && fields[3] == expected {
 					t.Logf("live append PID=%s observed files %s", fields[2], expected)

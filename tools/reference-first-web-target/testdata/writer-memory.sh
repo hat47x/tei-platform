@@ -33,6 +33,7 @@ start_memory_witness() {
         docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$network" >root/subnet
         if [[ $role == standby ]]; then cp primary root/primary; fi
         if [[ $role == fence ]]; then cp "$sink_dir/tei-retain" root/usr/local/bin/; fi
+        if [[ $role == fence && ${TEI_CHANNEL_VM:-} == 1 ]]; then touch root/guest-channel; fi
         cat >root/init <<'BOOT'
 #!/bin/busybox sh
 set -e
@@ -93,6 +94,18 @@ if [ -x /usr/local/bin/tei-retain ]; then
     mount -o bind /retention /retention
     mount -o remount,bind,ro /retention
     grep -q ' /retention [^ ]* ro,' /proc/mounts
+    if [ -e /guest-channel ]; then
+        mkdir /guard /channel
+        chown postgres /guard /channel
+        chmod 700 /guard /channel
+        TEI_GUEST_CHANNEL=1 gosu postgres tei-retain --watch &
+        guard_pid=$!
+        until [ -S /channel/live.sock ]; do kill -0 "$guard_pid"; sleep 0.1; done
+        for dir in /guard /channel; do
+            mount -o bind "$dir" "$dir"
+            mount -o remount,bind,ro "$dir"
+        done
+    fi
     export TEI_REMOTE_RECEIPT=1
 fi
 gosu postgres initdb -D /data --no-sync --auth-local=trust --auth-host=scram-sha-256 --pwfile=/password >/dev/null
@@ -105,6 +118,11 @@ if [ -n "${writer:-}" ]; then
     while kill -0 "$writer"; do
         n=$(find /retention -type f | wc -l)
         echo "append $boot $writer $n"
+        if [ -n "${guard_pid:-}" ]; then
+            kill -0 "$guard_pid"
+            test -S /channel/live.sock
+            echo "guardwatch $boot $guard_pid $(stat -c %i /channel/live.sock) $(find /guard -type f | wc -l)"
+        fi
         sleep 0.5
     done
     exit 1
