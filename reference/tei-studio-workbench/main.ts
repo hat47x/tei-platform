@@ -64,6 +64,7 @@ let client: Client | null = null,
   entries: Entry[] = [],
   selected: Subject | null = null,
   catalogSnapshot: Catalog | null = null;
+let shownWorkspace = "";
 let workspaceEpoch = 0,
   inspectionEpoch = 0,
   disposed = false;
@@ -168,7 +169,8 @@ async function acceptRequired() {
   showSaveStatus("Shared Acceptanceで受理しています。", "pending");
   const { workspaceId, candidateFingerprint, reviewFingerprint } = reviewed.change;
   const reply = await saveClient.accept(workspaceId, candidateFingerprint, reviewFingerprint);
-  reviewedChange = null;
+  // The user may have asked for another Review while the save ran; keep that one.
+  if (reviewedChange === reviewed) reviewedChange = null;
   if (reply.ok && reply.value?.state === "accepted" && reply.value.saved) {
     showAccepted(reply.value);
     // The World changed; every projection of the old one is stale.
@@ -178,6 +180,7 @@ async function acceptRequired() {
   if (reply.failure?.effectUnknown || reply.failure?.retryable === "lookup_first") {
     unknownAccept = { workspaceID: workspaceId, candidateFingerprint };
     element("lookup-required").hidden = false;
+    element<HTMLButtonElement>("accept-required").disabled = true;
   }
   showSaveStatus((unknownAccept ? "保存できたか分かりません：" : "保存できません：") + describeFailure(reply.failure), unknownAccept ? "unknown" : "refused");
 }
@@ -814,6 +817,9 @@ async function loadWorkspace() {
   if (!client || !workspace.value || disposed) return;
   const context = ++workspaceEpoch,
     id = workspace.value;
+  // A reload of the same workspace keeps the selection the user made.
+  const keep = id === shownWorkspace ? selected : null;
+  shownWorkspace = id;
   clearRequiredPreview();
   responses.reset();
   pinState = invalidatePin(pinState);
@@ -849,6 +855,7 @@ async function loadWorkspace() {
   element("revision").textContent = catalog.modelRevision;
   renderList();
   const initial =
+    entries.find((e) => keep !== null && subjectKey(e.subject) === subjectKey(keep)) ??
     entries.find(
       (e) =>
         e.subject.kind === "semantic-data" && e.subject.id === "sales.order",

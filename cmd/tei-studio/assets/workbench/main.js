@@ -19588,6 +19588,7 @@ var client = null;
 var entries = [];
 var selected = null;
 var catalogSnapshot = null;
+var shownWorkspace = "";
 var workspaceEpoch = 0;
 var inspectionEpoch = 0;
 var disposed = false;
@@ -19672,7 +19673,7 @@ async function acceptRequired() {
   showSaveStatus("Shared Acceptance\u3067\u53D7\u7406\u3057\u3066\u3044\u307E\u3059\u3002", "pending");
   const { workspaceId, candidateFingerprint, reviewFingerprint } = reviewed.change;
   const reply = await saveClient.accept(workspaceId, candidateFingerprint, reviewFingerprint);
-  reviewedChange = null;
+  if (reviewedChange === reviewed) reviewedChange = null;
   if (reply.ok && reply.value?.state === "accepted" && reply.value.saved) {
     showAccepted(reply.value);
     await loadWorkspace();
@@ -19681,6 +19682,7 @@ async function acceptRequired() {
   if (reply.failure?.effectUnknown || reply.failure?.retryable === "lookup_first") {
     unknownAccept = { workspaceID: workspaceId, candidateFingerprint };
     element("lookup-required").hidden = false;
+    element("accept-required").disabled = true;
   }
   showSaveStatus((unknownAccept ? "\u4FDD\u5B58\u3067\u304D\u305F\u304B\u5206\u304B\u308A\u307E\u305B\u3093\uFF1A" : "\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\uFF1A") + describeFailure(reply.failure), unknownAccept ? "unknown" : "refused");
 }
@@ -20253,6 +20255,8 @@ async function validate(signal) {
 async function loadWorkspace() {
   if (!client || !workspace.value || disposed) return;
   const context = ++workspaceEpoch, id = workspace.value;
+  const keep = id === shownWorkspace ? selected : null;
+  shownWorkspace = id;
   clearRequiredPreview();
   responses.reset();
   pinState = invalidatePin(pinState);
@@ -20291,7 +20295,7 @@ async function loadWorkspace() {
   entries = catalog.entries;
   element("revision").textContent = catalog.modelRevision;
   renderList();
-  const initial = entries.find(
+  const initial = entries.find((e) => keep !== null && subjectKey(e.subject) === subjectKey(keep)) ?? entries.find(
     (e) => e.subject.kind === "semantic-data" && e.subject.id === "sales.order"
   ) ?? entries[0];
   if (initial) {
