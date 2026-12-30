@@ -400,6 +400,23 @@ func TestReadRowsStatesWhetherItSawEveryRow(t *testing.T) {
 		t.Fatalf("a bounded read claims to have seen every row: %v", dataset.NotCovered)
 	}
 
+	// One row past the bound tells whether the bound cut the table. Neither
+	// answer claims every row was seen.
+	for limit, want := range map[int]string{
+		2: "more rows exist beyond the bound of 2",
+		3: "no row beyond the bound of 3 was returned (3 read)",
+	} {
+		dataset, _, err = ReadRows(ctx, db, mapping, ReadOptions{RowsPerElement: limit})
+		if err != nil {
+			t.Fatalf("bound %d: %v", limit, err)
+		}
+		joined = strings.Join(dataset.NotCovered, "\n")
+		if len(dataset.Rows) != limit || !strings.Contains(joined, want) ||
+			strings.Contains(joined, "every row the table has was read") {
+			t.Fatalf("bound %d: %d row(s), %v", limit, len(dataset.Rows), dataset.NotCovered)
+		}
+	}
+
 	// A view, and a table under row level security, show this session a part of
 	// the rows and count the same part (#6093). Neither is every row.
 	for _, statement := range []string{

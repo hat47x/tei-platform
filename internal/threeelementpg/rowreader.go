@@ -112,25 +112,47 @@ func ReadRows(ctx context.Context, db *sql.DB, model threeelement.ThreeElementMo
 		source = tx
 	}
 
+	// A bounded read asks for one row past the bound and drops it, so it can say
+	// whether the bound cut the table. It does not say it saw every row: what this
+	// session is shown can be only a part of the table (#6093).
+	ask := options.RowsPerElement
+	if ask > 0 {
+		ask++
+	}
+	var reach []string
+	bounded := func(name string, read int) int {
+		bound := options.RowsPerElement
+		if bound == 0 {
+			return read
+		}
+		if read > bound {
+			reach = append(reach, fmt.Sprintf("%s: more rows exist beyond the bound of %d", name, bound))
+			return bound
+		}
+		reach = append(reach, fmt.Sprintf("%s: no row beyond the bound of %d was returned (%d read)", name, bound, read))
+		return read
+	}
+
 	for _, table := range mapping.Tables {
-		rows, err := readTable(ctx, source, model, table, options.RowsPerElement)
+		rows, err := readTable(ctx, source, model, table, ask)
 		if err != nil {
 			return threeelement.GeneratedDataset{}, mapping, fmt.Errorf("%w: %s (%s): %w",
 				ErrTableReadFailed, table.DataID, table.Table, err)
 		}
-		dataset.Rows = append(dataset.Rows, rows...)
+		dataset.Rows = append(dataset.Rows, rows[:bounded("table "+table.Table, len(rows))]...)
 	}
 
 	// The relations whose storage the model declares. Each is read from its own table, so
 	// the row check can judge the pairs a relation records. A relation with no declared
 	// storage is not read: that is the same rule the Data elements follow.
 	for _, table := range mapping.RelationStorages {
-		relationRows, readErr := readRelationStorage(ctx, source, model, table, options.RowsPerElement)
+		relationRows, readErr := readRelationStorage(ctx, source, model, table, ask)
 		if readErr != nil {
 			return threeelement.GeneratedDataset{}, mapping, fmt.Errorf("%w: relation %s (%s): %w",
 				ErrTableReadFailed, table.RelationID, table.Table, readErr)
 		}
-		dataset.RelationRows = append(dataset.RelationRows, relationRows...)
+		dataset.RelationRows = append(dataset.RelationRows,
+			relationRows[:bounded("relation table "+table.Table, len(relationRows))]...)
 	}
 
 	// With no bound, the read can say whether it returned every row the table has: the
@@ -184,6 +206,7 @@ func ReadRows(ctx context.Context, db *sql.DB, model threeelement.ThreeElementMo
 			NotCoveredUndeclaredColumns,
 			fmt.Sprintf("%s (at most %d row(s) per element)", NotCoveredCoverage, options.RowsPerElement),
 		}
+		dataset.NotCovered = append(dataset.NotCovered, reach...)
 	}
 	return dataset, mapping, nil
 }
