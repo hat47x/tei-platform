@@ -1012,7 +1012,7 @@ tei plugin-plan -workspace <作業領域> -environment <環境> \
 - `enable`の対象Plugin IDは宣言済みである必要があります。既にEnvironmentの直接Plugin行またはBundle解決に選択済みなら、Version数や宣言順によらずno-opを返します。未選択で複数majorが宣言されている場合は`version-unsupported`で止め、明示的なEnvironment行などでmajorを一意にしてからPreviewします。同一major内のVersion選択はResolver既定の最高互換Versionに従います。
 - **すでに選択されている対象の`enable`は成功する理由なしのno-op**です。`candidates`・`additional`・`reasons`と再起動／再生成予測は空、`unchanged[]`には既選択targetが一件だけ入り、`confirmationRequired:false`です。`env-not-selected`では拒否しません。
 - 選択されていない対象は、既存Environment選択に加わった場合のResolver結果をPreviewし、`additional[]`や`optionalFeaturesGained[]`に増分を示します。optional feature gainとlossを混ぜません。
-- `disable`・`remove`は、対象を必要とするプラグインを`additional[]`に示します。数えるのは、この環境で実際に選ばれた版のID依存と、必須の能力です。選ばれていない版の依存は数えません。対象だけが連れてきた依存先は、環境から一緒に外れるので`unchanged[]`に入れません。組み込みのものは`restartRequired[]`に加えます。残るプラグインがそれによって必須の能力の提供元を失う場合は、そのプラグインと提供元を`reasons[]`にすべて示し、`confirmationRequired:true`にします。環境が選ぶプラグインのIDやBundleを解決できない場合だけは、宣言されたすべての版の依存を使います。
+- `disable`・`remove`は、対象を必要とするプラグインを`additional[]`に示します。数えるのは、この環境で実際に選ばれた版のID依存と、必須の能力です。選ばれていない版の依存は数えません。対象だけが連れてきた依存先は、環境から一緒に外れるので`unchanged[]`に入れません。組み込みのものは`restartRequired[]`に加えます。残るプラグインがそれによって必須の能力の提供元を失う場合は、そのプラグインと提供元を`reasons[]`にすべて示し、`confirmationRequired:true`にします。環境が選ぶプラグインのIDやBundleを解決できない場合だけは、宣言されたすべての版の依存を使います。このときは、一緒に外れる依存先を計算しません。そうした依存先は`unchanged[]`に残り、`restartRequired[]`にも能力の不足の理由にも出ません。
 - パッケージのバイト検証は`plugin-package-verify`、Workspace/Environmentを前提にした受入れ可否・依存解決は`plugin-package-adoption`の役割です。CLIを実行するためにPluginPlanへpackage、署名、trust、失効入力を追加してはいません。
 
 Environment行の編集は人が`environment.tei`の既存Sourceに明示して行い、適切なCLI writerで共通Plugin Lockを再発行します。Previewもrecheckの`matches:true`も書込み・許可・Lock発行・Applyの承認ではありません。#7155 PR2はCapability Resolver統合や実Plugin起動・生成を扱いません。
