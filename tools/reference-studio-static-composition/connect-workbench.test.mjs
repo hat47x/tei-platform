@@ -25,6 +25,7 @@ import {
   WORKBENCH_RECIPES_WORKSPACE_SCOPE_HEAD, WORKBENCH_RECIPES_WORKSPACE_SCOPE_CLOSURE,
   WORKBENCH_RECIPES_COMPOSITION_APPLICATION_HEAD, WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE,
   WORKBENCH_UNKNOWN_ANSWER_HEAD, WORKBENCH_UNRECORDED_NOTICE_HEAD,
+  WORKBENCH_SETTINGS_SCOPE_HEAD,
   WORKBENCH_SETTINGS_TABLE_SECTION_HEAD, WORKBENCH_SETTINGS_TABLE_SECTION_CLOSURE,
   WORKBENCH_RECIPES_SECTION_HEAD, WORKBENCH_RECIPES_SECTION_CLOSURE,
 } from './connect-workbench.mjs';
@@ -50,20 +51,20 @@ function historicalSource(path, root) {
 
 test('historical Workbench pins and exact PR1 candidate reject unknown revisions', () => {
   const historicalPins = WORKBENCH_PINS.slice(0, 12);
-  assert.equal(WORKBENCH_PINS.length, 27);
+  assert.equal(WORKBENCH_PINS.length, 28);
   assert.deepEqual(historicalPins.map(pin => pin.graphBlob),
     [undefined, undefined, ...Array(10).fill('436c7d07c56802dbbc6d1dfeb1251470fca75cf6')]);
-  const candidate = WORKBENCH_PINS.at(-15);
-  const snapshot = WORKBENCH_PINS.at(-14);
-  const current = WORKBENCH_PINS.at(-13);
-  const requiredSave = WORKBENCH_PINS.at(-12);
-  const combined = WORKBENCH_PINS.at(-11);
-  const graphProjection = WORKBENCH_PINS.at(-10);
-  const viewRecipes = WORKBENCH_PINS.at(-9);
-  const designView = WORKBENCH_PINS.at(-8);
-  const recipesSection = WORKBENCH_PINS.at(-7);
-  // The settings-table section (at(-2)) and the recipes v7-fields pin (at(-1))
-  // are qualified in the later block by their heads.
+  const candidate = WORKBENCH_PINS[12];
+  const snapshot = WORKBENCH_PINS[13];
+  const current = WORKBENCH_PINS[14];
+  const requiredSave = WORKBENCH_PINS[15];
+  const combined = WORKBENCH_PINS[16];
+  const graphProjection = WORKBENCH_PINS[17];
+  const viewRecipes = WORKBENCH_PINS[18];
+  const designView = WORKBENCH_PINS[19];
+  const recipesSection = WORKBENCH_PINS[20];
+  // The settings-table section and the recipes v7-fields pin are qualified in
+  // the later block by their heads.
   assert.equal(viewRecipes.head, WORKBENCH_VIEW_RECIPES_HEAD);
   // The ViewRecipes pin re-pins only the client source; every other blob is the
   // one the GraphProjection pin held.
@@ -402,14 +403,35 @@ test('new generated Inspector closure is qualified separately from historical na
   assert.ok(unknownAnswer);
   assert.equal(pinnedWorkbenchRevision(await readFile(
     new URL('./testdata/unrecorded-notice-before/main.ts.snapshot', import.meta.url), 'utf8'), graphSource), unknownAnswer);
-  // The newest pin is the one the checkout itself qualifies.
+  // #8911 changed main.ts after this revision, so its own bytes are a snapshot.
   const unrecordedNotice = WORKBENCH_PINS.find(value => value.head === WORKBENCH_UNRECORDED_NOTICE_HEAD);
   assert.ok(unrecordedNotice);
   assert.equal(pinnedWorkbenchRevision(
-    await readFile(new URL('reference/tei-studio-workbench/main.ts', root), 'utf8'), graphSource), unrecordedNotice);
+    await readFile(new URL('./testdata/settings-scope-before/main.ts.snapshot', import.meta.url), 'utf8'), graphSource), unrecordedNotice);
   assert.equal(inspectPinnedDependencies(unrecordedNotice, commandSource, responsesSource, graphSource,
     Object.fromEntries(await Promise.all(Object.keys(unrecordedNotice.closureBlobs).map(async path =>
       [path, await readFile(new URL(path, root), 'utf8')])))), true);
+  // The newest pin is the one the checkout itself qualifies.
+  const settingsScope = WORKBENCH_PINS.find(value => value.head === WORKBENCH_SETTINGS_SCOPE_HEAD);
+  assert.ok(settingsScope);
+  assert.notEqual(settingsScope.mainBlob, compositionApplication.mainBlob);
+  const checkoutSource = await readFile(new URL('reference/tei-studio-workbench/main.ts', root), 'utf8');
+  assert.equal(pinnedWorkbenchRevision(checkoutSource), settingsScope);
+  assert.equal(pinnedWorkbenchRevision(checkoutSource, graphSource), settingsScope);
+  const settingsScopeClosure = Object.fromEntries(await Promise.all(
+    Object.keys(settingsScope.closureBlobs).map(async path =>
+      [path, await readFile(new URL(path, root), 'utf8')])));
+  assert.equal(inspectPinnedDependencies(
+    settingsScope, commandSource, responsesSource, graphSource, settingsScopeClosure), true);
+  const settingsReaderPath = 'reference/tei-studio-workbench/settings-design-view.ts';
+  const { [settingsReaderPath]: omittedReader, ...missingReader } = settingsScopeClosure;
+  assert.throws(() => inspectPinnedDependencies(
+    settingsScope, commandSource, responsesSource, graphSource, missingReader),
+    /workbench_closure_missing_or_extra/);
+  assert.throws(() => inspectPinnedDependencies(
+    settingsScope, commandSource, responsesSource, graphSource,
+    {...settingsScopeClosure, [settingsReaderPath]: omittedReader + '\n// unqualified change\n'}),
+    /workbench_closure_revision_mismatch:reference\/tei-studio-workbench\/settings-design-view.ts/);
   assert.throws(() => pinnedWorkbenchRevision(currentSource, historicalGraphSource), /graph_revision_mismatch/);
   assert.equal(inspectPinnedDependencies(workspaceScope, commandSource, responsesSource, graphSource, workspaceScopeClosure), true);
   // The ViewRecipes pin is qualified by the checkout bytes it names: the

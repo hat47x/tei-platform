@@ -51,6 +51,11 @@ test("ASYNC-WIRING-02: a Workspace change resets the lanes before the new Catalo
   assert.ok(epoch >= 0 && reset > epoch && catalog > reset,
     "workspaceEpoch increment, lane reset and Catalog read must keep this order");
   assert.match(source, /inspectionEpoch/);
+  const clearSettings = source.indexOf('element("settings-result").replaceChildren()');
+  const resetSettingsStatus = source.indexOf('element("settings-status").textContent = "未取得"');
+  assert.ok(clearSettings > reset && clearSettings < catalog &&
+    resetSettingsStatus > reset && resetSettingsStatus < catalog,
+    "previous settings rows and status must be cleared before the new Catalog read");
 });
 
 test("ASYNC-WIRING-03: selection and Pin are separate lanes; selection never releases a Pin", () => {
