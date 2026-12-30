@@ -14,6 +14,7 @@ import (
 
 	"tei/internal/applicationview"
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/driver"
 	"tei/internal/environment"
 	"tei/internal/ir"
@@ -56,7 +57,7 @@ type pageLookup struct {
 }
 
 // pageLookup refuses at startup a reference the page could never read.
-func (reads referenceReads) pageLookup(world ir.World, view applicationview.View, pattern core.CanonicalID) (pageLookup, error) {
+func (reads referenceReads) pageLookup(world ir.World, view applicationview.View, data, pattern core.CanonicalID) (pageLookup, error) {
 	if reads.environment == "" {
 		return pageLookup{}, errors.New("the declared update config needs referenceEnvironment")
 	}
@@ -76,11 +77,30 @@ func (reads referenceReads) pageLookup(world ir.World, view applicationview.View
 				}
 			}
 			if len(names) != 0 {
+				if err := reads.bound(world, data, pattern); err != nil {
+					return pageLookup{}, err
+				}
 				return pageLookup{Pattern: pattern, Keys: names}, nil
 			}
 		}
 	}
 	return pageLookup{}, fmt.Errorf("the reference Pattern %s has no key", pattern)
+}
+
+// bound refuses a reference this Environment cannot read over the create's own
+// database, which is the only connection the Host has for it.
+func (reads referenceReads) bound(world ir.World, data, pattern core.CanonicalID) error {
+	query, err := driver.NewResolver(world).ResolveReferenceContractQuery(reads.application, pattern)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(world.Persistence, func(m persistence.Mapping) bool {
+		return m.SemanticData == data && m.Database == query.Database.ID
+	}) {
+		return fmt.Errorf("the reference Pattern %s reads another database than the create writes", pattern)
+	}
+	_, err = referenceread.Instance(world, reads.application, reads.environment, query.Datasource, query.Database.ID)
+	return err
 }
 
 type lookupFill struct {
@@ -181,6 +201,28 @@ func (reads referenceReads) serve(w http.ResponseWriter, r *http.Request, princi
 const declaredLookupScript = `
 const touched = new Set();
 form.addEventListener("input", event => touched.add(event.target.name));
+function fillLookup(lookup, keys, read, missing) {
+  const items = new Map((read ? read.items : []).map(item => [item.item, item]));
+  for (const target of form.elements) {
+    if (!target.name || keys.includes(target) || touched.has(target.name)) continue;
+    const item = items.get(target.name);
+    if (!item && target.dataset.lookup !== lookup.pattern) continue;
+    target.dataset.lookup = lookup.pattern;
+    let note = target.parentNode.querySelector("span.lookup[data-for='" + target.name + "']");
+    if (!note) {
+      note = document.createElement("span");
+      note.className = "lookup";
+      note.dataset.for = target.name;
+      target.after(note);
+    }
+    note.textContent = item ? item.note : missing;
+    if (target.type === "checkbox") target.checked = item && item.propose ? item.checked : target.defaultChecked;
+    else if (target.tagName === "SELECT") {
+      target.value = item && item.propose ? item.value : "";
+      if (!item || !item.propose) for (const option of target.options) if (option.defaultSelected) target.value = option.value;
+    } else target.value = item && item.propose ? item.value : target.defaultValue;
+  }
+}
 for (const lookup of lookups || []) {
   let asked = 0;
   const keys = lookup.keys.map(name => form.elements.namedItem(name));
@@ -190,35 +232,19 @@ for (const lookup of lookups || []) {
       const mine = ++asked;
       const query = new URLSearchParams({lookup: lookup.pattern});
       for (const k of keys) query.set(k.name, k.value);
+      // The previous key's proposals must not be sent with this key.
+      const complete = keys.every(k => k.value !== "");
+      fillLookup(lookup, keys, null, complete ? "照会中" : "未取得");
+      if (!complete) return;
+      lookupsPending++;
       let read = null;
-      if (keys.every(k => k.value !== "")) {
-        try {
-          const response = await fetch(location.pathname + "?" + query, {credentials: "same-origin"});
-          if (response.ok) read = await response.json();
-        } catch (error) {}
-        if (mine !== asked) return;
+      try {
+        const response = await fetch(location.pathname + "?" + query, {credentials: "same-origin"});
+        if (response.ok) read = await response.json();
+      } catch (error) {} finally {
+        lookupsPending--;
       }
-      const items = new Map((read ? read.items : []).map(item => [item.item, item]));
-      for (const target of form.elements) {
-        if (!target.name || keys.includes(target) || touched.has(target.name)) continue;
-        const item = items.get(target.name);
-        if (!item && !target.dataset.lookup) continue;
-        if (item) target.dataset.lookup = lookup.pattern;
-        else if (target.dataset.lookup !== lookup.pattern) continue;
-        let note = target.parentNode.querySelector("span.lookup[data-for='" + target.name + "']");
-        if (!note) {
-          note = document.createElement("span");
-          note.className = "lookup";
-          note.dataset.for = target.name;
-          target.after(note);
-        }
-        note.textContent = item ? item.note : "未取得";
-        if (target.type === "checkbox") target.checked = item && item.propose ? item.checked : target.defaultChecked;
-        else if (target.tagName === "SELECT") {
-          target.value = item && item.propose ? item.value : "";
-          if (!item || !item.propose) for (const option of target.options) if (option.defaultSelected) target.value = option.value;
-        } else target.value = item && item.propose ? item.value : target.defaultValue;
-      }
+      if (mine === asked) fillLookup(lookup, keys, read, "未取得");
     });
   }
 }

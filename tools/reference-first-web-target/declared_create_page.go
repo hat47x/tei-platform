@@ -51,7 +51,7 @@ func withDeclaredCreatePage(
 			view.Items[i].Input, view.Items[i].Label = "datetime-local", item.Label+"（"+zone+"）"
 		}
 		if item.Lookup != nil {
-			lookup, err := reads.pageLookup(world, view, item.Lookup.Pattern)
+			lookup, err := reads.pageLookup(world, view, create.Data, item.Lookup.Pattern)
 			if err != nil {
 				return nil, fmt.Errorf("the entry page of %s cannot fill its reference item %s: %w", create.Operation, item.Attribute, err)
 			}
@@ -148,8 +148,14 @@ const refusals = [
 ];
 const show = (state, text) => { answer.dataset.state = state; answer.textContent = text; };
 form.addEventListener("submit", event => event.preventDefault());
+// Raised while a referenced row is being read; its proposals are not in yet.
+let lookupsPending = 0;
 button.addEventListener("click", async () => {
   if (button.disabled) return;
+  if (lookupsPending) {
+    show("not-saved", "保存していません。参照先を照会中です。少し待ってから押してください。");
+    return;
+  }
   const body = {};
   for (const item of form.elements) {
     if (!item.name) continue;

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/database"
 	"tei/internal/database/persistence"
@@ -148,30 +149,9 @@ func Rows(world ir.World, appID, patternID, envID core.CanonicalID, inputs map[s
 		return Result{}, err
 	}
 
-	var selected *environment.Environment
-	for i := range world.Environments {
-		if world.Environments[i].ID == envID {
-			if selected != nil {
-				return Result{}, fmt.Errorf("environment %s is declared more than once", envID)
-			}
-			selected = &world.Environments[i]
-		}
-	}
-	if selected == nil {
-		return Result{}, EnvironmentNotDeclared(world, envID)
-	}
-	var instanceID core.CanonicalID
-	for _, binding := range selected.Bindings {
-		if binding.Application == appID && binding.Alias == prepared.Resolution.Datasource.Alias {
-			if instanceID != "" {
-				return Result{}, fmt.Errorf("database binding is ambiguous for %s", prepared.Resolution.Datasource.Alias)
-			}
-			instanceID = binding.Instance
-		}
-	}
-	instance, ok := selected.InstanceByID(instanceID)
-	if !ok || instance.Provider != environment.ProviderPostgres || instance.Definition != prepared.Resolution.Database.ID {
-		return Result{}, fmt.Errorf("the selected database is not an explicitly bound PostgreSQL instance")
+	instance, err := Instance(world, appID, envID, prepared.Resolution.Datasource, prepared.Resolution.Database.ID)
+	if err != nil {
+		return Result{}, err
 	}
 
 	db, err := open()
@@ -349,4 +329,34 @@ func SameKey(storage persistence.StorageType, physical string, want, got any) bo
 		return strings.EqualFold(plain.Replace(wantText), plain.Replace(gotText))
 	}
 	return false
+}
+
+// Instance is the PostgreSQL instance envID binds the reference's datasource to.
+func Instance(world ir.World, appID, envID core.CanonicalID, datasource application.DatabaseRequirement, databaseID core.CanonicalID) (environment.DatabaseInstance, error) {
+	var selected *environment.Environment
+	for i := range world.Environments {
+		if world.Environments[i].ID == envID {
+			if selected != nil {
+				return environment.DatabaseInstance{}, fmt.Errorf("environment %s is declared more than once", envID)
+			}
+			selected = &world.Environments[i]
+		}
+	}
+	if selected == nil {
+		return environment.DatabaseInstance{}, EnvironmentNotDeclared(world, envID)
+	}
+	var instanceID core.CanonicalID
+	for _, binding := range selected.Bindings {
+		if binding.Application == appID && binding.Alias == datasource.Alias {
+			if instanceID != "" {
+				return environment.DatabaseInstance{}, fmt.Errorf("database binding is ambiguous for %s", datasource.Alias)
+			}
+			instanceID = binding.Instance
+		}
+	}
+	instance, ok := selected.InstanceByID(instanceID)
+	if !ok || instance.Provider != environment.ProviderPostgres || instance.Definition != databaseID {
+		return environment.DatabaseInstance{}, fmt.Errorf("the selected database is not an explicitly bound PostgreSQL instance")
+	}
+	return instance, nil
 }
