@@ -1,5 +1,6 @@
 -- The history VM can agree with every restored store. The independent
--- PostgreSQL checkpoint stays outside all guest and file images.
+-- PostgreSQL checkpoint may itself be restored when its reader is bound to
+-- live_application_cut and its evidence is kept outside PGDATA.
 BEGIN;
 CREATE FOREIGN TABLE public.history_sink (
  issuer text, previous uuid, incarnation uuid, cut_number bigint, origin text

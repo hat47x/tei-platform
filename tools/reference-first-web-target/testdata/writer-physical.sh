@@ -47,7 +47,10 @@ archive_image() {
     ' sh "$1" "$mode"
 }
 
-if [[ ${2:-identity} == guard ]]; then
+if [[ ${2:-identity} == notary ]]; then
+    db=${TEI_NOTARY_FIXTURE:?}
+    label=notary
+elif [[ ${2:-identity} == guard ]]; then
     db=${TEI_SURVIVOR_FIXTURE:?}
     label=guard
 elif [[ ${2:-identity} == fence ]]; then

@@ -176,8 +176,25 @@ SQL
             # The history process now lives inside QEMU. This sink only stores files.
             live=0
             archive_mode=serve
-            notary=$(docker run --rm -d --network "$network" --network-alias writer-notary \
-                -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
+            if [[ ${TEI_NOTARY_VM:-} == 1 ]]; then
+                local notary_volume notary_channel
+                start_receipt_archive notary_archive notary_volume watch
+                notary_channel=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/channel"}}{{.Name}}{{end}}{{end}}' "$notary_archive")
+                [[ $notary_channel =~ ^[a-f0-9]{64}$ ]]
+                export TEI_NOTARY_ARCHIVE="$notary_archive"
+                notary=$(docker run --rm -d --network "$network" --network-alias writer-notary \
+                    --label tei.physical=notary -e PGDATA=/var/lib/postgresql/data/live \
+                    -v "$notary_volume:/retention:ro" -v "$notary_channel:/channel:ro" \
+                    -v "$sink_dir/tei-retain:/usr/local/bin/tei-retain:ro" \
+                    -e TEI_LIVE_RECEIPT=1 -e TEI_REMOTE_RECEIPT=1 \
+                    -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine sh -ec '
+                        test -S /channel/live.sock
+                        docker-entrypoint.sh postgres "$@" & wait $! || :
+                        exec tail -f /dev/null' sh -c "cluster_name=$(openssl rand -hex 16)")
+            else
+                notary=$(docker run --rm -d --network "$network" --network-alias writer-notary \
+                    -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
+            fi
             export TEI_NOTARY_FIXTURE="$notary"
         fi
         start_receipt_archive archive archive_volume "$archive_mode"
@@ -260,7 +277,7 @@ CREATE ROLE writer_reader LOGIN PASSWORD '$observe_role';
 CREATE ROLE cut_append LOGIN PASSWORD '$issue_role';
 SQL
                 for schema in checkpoint retention fence guard; do
-                    if [[ $role == notary && $schema != checkpoint ]]; then continue; fi
+                    if [[ $role == notary && ${TEI_NOTARY_VM:-} != 1 && $schema != checkpoint ]]; then continue; fi
                     docker exec -i "$member" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <"testdata/writer-$schema.sql"
                 done
                 docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <<SQL
@@ -271,11 +288,18 @@ CREATE USER MAPPING FOR CURRENT_USER SERVER ${role}_read OPTIONS (user 'writer_r
 SQL
                 case "$role" in
                     issuer|volume) docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <"testdata/writer-$role-link.sql" ;;
+                    notary) [[ ${TEI_NOTARY_VM:-} == 1 ]] || continue ;&
                     history) docker exec -i "$member" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-history.sql ;;
                 esac
             done
             if [[ ${TEI_HISTORY_VM:-} == 1 ]]; then
                 docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <testdata/writer-history-link.sql
+                if [[ ${TEI_NOTARY_VM:-} == 1 ]]; then
+                    # The reader cannot access the raw checkpoint even after PGDATA restore.
+                    docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <<SQL
+ALTER FOREIGN TABLE public.notary_frontier OPTIONS (SET table_name 'live_application_cut');
+SQL
+                fi
             elif [[ ${TEI_VOLUME_VM:-} == 1 && ${TEI_INDEPENDENT_VM:-} == 1 ]]; then
                 docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <testdata/writer-archive-link.sql
             fi

@@ -64,7 +64,12 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 		t.Logf("%s QEMU %s %s", db, action, tag)
 		return
 	}
-	joint := db == "guard" || db == "fence" || db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
+	database := db
+	if db == "notary" {
+		key = "TEI_NOTARY_FIXTURE"
+		database = "issuer"
+	}
+	joint := db == "notary" || db == "guard" || db == "fence" || db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
 	if joint || (db == "identity" && os.Getenv("TEI_PHYSICAL_VM") == "1") {
 		if joint {
 			switch name {
@@ -84,20 +89,22 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 			return // keep the stopped latest directory on rewind
 		case load && name == "sealsBefore":
 			action = "rewind"
-			t.Cleanup(func() { _ = exec.Command("bash", "testdata/writer-physical.sh", "resume").Run() })
+			if !joint && os.Getenv("TEI_TOTAL_VM") != "1" {
+				t.Cleanup(func() { _ = exec.Command("bash", "testdata/writer-physical.sh", "resume").Run() })
+			}
 		case load && name == "sealsAfter":
 			action = "recover"
 		default:
 			t.Fatal("unknown physical phase")
 		}
 		const probe = "select system_identifier::text||'|'||pg_postmaster_start_time()::text from pg_control_system()"
-		before := strings.Split(fixtureSQL(t, key, db, probe), "|")
+		before := strings.Split(fixtureSQL(t, key, database, probe), "|")
 		cmd := exec.CommandContext(t.Context(), "bash", "testdata/writer-physical.sh", action)
 		cmd.Args = append(cmd.Args, db)
 		if err := cmd.Run(); err != nil {
 			t.Fatalf("physical %s failed: %v", action, err)
 		}
-		after := strings.Split(fixtureSQL(t, key, db, probe), "|")
+		after := strings.Split(fixtureSQL(t, key, database, probe), "|")
 		if joint && action == "save" {
 			if len(before) != 2 || strings.Join(before, "|") != strings.Join(after, "|") {
 				t.Fatal("witness backup changed process")
@@ -174,6 +181,8 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	guardSQL := func(q string) string { return fixtureSQL(t, "TEI_SURVIVOR_FIXTURE", "guard", q) }
 	channel := os.Getenv("TEI_CHANNEL_VM") == "1"
 	historyVM := os.Getenv("TEI_HISTORY_VM") == "1"
+	notaryVM := os.Getenv("TEI_NOTARY_VM") == "1"
+	notarySQL := func(q string) string { return fixtureSQL(t, "TEI_NOTARY_FIXTURE", "issuer", q) }
 	independent := os.Getenv("TEI_INDEPENDENT_VM") == "1" && !historyVM
 	notaryCut := func() string {
 		return fixtureSQL(t, "TEI_NOTARY_FIXTURE", "issuer", "select cut_number,incarnation from writer_checkpoint")
@@ -181,6 +190,11 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	const verdicts = "select matches_channel_cut(c),matches_issuer_cut(c),matches_live_cut(c),matches_history_cut(c),retained(c),matches_notary_cut(c) from writer_checkpoint c"
 	var historyBoot string
 	archiveID := os.Getenv("TEI_GUARD_ARCHIVE")
+	checkMode := "--check"
+	if notaryVM {
+		archiveID = os.Getenv("TEI_NOTARY_ARCHIVE")
+		checkMode = "--verify"
+	}
 	identity := func() string {
 		b, err := exec.CommandContext(t.Context(), "docker", "inspect", "-f", "{{.State.Pid}} {{.State.StartedAt}} {{.RestartCount}}", archiveID).Output()
 		if err != nil || len(b) == 0 {
@@ -190,12 +204,12 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	}
 	matches := func(cut, sum string) bool {
 		scope := guardSQL("select cut_scope(issuer) from writer_checkpoint")
-		cmd := exec.CommandContext(t.Context(), "docker", "exec", "-i", "-u", "postgres", archiveID, "/usr/local/bin/tei-retain", "--check")
+		cmd := exec.CommandContext(t.Context(), "docker", "exec", "-i", "-u", "postgres", archiveID, "/usr/local/bin/tei-retain", checkMode)
 		cmd.Stdin = strings.NewReader(fmt.Sprintf("%s\t%s\t%s\n", scope, strings.Split(cut, "|")[0], sum))
 		return cmd.Run() == nil
 	}
 	var liveWriter string
-	if independent {
+	if independent || notaryVM {
 		liveWriter = identity()
 	}
 	var applicationBefore string
@@ -407,6 +421,9 @@ esac`, "sh", action, scope)
 					restoreFixtureImage(t, false, "volume", "prior")
 					if historyVM {
 						restoreFixtureImage(t, false, "history", "prior")
+						if notaryVM {
+							restoreFixtureImage(t, false, "notary", "prior")
+						}
 					}
 				}
 			}
@@ -463,12 +480,15 @@ esac`, "sh", action, scope)
 					restoreFixtureImage(t, false, "volume", "latest")
 					if historyVM {
 						restoreFixtureImage(t, false, "history", "latest")
+						if notaryVM {
+							restoreFixtureImage(t, false, "notary", "latest")
+						}
 					}
 				}
 			}
 		}
 		digest = proofSQL(currentReceipt)
-		if independent && (identity() != liveWriter || !matches(retained, digest) || guardSQL("select count(*) from live_application_cut") != "1") {
+		if (independent || notaryVM) && (identity() != liveWriter || !matches(retained, digest) || guardSQL("select count(*) from live_application_cut") != "1") {
 			t.Fatal("latest cut not live")
 		}
 		if archiveVM {
@@ -528,6 +548,9 @@ esac`, "sh", action, scope)
 						restoreFixtureImage(t, true, "volume", "prior")
 						if historyVM {
 							restoreFixtureImage(t, true, "history", "prior")
+							if notaryVM {
+								restoreFixtureImage(t, true, "notary", "prior")
+							}
 						}
 					}
 				}
@@ -591,10 +614,25 @@ esac`, "sh", action, scope)
 														expectedGuard = beforeCheckpoint
 														observeChannel(beforeCheckpoint, false)
 														if historyVM {
-															if notaryCut() != retained || archiveReceipt(t, "TEI_GUARD_ARCHIVE", guardSQL, "cut_number") != guardSQL("select cut_digest(c) from writer_checkpoint c") || guardSQL("select count(*) from retained_application_cut") != "1" {
+															expectedNotary := retained
+															if notaryVM {
+																expectedNotary = beforeCheckpoint
+																old := guardSQL("select cut_digest(c) from writer_checkpoint c")
+																if identity() != liveWriter || !matches(retained, digest) || matches(beforeCheckpoint, old) ||
+																	notarySQL("select cut_digest(c) from writer_checkpoint c") != old ||
+																	notarySQL("select count(*) from live_application_cut") != "0" ||
+																	archiveReceipt(t, "TEI_NOTARY_ARCHIVE", notarySQL, "cut_number") != old ||
+																	archiveReceipt(t, "TEI_NOTARY_ARCHIVE", notarySQL, "cut_number+1") != digest {
+																	t.Fatal("missing outside evidence for restored notary")
+																}
+																t.Logf("notary: local generation %s matches all restored records, live view 0, outside verified generation %s", strings.Split(beforeCheckpoint, "|")[0], strings.Split(retained, "|")[0])
+															}
+															if notaryCut() != expectedNotary || archiveReceipt(t, "TEI_GUARD_ARCHIVE", guardSQL, "cut_number") != guardSQL("select cut_digest(c) from writer_checkpoint c") || guardSQL("select count(*) from retained_application_cut") != "1" {
 																t.Fatal("restored files or outside checkpoint mismatch")
 															}
-															t.Log("history: restored archive admitted, outside checkpoint independently observed at disabled cut")
+															if !notaryVM {
+																t.Log("history: restored archive admitted, outside checkpoint independently observed at disabled cut")
+															}
 														} else if independent {
 															old := guardSQL("select cut_digest(c) from writer_checkpoint c")
 															if identity() != liveWriter || !matches(retained, digest) || matches(beforeCheckpoint, old) ||
@@ -702,7 +740,10 @@ esac`, "sh", action, scope)
 					}
 					t.Log("archive: only revocation withdrawn from latest, three sockets and files match, running witness refuses")
 				}
-				if historyVM && (guardSQL(verdicts) != "t|t|t|t|t|f" || notaryCut() != retained) {
+				if notaryVM && (notaryCut() != beforeCheckpoint || identity() != liveWriter || !matches(retained, digest)) {
+					t.Fatal("external evidence changed after gate restore")
+				}
+				if historyVM && (guardSQL(verdicts) != "t|t|t|t|t|f" || (!notaryVM && notaryCut() != retained)) {
 					t.Fatal("lost external refusal after gate restore")
 				}
 				p.rejectStale(t, "combined", reject)
@@ -762,6 +803,14 @@ esac`, "sh", action, scope)
 	if restoreProof {
 		if restoreFence {
 			if restoreGuard {
+				if notaryVM {
+					restoreFixtureImage(t, true, "notary", "latest")
+					if identity() != liveWriter || notaryCut() != retained || notarySQL("select cut_number,incarnation from live_application_cut") != retained ||
+						guardSQL(verdicts) != "t|t|t|t|t|f" || guardSQL("select count(*) from live_application_cut") != "0" {
+						t.Fatal("unexpected publication after notary recovery")
+					}
+					t.Log("notary: verified latest restored, stale guard still refused")
+				}
 				restoreFixtureImage(t, true, "guard", "latest")
 				if historyVM {
 					if guardSQL(verdicts) != "f|f|f|f|t|t" || guardSQL("select count(*) from live_application_cut") != "0" {
