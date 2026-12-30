@@ -204,6 +204,13 @@ func TestHistoryRowSecurityEnabledBeforeTheRowReadIsRefusedOnRealPostgreSQL(t *t
 		history, err := migration.ReadHistoryFromDatabase(t.Context(), late, database)
 		return late, history, err
 	}
+	// A queryer that is neither a transaction nor able to begin one is refused.
+	if history, err := migration.ReadHistoryFromDatabase(t.Context(), struct{ queryerOnly }{reader}, database); err == nil ||
+		!strings.Contains(err.Error(), "unestablished") || len(history.Entries) != 0 {
+		t.Fatalf("no transaction: entries=%d err=%v", len(history.Entries), err)
+	}
+	// One connection, so that a setting left behind would show up.
+	reader.SetMaxOpenConns(1)
 	// The same statement is prepared and cached before the policy changes.
 	late, history, err := read()
 	if err != nil || len(history.Entries) != 1 {
@@ -231,6 +238,18 @@ func TestHistoryRowSecurityEnabledBeforeTheRowReadIsRefusedOnRealPostgreSQL(t *t
 	if err == nil || !strings.Contains(err.Error(), "unestablished") || len(history.Entries) != 0 {
 		t.Fatalf("after: entries=%d err=%v", len(history.Entries), err)
 	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.QueryRow("SELECT current_setting('row_security')").Scan(&setting); err != nil || setting != "on" {
+		t.Fatalf("row_security after rollback: %q %v", setting, err)
+	}
+}
+
+type queryerOnly interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
 type lateRowSecurity struct {

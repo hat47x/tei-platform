@@ -65,6 +65,11 @@ func ReadHistoryFromDatabase(ctx context.Context, db historyQueryer, database co
 		defer tx.Rollback()
 		return ReadHistoryFromDatabase(ctx, tx, database)
 	}
+	// Outside a transaction SET LOCAL does nothing and the rows would be
+	// filtered silently, so anything else is refused.
+	if _, ok := db.(interface{ Commit() error }); !ok {
+		return HistorySnapshot{}, unestablished(fmt.Errorf("the history is read in a transaction, or through a connection that can begin one"))
+	}
 	var present *string
 	if err := db.QueryRowContext(ctx,
 		`SELECT to_regclass($1)::text`, "public."+MigrationHistoryTable).Scan(&present); err != nil {
@@ -74,7 +79,8 @@ func ReadHistoryFromDatabase(ctx context.Context, db historyQueryer, database co
 		return HistorySnapshot{Database: database, Tool: ToolNative}, nil
 	}
 	// The caller's transaction may go on to run migration statements, so the
-	// setting is put back after the read. A failed read aborts the transaction.
+	// setting is put back after the read. On an error it stays off and the
+	// server may or may not have aborted the transaction: the caller rolls back.
 	var previous string
 	if err := db.QueryRowContext(ctx, `SELECT pg_catalog.current_setting('row_security')`).Scan(&previous); err != nil {
 		return HistorySnapshot{}, fmt.Errorf("read the migration history: %w", err)
