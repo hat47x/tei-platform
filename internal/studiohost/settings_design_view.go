@@ -110,7 +110,10 @@ func settingsDesignViewAuthorityLimits() []string {
 // one loaded Workspace. It performs no I/O of its own beyond what Load already
 // did.
 func BuildSettingsDesignView(loaded workspace.Result) SettingsDesignView {
-	view := SettingsDesignView{AuthorityLimits: settingsDesignViewAuthorityLimits()}
+	view := SettingsDesignView{
+		Tables:          make([]SettingsTableView, 0, len(loaded.SettingsSheets)),
+		AuthorityLimits: settingsDesignViewAuthorityLimits(),
+	}
 	for _, sheet := range loaded.SettingsSheets {
 		view.Tables = append(view.Tables, settingsTableView(sheet))
 	}
