@@ -491,7 +491,8 @@ func defaultFromRange(t *testing.T) {
 	}
 	addr := freeAddress(t)
 	command := exec.Command(defaultFromBinary(t, app), "-serve")
-	command.Env = append(os.Environ(), "TEI_TARGET_ADDR="+addr, "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	command.Env = append(os.Environ(), "BUSINESSDATE="+defaultFromBusinessDate, "FROMOFFSETDAYS=365",
+		"TEI_TARGET_ADDR="+addr, "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
 	if err := command.Start(); err != nil {
 		t.Fatalf("start the range screen: %v", err)
 	}
@@ -526,10 +527,10 @@ func defaultFromRange(t *testing.T) {
 // Query. Only the explicit InitialFilterPattern screen binding differs.
 //
 // The non-screen consumers (the generated -read CLI and the JSON /read route)
-// must be identical: no Settings are needed, no default fills a missing from,
+// must be identical: -read needs no Settings, no default fills a missing from,
 // and an explicit from returns the same body. The screen alone displays the
-// Filter initial, and only the binary with the explicit screen binding needs
-// the deployment Settings at -serve startup.
+// Filter initial. Both servers refuse to start without the required Settings
+// the Workspace declares.
 func TestFilterInitialBindingChangesOnlyTheScreenConsumer(t *testing.T) {
 	seedDefaultFromOrders(t)
 	root := defaultFromSettingsWorkspace(t)
@@ -606,14 +607,11 @@ func TestFilterInitialBindingChangesOnlyTheScreenConsumer(t *testing.T) {
 			boundMissingOut, boundMissingErr, controlMissingOut, controlMissingErr)
 	}
 
-	startServer := func(binary string, withSettings bool) (string, func()) {
+	startServer := func(binary string) string {
 		addr := freeAddress(t)
 		cmd := exec.Command(binary, "-serve")
-		env := envWithout(os.Environ(), "BUSINESSDATE", "FROMOFFSETDAYS")
-		if withSettings {
-			env = append(env, "BUSINESSDATE="+defaultFromBusinessDate, "FROMOFFSETDAYS=365")
-		}
-		cmd.Env = append(env, "TEI_TARGET_ADDR="+addr, "TEI_TARGET_PG_DSN="+dsn)
+		cmd.Env = append(envWithout(os.Environ(), "BUSINESSDATE", "FROMOFFSETDAYS"),
+			"BUSINESSDATE="+defaultFromBusinessDate, "FROMOFFSETDAYS=365", "TEI_TARGET_ADDR="+addr, "TEI_TARGET_PG_DSN="+dsn)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		if err := cmd.Start(); err != nil {
@@ -628,22 +626,21 @@ func TestFilterInitialBindingChangesOnlyTheScreenConsumer(t *testing.T) {
 			stop()
 			t.Fatalf("the generated server did not answer: %v\n%s", err, stderr.String())
 		}
-		return addr, stop
+		return addr
 	}
 
-	// Without the explicit screen binding the same Query's JSON/screen app
-	// starts without any deployment Settings, and its form has no initial.
-	controlNoSettingsAddr, stopControlNoSettings := startServer(controlBinary, false)
-	controlInitial, controlStatus := getScreen(t, "http://"+controlNoSettingsAddr+"/")
-	if controlStatus != http.StatusOK || !strings.Contains(controlInitial, `<input name="from" value="" required>`) {
-		t.Fatalf("the unbound control screen unexpectedly got a settings initial: %d\n%s", controlStatus, controlInitial)
+	// The declared Settings are the deployment's to supply, whether or not this
+	// screen uses them.
+	unset := exec.Command(controlBinary, "-serve")
+	unset.Env = append(envWithout(os.Environ(), "BUSINESSDATE", "FROMOFFSETDAYS"), "TEI_TARGET_ADDR="+freeAddress(t), "TEI_TARGET_PG_DSN="+dsn)
+	if out, err := unset.CombinedOutput(); err == nil || !strings.Contains(string(out), "BUSINESSDATE") || !strings.Contains(string(out), "FROMOFFSETDAYS") {
+		t.Fatalf("the unbound control started without the declared Settings: %v\n%s", err, out)
 	}
-	stopControlNoSettings()
 
 	// With Settings present, the control still has an empty form: only the
 	// explicit screen binding may consume the Filter initial.
-	boundAddr, _ := startServer(boundBinary, true)
-	controlAddr, _ := startServer(controlBinary, true)
+	boundAddr := startServer(boundBinary)
+	controlAddr := startServer(controlBinary)
 	controlInitialWithSettings, controlStatus := getScreen(t, "http://"+controlAddr+"/")
 	if controlStatus != http.StatusOK || !strings.Contains(controlInitialWithSettings, `<input name="from" value="" required>`) {
 		t.Fatalf("Settings alone filled the unbound control form: %d\n%s", controlStatus, controlInitialWithSettings)

@@ -20,7 +20,7 @@ import (
 //
 // The generated program takes no opinion on whether a Rule should hold; it
 // prints the Rule's answer.
-func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader *Reader, detailBindings map[string]string, operations []Operation) ([]byte, error) {
+func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader *Reader, detailBindings map[string]string, operations []Operation, checksSettings bool) ([]byte, error) {
 	if len(out.Trace) == 0 {
 		return nil, fmt.Errorf("no traced Rule to call from the application")
 	}
@@ -117,6 +117,12 @@ func readRecord(input io.Reader) (record, error) {
 	b.WriteString("\t// reads back the rules' answers, so a UI can talk to the generated\n")
 	b.WriteString("\t// application without rebuilding it.\n")
 	b.WriteString("\tif len(os.Args) == 2 && os.Args[1] == \"-serve\" {\n")
+	if checksSettings {
+		b.WriteString("\t\tif err := checkStartupSettings(); err != nil {\n")
+		b.WriteString("\t\t\tfmt.Fprintln(os.Stderr, err)\n")
+		b.WriteString("\t\t\tos.Exit(1)\n")
+		b.WriteString("\t\t}\n")
+	}
 	if readerHasInputInitials(reader) {
 		// A screen whose initial value is derived from deployment Settings
 		// reads them once before the listener exists. A missing or malformed

@@ -40,6 +40,7 @@ import (
 	"tei/internal/codegen/record"
 	"tei/internal/core"
 	"tei/internal/semantic"
+	"tei/internal/settingsenv"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
@@ -217,6 +218,9 @@ type Application struct {
 	// Warnings are the Workspace diagnostics the product reports but still reads.
 	// They are carried so a caller can report them; a warning is not a refusal.
 	Warnings []string
+	// EnvironmentSheets are the settings the deployment supplies. The generated
+	// server checks them before it listens.
+	EnvironmentSheets []settingsenv.Sheet
 	// StandardFunctions lists the standard business parts' functions the
 	// Workspace declares, with what this generation does about each one. The
 	// Go application target carries Rules, not injected standard functions,
@@ -1412,11 +1416,17 @@ func Generate(opts Options) (Application, error) {
 	for _, file := range out.Files {
 		files = append(files, record.FileContent{Path: file.Path, Content: file.Content})
 	}
-	caller, err := callerSource(out, chosen, reader, detailReader, detailBindings, operations)
+	environmentSheets := loaded.EnvironmentSheets()
+	settingsFiles, err := startupSettingsFiles(environmentSheets)
+	if err != nil {
+		return Application{}, err
+	}
+	caller, err := callerSource(out, chosen, reader, detailReader, detailBindings, operations, len(settingsFiles) > 0)
 	if err != nil {
 		return Application{}, err
 	}
 	files = append(files, record.FileContent{Path: "app.go", Content: caller})
+	files = append(files, settingsFiles...)
 	if reader != nil {
 		// The reader is a second generated file, not part of app.go: it is
 		// the only file that talks to a database, so a reader of it can tell
@@ -1442,7 +1452,7 @@ func Generate(opts Options) (Application, error) {
 		}
 	}
 	files = append(files, operationFiles...)
-	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, DetailReader: detailReader, DetailBindings: detailBindings, Operation: operation, Operations: operations, Warnings: warnings, StandardFunctions: standardFunctions}, nil
+	return Application{Files: files, Input: input, Rules: chosen, Skipped: skipped, Emitted: out, Reader: reader, DetailReader: detailReader, DetailBindings: detailBindings, Operation: operation, Operations: operations, Warnings: warnings, EnvironmentSheets: environmentSheets, StandardFunctions: standardFunctions}, nil
 }
 
 // presenceRowBinding resolves one presence row operator: one presence input over

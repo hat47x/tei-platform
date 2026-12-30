@@ -115,12 +115,19 @@ func (app Application) publication(dir string, opts PublicationOptions) (publish
 	if len(operations) == 0 && app.Operation != nil {
 		operations = []Operation{*app.Operation}
 	}
-	caller, err := callerSource(app.Emitted, app.Rules, app.Reader, app.DetailReader, app.DetailBindings, operations)
+	settingsFiles, err := startupSettingsFiles(app.EnvironmentSheets)
+	if err != nil {
+		return publish.Generation{}, err
+	}
+	caller, err := callerSource(app.Emitted, app.Rules, app.Reader, app.DetailReader, app.DetailBindings, operations, len(settingsFiles) > 0)
 	if err != nil {
 		return publish.Generation{}, err
 	}
 	expected := make(map[string][]byte, len(app.Emitted.Files)+3)
 	expected["app.go"] = caller
+	for _, file := range settingsFiles {
+		expected[file.Path] = file.Content
+	}
 	if app.Reader != nil {
 		// The reader is a second generated file. It is part of the set a
 		// publish checks, so a caller cannot hand over a generation whose

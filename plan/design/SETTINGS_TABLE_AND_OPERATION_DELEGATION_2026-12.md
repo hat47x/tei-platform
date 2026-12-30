@@ -247,7 +247,7 @@
 **まだ動かない。**
 
 - 委譲した値・本文の DB 表・保守画面・初期行の移行には局所的な部品がある。`internal/settingseed` の `GenerateTable` と `AppendToDefinition` は従来の DDL 後付け方式の部品であり、§4.3 の採用判断ではこの接続方式を使わない。設定表を配置先の desired に含め、既存の差分計画で表を作る形への変更は未完了である。初期行の SQL 生成（`Generate`、`ON CONFLICT DO NOTHING`）と保守の書き込み規則（`internal/settingmaint`、宣言された項目だけ・必須は空にできない・秘密は画面から書けない）は利用する。実 DB での移行・保守・業務操作への接続は未検収。
-- **環境持ち主の起動時検査は `internal/settingstartup` にあり、参照Web Targetの起動関数が使っている**（2026-12-30から、単一Application用のbuildだけでなく通常のHostも）。ポートを開く前に展開先の環境値を解決し、必須不足・経路を保証しない秘密で起動しない。参照Web Targetは環境変数から読むので、`db.url` と `db-url` のように同じ変数になる二つの設定も拒否する。参照Web Targetには秘密を受け取る経路がまだないため、必須の秘密を環境持ち主で宣言すると起動できない。**任意の生成器が同じ検査を呼べる形になった**が、参照 Target 以外の生成器はまだ呼んでいない。frozen-World build は Workspace を持たないため `FrozenWorld` として「検査しなかった」を返す（黙って飛ばすと「合格した」と見分けがつかない）。
+- **環境持ち主の起動時検査は `internal/settingstartup` にあり、参照Web Targetの起動関数が使っている**（2026-12-30から、単一Application用のbuildだけでなく通常のHostも）。ポートを開く前に展開先の環境値を解決し、必須不足・経路を保証しない秘密で起動しない。参照Web Targetは環境変数から読むので、`db.url` と `db-url` のように同じ変数になる二つの設定も拒否する。参照Web Targetには秘密を受け取る経路がまだないため、必須の秘密を環境持ち主で宣言すると起動できない。**`tei target`で生成したアプリの`-serve`も、同じ規則で起動を断る**。生成したアプリはTEIを import できないので、型の読み方は`internal/settingtype`の本文をそのまま運び、必須・秘密・値の一覧・変数の重なりの規則は`internal/targetgen/startup_settings.go`が書き出す。対象は、その画面が使うかどうかにかかわらず、Workspaceが宣言した環境持ち主の設定すべて。必須の秘密を宣言したWorkspaceの生成アプリは、参照Web Targetと同じく`-serve`を起動できない。frozen-World build は Workspace を持たないため `FrozenWorld` として「検査しなかった」を返す（黙って飛ばすと「合格した」と見分けがつかない）。
 - 稼働中の値の読取りは `internal/settingsop` で動く。参照 Target 側には**操作単位のリーダー**（`tools/reference-first-web-target/operation_settings.go`）があり、**一つの操作の間は同じ時点の値を返す**。期限内に再読取りせず、期限が来たときだけ読み直す。**health 経路は、この値を読めなければ `503` を返す**（値を配給できないまま「健康」と答えるのは、呼出し側に嘘をつくことになるため）。リーダーは **leaf 型**（`internal/settingsop.Sheet`）を受け取るので、Workspace ローダーを除外した固定World build にも載る（#6871 と同じ形）。再読取りの**判定**（`DueFor`・`DueAll`・`FreshnessFor`・`FreshnessAll`）も動くが、**タイマー・goroutine・停止経路は未実装**である（Host の持ち物であり、このパッケージは何も実行しない）。
 - 稼働中の**本文**（委譲した言語列の現在の本文）を読む経路は `tools/reference-first-web-target/messageresolve` で動く。`CurrentText` は**設計が委譲した列だけ**をストアから読み、委譲していない列をストアに読ませない（運用担当が設計の固定値を変えられては困る）。`DisplayText` は言語解決と委譲本文の置換えを結ぶ。**設計が初期本文を表示し続けることは、運用担当の訂正を見えなくすることになるため、ストアの失敗は表示を止める**。ただし参照 Target の HTTP 経路への接続はまだない。
 - **`messageresolve` の leaf 化は完了した**。leaf 型 `Table`・`Language`・`Message` は **`internal/messagedecl`** に置く（resolver が読み、ローダーが投影する形。両者が互いを import しない独立パッケージにする）。resolver（言語解決・委譲本文の両方）はこの形だけを受け、`workspace.Result.ProjectMessageTables()` が読み込み側の形を投影する。実測：`go list -deps ./tools/reference-first-web-target/messageresolve/` は `tei/internal/core`・`tei/internal/messagedecl`・`tei/internal/settingsop` のみ。**この独立パッケージが要る理由**：resolver が `golang.org/x/text`（言語照合）を使うため、`messageresolve` を leaf 型だけのパッケージから直接見せると、`workspace` → `messageresolve` → `x/text` の依存が `internal/operations` の**外部モジュール禁止**（`TestOperationsDoNotDependOnTransportsOrHosts`）に抵触する。`messagedecl` を挟むことで、operations 境界は leaf 型と core だけに触れる。実測：境界検査は通る。**残る作業は、投影された leaf 表を参照 Target に載せて `DisplayText` を HTTP 経路から呼ぶこと**（`OperationDeclarations` と同じ起動入力経路で運べる）。
@@ -272,7 +272,7 @@
 1. 設定の表のパーサと Load が、三種の持ち主・型の解決・上記の負例を固定する。**動く。**
 2. `tei settings-sheets` が宣言だけを投影し、値を読まないことを固定する。**動く。**
 3. `owner=operation` の表から DB 表・保守画面・初期行の移行を生成し、実 DB で値を保守して稼働中に反映する。**未実装。**
-4. `owner=environment` の表から起動時の検査を生成し、必須不足で起動しないことを実環境で確かめる。**未実装。**
+4. `owner=environment` の表から起動時の検査を生成し、必須不足で起動しないことを実環境で確かめる。**検査の生成は動く。実際の配置先では未確認。**
 5. 多言語の言語資源（`text@ja`）と接続し、本文だけを運用へ委譲する。**未実装。**
 6. Studio で設定の表を表示し、持ち主を変えたときの影響を示す。**未実装。**
 
