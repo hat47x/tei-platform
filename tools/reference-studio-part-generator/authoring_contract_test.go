@@ -234,6 +234,28 @@ func TestAuthoringBindingFailsClosedBeforeWriting(t *testing.T) {
 	}
 }
 
+// Naming the Data and its attribute elsewhere uses them; it does not define them again.
+func TestAuthoringDataMayBeUsedByOtherDeclarations(t *testing.T) {
+	root, _ := makeStudioAuthoringWorkspace(t, "| snapshotFingerprint | std.text | yes | Snapshot |\n")
+	for name, source := range map[string]string{
+		"archive.tei": "namespace studio\n\ncapability studio.archive {\n    input response studio.inspection_response\n    output studio.inspection_response\n}\n",
+		"note.tei":    "namespace studio\n\ndata Note {\n    attribute snapshotFingerprint type std.text\n    relation response to studio.inspection_response one\n        key studio.note.snapshot_fingerprint -> studio.inspection_response.snapshot_fingerprint\n}\n",
+	} {
+		path := filepath.Join(root, "semantic", "studio", name)
+		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, binding, err := bindAuthoringData(root, "studio.inspection_response", read(t, contractFile)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		} else if binding.SourcePath != "semantic/studio/inspection-response.tei.md" {
+			t.Errorf("%s: bound to %s", name, binding.SourcePath)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestAuthoringRequiredFieldsAreReturnedByTheRealInspectOperation(t *testing.T) {
 	root, _ := makeStudioAuthoringWorkspace(t, "| snapshotFingerprint | std.text | yes | Snapshot |\n")
 	effective, _, err := bindAuthoringData(root, "studio.inspection_response", read(t, contractFile))
