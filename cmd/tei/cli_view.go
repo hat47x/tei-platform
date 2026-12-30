@@ -114,7 +114,7 @@ func commandFailure(err error) (string, string, bool) {
 }
 
 func runViewCommand(args []string, out io.Writer) (int, error) {
-	report := cliViewReport{SchemaVersion: "tei.cli.view/v0"}
+	report := cliViewReport{SchemaVersion: "tei.cli.view/v1"}
 	fail := func(code, message string, exit int) (int, error) {
 		report.Error = &cliInspectionFailure{Code: code, Message: message}
 		return writeViewReport(out, report, exit)
@@ -623,7 +623,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 				return fail("INVALID_ARGUMENT", err.Error(), 2)
 			}
 			if err != nil {
-				return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+				return fail(viewReadFailureCode(err), err.Error(), envelopeExitCode(viewReadFailureCode(err)))
 			}
 			report.OK = true
 			report.Result = read
@@ -650,12 +650,12 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 				return fail("INVALID_ARGUMENT", err.Error(), 2)
 			}
 			if err != nil {
-				return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+				return fail(viewReadFailureCode(err), err.Error(), envelopeExitCode(viewReadFailureCode(err)))
 			}
 			if *format == "html" {
 				code, err := writeLookupProposalHTML(out, loaded.World, proposal, values, typed)
 				if code == 1 {
-					return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+					return fail("VIEW_EXECUTION_FAILED", err.Error(), 2)
 				}
 				return code, err
 			}
@@ -679,7 +679,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 				return fail("INVALID_ARGUMENT", err.Error(), 2)
 			}
 			if err != nil {
-				return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+				return fail("VIEW_EXECUTION_FAILED", err.Error(), 2)
 			}
 			report.OK = true
 			report.Result = browse
@@ -718,7 +718,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			return fail("INVALID_ARGUMENT", err.Error(), 2)
 		}
 		if err != nil {
-			return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+			return fail("VIEW_EXECUTION_FAILED", err.Error(), 2)
 		}
 		report.OK = true
 		report.Result = result
