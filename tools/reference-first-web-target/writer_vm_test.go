@@ -421,7 +421,11 @@ func (v *vmProbe) ready(t *testing.T, origin string) {
 	for i := 0; i < 24 && stable < 3; i++ {
 		r, e := client.Get(origin + "/callback")
 		if e != nil {
-			t.Fatal("guest public listener not reachable")
+			// Only anonymous readiness probes may retry transport failures.
+			stable = 0
+			unavailable++
+			time.Sleep(500 * time.Millisecond)
+			continue
 		}
 		r.Body.Close()
 		switch r.StatusCode {

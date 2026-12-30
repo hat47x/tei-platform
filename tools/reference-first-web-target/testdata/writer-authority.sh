@@ -37,12 +37,19 @@ start_authorities() {
     witness=$(docker run --rm -d "${witness_supervisor[@]}" --network "$network" -p 127.0.0.1::5432 --network-alias writer-marker \
         -e POSTGRES_PASSWORD -e POSTGRES_DB=witness postgres:17.12-alpine "${witness_args[@]}")
     fi
+    local stable
     for node in "$directory" "$standby" "$witness"; do
+        stable=0
         for _ in {1..90}; do
-            docker exec "$node" pg_isready -h 127.0.0.1 -U postgres >/dev/null && break
+            if docker exec "$node" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then
+                stable=$((stable+1))
+                if (( stable == 2 )); then break; fi
+            else
+                stable=0
+            fi
             sleep 1
         done
-        docker exec "$node" pg_isready -h 127.0.0.1 -U postgres
+        if (( stable < 2 )); then echo 'PostgreSQL readiness did not stabilize' >&2; return 1; fi
     done
     if [[ ${TEI_MEMORY_VM:-} == 1 ]]; then
         docker exec -e PGPASSWORD="$POSTGRES_PASSWORD" "$db" psql -XAtq -h writer-marker -U postgres -d witness -c 'select 1' >/dev/null
