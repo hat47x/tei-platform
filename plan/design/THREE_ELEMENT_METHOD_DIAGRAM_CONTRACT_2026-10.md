@@ -1700,14 +1700,12 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | **TE-MS-02** `manual` でない活動 | **意味を明文化し、矛盾する宣言を拒否するようにした** | `functionIds: []` の活動は `missingBusinessMapping` に載る（診断ではなく配列で答える設計）。**`manual` の活動はこの配列に出ない**。欄の意味とその限定を CLI 契約へ書いた（PR #6616）。**`manual: true` と `functionIds` を同時に宣言した活動は `MANUAL_ACTIVITY_NAMES_FUNCTIONS`（error）で拒否する**: 人がシステム無しで行う活動が Function に対応づくという2つの宣言は両立しない（§35.1 の「人の判断は `manual: true` の活動とし、Function に対応させない」）。**それまでは `ok:true` で無診断のまま受理されていた**（矛盾がどちらの主張も問われずに通っていた）。「不足」と呼ぶか別名にするかは Ow
 | **TE-MS-03** Presence と出典位置 | **方向は決定済み・実装待ち** | モデルに `presence` 欄は無く、`"presence": "observed"` を書いた JSON は `MODEL_LOAD_FAILED`（`json: unknown field "presence"`・終了コード2）で**黙って落とさず拒否する**。§34.2〜34.3 が `not-representable` として「欄が無いので誰も書けない」と記録している。**受入資料 §2 の2026-11-29追記（#6113）が「モデルへ欄を足すのではなく、型付きインスタンス／読取の層（`PresenceReading`／`ValueState` と #1131）へ属する」と決めている**ので、モデルへ欄を足す案は採らない。残るのはその層での実装 |
 | **TE-MS-04** 平行 Relation の識別 | **満たされている** | 自己記述の `dataDataCrossReference` が `relationId` を持つ（PR #6286） |
-| **TE-MS-05** 未使用と依存の定義 | **未決（2つの面が別の問いに答える）** | `UnusedData` は「宣言された参照から見て未使用」、`AnalyzeImpact` は「変更の依存先」。**同じ Relation について一方が「未使用」・他方が「依存」と言い得る**。ただし `AnalyzeImpact` は**どのサブコマンドからも到達しない**（`export_reach_test.go` が理由付きで記録）。1つの定義に揃えるか2つを分けるかは Owner |
+| **TE-MS-05** 未使用と依存の定義 | **解消（§35.3）** | 両面は同じ6種の業務参照を数える。物理の外部キーは数えず、義務と行検査が扱う。「未使用」「影響なし」は削除できる根拠にしない |
 | **TE-MS-06** 未知 `schemaVersion` | **満たされている** | `tei.three-element.model/v99` を渡すと `MODEL_LOAD_FAILED`（「… is not …/v0, the only version this reader implements」・終了コード2）で拒否する |
 | **TE-MS-07** `tei commands` のサブコマンド表 | **満たされている** | 9件を返し、各件が `name`・`requiredFlags`・`optionalFlags`・`output` を持つ。`TestAdvertisedSubcommandOutputsAreTheDocumentedVersions` と `TestAdvertisedVersionsAreTheWrittenOnes`（**広告と実書きの一致**、PR #6533）が固定する |
 | **TE-MS-08** `go vet` の対象 | **満たされている** | `go vet ./internal/threeelement ./cmd/tei` が出力なしで通る |
 
-TE-MS-05の追記（2026-12-31）：上の表は2026-12-02時点の実測である。その後、`UnusedData`と影響の投影は同じ業務上の参照（§35.3の6種）を数える。物理の外部キー（`foreignKeys`）はどちらも数えず、義務（`obligations`）と行検査（`check-rows`）が扱う。外部キーの参照先が「未使用」「影響なし」に出ても、参照が無いことや削除できることの根拠にしない（[#6113](https://github.com/hat47x/tei-platform/issues/6113)の2026-12-31の暫定判断）。
-
-**未決は2項目（TE-MS-02 の呼び名・TE-MS-05 の定義）**で、いずれも「どちらが正しいか」ではなく「どちらを正本にするか」の判断である。**実装の穴は1件見つかり、直した**: `manual: true` と `functionIds` を同時に宣言した活動が無診断で受理されていた（`MANUAL_ACTIVITY_NAMES_FUNCTIONS` を追加）。これ以外の実装は壊れていない。
+**未決は1項目（TE-MS-02 の呼び名）**で、「どちらを正本にするか」の判断である。**実装の穴は1件見つかり、直した**: `manual: true` と `functionIds` を同時に宣言した活動が無診断で受理されていた（`MANUAL_ACTIVITY_NAMES_FUNCTIONS` を追加）。これ以外の実装は壊れていない。
 
 ### 35.2 コーパスが主張し、テストが拒否するもの
 
@@ -1762,7 +1760,7 @@ TE-MS-05の追記（2026-12-31）：上の表は2026-12-02時点の実測であ�
 
 - **CLI から到達しない型は記述しない。** かつて `CRUDGap`（`GenerateCRUDGaps`）は `internal/threeelement` の公開型だが**非テストコードから呼ばれておらず、どのサブコマンドもそれを出さなかった**。到達しない型を自己記述に足すと、製品の面を偽って広げることになる。**その後 `crud-gaps` サブコマンドが `GenerateCRUDGaps` を公開面に接続し、`CRUDGapProjection` の `gaps[]` として返すようになったので、自己記述の Data `crudGapProjection` が記述する**（型を到達させたので、記述しなければ `cli_three_element_self_model_types_test.go` が落ちる）。**`ModelChangeImpact` はこの状態を抜けた**：`impact` サブコマンドが `ImpactAnalysis` の `impacts[]` として返すので、自己記述の Data `changeImpact` が記述する（#6113 §35.3 の未達項目を閉じた）。**型を到達させたので、記述しなければ `cli_three_element_self_model_types_test.go` が落ちる。**
 
-- **`AnalyzeImpact` の辺の集合は、`UnusedData` が数える参照と同じでなければならない。** 以前の `AnalyzeImpact` は Function→Data と Business→Function の一部しか歩かず、`Function.Operations`・Data 以外を端点とする `CrossReferences`・解決しない `Invokes` を落としていた。同じモデルで `unusedData` が「使用済み」と言い、`impact` が「依存なし」と言う状態である（#6113 が `UnusedData` 側で直したのと同じ矛盾の、反対側）。歩く辺を6種（`relation`・`cross-reference`・`crud-definition`・`operation`・`invoke`・`activity`）に揃え、`direction`（`referenced-by`／`references`）で**どちらの宣言から出た辺か**を明示した。解決しない参照は辺にせず `Validate` に任せる。`internal/threeelement/impact_test.go` の `TestUnusedDataAndImpactAgreeAboutWhichReferencesCount` が両者の一致を、`TestImpactKindsAreAClosedSetAndEveryEmittedValueIsAMember` が6値の閉集合と全値の実発行を固定する。
+- **`AnalyzeImpact` の辺の集合は、`UnusedData` が数える参照と同じでなければならない。** 以前の `AnalyzeImpact` は Function→Data と Business→Function の一部しか歩かず、`Function.Operations`・Data 以外を端点とする `CrossReferences`・解決しない `Invokes` を落としていた。同じモデルで `unusedData` が「使用済み」と言い、`impact` が「依存なし」と言う状態である（#6113 が `UnusedData` 側で直したのと同じ矛盾の、反対側）。歩く辺を6種（`relation`・`cross-reference`・`crud-definition`・`operation`・`invoke`・`activity`）に揃え、`direction`（`referenced-by`／`references`）で**どちらの宣言から出た辺か**を明示した。解決しない参照は辺にせず `Validate` に任せる（物理の外部キーは対象外で、`Validate` も読まない）。`internal/threeelement/impact_test.go` の `TestUnusedDataAndImpactAgreeAboutWhichReferencesCount` が両者の一致を、`TestImpactKindsAreAClosedSetAndEveryEmittedValueIsAMember` が6値の閉集合と全値の実発行を固定する。
 
 ### 35.4 自己記述が実装へ返した不足（すべて main に統合済み）
 
