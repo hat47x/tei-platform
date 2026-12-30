@@ -274,6 +274,30 @@ func buildSourceIndex(root string, result Result, strict bool) (sourceindex.Inde
 		}
 	}
 
+	// A decision table names its operator and, after `derives`, the rules that
+	// derive an input. Those names are usages of the declarations (#2482).
+	for _, table := range result.DecisionTables {
+		if _, err := ensureArtifact(table.File); err != nil {
+			return sourceindex.Index{}, fmt.Errorf("decision table %s: %w", table.File, err)
+		}
+		use := func(kind, id string, rng sourceindex.Range) {
+			idx.References = append(idx.References, sourceindex.Reference{
+				Subject:      sourceindex.Subject{Kind: kind, ID: id},
+				ArtifactPath: table.File,
+				Range:        rng,
+				Role:         sourceindex.RoleUsage,
+			})
+		}
+		use("semantic-operator", string(table.Operator), table.OperatorRange)
+		for _, derivation := range table.Derivations {
+			for i, rule := range derivation.Rules {
+				if i < len(derivation.RuleRanges) {
+					use("semantic-validation", string(rule), derivation.RuleRanges[i])
+				}
+			}
+		}
+	}
+
 	// Index declarations are nested inside Persistence Mapping files and do not
 	// have their own loader entry. Derive their source references from the
 	// canonical Mapping plus its already-known source artifact. The subject is

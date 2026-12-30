@@ -162,6 +162,12 @@ func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operation
 		return DerivedOperationRunResponse{Failure: failure}
 	}
 	inputs = checked
+	if failure := refuseUnstatedReads(loaded.World, core.CanonicalID(trimmedApplication), named, inputs); failure != nil {
+		return DerivedOperationRunResponse{Failure: failure}
+	}
+	if failure := refuseEmptiedRequired(loaded.World, named, inputs); failure != nil {
+		return DerivedOperationRunResponse{Failure: failure}
+	}
 
 	result, err := service.Invoke(
 		context.Background(),
@@ -237,7 +243,7 @@ func refuseMalformedVersion(world ir.World, application core.CanonicalID, operat
 	const name = operations.DeclaredUpdateExpectedVersionField
 	// An explicit null states no version, as an omitted one does.
 	stated := inputs[name]
-	if stated == nil || operation.Kind != "update" {
+	if stated == nil || (operation.Kind != "update" && operation.Kind != "save_collection") {
 		return nil
 	}
 	form, err := operations.BuildOperationForm(world, application, core.CanonicalID(operation.ID))
@@ -255,6 +261,70 @@ func refuseMalformedVersion(world ir.World, application core.CanonicalID, operat
 	if _, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64); err != nil {
 		return businessRejection("INVALID_ARGUMENT", fmt.Sprintf(
 			"%s（読んだときの版）は整数で入力してください。何も書き込んでいません", name))
+	}
+	return nil
+}
+
+// refuseUnstatedReads refuses an update that names a value to write without the
+// value the caller read for it. The writer refuses it too, but an error from the
+// service cannot say that nothing was written; here it can.
+func refuseUnstatedReads(world ir.World, application core.CanonicalID, operation *operations.Operation, inputs map[string]any) *Failure {
+	if operation.Kind != "update" {
+		return nil
+	}
+	// A written mapping that declares a version needs no read values. Another
+	// database mapping the same data is not written and must not ask for them.
+	form, err := operations.BuildOperationForm(world, application, core.CanonicalID(operation.ID))
+	if err == nil && slices.ContainsFunc(form.ReadPreconditions, func(p operations.ReadPrecondition) bool {
+		return p.Name == operations.DeclaredUpdateExpectedVersionField
+	}) {
+		return nil
+	}
+	for _, mapping := range world.Persistence {
+		if string(mapping.SemanticData) != operation.Target {
+			continue
+		}
+		var written []core.CanonicalID
+		for _, column := range mapping.Columns {
+			if _, named := inputs[string(column.Attribute)]; named && !slices.Contains(mapping.PrimaryKey, column.Attribute) {
+				written = append(written, column.Attribute)
+			}
+		}
+		missing := operations.UnstatedReads(mapping, written, func(attribute core.CanonicalID) bool {
+			_, stated := inputs["expected:"+string(attribute)]
+			return stated
+		})
+		if len(missing) > 0 {
+			return businessRejection("PRECONDITION_REQUIRED", fmt.Sprintf(
+				"%s を読んだときの値がありません。読んだ値を expected:%s に入れてください（値がなかったときはnull）。何も書き込んでいません", missing[0], missing[0]))
+		}
+	}
+	return nil
+}
+
+// refuseEmptiedRequired refuses an update that empties an item declared required,
+// as a create does. A row that already holds no value can still be saved as read.
+func refuseEmptiedRequired(world ir.World, operation *operations.Operation, inputs map[string]any) *Failure {
+	if operation.Kind != "update" {
+		return nil
+	}
+	for _, namespace := range world.Semantics {
+		for _, data := range namespace.Data {
+			if string(data.ID) != operation.Target {
+				continue
+			}
+			for _, attribute := range data.Attributes {
+				value, named := inputs[string(attribute.ID)]
+				if !attribute.Required || !named || (value != nil && value != "") {
+					continue
+				}
+				if read, stated := inputs["expected:"+string(attribute.ID)]; stated && read == value {
+					continue
+				}
+				return businessRejection("INVALID_COMMAND_INPUT", fmt.Sprintf(
+					"%s は必須です。空にはできません。何も書き込んでいません", attribute.ID))
+			}
+		}
 	}
 	return nil
 }
