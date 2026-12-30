@@ -7,12 +7,32 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "35408f1fbb8e6fedfc743ffde9fccd08ddae89f1", fetch-depth: 0}
+        with: {ref: "66598c1770c04b1d004b1988606e5e8de0b2266e", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          git show origin/review/02-7154-20261224:outcome/r2482_index_test.go > internal/workspace/r2482_index_test.go
-          go test -count=1 -v -run '^TestReview2482' ./internal/workspace >/tmp/t 2>&1; echo "count TEST exit=$?"
-          grep -E 'SAYS|FAIL|_test.go' /tmp/t | sed 's/^ */count /' | cut -c1-600
+          go build -o /tmp/base ./cmd/tei
+          R=origin/review/02-7154-20261224
+          git show $R:outcome/trace_workspace.go > internal/operations/trace_workspace.go
+          git show $R:outcome/projection.go > internal/modelref/derivedbridge/projection.go
+          echo "count gofmt [$(gofmt -l internal/operations internal/modelref)]"
+          go build -o /tmp/new ./cmd/tei; echo "count BUILD $?"
+          t() { b=$1; w=$2; k=$3; i=$4; $b trace -workspace $w -scope semantic -subject-kind $k -subject-id $i -mode full -direction both >/tmp/o 2>&1; echo "count $(basename $b) $w $k $i exit=$? $(jq -c '{total, fp:(.snapshotFingerprint//null|tostring|.[0:16]), rel:([..|objects|select(has("from") and has("to"))|.relation]|group_by(.)|map({(.[0]):length})|add)}' /tmp/o 2>/dev/null || head -c 300 /tmp/o)"; }
+          G=examples/regulation-governance
+          for b in /tmp/base /tmp/new; do
+            t $b $G semantic-operator governance.exception_coverage
+            t $b $G semantic-operator governance.regulation_applies
+            t $b $G semantic-validation governance.exception.approved_on_is_stated
+            t $b $G semantic-validation governance.exception.valid_to_is_stated
+          done
+          t /tmp/new $G semantic-operator governance.nothing
+          W=examples/shop-catalog
+          for b in /tmp/base /tmp/new; do t $b $W semantic-data shop.order; done
+          cp -r $G /tmp/w
+          /tmp/base rename-plan -workspace /tmp/w -subject-kind semantic-validation -subject-id governance.exception.approved_on_is_stated -new-name approved_on_present -apply >/tmp/r 2>&1; echo "count RENAME exit=$? $(head -c 900 /tmp/r | tr '\n' ' ')"
+          /tmp/base validate -workspace /tmp/w >/tmp/v 2>&1; echo "count VALIDATE exit=$? $(head -c 500 /tmp/v | tr '\n' ' ')"
+          grep -rn 'approved_on_is_stated' /tmp/w | sed 's/^/count LEFT /' | cut -c1-200 | head
+          go test -count=1 ./internal/operations ./internal/modelref/... ./cmd/tei >/tmp/g 2>&1; echo "count GOTEST exit=$?"
+          grep -E '^(ok|FAIL|--- FAIL)|_test.go:[0-9]+' /tmp/g | head -40 | sed 's/^ */count /' | cut -c1-400
