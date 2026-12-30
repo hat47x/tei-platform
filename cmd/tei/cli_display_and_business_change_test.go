@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -95,28 +94,49 @@ func observeDisplayAndBusiness(t *testing.T, file, old, replacement string) map[
 	}
 }
 
-// Each kind of change moves its own projections and no other, so a reviewer can
-// tell a display change from a business one (#5856). The rows also pin limits:
-// a currency name rewritten inside a text moves only the messages, validate
-// says the same for every row, one decide input misses a changed row it does not match, and
-// no row moves the World, so an unchanged World is not evidence that a tax rule
-// is unchanged.
+// Each kind of change replaces one value in its own projections and leaves
+// every other byte of every projection alone, so a reviewer can tell a display
+// change from a business one (#5856). The rows also pin limits: a currency name
+// rewritten inside a text moves only the messages, validate says the same for
+// every row, one decide input misses a changed row it does not match, and no
+// row moves the World, so an unchanged World is not evidence that a tax rule is
+// unchanged.
 func TestDisplayAndBusinessChangesMoveDifferentProjections(t *testing.T) {
+	// moves gives, for each projection that moves, the value it states before
+	// and the value it must state after.
+	type moves map[string][2]string
 	before := observeDisplayAndBusiness(t, "", "", "")
-	for _, change := range []struct{ name, file, old, replacement, moves string }{
-		{"display text", "semantic/messages.tei.md", "is over the limit", "exceeds the limit", "messages"},
-		{"display language missing", "semantic/messages.tei.md", "The total of JPY {amount} is over the limit", "", "messages"},
-		{"currency name inside a text", "semantic/messages.tei.md", "JPY {amount}", "USD {amount}", "messages"},
-		{"tax value", "semantic/settings.tei.md", "0.10", "0.08", "settings-sheets"},
-		{"connection item", "semantic/settings.tei.md", "tax.endpoint", "tax.endpoint_v2", "settings-sheets"},
-		{"tax rule", "semantic/tax.tei.md", "\"reduced\"", "\"standard\"", "decisions decide"},
-		{"tax rule for another input", "semantic/tax.tei.md", "\"A\" | \"standard\"", "\"A\" | \"reduced\"", "decisions"},
+	for _, change := range []struct {
+		name, file, old, replacement string
+		moves                        moves
+	}{
+		{"display text", "semantic/messages.tei.md", "is over the limit", "exceeds the limit", moves{
+			"messages": {`"en": "The total of JPY {amount} is over the limit"`, `"en": "The total of JPY {amount} exceeds the limit"`}}},
+		{"display language missing", "semantic/messages.tei.md", "The total of JPY {amount} is over the limit", "", moves{
+			"messages": {`"en": "The total of JPY {amount} is over the limit",` + "\n              ", ""}}},
+		{"currency name inside a text", "semantic/messages.tei.md", "JPY {amount}", "USD {amount}", moves{
+			"messages": {`"en": "The total of JPY {amount} is over the limit"`, `"en": "The total of USD {amount} is over the limit"`}}},
+		{"tax value", "semantic/settings.tei.md", "0.10", "0.08", moves{
+			"settings-sheets": {`"initial": "0.10"`, `"initial": "0.08"`}}},
+		{"connection item", "semantic/settings.tei.md", "tax.endpoint", "tax.endpoint_v2", moves{
+			"settings-sheets": {`"name": "tax.endpoint"`, `"name": "tax.endpoint_v2"`}}},
+		{"tax rule", "semantic/tax.tei.md", `"reduced"`, `"standard"`, moves{
+			"decisions": {`"answer": "\"reduced\""`, `"answer": "\"standard\""`},
+			"decide":    {`answer "reduced"`, `answer "standard"`}}},
+		{"tax rule for another input", "semantic/tax.tei.md", `"A" | "standard"`, `"A" | "reduced"`, moves{
+			"decisions": {`"answer": "\"standard\""`, `"answer": "\"reduced\""`}}},
 	} {
 		t.Run(change.name, func(t *testing.T) {
 			after := observeDisplayAndBusiness(t, change.file, change.old, change.replacement)
-			for projection := range before {
-				if moved := before[projection] != after[projection]; moved != slices.Contains(strings.Fields(change.moves), projection) {
-					t.Errorf("%s moved=%v, want only %s to move", projection, moved, change.moves)
+			for projection, want := range before {
+				if value, ok := change.moves[projection]; ok {
+					if strings.Count(want, value[0]) != 1 {
+						t.Fatalf("%s states %s %d times before the change, want 1", projection, value[0], strings.Count(want, value[0]))
+					}
+					want = strings.Replace(want, value[0], value[1], 1)
+				}
+				if after[projection] != want {
+					t.Errorf("%s after the change:\n%s\nwant:\n%s", projection, after[projection], want)
 				}
 			}
 		})
