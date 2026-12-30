@@ -2,38 +2,6 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  history:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:16
-        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
-        ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 5s --health-retries 10
-    env:
-      TEI_TEST_POSTGRES_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable
-      TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "115ffd81a504edb752da41fa43fbd59abfe6febb", fetch-depth: 0}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
-      - shell: bash
-        run: |
-          set +e
-          R=origin/review/02-7154-20261224
-          D=internal/database/migration
-          git show $R:outcome/t_test.go > $D/history_unknown_real_db_test.go
-          git show $R:outcome/rowsec.go.txt > $D/declared_history.go
-          git show $R:outcome/catalog.py | python3 - 2>&1 | sed 's/^Trace/count py Trace/; s/^AssertionError/count py AssertionError/'
-          C=tools/repository-ci-selection/testdata/ci-selection-catalog.json
-          go run ./tools/repository-ci-selection -generate -catalog-out $C >/tmp/g 2>&1; echo "count generate=$?"; tail -3 /tmp/g | sed 's/^/count g: /'
-          go run ./tools/repository-ci-selection -catalog-out $C >/tmp/g 2>&1; echo "count rewrite=$?"
-          go run ./tools/repository-ci-selection -check -catalog-out $C >/tmp/g 2>&1; echo "count check=$?"
-          go test -count=1 ./tools/repository-ci-selection >/tmp/g 2>&1; echo "count catalog-test=$?"; grep -E 'FAIL|_test.go' /tmp/g | head -5 | sed 's/^/count g: /'
-          git diff --stat -- .github $C | sed 's/^/count stat /'
-          git diff -- .github $C | gzip -9 | base64 -w 400 | sed 's/^/count b64 /'
   flags:
     runs-on: ubuntu-latest
     timeout-minutes: 30

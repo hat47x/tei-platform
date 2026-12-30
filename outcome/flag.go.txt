@@ -193,7 +193,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"business-procedure":                     {},
 	"adoption-plan":                          {"observed": true, "format": true},
 	"graph":                                  {"nodes": true},
-	"run-plan":                               {"input": true, "operation-input": true},
+	"run-plan":                               {"input": true, "operation-input": true, "breakpoint": true},
 	"external-call":                          {"input": true, "path-param": true, "query-param": true},
 	"application-release-compatibility": {"state": true},
 	"database-compatibility": {"state": true},
