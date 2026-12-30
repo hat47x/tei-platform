@@ -915,7 +915,7 @@ PoC #2521が実装した範囲と、まだ実装していない範囲を分け�
 | Query入力と絞り込みの結びつけ | 実装済み（`query input <name> <type>`、`filter ... parameter <name>`、型一致を検査） |
 | 絞り込みの日付初期値 | 実装済み（#6070、PoC採用。`filter ... parameter <name> initial date <日付設定> minus <日数設定>`。`tei target -initial-filter-pattern` で結んだ生成一覧だけが未検索の入力欄に表示。固定の暦日数を引く規則で、前年同日ではない。CLI・JSON `/read`・未結線の画面は補わない） |
 | Query入力のSQL参照検査 | 実装済み（`:name`・`$name`・`@name`の参照を警告） |
-| 一覧の並び順（`sort`） | 実装済み（`sort <attribute> asc`・`desc`、HTMLの並び順表示）。表示の宣言にとどまり、実際の並びは結び付けた問合せのSQLが決める。両者の一致は検査せず、未設定の位置とコード順は宣言できない（[#6057](https://github.com/hat47x/tei-platform/issues/6057)） |
+| 一覧の並び順（`sort`） | 実装済み（`sort <attribute> asc`・`desc`、HTMLの並び順表示）。問合せの並び順を宣言する欄で、今の実装では画面への表示に使う。生成したアプリの実際の並びは結び付けた問合せのSQLが決め、宣言との一致は検査しない。未設定の位置とコード順は宣言できない（[#6057](https://github.com/hat47x/tei-platform/issues/6057)） |
 | 一覧のページ件数（`page-size`） | 実装済み（1..1000、HTMLの件数表示） |
 | 対話からのCommand起動（宣言・契約解決） | 実装済み（`interaction`の`command`、入力・結末・効果の解決。実行は未実装） |
 | Command入力の対話項目への結びつけ | 実装済み（`command { input <name> <attribute> }`、項目の表示名へ解決） |
