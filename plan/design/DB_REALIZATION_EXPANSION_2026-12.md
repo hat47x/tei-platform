@@ -118,6 +118,17 @@ TEIが既存DB資産を再利用するときの境界:
 8. **製品の測定producer `tei db-measure`（実装済み・試験だけ）。** `-expected-rows`（呼び出し側が用意した独立ExpectedのJSON配列）・`-dataset-digest`・`-workload-digest`・`-samples` を受け、宣言されている複数form（native SQL／database function）を同じdataset・workload・Expected・sample数で測り、formごとに`tei.db-realization.measurement/v1`レコードを出力する（旧v0の受口は維持）。各サンプルの実行結果をExpectedと照合し、**違う答えの所要時間は記録しない**。数値の局所比較ではint64に収まらないJSON数値や小数の綴りを保持し、浮動小数点への丸めで異なる値を同一視しない。binary floatは実際に表現された値で比較し、decimalとの近似一致や文字列からの数値推測はしない（意味型に応じた許容誤差・複合値の比較契約は別途検討）。read-only transactionで走り、DSNは`TEI_DB_CALL_PG_DSN`。**どちらのformが速いかは宣言せず、比較の共通基盤だけを作る。旧v0の実DBはCI（head cbc39aac3, run 48260073335）とローカルfixtureの双方でPASS。v1の証拠はそのheadのCIと別に確認する。**
 9. **比較は同一条件のgroupとして表す（実装済み・試験だけ）。** 測定レコードは、target・provider・dataset・workload・independent Expectedの**同じdigest**を持つものだけを一つの比較groupにまとめ、異なる条件を混ぜない。groupは`comparable`（複数formを測った）/`single-form`（代替未測定）/`ambiguous-identity`（同じform・同じcallableを同じ条件で重複測定）を返し、**順位付けや優劣の宣言はしない**。`comparable`は比較の問いが共通という意味で、実行環境の同等性を保証しない。各entryは記録済みhostとproviderVersion（未観測なら省略）を保持し、異なる値・不明値をreasonsで明示する。hostは測定側のホスト名であり、DBインスタンスや負荷・キャッシュ状態の同一性ではない。現行実装版への測定帰属もidentity一致だけでは確定しない。`db-measure`はv1測定レコードに実際に選んだ宣言のfingerprintとContractSignatureを記録する。planは現行宣言との一致・不一致・未照合を各runの`declarationMatch`に投影し、旧v0も履歴として読む。`measured`は従来通りidentityに観測があることを示す。宣言一致はDB内routine本文や依存先の観測版一致ではない。同一identity・同一3 digestの重複拒否は維持する（版の異なる同一条件記録の同時読込みは今は対象外）。v1は二つのSHA-256指紋を必須とし、旧readerはv1を拒否する。
 
+### 6.1 比較してよい条件（未実装。仮の決定、2026-12-31、[#8183](https://github.com/hat47x/tei-platform/issues/8183)）
+
+dataset・workloadのdigestは呼ぶ側の申告で、実際に使った入力とは照合していない。そのため、違う入力で測った2件が`comparable`になる。記録の保存と、比較してよいかの判定を分け、次の形にする。
+
+- 測定レコードに、**実行に渡した型付き入力の指紋**を足す。入力の名前順で作り、ファイルの並びや空白の違いは無視する。NULL・指定なし・空文字・値の違いは区別する。入力の原文は記録しない。
+- 比較groupのキーに、この指紋と`contractSignature`を足す。宣言の指紋は実行形ごとに違うのが普通なので足さない。
+- 指紋がない旧レコードは今までどおり読める。指紋があるレコードとは同じgroupにせず、「入力を照合していない」と理由に出す。
+- 指紋は値の少ない入力だと推測できる。測定レコードは利用者の手元の資料で、公開の成果物に含めない。
+
+新しい台帳・実行機構・順位付けは足さない。意味の違う入力や契約の混同が、今のレコードだけで防げると示せた場合は、この追加をやめる。
+
 ## 7. 保守性
 
 Contractが変わったとき、realizationが**古い契約に対して書かれていた**ことを検出できる必要がある。
