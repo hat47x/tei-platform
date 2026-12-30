@@ -275,7 +275,7 @@ DF-C01〜04は**新たなテスト実行結果ではなく、次の実装・テ�
 | --- | --- | --- |
 | **DG-0** | 非Pluginの`Studio Desktop executable`を正式Target/Subjectとして表現し、選択Catalog→Plan/BuildExecution→ArtifactSetの既存契約とのFit/Gapを固定 | `Subject.Kind=plugin`へ仮IDを割り当てた成功、Subject未解決、誤Targetを拒否。Owner未決なら`unsupported` |
 | **DG-1** | #4634の選択Builder pinを再利用し、N0生成結果→N2入力選択を実行前後で照合。#4587 H0のRole/Path/HEAD/Attempt/Metafileを利用 | 正しいSHAでも別role/path/Attempt、旧TS、Selected B/Actual Aを拒否。変更した入力がConsumerの観測可能な差になるかは別介入DF-C02 |
-| **DG-2** | N2のNode24/lock/esbuild→JSとN3のnested Go/Wails/module/tag/embed→Windows exeを実Builder、選択Artifact、消費したbyteで照合 | 旧JS、別go.sum、Plan外step、別build tag、出力とEmbedが異なる場合は不合格。Toolchain固定を含める範囲は#2831/#1119 Owner判断 |
+| **DG-2** | N2のNode24/lock/esbuild→JSとN3のnested Go/Wails/module/tag/embed→Windows exeを実Builder、選択Artifact、消費したbyteで照合 | 旧JS、別go.sum、Plan外step、別build tag、出力とEmbedが異なる場合は不合格。Go Toolchainの固定は任意で、計画が固定を持ち、実際と違えばビルドの前に止める（[所有者の判断](https://github.com/hat47x/tei-platform/issues/6059#issuecomment-7642487902)）。Node・esbuild・Wailsの固定は未決 |
 | **DG-3** | 生成されたStage1 TEI **実Process image**自身が、Stage2 Studio用Plan解決→Builder実呼出しを行い、Stage2実Artifactを産出 | Stage0 Shell/Pythonが2回Builderを呼ぶだけ、Stage1 imageが別物、Stage2の実Builderが未観測ならL3不成立 |
 | **DG-4** | DG-3で生成した**そのStage2 exe**をWindows WebView2で起動し、同Stageの実Inspector/JS/Bridge受領を独立Expectedで検証 | H0/H1で起動した別exe、旧JS、Server成功だけ、未起動/タイムアウトをStage2 PASSに転用しない |
 
@@ -352,7 +352,7 @@ Focus（一時選択）、Pin（対象への意図）、Activity（作業文脈�
 | **DG0-05** | N0→N2のTSを別role/path/HEAD/Attemptへ差替え | #4587 H0のSelector/Metafile/Roleを再利用し、N2実入力の一致と誤選択拒否を観測。N2が変更内容を消費したかはDF-C02へ |
 | **DG0-06** | N2のNode lock/esbuild依存かN3のnested module/Embed JSを変える | 必須入力を実Observed Closureへ残し、必要な再Buildを省略しない。完全な暗黙依存の不存在はEnforced境界なしに主張しない |
 | **DG0-07** | Stage0外部Launcherが二回ビルドしStage1実TEIを起動しない | Stage2 Artifactのbyte一致や`l2b.claimed=true`ではL3不合格。Stage1 image/argv→Stage2 actual builder呼出しを別検査 |
-| **DG0-08** | 異なるToolchainで同じPlanを生成 | #4648の差分実測を利用し、異Byteを直ちに破損とは断定しない。`namedByPlan=false`ならPin未決として表示し、Seed Trust/Current Qualifiedを自動付与しない |
+| **DG0-08** | 異なるToolchainで同じPlanを生成 | #4648の差分実測を利用し、異Byteを直ちに破損とは断定しない。`namedByPlan=false`なら固定なし（照合なし）として、使ったToolchainを表示し、Seed Trust/Current Qualifiedを自動付与しない |
 
 最初のコード化は**DG0-01〜04（Subject・Builder）**だけで十分。DG0-05〜08はH0/H1、N2/N3、L3と対応する元のIssueへ渡す。機能実装の成功判定を新しい独立LedgerやGateに複製せず、既存#1163 Evidence Packetに固定HEAD/World/Source→実Invoker/Artifact→独立Expected/最初の断線を記録する。
 

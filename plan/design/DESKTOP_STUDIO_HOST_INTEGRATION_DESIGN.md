@@ -591,7 +591,7 @@ Desktopではまず**段階別の選択事実を一覧表示できること**を
 
 [Draft #4648](https://github.com/hat47x/tei-platform/pull/4648)では、Goの駆動役の種と実コンパイルtoolchainを変えても`l2b.claimed=true`になり得て、生成byteはコンパイルに使ったtoolchainへ依存することをLinux/amd64で観測している。このReferenceを**Windows Desktopの同一入力・同一Artifactの保証へ昇格しない**。
 
-Desktop Buildの報告では、観測できたGo実Toolchain版・digest、Node/esbuild/Wails版、module root/replace、Build Tag、生成JSと埋込みbyte、親子Image digest、実Stage1/Stage2 Processを既存Receipt/Evidenceへ分けて結び付ける。Go toolchain digestを正式Build Planの必要入力に採用するか、Seed Trustをどう受理するかは#2831/#1119のOwner判断であり、本節で新Ruleを採用しない。
+Desktop Buildの報告では、観測できたGo実Toolchain版・digest、Node/esbuild/Wails版、module root/replace、Build Tag、生成JSと埋込みbyte、親子Image digest、実Stage1/Stage2 Processを既存Receipt/Evidenceへ分けて結び付ける。Go toolchain digestは、Build Planの任意の入力である（[所有者の判断](https://github.com/hat47x/tei-platform/issues/6059#issuecomment-7642487902)）。Seed Trustをどう受理するかは#2831/#1119のOwner判断であり、本節で新Ruleを採用しない。
 
 ### 12.7 AI協業は実Sourceの再解決後に限定し、AI OFFで同じ基本操作を成立させる
 
