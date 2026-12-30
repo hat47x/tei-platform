@@ -8,7 +8,6 @@ import (
 	"tei/internal/graphview"
 	"tei/internal/modelref"
 	"tei/internal/modelref/diagrambridge"
-	"tei/internal/operations"
 )
 
 // #6961 acceptance 6: `tei commands` names the graph row's closed value sets,
