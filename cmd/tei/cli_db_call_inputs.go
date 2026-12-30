@@ -36,6 +36,11 @@ func convertDBCallInputs(contract database.QueryContract, inputs map[string]any)
 			// completed here.
 			continue
 		}
+		if value == nil {
+			// An explicit null has no value to convert. The realization's
+			// nullable rule accepts or refuses it.
+			continue
+		}
 		convertedValue, err := convertDBCallInputValue(input.Type, value)
 		if err != nil {
 			return nil, fmt.Errorf("input %s (type %s): %w", input.Name, input.Type, err)
