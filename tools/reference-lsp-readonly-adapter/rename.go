@@ -102,12 +102,13 @@ func (s *server) prepareRename(params json.RawMessage) (any, error) {
 	if !ok {
 		return nil, nil
 	}
+	cursor, _ := s.byteOffsetAtPosition(artifact, p.Position.Line, p.Position.Character)
 	for _, reference := range index.References {
 		if reference.Subject != subject || reference.ArtifactPath != rel {
 			continue
 		}
 		start, end := reference.Range.Start.Offset, reference.Range.End.Offset
-		if start < 0 || end < start || end > len(artifact) {
+		if start < 0 || end > len(artifact) || cursor < start || cursor >= end {
 			continue
 		}
 		return map[string]any{
