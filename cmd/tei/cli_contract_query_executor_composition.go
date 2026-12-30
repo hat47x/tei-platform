@@ -34,6 +34,19 @@ func composeContractQueryExecutor(
 			Runner:       runner,
 		}, nil
 	case realization.DBExecutionFormDatabaseFunction:
+		// The call this form builds is PostgreSQL's: named arguments, the
+		// procedure-form refusal and the catalog shape are all PostgreSQL rules
+		// (see BuildDatabaseFunctionSelect). Composing that builder around
+		// another provider's runner would send a statement that provider never
+		// asked for and report whatever the database happened to say, which is
+		// a database error rather than a product answer. Refusing here names the
+		// provider instead.
+		if provider != environment.ProviderPostgres {
+			return nil, fmt.Errorf(
+				"Contract Query executor binding %s selects the database-function form, which this read path composes only for PostgreSQL: the call is built with PostgreSQL's named-argument and procedure rules, so it is refused for provider %q",
+				binding.Identity(), provider,
+			)
+		}
 		return callablequery.Executor{
 			Provider:     provider,
 			Form:         binding.EffectiveForm(),
