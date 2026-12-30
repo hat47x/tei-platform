@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
@@ -449,6 +450,73 @@ func TestReadRowsStatesWhetherItSawEveryRow(t *testing.T) {
 		}
 		if joined = strings.Join(dataset.NotCovered, "\n"); len(dataset.RelationRows) != min(limit, 2) || !strings.Contains(joined, want) {
 			t.Fatalf("relation bound %d: %d row(s), %v", limit, len(dataset.RelationRows), dataset.NotCovered)
+		}
+	}
+
+	// A commit that lands between two tables is in neither of them, bounded or not.
+	for _, statement := range []string{
+		`drop table if exists tei_three_element_pair`,
+		`create table tei_three_element_pair ("orderId" text, amount_cents numeric)`,
+		`insert into tei_three_element_pair values ('o-1', 1)`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), "drop table if exists tei_three_element_pair")
+	})
+	two := mappedModel()
+	lines := two.DataElements[0]
+	lines.ID, lines.Name, lines.Table = "line", "Line", "tei_three_element_pair"
+	two.DataElements = append(two.DataElements, lines)
+	for _, bound := range []int{0, 10} {
+		writer, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The lock holds the reader after the first table until both are written.
+		for _, statement := range []string{
+			`lock table tei_three_element_pair in access exclusive mode`,
+			`insert into tei_three_element_orders values ('o-new', 9)`,
+			`insert into tei_three_element_pair values ('o-new', 9)`,
+		} {
+			if _, err := writer.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
+		}
+		type answer struct {
+			rows int
+			err  error
+		}
+		done := make(chan answer, 1)
+		go func() {
+			dataset, _, err := ReadRows(ctx, db, two, ReadOptions{RowsPerElement: bound})
+			done <- answer{len(dataset.Rows), err}
+		}()
+		for waiting, tries := 0, 0; waiting == 0; tries++ {
+			if tries > 500 {
+				t.Fatal("the reader never waited for the locked table")
+			}
+			if err := db.QueryRowContext(ctx, `select count(*) from pg_locks
+				where not granted and relation = 'tei_three_element_pair'::regclass`).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err := writer.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-done; got.err != nil || got.rows != 4 {
+			t.Errorf("bound %d: %d row(s), %v; want the 4 that existed together before the commit", bound, got.rows, got.err)
+		}
+		for _, statement := range []string{
+			`delete from tei_three_element_orders where "orderId" = 'o-new'`,
+			`delete from tei_three_element_pair where "orderId" = 'o-new'`,
+		} {
+			if _, err := db.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
 		}
 	}
 

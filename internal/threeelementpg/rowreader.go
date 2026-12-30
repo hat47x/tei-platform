@@ -101,17 +101,14 @@ func ReadRows(ctx context.Context, db *sql.DB, model threeelement.ThreeElementMo
 		AuthorityLimits:  limits,
 	}
 
-	// Without a bound the answer compares the rows read with the table's own
-	// count, so both have to come from one snapshot.
-	var source querier = db
-	if options.RowsPerElement == 0 {
-		tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-		if err != nil {
-			return threeelement.GeneratedDataset{}, mapping, fmt.Errorf("%w: %w", ErrTableReadFailed, err)
-		}
-		defer func() { _ = tx.Rollback() }()
-		source = tx
+	// One snapshot for every table and every count. Read apart, a commit in
+	// between gives a set of rows that never existed together, and the checks on
+	// it then report a fault the database does not have.
+	source, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return threeelement.GeneratedDataset{}, mapping, fmt.Errorf("%w: %w", ErrTableReadFailed, err)
 	}
+	defer func() { _ = source.Rollback() }()
 
 	// A bounded read asks for one row past the bound and drops it, so it can say
 	// whether the bound cut the table. It does not say it saw every row: what this
