@@ -1,4 +1,4 @@
-package migration
+package sqlgen
 
 import (
 	"errors"
@@ -18,11 +18,11 @@ func TestCommitRefusalIsReadFromSQLState(t *testing.T) {
 		"57P01": false, // the server closed the connection
 		"08006": false, "XX000": false, "": false,
 	} {
-		if got := refusedAtCommit(fmt.Errorf("commit: %w", stateError(state))); got != want {
+		if got := RefusedAtCommit(fmt.Errorf("commit: %w", stateError(state))); got != want {
 			t.Errorf("SQLSTATE %q: refused=%v, want %v", state, got, want)
 		}
 	}
-	if refusedAtCommit(errors.New("connection reset")) {
+	if RefusedAtCommit(errors.New("connection reset")) {
 		t.Error("an error without a SQLSTATE was read as a rollback")
 	}
 }
