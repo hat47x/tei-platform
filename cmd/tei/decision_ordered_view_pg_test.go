@@ -163,6 +163,11 @@ func TestOrderedDecisionIsAppliedToSerializedRows(t *testing.T) {
 		}
 	}
 	for _, table := range report.Result.DecisionTables {
+		for _, input := range table.Inputs {
+			if input.Name == "band" && input.Item != "" {
+				t.Errorf("%s: band comes from the earlier decision, but the read names item %s", table.Operator, input.Item)
+			}
+		}
 		if table.Operator != "sales.line_charge" {
 			continue
 		}
