@@ -278,9 +278,16 @@ func theApprovalThatAlsoChangesTheDay(t *testing.T, db *sql.DB, cli string) {
 	host := buildGuardWiring(t, root, normalStartTransitionOperation, normalStartTransitionAction, db, nil)
 	server := httptest.NewServer(host.wiring.Handler)
 	t.Cleanup(server.Close)
-	chain := startDetailGuardApp(t, detailGuardBuild{cli: cli}.generate(t, root), detailGuardHost{address: strings.TrimPrefix(server.URL, "http://")})
+	app := detailGuardBuild{cli: cli}.generate(t, root)
+	inFrontOf := func(url string) string {
+		return startDetailGuardApp(t, app, detailGuardHost{address: strings.TrimPrefix(url, "http://")}).appURL
+	}
+	appURL := inFrontOf(server.URL)
 
-	detailGuardExec(t, db, `update public.orders set status = 'draft', row_version = 1, ordered_on = '2026-11-05' where order_id = 1001`)
+	draft := func() {
+		detailGuardExec(t, db, `update public.orders set status = 'draft', row_version = 1, ordered_on = '2026-11-05' where order_id = 1001`)
+	}
+	draft()
 	row := func() (state string) {
 		t.Helper()
 		if err := db.QueryRow(`select status || ' ' || to_char(ordered_on, 'YYYY-MM-DD') || ' v' || row_version from public.orders where order_id = 1001`).Scan(&state); err != nil {
@@ -289,6 +296,7 @@ func theApprovalThatAlsoChangesTheDay(t *testing.T, db *sql.DB, cli string) {
 		return state
 	}
 	type object = map[string]any
+	stated := publishedAnswer(t, root, detailGuardRoute, normalStartTransitionOperation)
 	for _, c := range []struct {
 		name           string
 		change         object
@@ -310,9 +318,46 @@ func theApprovalThatAlsoChangesTheDay(t *testing.T, db *sql.DB, cli string) {
 				delete(body, name)
 			}
 		}
-		code, answer := host.send(t, chain.appURL, body)
+		code, answer := host.send(t, appURL, body)
+		raw, _ := json.Marshal(answer)
+		stated(string(raw))
 		if code != c.status || answer.Code != c.code || answer.Conflict != c.conflict || row() != c.row {
 			t.Errorf("%s: %d %+v, the row holds %q; want %d %s %s, %q", c.name, code, answer, row(), c.status, c.code, c.conflict, c.row)
+		}
+	}
+
+	// The answer cannot say what happened when no Host answers and when the Host
+	// stored the change but its answer was lost; the row differs.
+	lost := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		host.wiring.Handler.ServeHTTP(httptest.NewRecorder(), r)
+		panic(http.ErrAbortHandler)
+	}))
+	t.Cleanup(lost.Close)
+	// A Host of another Workspace revision than the application was generated from.
+	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "another-revision.tei"), []byte("namespace sales\n\ntype AnotherRevision from std.text\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	other := buildGuardWiring(t, root, normalStartTransitionOperation, normalStartTransitionAction, db, nil)
+	changed := httptest.NewServer(other.wiring.Handler)
+	t.Cleanup(changed.Close)
+	for _, c := range []struct {
+		name   string
+		sender guardWiringFixture
+		url    string
+		status int
+		answer string
+		row    string
+	}{
+		{"no Host answers", host, freeLoopbackAddress(t), http.StatusBadGateway, "unknown HOST_OUTCOME_UNKNOWN ", "draft 2026-11-05 v1"},
+		{"another revision", other, changed.URL, http.StatusConflict, "rejected STALE_WORKSPACE_REVISION workspace-revision", "draft 2026-11-05 v1"},
+		{"the answer is lost after the save", host, lost.URL, http.StatusBadGateway, "unknown HOST_OUTCOME_UNKNOWN ", "approved 2026-11-06 v2"},
+	} {
+		draft()
+		code, answer := c.sender.send(t, inFrontOf(c.url), object{"order_id": "1001", "expectedVersion": "1", "ordered_on": "2026-11-06", "expected": object{"ordered_on": "2026-11-05"}})
+		raw, _ := json.Marshal(answer)
+		stated(string(raw))
+		if got := answer.Status + " " + answer.Code + " " + answer.Conflict; code != c.status || got != c.answer || row() != c.row {
+			t.Errorf("%s: %d %s, the row holds %q; want %d %s, %q", c.name, code, got, row(), c.status, c.answer, c.row)
 		}
 	}
 }
@@ -1128,12 +1173,12 @@ func theGeneratedPageShowsADayTheOperationAccepts(t *testing.T) {
 			chain := startDetailGuardApp(t, build.generateOperation(t, root, dayFormOperation),
 				detailGuardHost{address: strings.TrimPrefix(server.URL, "http://")})
 			for _, scene := range []struct{ stored, entered, compared, saved string }{
-				{"2026-11-05", "", "", "2026-11-05"},
-				{"2026-11-05", "2026-11-06", "", "2026-11-06"},
+				{"2026-11-05", "", "", "2026-11-05 v1"},
+				{"2026-11-05", "2026-11-06", "", "2026-11-06 v2"},
 				// An application generated before this form keeps stating the moment.
-				{"2026-11-05", "2026-11-06", "2026-11-05T00:00:00Z", "2026-11-06"},
-				{"10000-01-02", "2026-11-06", "", "2026-11-06"},
-				{"infinity", "2026-11-06", "", "2026-11-06"},
+				{"2026-11-05", "2026-11-06", "2026-11-05T00:00:00Z", "2026-11-06 v2"},
+				{"10000-01-02", "2026-11-06", "", "2026-11-06 v2"},
+				{"infinity", "2026-11-06", "", "2026-11-06 v2"},
 			} {
 				detailGuardExec(t, db, `update public.orders set row_version = 1, ordered_on = '`+scene.stored+`' where order_id = 1001`)
 				page := chain.listPage
@@ -1163,7 +1208,7 @@ func theGeneratedPageShowsADayTheOperationAccepts(t *testing.T) {
 				if err := db.QueryRow(`select to_char(ordered_on, 'YYYY-MM-DD') || ' v' || row_version from public.orders where order_id = 1001`).Scan(&saved); err != nil {
 					t.Fatal(err)
 				}
-				if code != http.StatusOK || saved != scene.saved+" v2" {
+				if code != http.StatusOK || saved != scene.saved {
 					t.Fatalf("stored %s, entered %q: %d %+v, the row holds %s", scene.stored, scene.entered, code, answer, saved)
 				}
 			}

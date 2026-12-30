@@ -77,10 +77,12 @@ type screenOperationRetryProxy struct {
 // screenOperationHostReplyObserver is a transparent hop between the generated
 // app and the Host. It records the actual Host status and operation answer for
 // each POST; the app may conservatively map a Host 5xx to its own 502 unknown.
+// With blankRetry it drops the body of the second answer, as a gateway would.
 type screenOperationHostReplyObserver struct {
-	server *httptest.Server
-	mu     sync.Mutex
-	posts  []screenOperationRetryAttempt
+	server     *httptest.Server
+	blankRetry bool
+	mu         sync.Mutex
+	posts      []screenOperationRetryAttempt
 }
 
 func newScreenOperationHostReplyObserver(t *testing.T, hostURL string) *screenOperationHostReplyObserver {
@@ -100,12 +102,17 @@ func newScreenOperationHostReplyObserver(t *testing.T, hostURL string) *screenOp
 		if err != nil {
 			return err
 		}
+		o.mu.Lock()
+		if o.blankRetry && len(o.posts) == 1 {
+			raw = nil
+			response.ContentLength = 0
+			response.Header.Set("Content-Length", "0")
+		}
 		var answer struct {
 			Status string `json:"status"`
 			Code   string `json:"code"`
 		}
 		_ = json.Unmarshal(raw, &answer)
-		o.mu.Lock()
 		o.posts = append(o.posts, screenOperationRetryAttempt{Status: response.StatusCode, Code: answer.Code, Stage: "host-answer"})
 		o.mu.Unlock()
 		response.Body = io.NopCloser(bytes.NewReader(raw))
@@ -300,6 +307,7 @@ func TestTheGeneratedScreenDoesNotConfirmNoWriteAfterTheBrowserRetriesAPost(t *t
 	cases := []struct {
 		name             string
 		mode             int32
+		blankRetry       bool
 		hostStatus       int
 		hostCode         string
 		browserStatus    int
@@ -316,6 +324,14 @@ func TestTheGeneratedScreenDoesNotConfirmNoWriteAfterTheBrowserRetriesAPost(t *t
 		{
 			name: "temporary-permission-unavailable-on-retry", mode: screenOperationRetryUnavailable,
 			hostStatus: http.StatusServiceUnavailable, hostCode: "TARGET_PERMISSION_UNAVAILABLE",
+			// The Host says it refused the retry before the change. That settles
+			// the retry, not the first attempt, so no write is ruled out.
+			browserStatus: http.StatusServiceUnavailable, browserCode: "TARGET_PERMISSION_UNAVAILABLE",
+			expectedCategory: "known-rejection", expectedWrite: "not-established",
+		},
+		{
+			name: "unexplained-unavailable-on-retry", mode: screenOperationRetryUnavailable, blankRetry: true,
+			hostStatus:    http.StatusServiceUnavailable,
 			browserStatus: http.StatusBadGateway, browserCode: "HOST_OUTCOME_UNKNOWN",
 			expectedCategory: "outcome-unknown", expectedWrite: "unknown",
 		},
@@ -330,6 +346,7 @@ func TestTheGeneratedScreenDoesNotConfirmNoWriteAfterTheBrowserRetriesAPost(t *t
 			root := screenOperationMaterialWorkspace(t)
 			host := startDeclaredHost(t, db, root)
 			hostObserver := newScreenOperationHostReplyObserver(t, host.URL)
+			hostObserver.blankRetry = tc.blankRetry
 			app := startScreenOperationMaterialApp(t, root, hostObserver.URL())
 			proxy := newScreenOperationRetryProxy(t, app, func() {
 				host.CommandAuthorizer.set(tc.mode)
