@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"tei/internal/applicationview"
+	"tei/internal/ir"
+	"tei/internal/semantic"
 )
 
 // Check-input names are the existing input map's spelling for the two
@@ -35,6 +37,35 @@ func IsCheckInputName(name string) bool {
 	return name == ExpectedVersionInput || name == ExpectedVersionAlias ||
 		(strings.HasPrefix(name, ExpectedStateInputPrefix) && len(name) > len(ExpectedStateInputPrefix)) ||
 		(strings.HasPrefix(name, ExpectedNullInputPrefix) && len(name) > len(ExpectedNullInputPrefix))
+}
+
+// EffectReadsCheckInput reports whether a save of this effect compares the
+// precondition a check input states: the version of a Data that declares a
+// version column, or a value of an attribute that Data stores. A run plan has
+// one value map for every step, so this is what keeps the value read for one
+// step's Data away from a step that would refuse it.
+func EffectReadsCheckInput(world ir.World, effect *semantic.DataEffect, name string) bool {
+	if effect == nil || !IsCheckInputName(name) ||
+		(effect.Kind != semantic.DataEffectUpdate && effect.Kind != semantic.DataEffectDelete) {
+		return false
+	}
+	mapping, ok := persistenceMappingFor(world, effect.Data)
+	if !ok {
+		return false
+	}
+	if name == ExpectedVersionInput || name == ExpectedVersionAlias {
+		return mapping.VersionAttribute != ""
+	}
+	attributeName, null := strings.CutPrefix(name, ExpectedNullInputPrefix)
+	if !null {
+		attributeName = strings.TrimPrefix(name, ExpectedStateInputPrefix)
+	}
+	attribute, ok := expectedAttribute(dataAttributes(world, effect.Data), attributeName)
+	if !ok {
+		return false
+	}
+	_, stored := mappedColumnForAttribute(mapping, attribute)
+	return stored
 }
 
 // extractCheckInputs removes the reserved precondition names from the write

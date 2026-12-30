@@ -418,7 +418,7 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 			if !ok {
 				continue
 			}
-			out.Steps[i].InputsNotRead = InputsNotReadByStep(capability, req.Values)
+			out.Steps[i].InputsNotRead = InputsNotReadByStep(req.World, capability, req.Values)
 		}
 	}
 

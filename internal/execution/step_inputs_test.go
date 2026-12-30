@@ -1,10 +1,13 @@
 package execution_test
 
 import (
+	"maps"
+	"slices"
 	"testing"
 
 	"tei/internal/application"
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/execution"
 	"tei/internal/ir"
 	"tei/internal/semantic"
@@ -159,6 +162,12 @@ func TestTheRequestCarriesOnlyDeclaredInputs(t *testing.T) {
 // before the Command boundary can move them to Request.ExpectedState/Version.
 func TestTheRequestCarriesReservedCheckInputs(t *testing.T) {
 	world := inputFilterWorld()
+	world.Semantics[0].Capabilities[0].Effect = &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: "sales.order"}
+	world.Semantics[0].Data = []semantic.Data{{ID: "sales.order", Attributes: []semantic.Attribute{{ID: "sales.order.status"}, {ID: "sales.order.version"}}}}
+	world.Persistence = []persistence.Mapping{{
+		SemanticData: "sales.order", VersionAttribute: "sales.order.version",
+		Columns: []persistence.ColumnMapping{{Attribute: "sales.order.status", Column: "status"}, {Attribute: "sales.order.version", Column: "version"}},
+	}}
 	world.Applications = append(world.Applications, applicationWithInputPatterns())
 	commands := execution.NewPlanCommands(world, "app")
 	request, err := commands.Request("sales.close", map[string]string{
@@ -184,5 +193,67 @@ func TestTheRequestCarriesReservedCheckInputs(t *testing.T) {
 	}
 	if undeclared := execution.UndeclaredOperationInputs(world, onlyClose, map[string]string{"recipient": "R-1"}); len(undeclared) != 1 || undeclared[0] != "recipient" {
 		t.Fatalf("undeclared=%v, want only the ordinary undeclared value recipient", undeclared)
+	}
+}
+
+// One value map serves every step, but a create refuses any read value and an
+// update refuses one of another Data. Each step gets only what its own effect
+// compares; a name no step compares is still refused before the first step.
+func TestEachStepGetsOnlyTheReadValuesItsEffectCompares(t *testing.T) {
+	data := func(id core.CanonicalID) (semantic.Data, persistence.Mapping) {
+		status := id + ".status"
+		return semantic.Data{ID: id, Attributes: []semantic.Attribute{{ID: status}}},
+			persistence.Mapping{SemanticData: id, Columns: []persistence.ColumnMapping{{Attribute: status, Column: "status"}}}
+	}
+	order, orderMapping := data("sales.order")
+	stock, stockMapping := data("sales.stock")
+	log, logMapping := data("sales.log")
+	stockMapping.VersionAttribute = "sales.stock.status"
+	capability := func(id, target core.CanonicalID, kind semantic.DataEffectKind) semantic.Capability {
+		return semantic.Capability{ID: id, Effect: &semantic.DataEffect{Kind: kind, Data: target}}
+	}
+	world := ir.World{
+		Semantics: []semantic.Namespace{{ID: "sales", Data: []semantic.Data{order, stock, log}, Capabilities: []semantic.Capability{
+			capability("sales.add_log", "sales.log", semantic.DataEffectCreate),
+			capability("sales.close", "sales.order", semantic.DataEffectUpdate),
+			capability("sales.count", "sales.stock", semantic.DataEffectUpdate),
+			{ID: "sales.look"},
+		}}},
+		Persistence: []persistence.Mapping{orderMapping, stockMapping, logMapping},
+	}
+	app := application.Application{ID: "app"}
+	plan := semantic.RunPlan{ID: "sales.mixed", Autonomy: "attended"}
+	for _, item := range world.Semantics[0].Capabilities {
+		app.Patterns = append(app.Patterns, application.Pattern{ID: "app." + item.ID, Kind: application.PatternCommand, Capability: item.ID})
+		plan.Operations = append(plan.Operations, item.ID)
+	}
+	world.Applications = []application.Application{app}
+	values := map[string]string{
+		"expected:sales.order.status":      "open",
+		"expected_null:sales.stock.status": "",
+		"expected_version":                 "3",
+		"expected:status":                  "open",
+	}
+	commands := execution.NewPlanCommands(world, "app")
+	for operation, want := range map[core.CanonicalID][]string{
+		"sales.add_log": nil,
+		"sales.close":   {"expected:sales.order.status", "expected:status"},
+		"sales.count":   {"expected:status", "expected_null:sales.stock.status", "expected_version"},
+		"sales.look":    nil,
+	} {
+		request, err := commands.Request(operation, values)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Sorted(maps.Keys(request.Inputs)); !slices.Equal(got, want) {
+			t.Errorf("%s gets %v, want %v", operation, got, want)
+		}
+	}
+	if got := execution.UndeclaredOperationInputs(world, plan, values); len(got) != 0 {
+		t.Errorf("a name some step compares was refused: %v", got)
+	}
+	values["expected:sales.order.stauts"] = "open"
+	if got := execution.UndeclaredOperationInputs(world, plan, values); !slices.Equal(got, []string{"expected:sales.order.stauts"}) {
+		t.Errorf("undeclared=%v, want the misspelt read value", got)
 	}
 }

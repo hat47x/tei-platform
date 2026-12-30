@@ -70,7 +70,7 @@ func (p PlanCommands) Request(operation core.CanonicalID, values map[string]stri
 		// it ignores without a word. Filtering here makes "this step read
 		// this value" a fact rather than a guess; the names left out are
 		// reported by the preflight answer instead.
-		Inputs: declaredInputs(p.capability(operation), values),
+		Inputs: declaredInputs(p.world, p.capability(operation), values),
 	}, nil
 }
 
