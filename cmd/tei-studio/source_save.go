@@ -490,7 +490,9 @@ func reloadSaved(workspaceID, root, dataID, attributeID string, required bool) (
 	if err != nil {
 		return SavedSource{}, lookupFirst(codeReloadDisagrees, "the saved Workspace cannot be indexed")
 	}
-	refs := idx.ReferencesFor(sourceindex.Subject{Kind: "semantic-data", ID: dataID})
+	refs := slices.DeleteFunc(idx.ReferencesFor(sourceindex.Subject{Kind: "semantic-data", ID: dataID}), func(ref sourceindex.Reference) bool {
+		return ref.Role == sourceindex.RoleUsage
+	})
 	if len(refs) != 1 || refs[0].Role != sourceindex.RoleDefinition {
 		return SavedSource{}, lookupFirst(codeReloadDisagrees, "the saved Data has no unique definition")
 	}
