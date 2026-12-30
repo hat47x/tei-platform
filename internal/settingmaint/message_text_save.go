@@ -40,7 +40,7 @@ type MessageTextSaveResult struct {
 //
 // The flow is one call so a save that breaks a rule never reaches the store:
 // the judgment is what performs the write. A store error is a technical
-// failure, not a refusal — nothing was stored.
+// failure, not a refusal, and does not say whether the text was stored.
 func SaveMessageText(tables []messagedecl.Table, store MessageTextStore, sheet core.CanonicalID, message core.CanonicalID, language string, text string) (MessageTextSaveResult, error) {
 	refusal, err := JudgeMessageText(tables, sheet, message, language, text)
 	if err != nil {

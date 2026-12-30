@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -199,5 +200,75 @@ func TestMessageTextScreenWithoutAStoreIsReadOnly(t *testing.T) {
 	}
 	if strings.Contains(recorder.Body.String(), "<form") {
 		t.Fatal("the read-only surface rendered a form")
+	}
+}
+
+// failingMessageScreenStore is the in-memory store with a read or a save that
+// fails after the store may already have acted.
+type failingMessageScreenStore struct {
+	*messageScreenStore
+	readFails, saveFails bool
+}
+
+func (m failingMessageScreenStore) LookupText(sheet, message core.CanonicalID, language string) (string, bool, error) {
+	if m.readFails {
+		return "", false, errors.New("secret-dsn")
+	}
+	return m.messageScreenStore.LookupText(sheet, message, language)
+}
+
+func (m failingMessageScreenStore) SaveText(sheet, message core.CanonicalID, language string, text string) error {
+	if err := m.messageScreenStore.SaveText(sheet, message, language, text); err != nil || !m.saveFails {
+		return err
+	}
+	return errors.New("secret-dsn")
+}
+
+// A text that could not be read is not replaced by the design's text in an
+// editable field, and a save whose answer is an error is not called unsaved.
+func TestMessageTextScreenKeepsUnreadAndUnknownApart(t *testing.T) {
+	save := url.Values{
+		"sheet":    {"sales.messages"},
+		"message":  {"sales.out_of_stock"},
+		"language": {"ja"},
+		"text":     {"在庫が{shortage}個しか足りませんでした"},
+		"action":   {"save"},
+	}
+	for _, tc := range []struct {
+		name                 string
+		readFails, saveFails bool
+		method               string
+		status, saves        int
+		want                 string
+		editable             bool
+	}{
+		{"unsaved", false, false, http.MethodGet, http.StatusOK, 0, "設計の本文", true},
+		{"read-failed", true, false, http.MethodGet, http.StatusServiceUnavailable, 0, "現在の本文を読み取れませんでした", false},
+		{"saved-then-read-failed", true, false, http.MethodPost, http.StatusOK, 1, "保存しました", false},
+		{"save-error", false, true, http.MethodPost, http.StatusInternalServerError, 1, "保存の結果を確認できませんでした", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := failingMessageScreenStore{
+				messageScreenStore: &messageScreenStore{texts: map[string]string{}, approved: map[string]bool{}},
+				readFails:          tc.readFails,
+				saveFails:          tc.saveFails,
+			}
+			server := &webTargetServer{}
+			withMessageDeclarations(messageScreenTables())(server)
+			withDelegatedTextStore(store)(server)
+			withMessageTextStore(store)(server)
+			request := httptest.NewRequest(tc.method,
+				"/messages/maintenance?sheet=sales.messages&message=sales.out_of_stock", strings.NewReader(save.Encode()))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			recorder := httptest.NewRecorder()
+			server.handleMessageTextMaintenance(recorder, request)
+			body := recorder.Body.String()
+			if recorder.Code != tc.status || store.saves != tc.saves || !strings.Contains(body, tc.want) {
+				t.Fatalf("status=%d saves=%d body=%s", recorder.Code, store.saves, body)
+			}
+			if strings.Contains(body, "<textarea") != tc.editable || strings.Contains(body, "secret-dsn") {
+				t.Fatalf("body=%s", body)
+			}
+		})
 	}
 }
