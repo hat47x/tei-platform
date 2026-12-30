@@ -61,6 +61,7 @@ func TestWorkflowReceiptsAreMatchedAsExactSets(t *testing.T) {
 		pass           bool
 	}{
 		{name: "expected set", pass: true},
+		{name: "NUL byte elsewhere in the log", old: "--- PASS", new: "x\x00y\n    --- PASS", pass: true},
 		{name: "near name only", old: "sales.order_line", new: "salesXorder_line"},
 		{name: "stage repeated", old: "/after/1003)", new: "/before/1003)"},
 		{name: "entrance repeated", old: "/documented-step-5-go-run/published-go-run-order-1002", new: "/selected-order-1002"},
