@@ -23,6 +23,7 @@ import (
 func withDeclaredCreatePage(
 	host http.Handler, world ir.World, create operations.DeclaredCreate,
 	verifySession func(*http.Request) (webcomposition.Principal, error), csrf webcomposition.CSRFConfig,
+	reads referenceReads,
 ) (http.Handler, error) {
 	view, err := applicationview.Build(world, create.Application, create.Pattern)
 	if err != nil {
@@ -43,14 +44,20 @@ func withDeclaredCreatePage(
 		}
 	}
 	fills := map[core.CanonicalID]applicationview.Fill{}
+	var lookups []pageLookup
 	for i, item := range view.Items {
 		if zone := applicationview.MomentZone(world, create.Application, item.Type); zone != "" {
 			// shortcut: this control cannot tell the two passes of a repeated hour apart, so such a time is refused; offer an offset when a declared zone needs it.
 			view.Items[i].Input, view.Items[i].Label = "datetime-local", item.Label+"（"+zone+"）"
 		}
 		if item.Lookup != nil {
-			// shortcut: the plain entry page cannot pick a referenced row; read the row as `tei view -environment` does when a create needs one.
-			return nil, fmt.Errorf("the entry page of %s cannot fill its reference item %s yet", create.Operation, item.Attribute)
+			lookup, err := reads.pageLookup(world, view, item.Lookup.Pattern)
+			if err != nil {
+				return nil, fmt.Errorf("the entry page of %s cannot fill its reference item %s: %w", create.Operation, item.Attribute, err)
+			}
+			if !slices.ContainsFunc(lookups, func(l pageLookup) bool { return l.Pattern == lookup.Pattern }) {
+				lookups = append(lookups, lookup)
+			}
 		}
 		if !taken[item.Attribute] {
 			return nil, fmt.Errorf("the entry page of %s shows %s, which the create does not take", create.Operation, item.Attribute)
@@ -75,6 +82,10 @@ func withDeclaredCreatePage(
 	if err != nil {
 		return nil, err
 	}
+	lookupScript, err := json.Marshal(lookups)
+	if err != nil {
+		return nil, err
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			host.ServeHTTP(w, r)
@@ -83,6 +94,10 @@ func withDeclaredCreatePage(
 		principal, err := verifySession(r)
 		if err != nil {
 			http.Error(w, "authentication required", http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Query().Has("lookup") {
+			reads.serve(w, r, principal, world, view, lookups)
 			return
 		}
 		issued, err := issuer.Issue(principal)
@@ -94,7 +109,7 @@ func withDeclaredCreatePage(
 		http.SetCookie(w, issued.Cookie)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = fmt.Fprintf(w, "%s<script>const csrfToken=%s;%s</script></body>%s", head, token, declaredCreateScript, tail)
+		_, _ = fmt.Fprintf(w, "%s<script>const csrfToken=%s,lookups=%s;%s%s</script></body>%s", head, token, lookupScript, declaredCreateScript, declaredLookupScript, tail)
 	}), nil
 }
 
