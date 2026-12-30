@@ -152,10 +152,10 @@ plugin tei.memo.store v1.0.0 {
 | --- | --- | --- |
 | （足さない） | **`ok: true`** | **`tei.memo.store` 1件** |
 | `requires capability database-provider database.memo`（**自分が提供する能力を自分が要求**） | **`ok: true`** | **`tei.memo.store` 1件** |
-| `requires capability editor-intelligence editor.absent`（**誰も提供しない**） | **`ok: false`・`PLUGIN_RESOLVE_FAILED`** | **空** |
+| `requires capability editor-intelligence editor.absent`（**誰も提供しない**） | **`ok: false`・`WORKSPACE_VALIDATION_FAILED`**（中に `PLUGIN_RESOLUTION_FAILED`） | **空** |
 | `requires capability optional editor-intelligence editor.absent`（**optional で誰も提供しない**） | **`ok: true`** | **`tei.memo.store` 1件** |
 
-**`validate` は4つの場合すべて `ok` です** — **能力要求の構文はここで受理されます。** **解決を止めるかどうかを決めるのは Resolver です。**
+**`validate` も同じ答えです。** 誰も提供しない必須の要求だけを `PLUGIN_RESOLUTION_FAILED` で拒否し、ほかの3つは `ok` です。
 
 **「自分が提供する能力を自分が要求する」場合、解決は続きます** — **要求を満たす実装は自分自身であり、`plugins[]` は1件のままです。** **そして誰も提供しない必須の要求は解決全体を止めますが、`optional` を付けると「それなしで動く」という宣言になり、解決は続きます。**
 ## 8. プラグインのパッケージを、自分の手で書き出して確かめる
