@@ -150,11 +150,18 @@ func xlsxSheet(document Document) (string, []int, []int) {
 		add(4, line)
 	}
 
+	// Streaming spreadsheet readers can use the dimension as their read bounds.
+	maxColumns := 1
+	for _, row := range rows {
+		if len(row.cells) > maxColumns {
+			maxColumns = len(row.cells)
+		}
+	}
 	var out strings.Builder
 	out.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
 	out.WriteString(`<worksheet xmlns="` + xlsxMainNS + `" xmlns:r="` + xlsxRelNS + `">`)
 	out.WriteString(`<sheetPr/>`)
-	out.WriteString(`<dimension ref="A1:B` + strconv.Itoa(len(rows)) + `"/>`)
+	out.WriteString(`<dimension ref="A1:` + columnName(maxColumns) + strconv.Itoa(len(rows)) + `"/>`)
 	out.WriteString(`<sheetViews><sheetView workbookViewId="0"/></sheetViews>`)
 	out.WriteString(`<sheetFormatPr defaultRowHeight="15"/>`)
 	out.WriteString(`<cols><col min="1" max="1" width="24" customWidth="1"/><col min="2" max="2" width="72" customWidth="1"/></cols>`)
