@@ -85,6 +85,26 @@ func TestOperationAPIStaysNotDerivedWithoutABinding(t *testing.T) {
 	}
 }
 
+// Two declared routes leave the transport not derived too, so the reason must
+// not say that none is declared.
+func TestOperationAPIReasonHoldsWhenTwoRoutesAreDeclared(t *testing.T) {
+	world := u13OperationWorld()
+	command := &world.Applications[0].Patterns[0].Interaction.Commands[0]
+	second := command.Bindings[0]
+	second.Route = "/other"
+	command.Bindings = append(command.Bindings, second)
+	api, err := BuildOperationAPI(world, "app", "app.create.sales.customer")
+	if err != nil {
+		t.Fatalf("BuildOperationAPI: %v", err)
+	}
+	if api.XTeiTransport.Binding != "not-derived" || len(api.Paths) != 0 {
+		t.Fatalf("one of two routes was chosen: %#v %#v", api.XTeiTransport, api.Paths)
+	}
+	if !strings.HasPrefix(api.XTeiTransport.Reason, "no single route is declared") {
+		t.Fatalf("reason=%q", api.XTeiTransport.Reason)
+	}
+}
+
 func TestOperationAPISecurityStaysNotDerivedWithoutASecret(t *testing.T) {
 	world := u13OperationWorld()
 	world.Applications[0].Patterns[0].Interaction.Commands[0].Bindings[0].SecretRef = ""

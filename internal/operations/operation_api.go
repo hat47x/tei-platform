@@ -344,7 +344,7 @@ func apiForContract(world ir.World, applicationID core.CanonicalID, contract Ope
 		},
 		XTeiTransport: APITransport{
 			Binding:  OperationAPITransportBindingNotDerived,
-			Reason:   "the contract declares no route, verb, media type or security scheme, so none is derived; a path invented from the operation kind would be read as a deployed endpoint",
+			Reason:   "no single route is declared for this operation, so no route, verb, media type or security scheme is derived; a path invented from the operation kind would be read as a deployed endpoint",
 			Security: OperationAPITransportBindingNotDerived,
 		},
 		AuthorityLimits: OperationAPIAuthorityLimits(),

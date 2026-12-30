@@ -257,7 +257,7 @@
   },
   "x-tei-transport": {
     "binding": "not-derived",
-    "reason": "the contract declares no route, verb, media type or security scheme, so none is derived; a path invented from the operation kind would be read as a deployed endpoint",
+    "reason": "no single route is declared for this operation, so no route, verb, media type or security scheme is derived; a path invented from the operation kind would be read as a deployed endpoint",
     "security": "not-derived"
   },
   "unresolved": [
