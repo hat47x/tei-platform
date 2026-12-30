@@ -169,7 +169,7 @@ func TestDecisionTableAnalysisProvesAGapAboveTheWrittenRegion(t *testing.T) {
 // A hole between two rows is a gap, and the witness is a number inside the
 // hole: [0, 10000) followed by [10001, +inf) leaves 10000 and everything
 // strictly between 10000 and 10001 uncovered. The expected witness is the
-// midpoint 10000.5, written 20001/2.
+// midpoint 10000.5, written the way `tei decide` reads a number.
 func TestDecisionTableAnalysisProvesAHoleBetweenTwoRows(t *testing.T) {
 	markdown := "# discount decision\n\n" + `<!-- tei: decision of sales.rate_for_amount unique -->
 | purchase_amount | answer |
@@ -191,7 +191,7 @@ func TestDecisionTableAnalysisProvesAHoleBetweenTwoRows(t *testing.T) {
 	if len(gaps) != 1 {
 		t.Fatalf("gaps = %d, want the one hole between 10000 and 10001", len(gaps))
 	}
-	if got, want := gaps[0].Witness[0].Value, "20001/2"; got != want {
+	if got, want := gaps[0].Witness[0].Value, "10000.5"; got != want {
 		t.Fatalf("witness amount = %q, want the midpoint of the hole %q", got, want)
 	}
 }
