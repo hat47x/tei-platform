@@ -680,11 +680,11 @@ func TestPluginPlanReadsTheSelectedVersionsDependencies(t *testing.T) {
 }
 
 // Stopping a plugin also drops the dependencies only it brought in. When one of
-// them provided a required capability, the plan says the rest cannot resolve.
+// them provided a required capability, the plan names the plugin that loses it.
 func TestPluginPlanReportsAProviderThatLeavesWithTheTarget(t *testing.T) {
 	builtin := plugin.Runtime{Kind: plugin.RuntimeBuiltin}
 	lib := plugin.Definition{ID: pcid(t, "lib"), Version: "1.0.0", Runtime: builtin, Provides: []plugin.Capability{pdbProvider(t, "database.x", environment.ProviderPostgres)}}
-	app := plugin.Definition{ID: pcid(t, "app"), Version: "1.0.0", Runtime: builtin, Requires: []plugin.Requirement{{Plugin: lib.ID, CompatibleMajor: 1}}}
+	app := plugin.Definition{ID: pcid(t, "app"), Version: "1.0.0", Runtime: plugin.Runtime{Kind: plugin.RuntimeProcess}, Requires: []plugin.Requirement{{Plugin: lib.ID, CompatibleMajor: 1}}}
 	user := plugin.Definition{ID: pcid(t, "user"), Version: "1.0.0", Runtime: builtin, RequiresCapabilities: []plugin.CapabilityRequirement{{Kind: plugin.CapabilityDatabaseProvider, ID: pcid(t, "database.x")}}}
 	bundle := plugin.Bundle{ID: pcid(t, "suite"), Version: "1.0.0", Plugins: []plugin.Requirement{{Plugin: app.ID, CompatibleMajor: 1}, {Plugin: user.ID, CompatibleMajor: 1}}}
 	bundled := penv(t, "development")
@@ -693,10 +693,12 @@ func TestPluginPlanReportsAProviderThatLeavesWithTheTarget(t *testing.T) {
 		name string
 		env  environment.Environment
 		want bool
+		// The dependency stays only when the environment selects it another way.
+		unchanged, restart string
 	}{
-		{"brought in by the target alone", penv(t, "development", "app", "user"), true},
-		{"brought in through a bundle", bundled, true},
-		{"also selected directly", penv(t, "development", "app", "user", "lib"), false},
+		{"brought in by the target alone", penv(t, "development", "app", "user"), true, "user", "lib"},
+		{"brought in through a bundle", bundled, true, "user", "lib"},
+		{"also selected directly", penv(t, "development", "app", "user", "lib"), false, "lib,user", ""},
 	} {
 		plan, err := PluginPlan(PluginPlanInput{
 			Plugins: []plugin.Definition{lib, app, user}, Bundles: []plugin.Bundle{bundle},
@@ -708,7 +710,8 @@ func TestPluginPlanReportsAProviderThatLeavesWithTheTarget(t *testing.T) {
 		}
 		reported := len(plan.Reasons) == 1 && strings.Contains(plan.Reasons[0].Message, "user requires capability") &&
 			strings.Contains(plan.Reasons[0].Message, "lib") && plan.ConfirmationRequired
-		if strings.Join(plan.Candidates, ",") != "app" || reported != tc.want || (!tc.want && len(plan.Reasons) != 0) {
+		if strings.Join(plan.Candidates, ",") != "app" || reported != tc.want || (!tc.want && len(plan.Reasons) != 0) ||
+			strings.Join(plan.Unchanged, ",") != tc.unchanged || strings.Join(plan.RestartRequired, ",") != tc.restart {
 			t.Fatalf("%s: %+v", tc.name, plan)
 		}
 	}
@@ -727,7 +730,7 @@ func TestPluginPlanReadsASelectionRefusedForACapability(t *testing.T) {
 	target := plugin.Definition{ID: pcid(t, "target"), Version: "1.0.0", Runtime: builtin}
 	mid := plugin.Definition{ID: pcid(t, "mid"), Version: "1.0.0", Runtime: builtin, Requires: on("target")}
 	r1 := plugin.Definition{ID: pcid(t, "r"), Version: "1.0.0", Runtime: builtin}
-	r2 := plugin.Definition{ID: pcid(t, "r"), Version: "2.0.0", Runtime: builtin}
+	r2 := plugin.Definition{ID: pcid(t, "r"), Version: "2.0.0", Runtime: plugin.Runtime{Kind: plugin.RuntimeProcess}}
 	r1OnMid, r2OnTarget := r1, r2
 	r1OnMid.Requires, r2OnTarget.Requires = on("mid"), on("target")
 	lib := plugin.Definition{ID: pcid(t, "lib"), Version: "1.0.0", Runtime: builtin, Provides: []plugin.Capability{pdbProvider(t, "database.x", environment.ProviderPostgres)}}
@@ -740,11 +743,12 @@ func TestPluginPlanReadsASelectionRefusedForACapability(t *testing.T) {
 		stop       plugin.Definition
 		candidates string
 		code       string
+		subject    string
 		confirm    bool
 	}{
-		{"only another version needs the target", []plugin.Definition{target, r1, r2OnTarget, broken}, []string{"r", "broken"}, target, "", PlanReasonEnvNotSelected, false},
-		{"the selected version needs it through another", []plugin.Definition{target, mid, r1OnMid, r2, broken}, []string{"r", "target", "broken"}, target, "mid,r,target", PlanReasonDependentMustBeStopped, true},
-		{"the provider leaves with the target", []plugin.Definition{lib, app, user, broken}, []string{"app", "user", "broken"}, app, "app", PlanReasonVersionUnsupported, true},
+		{"only another version needs the target", []plugin.Definition{target, r1, r2OnTarget, broken}, []string{"r", "broken"}, target, "", PlanReasonEnvNotSelected, "target", false},
+		{"the selected version needs it through another", []plugin.Definition{target, mid, r1OnMid, r2, broken}, []string{"r", "target", "broken"}, target, "mid,r,target", PlanReasonDependentMustBeStopped, "r", true},
+		{"the provider leaves with the target", []plugin.Definition{lib, app, user, broken}, []string{"app", "user", "broken"}, app, "app", PlanReasonDependencyUnresolved, "user", true},
 	} {
 		plan, err := PluginPlan(PluginPlanInput{
 			Plugins: tc.plugins, Environments: []environment.Environment{penv(t, "development", tc.rows...)},
@@ -753,10 +757,20 @@ func TestPluginPlanReadsASelectionRefusedForACapability(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		named := slices.ContainsFunc(plan.Reasons, func(reason PlanReason) bool { return reason.Code == tc.code })
+		named := slices.ContainsFunc(plan.Reasons, func(reason PlanReason) bool { return reason.Code == tc.code && reason.Subject == tc.subject })
 		if strings.Join(plan.Candidates, ",") != tc.candidates || !named || plan.ConfirmationRequired != tc.confirm {
 			t.Fatalf("%s: %+v", tc.name, plan)
 		}
+	}
+	// The version that is not selected is builtin; the selected one is not.
+	major2 := penv(t, "development", "broken")
+	major2.Plugins = append(major2.Plugins, environment.ExtensionRequirement{ID: r2.ID, CompatibleMajor: 2})
+	plan, err := PluginPlan(PluginPlanInput{
+		Plugins: []plugin.Definition{r1, r2, broken}, Environments: []environment.Environment{major2},
+		Environment: pcid(t, "development"), Action: PlanActionDisable, Plugin: r2.ID,
+	})
+	if err != nil || strings.Join(plan.Candidates, ",") != "r" || len(plan.RestartRequired) != 0 {
+		t.Fatalf("restart must follow the selected version: %+v %v", plan, err)
 	}
 }
 
