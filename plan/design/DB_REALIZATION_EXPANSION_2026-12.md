@@ -89,7 +89,7 @@ realizationがContractに接続されるとき、次の項目を**明示宣言**
 1. 同じraw列名を持つ二つのresult mappingの片方を「近い方」として選ぶ。
 2. callable realizationの`fn(a,b)`を書いて引数順を宣言だと思う。
 3. `SELECT *`の列順とattribute宣言順が一致しているとみなす。
-4. Contractのinputにnullableを足した後、mappingのnullableを更新せずに「検証が通った」と読む（→§7のdriftで検出）。
+4. Contractのinputに`optional`を足した後、SQLやbodyがNULLを扱うかを確かめずに「検証が通った」と読む（mappingのnullableは読込み時にContractから写されるので、検証では分からない。`contract-revision`を宣言していれば→§7のdriftで検出）。
 5. procedureが内部で`WHERE`を足しているのに、宣言の結果行数を全件と表示する。
 6. 同じtarget+providerに二つのrealizationがあり、片方を「新しい方」として自動選択する（→`ambiguous`）。
 
