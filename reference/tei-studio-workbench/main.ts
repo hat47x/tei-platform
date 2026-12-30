@@ -173,6 +173,12 @@ function showAccepted(result: RequiredCellAcceptance) {
     `保存しました：${saved.sourcePath}（${saved.attributeId} required=${saved.required}）。` +
     `再読込したSourceの指紋 ${saved.sourceFingerprint}、Snapshot ${saved.snapshotFingerprint}。${unrecorded}`, "saved");
 }
+// The saved World changed; every projection of the old one is stale. Another
+// Workspace chosen meanwhile is left as it is.
+async function reloadAfterSave(workspaceID: string) {
+  if (workspace.value === workspaceID) await loadWorkspace();
+  else syncAcceptButton();
+}
 async function acceptRequired() {
   const reviewed = reviewedChange;
   if (!reviewed || !saveClient || unknownAccept || acceptInFlight) return;
@@ -186,10 +192,7 @@ async function acceptRequired() {
   if (reviewedChange === reviewed) reviewedChange = null;
   if (reply.ok && reply.value?.state === "accepted" && reply.value.saved) {
     showAccepted(reply.value);
-    // The World changed; every projection of the old one is stale. Another
-    // Workspace chosen meanwhile is left as it is.
-    if (workspace.value === workspaceId) await loadWorkspace();
-    else syncAcceptButton();
+    await reloadAfterSave(workspaceId);
     return;
   }
   if (reply.failure?.effectUnknown || reply.failure?.retryable === "lookup_first") {
@@ -213,7 +216,7 @@ async function lookupRequired() {
     unknownAccept = null;
     element("lookup-required").hidden = true;
     showAccepted(reply.value);
-    await loadWorkspace();
+    await reloadAfterSave(pending.workspaceID);
     return;
   }
   unknownAccept = null;

@@ -19675,6 +19675,10 @@ function showAccepted(result) {
     "saved"
   );
 }
+async function reloadAfterSave(workspaceID) {
+  if (workspace.value === workspaceID) await loadWorkspace();
+  else syncAcceptButton();
+}
 async function acceptRequired() {
   const reviewed = reviewedChange;
   if (!reviewed || !saveClient || unknownAccept || acceptInFlight) return;
@@ -19687,8 +19691,7 @@ async function acceptRequired() {
   if (reviewedChange === reviewed) reviewedChange = null;
   if (reply.ok && reply.value?.state === "accepted" && reply.value.saved) {
     showAccepted(reply.value);
-    if (workspace.value === workspaceId) await loadWorkspace();
-    else syncAcceptButton();
+    await reloadAfterSave(workspaceId);
     return;
   }
   if (reply.failure?.effectUnknown || reply.failure?.retryable === "lookup_first") {
@@ -19711,7 +19714,7 @@ async function lookupRequired() {
     unknownAccept = null;
     element("lookup-required").hidden = true;
     showAccepted(reply.value);
-    await loadWorkspace();
+    await reloadAfterSave(pending.workspaceID);
     return;
   }
   unknownAccept = null;
