@@ -38,7 +38,7 @@ func TestProbeCollisions(t *testing.T) {
 		t.Logf("PROBE load error: %v", err)
 		return
 	}
-	t.Logf("PROBE loaded tables=%d issues=%v", len(result.DecisionTables), result.Issues)
+	t.Logf("PROBE loaded tables=%d", len(result.DecisionTables))
 	for _, table := range result.DecisionTables {
 		_, err := decisiongen.Generate(table, "rules")
 		t.Logf("PROBE verdict=%+v generate=%v", workspace.DecisionCodegenVerdictFor(table), err)
