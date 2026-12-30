@@ -236,6 +236,8 @@ Relation `sales.order.lines`はsource `sales.order`、target `sales.order_line`�
 
 `header-detail`はWebのHeader Form + GridというUI layoutを意味しません。
 
+**明細の合計**は、明細と同じ時点であることを業務が必要とするとき、読んだ明細の行から計算するか、同じ読取りの取引の中で問い合わせます。別の取引で集計を問い合わせると、同じ紙に合わない明細と合計が並びます。件数の上限などで一部だけ読んだ行の和は、合計と表示しません（[#5830](https://github.com/hat47x/tei-platform/issues/5830)の2026-12-12の判断。合計の計算は未実装）。
+
 ## `OrderLine`をPatternとは独立して追加した理由
 
 `header-detail`の実証では、新しい業務Semanticが必要でした。
