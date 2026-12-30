@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"tei/internal/operations"
@@ -107,7 +108,9 @@ func bindAuthoringData(root, dataID string, contractRaw []byte) ([]byte, *author
 	if dataCount != 1 {
 		return nil, nil, fmt.Errorf("authoring Data %q must resolve to exactly one canonical definition; found %d", dataID, dataCount)
 	}
-	refs := index.ReferencesFor(sourceindex.Subject{Kind: "semantic-data", ID: dataID})
+	refs := slices.DeleteFunc(index.ReferencesFor(sourceindex.Subject{Kind: "semantic-data", ID: dataID}), func(ref sourceindex.Reference) bool {
+		return ref.Role == sourceindex.RoleUsage
+	})
 	if len(refs) != 1 || refs[0].Role != sourceindex.RoleDefinition ||
 		!strings.HasSuffix(refs[0].ArtifactPath, ".tei.md") {
 		return nil, nil, fmt.Errorf("authoring Data %q needs one indexed tei.authoring/v1 Markdown definition", dataID)
@@ -176,7 +179,9 @@ func bindAuthoringData(root, dataID string, contractRaw []byte) ([]byte, *author
 		if !codeSafeScalar.MatchString(attr.Symbol) {
 			return nil, nil, fmt.Errorf("required Data attribute %q is not a safe response property name", attr.ID)
 		}
-		attrRefs := index.ReferencesFor(sourceindex.Subject{Kind: "semantic-attribute", ID: attr.ID})
+		attrRefs := slices.DeleteFunc(index.ReferencesFor(sourceindex.Subject{Kind: "semantic-attribute", ID: attr.ID}), func(ref sourceindex.Reference) bool {
+			return ref.Role == sourceindex.RoleUsage
+		})
 		if len(attrRefs) != 1 || attrRefs[0].Role != sourceindex.RoleDefinition ||
 			attrRefs[0].ArtifactPath != sourcePath {
 			return nil, nil, fmt.Errorf("required attribute %q has no unique Source occurrence in %s", attr.ID, sourcePath)
