@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,13 @@ import (
 // Measurement for #8607 (DSH-02 table U1, U2, U4, U7): a table without any
 // unique constraint holds one composite key twice.
 func TestMeasure8607DuplicateKeyThroughCLIView(t *testing.T) {
-	root := cliViewTransitionWorkspace(t, true)
+	for _, versioned := range []bool{true, false} {
+		t.Run(fmt.Sprintf("versioned=%v", versioned), func(t *testing.T) { measure8607(t, versioned) })
+	}
+}
+
+func measure8607(t *testing.T, versioned bool) {
+	root := cliViewTransitionWorkspace(t, versioned)
 	edit := func(path, old, replacement string) {
 		t.Helper()
 		full := filepath.Join(root, filepath.FromSlash(path))
@@ -27,8 +34,8 @@ func TestMeasure8607DuplicateKeyThroughCLIView(t *testing.T) {
 		}
 	}
 	edit("semantic/sales/order.tei",
-		"    attribute version type std.integer\n",
-		"    attribute version type std.integer\n    attribute lineNo type std.integer\n")
+		"    attribute orderedOn type std.date\n",
+		"    attribute orderedOn type std.date\n    attribute lineNo type std.integer\n")
 	edit("databases/sales-core/persistence/order.tei",
 		"    primary-key sales.order.order_id\n",
 		"    column sales.order.line_no -> line_no storage int64 required\n    primary-key sales.order.order_id\n    primary-key sales.order.line_no\n")
@@ -132,10 +139,13 @@ func TestMeasure8607DuplicateKeyThroughCLIView(t *testing.T) {
 		{"U2 delete", 1, func() (int, string) { return remove(true, dup...) }},
 		{"U2 delete expected version matches one", 2, func() (int, string) { return remove(true, with("expectedVersion=1")...) }},
 		{"U7 update unique key", 1, func() (int, string) {
-			return update(true, "order_id=70", "line_no=2", "status=approved", "expectedVersion=1")
+			return update(true, versionedInputs(versioned, "order_id=70", "line_no=2", "status=approved")...)
 		}},
-		{"U7 delete unique key", 1, func() (int, string) { return remove(true, "order_id=70", "line_no=2", "expectedVersion=1") }},
+		{"U7 delete unique key", 1, func() (int, string) { return remove(true, versionedInputs(versioned, "order_id=70", "line_no=2")...) }},
 	} {
+		if !versioned && strings.Contains(tc.name, "ersion") {
+			continue
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			seed(t, tc.version)
 			before := rows(t)
@@ -143,4 +153,11 @@ func TestMeasure8607DuplicateKeyThroughCLIView(t *testing.T) {
 			t.Logf("MEASURE %s: exit=%d\nbefore=%s\nafter =%s\n%s", tc.name, code, before, rows(t), out)
 		})
 	}
+}
+
+func versionedInputs(versioned bool, inputs ...string) []string {
+	if versioned {
+		return append(inputs, "expectedVersion=1")
+	}
+	return inputs
 }
