@@ -111,6 +111,9 @@ func (w *Workspace) formatExampleCell(attr *semantic.Attribute, v TypedValue) st
 	if v.Kind == "" || v.IsAbsent() {
 		return ""
 	}
+	if v.IsUnread() {
+		return semantic.RowCellNotFetched
+	}
 	switch w.attributeKind(attr.TypeRef) {
 	case "number":
 		return authoredValue(v)
