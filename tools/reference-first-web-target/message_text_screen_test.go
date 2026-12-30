@@ -272,3 +272,49 @@ func TestMessageTextScreenKeepsUnreadAndUnknownApart(t *testing.T) {
 		})
 	}
 }
+
+// approveFailingStore answers Approve with an error, before or after recording it.
+type approveFailingStore struct {
+	*messageScreenStore
+	recorded bool
+}
+
+func (m approveFailingStore) Approve(sheet, message core.CanonicalID, language string) error {
+	if m.recorded {
+		_ = m.messageScreenStore.Approve(sheet, message, language)
+	}
+	return errors.New("secret-dsn")
+}
+
+// The answer to a failed approval is the same whether the store recorded it:
+// the result is not known, and the surface claims neither.
+func TestMessageTextScreenDoesNotSettleAFailedApproval(t *testing.T) {
+	approve := url.Values{
+		"sheet":    {"sales.messages"},
+		"message":  {"sales.out_of_stock"},
+		"language": {"ja"},
+		"action":   {"approve"},
+	}
+	for _, recorded := range []bool{false, true} {
+		store := approveFailingStore{
+			messageScreenStore: &messageScreenStore{texts: map[string]string{}, approved: map[string]bool{}},
+			recorded:           recorded,
+		}
+		server := &webTargetServer{}
+		withMessageDeclarations(messageScreenTables())(server)
+		withDelegatedTextStore(store)(server)
+		withMessageTextStore(store)(server)
+		request := httptest.NewRequest(http.MethodPost, "/messages/maintenance", strings.NewReader(approve.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		recorder := httptest.NewRecorder()
+		server.handleMessageTextMaintenance(recorder, request)
+		body := recorder.Body.String()
+		if recorder.Code != http.StatusInternalServerError || !strings.Contains(body, "承認の結果を確認できませんでした") ||
+			strings.Contains(body, "承認しました") || strings.Contains(body, "secret-dsn") {
+			t.Fatalf("recorded=%v status=%d body=%s", recorded, recorder.Code, body)
+		}
+		if store.approved["sales.out_of_stock@ja"] != recorded {
+			t.Fatalf("recorded=%v approved=%v", recorded, store.approved)
+		}
+	}
+}
