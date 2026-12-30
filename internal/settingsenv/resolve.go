@@ -83,8 +83,11 @@ func (m MapSource) Lookup(name string) (Value, bool) {
 type Setting struct {
 	Name string
 	// Type is the declared semantic type, for the caller to report and for the
-	// type check the caller performs with its own reader.
+	// type check the caller performs with its own reader. An alias is already
+	// followed to the type it stands for.
 	Type identity.CanonicalID
+	// Values is the closed list of values the declared type allows, if any.
+	Values []string
 	// Required means the deployment must state a value.
 	Required bool
 	// Secret means the value must never be written to a log, a diagnostic, or
@@ -161,6 +164,7 @@ func (e *MissingRequiredError) Error() string {
 type Resolved struct {
 	Name   string
 	Type   identity.CanonicalID
+	Values []string
 	Secret bool
 	// Value is the stated text. For a secret it is the secret.
 	Value string
@@ -317,7 +321,7 @@ func Resolve(sheets []Sheet, source Source, options Options) (Result, error) {
 				continue
 			}
 			resolved.Settings = append(resolved.Settings, Resolved{
-				Name: setting.Name, Type: setting.Type, Secret: setting.Secret, Value: value.Text,
+				Name: setting.Name, Type: setting.Type, Values: setting.Values, Secret: setting.Secret, Value: value.Text,
 			})
 		}
 		result.Sheets = append(result.Sheets, resolved)

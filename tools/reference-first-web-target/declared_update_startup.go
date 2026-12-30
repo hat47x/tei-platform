@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rsa"
@@ -81,8 +82,14 @@ func readDeclaredUpdateStartupConfig(path string) (declaredUpdateStartupConfig, 
 		return declaredUpdateStartupConfig{}, err
 	}
 	var config declaredUpdateStartupConfig
-	if err := json.Unmarshal(raw, &config); err != nil {
+	// A key this Host does not know may be a renamed or misspelled setting.
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&config); err != nil {
 		return declaredUpdateStartupConfig{}, fmt.Errorf("read declared update config: %w", err)
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return declaredUpdateStartupConfig{}, errors.New("read declared update config: the file must hold one JSON document")
 	}
 	if config.OperationID == "" || config.ActionID == "" {
 		return declaredUpdateStartupConfig{}, errors.New("declared update config needs operationId and actionId")

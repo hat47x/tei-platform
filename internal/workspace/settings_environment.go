@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"tei/internal/core"
+	"tei/internal/semantic"
 	"tei/internal/settingsenv"
 	"tei/internal/syntax"
 )
@@ -20,6 +21,7 @@ import (
 // The projection carries no value. It is the design's structure, and the whole
 // point of an environment-owned sheet is that the value is not in the design.
 func (r Result) EnvironmentSheets() []settingsenv.Sheet {
+	types := semantic.TypeIndex(r.World.Semantics)
 	var sheets []settingsenv.Sheet
 	for _, sheet := range r.SettingsSheets {
 		if sheet.Owner != syntax.SettingOwnerEnvironment {
@@ -27,9 +29,11 @@ func (r Result) EnvironmentSheets() []settingsenv.Sheet {
 		}
 		projected := settingsenv.Sheet{Sheet: sheet.Sheet}
 		for _, setting := range sheet.Settings {
+			values, _ := semantic.EffectiveTypeValues(types, setting.TypeName)
 			projected.Settings = append(projected.Settings, settingsenv.Setting{
 				Name:     setting.Name,
-				Type:     setting.TypeName,
+				Type:     semantic.RootType(types, setting.TypeName),
+				Values:   values,
 				Required: setting.Required,
 				Secret:   setting.Secret,
 			})
