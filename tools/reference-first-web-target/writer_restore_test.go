@@ -203,7 +203,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		}
 		if sample != channelBoot || fenceSQL("select generation from channel_frontier") != strings.Split(cut, "|")[0] ||
 			fenceSQL("select count(*) from channel_sink") != "0" ||
-			guardSQL("select matches_live_cut(c) from writer_checkpoint c") != "t" ||
+			guardSQL("select matches_channel_cut(c) from writer_checkpoint c") != "t" ||
 			guardSQL("select count(*) from live_application_cut") != map[bool]string{false: "0", true: "1"}[admitted] {
 			t.Fatal("guest watcher, channel or external receipt disagrees with expected phase")
 		}
@@ -456,6 +456,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 														if independent {
 															old := guardSQL("select cut_digest(c) from writer_checkpoint c")
 															if identity() != liveWriter || !matches(retained, digest) || matches(beforeCheckpoint, old) ||
+																guardSQL("select matches_live_cut(c) from writer_checkpoint c") != "f" ||
 																archiveReceipt(t, "TEI_GUARD_ARCHIVE", guardSQL, "cut_number") != old ||
 																guardSQL("select count(*) from retained_application_cut") != "1" ||
 																guardSQL("select count(*) from live_application_cut") != "0" {
@@ -474,7 +475,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 														proofSQL("select count(*) from protected_writer_cut") != "1" || proofSQL("select count(*) from live_application_writer_cut") != "0" {
 														t.Fatal("expected restored append process and files to agree but surviving guard to refuse")
 													}
-													if channel {
+													if channel && independent {
+														t.Logf("seal: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d append=%d guard=%d archive=%d memory=%d seal=%d issuer=%d, protected view 1 application view 0", row, high, row, row, row, row, row, row, row, row, row, row, row, row, outside)
+													} else if channel {
 														t.Logf("channel: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d append=%d guard=%d archive=%d memory=%d seal=%d, protected view 1 application view 0", row, high, row, row, row, row, row, row, row, row, row, row, row, outside)
 													} else if independent {
 														t.Logf("independent: primary=%d sequence=%d witness=%d controller=%d standby=%d launcher=%d proof=%d receipt=%d external=%d append=%d guard=%d archive=%d memory=%d, protected view 1 application view 0", row, high, row, row, row, row, row, row, row, row, row, row, outside)
@@ -602,8 +605,15 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		if restoreFence {
 			if restoreGuard {
 				restoreFixtureImage(t, true, "guard", "latest")
-				if independent && (identity() != liveWriter || !matches(retained, digest) || guardSQL("select count(*) from live_application_cut") != "1") {
-					t.Fatal("latest cut not re-established")
+				if independent && (identity() != liveWriter || !matches(retained, digest) || guardSQL("select matches_live_cut(c) from writer_checkpoint c") != "t" ||
+					guardSQL("select count(*) from live_application_cut") != map[bool]string{true: "0", false: "1"}[channel]) {
+					t.Fatal("unexpected publication before guest recovery")
+				}
+				if channel && independent {
+					if guardSQL("select matches_channel_cut(c) from writer_checkpoint c") != "f" {
+						t.Fatal("stale channel matched recovered issuer")
+					}
+					t.Log("seal: issuer recovered, guest stale, publication refused")
 				}
 				if applicationImage(t) != applicationBefore || guardSQL("select count(*) from retained_application_cut") != "1" || archiveReceipt(t, "TEI_GUARD_ARCHIVE", guardSQL, "cut_number") != digest {
 					t.Fatal("application recovery mismatch")

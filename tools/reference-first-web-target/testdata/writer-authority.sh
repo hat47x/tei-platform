@@ -152,19 +152,17 @@ SQL
         done
         # Preserve revocations outside both the identity and application images.
         local archive_volume channel
-        local mode=watch live=1
-        if [[ ${TEI_CHANNEL_VM:-} == 1 ]]; then mode=serve; live=0; fi
-        start_receipt_archive archive archive_volume "$mode"
+        start_receipt_archive archive archive_volume watch
         channel=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/channel"}}{{.Name}}{{end}}{{end}}' "$archive")
         [[ $channel =~ ^[a-f0-9]{64}$ ]]
         export TEI_GUARD_ARCHIVE="$archive"
         business_password=$(openssl rand -hex 32)
         business=$(POSTGRES_PASSWORD="$business_password" docker run --rm -d --network "$network" \
             --network-alias writer-business -p 127.0.0.1::5432 --label tei.physical=guard \
-            -e PGDATA=/var/lib/postgresql/data/live -v "$archive_volume:/retention:ro" -v "$channel:/channel:ro" -e TEI_LIVE_RECEIPT="$live" \
+            -e PGDATA=/var/lib/postgresql/data/live -v "$archive_volume:/retention:ro" -v "$channel:/channel:ro" -e TEI_LIVE_RECEIPT=1 \
             -v "$sink_dir/tei-retain:/usr/local/bin/tei-retain:ro" -e TEI_REMOTE_RECEIPT=1 \
             -e POSTGRES_PASSWORD -e POSTGRES_DB=guard postgres:17.12-alpine sh -ec '
-                if [ "$TEI_LIVE_RECEIPT" = 1 ]; then test -S /channel/live.sock; else test -S /retention/append.sock; fi
+                test -S /channel/live.sock
                 docker-entrypoint.sh postgres "$@" & wait $! || :
                 exec tail -f /dev/null' sh -c "cluster_name=$(openssl rand -hex 16)")
         export TEI_SURVIVOR_FIXTURE="$business"
