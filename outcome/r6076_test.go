@@ -12,7 +12,7 @@ import (
 // #6076: one older binary, built once, against databases newer versions changed.
 func TestReview6076OlderBinary(t *testing.T) {
 	const query = "SELECT o.order_id, o.customer_id, o.ordered_at, o.status, o.total_amount FROM orders AS o WHERE o.ordered_at >= :from ORDER BY o.ordered_at DESC\n"
-	const create = `CREATE TABLE orders (order_id INTEGER PRIMARY KEY, customer_id INTEGER, ordered_at TEXT, status TEXT, total_amount INTEGER, note TEXT);`
+	const create = `CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER, amount INTEGER, currency TEXT, created_at TEXT, note TEXT);`
 	workspace := func(later string) string {
 		ws := l5SQLiteWorkspace(t)
 		os.WriteFile(filepath.Join(ws, "applications", "order-entry", "queries", "recent_orders.sql"), []byte(query), 0o644)
@@ -35,9 +35,9 @@ func TestReview6076OlderBinary(t *testing.T) {
 	t.Logf("SAYS built | old binary=%s create=%x query=%x", first, sha256.Sum256([]byte(create)), sha256.Sum256([]byte(query)))
 	for _, c := range []struct{ name, later, data string }{
 		{"no newer version", "", ""},
-		{"1 read column dropped", `ALTER TABLE orders DROP COLUMN status;`, ""},
+		{"1 read column dropped", `ALTER TABLE orders DROP COLUMN currency;`, ""},
 		{"2 unread column dropped", `ALTER TABLE orders DROP COLUMN note;`, ""},
-		{"3 same shape, new value", "", `UPDATE orders SET status = 'held'`},
+		{"3 same shape, new value", "", `UPDATE orders SET currency = 'POINT'`},
 	} {
 		dsn := filepath.Join(t.TempDir(), "app.db")
 		say := func(step, bin string, args ...string) {
@@ -45,7 +45,7 @@ func TestReview6076OlderBinary(t *testing.T) {
 			t.Logf("SAYS %s | %s | ok=%v | %s", c.name, step, err == nil, strings.Join(strings.Fields(out), " "))
 		}
 		say("old migrate", old, "migrate")
-		l5Exec(t, dsn, "INSERT INTO orders VALUES (1, 1, '2026-12-29', 'open', 10, 'n')")
+		l5Exec(t, dsn, "INSERT INTO orders VALUES (1, 1, 10, 'JPY', '2026-12-29', 'n')")
 		if c.later != "" {
 			say("new migrate", l5Build(t, workspace(c.later)), "migrate", "--allow-destructive", "20261211_002")
 		}
