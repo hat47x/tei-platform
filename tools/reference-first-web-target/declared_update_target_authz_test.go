@@ -700,6 +700,8 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				between()
 				return nil
 			},
+			// FOR SHARE will do here: one row per subject, one save at a time. The
+			// default is FOR UPDATE (COMMAND_BOUNDARY_SAFETY_2026-11.md, section 14).
 			confirmEffect: func(ctx context.Context, tx *sql.Tx, subjectID, resourceID string) error {
 				if !confirming {
 					return nil
@@ -707,14 +709,14 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 				if inCheck == "deadline" {
 					bounded, stop := context.WithTimeout(ctx, 300*time.Millisecond)
 					defer stop()
-					return ask(tx.QueryRowContext(bounded, question+` for update`, subjectID, resourceID))
+					return ask(tx.QueryRowContext(bounded, question+` for share`, subjectID, resourceID))
 				}
 				if inCheck != "" {
 					if _, err := tx.ExecContext(ctx, inCheck); err != nil {
 						return err
 					}
 				}
-				return ask(tx.QueryRowContext(ctx, question+` for update`, subjectID, resourceID))
+				return ask(tx.QueryRowContext(ctx, question+` for share`, subjectID, resourceID))
 			},
 		}, []string{
 			"-workspace", root, "-application", "order_entry",
@@ -769,7 +771,7 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 		webcomposition.DeclaredUpdateHandler{Update: line, Revision: revision, Invoker: command.Invoker{
 			World: loaded.World, Authorizer: command.ReferenceAuthorizer{}, Executor: failingExecutor{answer},
 		}}.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, line.Route, strings.NewReader(body)))
-		if got := recorder.Body.String(); recorder.Code != http.StatusBadRequest || !strings.Contains(got, `"COMMAND_EXECUTION_FAILED"`) || strings.Contains(got, "driver") || strings.Contains(got, "not saved") {
+		if got := recorder.Body.String(); recorder.Code != http.StatusBadGateway || !strings.Contains(got, `"COMMAND_EFFECT_UNKNOWN"`) || strings.Contains(got, "driver") || strings.Contains(got, "not saved") {
 			t.Errorf("%s from an unproven Executor: status=%d body=%s", name, recorder.Code, got)
 		}
 	}
