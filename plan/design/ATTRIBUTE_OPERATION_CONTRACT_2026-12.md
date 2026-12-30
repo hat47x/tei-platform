@@ -99,7 +99,7 @@ sequenceDiagram
 
 - **必須と更新**：「値が必須の項目」は、属性の `required` で決まる。列が `NOT NULL` であることとは別で、`required` でない文字の項目は `NOT NULL` の列にも空文字を保存できる。更新では、**変えた値**が空なら断る。保存済みの空文字をそのまま送り返す更新は通す（ほかの項目を直せるように）。同じ値かどうかは、送られた `expected:` と文字が同じかで見る。
 - **値の集合**は `CheckInputValue` の外で検査する。Studioは入口（`validateDerivedCreateInputs`）、宣言した作成と更新は `checkValueDomains`。省略できる文字の項目の空は、どれも受ける。更新でも受けるのは、空で作った行をそのまま送り返せるようにするためである。操作が決める固定値（状態の遷移など）は、空も集合と照合する。
-- **断る文に、送られた値を入れない**（#8350、[#9505](https://github.com/hat47x/tei-platform/pull/9505)）。入口は断る文を呼んだ側へ返すが、どの値が秘密かは宣言にないためである。保存の計画、版の不一致の拒否、宣言した更新が従う（`TestInputRefusalNeverRepeatsTheValue`・`TestInvokeRefusesTwoVersionsWithoutRepeatingThem`）。対話の検査の理由（数と真偽）と、値の集合の拒否（`checkValueDomains`）は、まだ値を含む。
+- **断る文に、送られた値を入れない**（#8350、[#9505](https://github.com/hat47x/tei-platform/pull/9505)）。入口は断る文を呼んだ側へ返すが、どの値が秘密かは宣言にないためである。保存の計画、版の不一致の拒否、宣言した更新が従う（`TestInputRefusalNeverRepeatsTheValue`・`TestInvokeRefusesTwoVersionsWithoutRepeatingThem`）。次の文は、まだ値を含む：対話の検査の理由（数と真偽）、値の集合の拒否（`checkValueDomains`）、参照用の保存先（メモリ）で動かした更新と削除が、対象の行がないと断る文。保存機構（`saveunit`）の失敗の文も、列に入らない値、行のキー、データベースの文を含むことがあり、コマンドライン（`tei view -execute`）はそのまま表示する。宣言した作成と更新の入口は、保存の失敗（`SaveError`）の文を返さない。
 - **残る重複**：対話の `dialoguePrimitiveRefusal` は、数と真偽を自分で読む。Studioの作成はこの節の検査も通すので、広く受けることはない。ただし、値が必須の文字の項目に空白だけを入れると、`CheckInputValue` は受けるが、対話の検査が断る（宣言した作成は受ける）。対話だけの入口では、桁・日付・日時を見ない。
 - **API文書（`operation-api`）の値**：実行入口が受ける形をそのまま書く。入口の方を文書に合わせて広げない。どの項目を載せるかは[操作の導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)の2.2が決める。書き方は、**要求を誰が受けるか**で分かれる。
 
