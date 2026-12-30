@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -414,6 +416,39 @@ func TestReadRowsStatesWhetherItSawEveryRow(t *testing.T) {
 		if len(dataset.Rows) != limit || !strings.Contains(joined, want) ||
 			strings.Contains(joined, "every row the table has was read") {
 			t.Fatalf("bound %d: %d row(s), %v", limit, len(dataset.Rows), dataset.NotCovered)
+		}
+	}
+
+	// The relation's own table, under, at and over the bound.
+	for _, statement := range []string{
+		`drop table if exists tei_three_element_lines`,
+		`create table tei_three_element_lines (order_id text)`,
+		`insert into tei_three_element_lines values ('o-1'), ('o-2')`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), "drop table if exists tei_three_element_lines")
+	})
+	related := mappedModelFor("tei_three_element_orders")
+	related.DataElements[0].Relations = []threeelement.DataRelation{{
+		ID: "lines", TargetID: "order", Kind: "composition", StorageTable: "tei_three_element_lines",
+		StorageColumns: []threeelement.RelationStorageColumn{{SourceAttribute: "orderId", Column: "order_id"}},
+	}}
+	for limit, want := range map[int]string{
+		1:           "relation table tei_three_element_lines: more rows exist beyond the bound of 1",
+		2:           "relation table tei_three_element_lines: no row beyond the bound of 2 was returned (2 read)",
+		3:           "relation table tei_three_element_lines: no row beyond the bound of 3 was returned (2 read)",
+		math.MaxInt: fmt.Sprintf("relation table tei_three_element_lines: no row beyond the bound of %d was returned (2 read)", math.MaxInt),
+	} {
+		dataset, _, err = ReadRows(ctx, db, related, ReadOptions{RowsPerElement: limit})
+		if err != nil {
+			t.Fatalf("relation bound %d: %v", limit, err)
+		}
+		if joined = strings.Join(dataset.NotCovered, "\n"); len(dataset.RelationRows) != min(limit, 2) || !strings.Contains(joined, want) {
+			t.Fatalf("relation bound %d: %d row(s), %v", limit, len(dataset.RelationRows), dataset.NotCovered)
 		}
 	}
 

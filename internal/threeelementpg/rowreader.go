@@ -13,6 +13,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -116,7 +117,8 @@ func ReadRows(ctx context.Context, db *sql.DB, model threeelement.ThreeElementMo
 	// whether the bound cut the table. It does not say it saw every row: what this
 	// session is shown can be only a part of the table (#6093).
 	ask := options.RowsPerElement
-	if ask > 0 {
+	// The largest bound has no row past it, and adding one would wrap to "no LIMIT".
+	if ask > 0 && ask < math.MaxInt {
 		ask++
 	}
 	var reach []string
