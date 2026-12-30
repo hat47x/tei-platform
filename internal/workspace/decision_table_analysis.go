@@ -41,9 +41,12 @@ import (
 //   - It says nothing below the lowest bound the rows write. Whether a record
 //     below that bound (a negative amount, say) is out of scope is the
 //     business's statement about the input's domain, not a hole in the table.
-//   - It decides coverage only for one number input, and only for the
-//     combinations of text and truth values the rows write. A combination the
-//     table never writes is reported as unproved, never as covered.
+//   - It decides coverage of a number input only for the combinations of text
+//     and truth values the rows write. A combination the table never writes is
+//     reported as unproved, never as covered.
+//   - Without a number input it decides coverage of the truth inputs, whose
+//     values are known, for every text the rows write. A text the table never
+//     writes stays unproved.
 
 // Diagnostic codes of the decision analysis. They are separate from the example
 // codes because a decision is not an example: an overlap is a statement two
@@ -147,9 +150,11 @@ func AnalyzeDecisionTable(table DecisionTable) []DecisionFinding {
 
 	numberColumns := decisionNumberColumns(table)
 	if len(numberColumns) == 0 {
-		// A decision over texts and truths only: the set of values each input
-		// takes is not stated by the table, so a record it does not write is
-		// not proved uncovered.
+		if truthFindings, ok := decisionTruthCoverage(table); ok {
+			return append(findings, truthFindings...)
+		}
+		// The set of values a text input takes is not stated by the table, so a
+		// record it does not write is not proved uncovered.
 		return append(findings, DecisionFinding{
 			Kind:    DecisionFindingUnproved,
 			Message: "the decision has no number input, so the set of records it must answer for is not stated by the table; a record with values it does not write is not proved uncovered",
@@ -179,6 +184,117 @@ func AnalyzeDecisionTable(table DecisionTable) []DecisionFinding {
 			Message: "the decision also reads text or truth inputs; the rows state only the values they write, so a record whose values the table does not write is not proved uncovered",
 			Ranges:  []sourceindex.Range{table.OperatorRange},
 		})
+	}
+	return findings
+}
+
+// decisionTruthLimit is the most truth inputs whose combinations are listed: 6
+// give 64. Every missing one is a finding, so a higher limit would bury the
+// author in findings rather than prove more.
+const decisionTruthLimit = 6
+
+// decisionTruthCoverage reports the combinations of truth values no row answers. A
+// truth input is true or false whatever the rows write, so the combinations are
+// the domain and the rows are checked against it. Rows that write different
+// texts never apply to the same record, so each written text is its own group.
+//
+// It reports false when it cannot speak about the table: no input is a truth, or
+// one is neither a truth nor a text.
+func decisionTruthCoverage(table DecisionTable) ([]DecisionFinding, bool) {
+	truths := 0
+	for _, input := range table.Inputs {
+		switch input.Input.Type {
+		case semantic.OperatorInputTruth:
+			truths++
+		case semantic.OperatorInputText:
+		default:
+			// One value of an `any` input can be written in more than one way,
+			// so the rows cannot be grouped by what they write.
+			return nil, false
+		}
+	}
+	if truths == 0 {
+		return nil, false
+	}
+	var findings []DecisionFinding
+	if truths > decisionTruthLimit {
+		findings = append(findings, DecisionFinding{
+			Kind: DecisionFindingUnproved,
+			Message: fmt.Sprintf("the decision reads %d truth inputs, and this analysis lists the combinations of at most %d; a combination the rows do not write is not proved uncovered",
+				truths, decisionTruthLimit),
+			Ranges: []sourceindex.Range{table.OperatorRange},
+		})
+	} else {
+		findings = decisionTruthGaps(table, 1<<truths)
+	}
+	if truths < len(table.Inputs) {
+		findings = append(findings, DecisionFinding{
+			Kind:    DecisionFindingUnproved,
+			Message: "the decision also reads text inputs; the rows state only the texts they write, so a record with another text is not proved uncovered",
+			Ranges:  []sourceindex.Range{table.OperatorRange},
+		})
+	}
+	return findings, true
+}
+
+// decisionTruthGaps reports each of the total combinations of truth values that
+// the rows of one group of written texts leave out.
+func decisionTruthGaps(table DecisionTable, total int) []DecisionFinding {
+	type group struct {
+		rows    []int
+		written map[int]bool
+	}
+	groups := map[string]*group{}
+	var order []string
+	for rowIndex, row := range table.Rows {
+		var key strings.Builder
+		combination := 0
+		for i, input := range table.Inputs {
+			value := row.Conditions[i].ExactValue
+			if input.Input.Type != semantic.OperatorInputTruth {
+				fmt.Fprintf(&key, "%d:%s", len(value), value)
+				continue
+			}
+			combination <<= 1
+			if value == "false" {
+				combination |= 1
+			}
+		}
+		if groups[key.String()] == nil {
+			groups[key.String()] = &group{written: map[int]bool{}}
+			order = append(order, key.String())
+		}
+		collected := groups[key.String()]
+		collected.rows = append(collected.rows, rowIndex+1)
+		collected.written[combination] = true
+	}
+
+	var findings []DecisionFinding
+	for _, key := range order {
+		collected := groups[key]
+		first := table.Rows[collected.rows[0]-1]
+		for combination := 0; combination < total; combination++ {
+			if collected.written[combination] {
+				continue
+			}
+			finding := DecisionFinding{
+				Kind: DecisionFindingGap,
+				Message: fmt.Sprintf("the rows of this group write %d of the %d combinations of the truth inputs; no row applies to this one",
+					len(collected.written), total),
+				Rows:   collected.rows,
+				Ranges: []sourceindex.Range{table.OperatorRange},
+			}
+			bit := total
+			for i, input := range table.Inputs {
+				value := first.Conditions[i].ExactValue
+				if input.Input.Type == semantic.OperatorInputTruth {
+					bit >>= 1
+					value = fmt.Sprint(combination&bit == 0)
+				}
+				finding.Witness = append(finding.Witness, DecisionWitnessValue{Input: input.Name, Value: renderDecisionExact(input, value)})
+			}
+			findings = append(findings, finding)
+		}
 	}
 	return findings
 }

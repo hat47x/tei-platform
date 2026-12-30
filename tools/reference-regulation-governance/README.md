@@ -131,8 +131,8 @@ actions 4件です。
 binding を `unknown` として返します。`deny` があるときは `deny` が優先です。
 
 事前検証は、製品の `operations.ValidateWorkspace` をそのまま呼んでモデル自体も
-検査します。三つの決定表が真偽値と文字だけを読むため、`tei validate` は
-`DECISION_UNPROVED` を3件の警告として返します（証明できないことを隠さない）。
+検査します。文字を読む `governance.change_reverify` について、`tei validate` は
+`DECISION_UNPROVED` を1件の警告として返します（証明できないことを隠さない）。
 その警告は `advisory` として報告し、`deny` にはしません。
 
 **`pass` は承認ではありません。** レポートは `isApproval` を常に `false` とし、
@@ -222,8 +222,9 @@ go run ./cmd/tei decide -workspace examples/regulation-governance \
 
 - `go test` は `reggov` と CLI の両パッケージで `ok`。独立した期待（上の表）と、
   `TestLoadModelRefusesAWorkspaceWithoutTheGovernanceTables` の負例を含みます。
-- `tei validate` は `ok` と3件の `DECISION_UNPROVED` 警告。三つの表が数値入力を
-  持たないため、答える範囲を証明できないという正直な警告です。
+- `tei validate` は `ok` と1件の `DECISION_UNPROVED` 警告。文字を読む表の答える範囲を
+  証明できないという正直な警告です。真偽値だけの二つの表は、全組み合わせに行があることを
+  確かめるため、警告が出ません（#8025）。
 - `tei decide` は、例外が期間外のとき `governance.exception_coverage row 3
   answer "control-required"` を返しました。例外が有効なときは row 1
   `"exception-covers"` です。

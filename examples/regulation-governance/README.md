@@ -45,7 +45,10 @@
 | `governance.exception_coverage` | 例外の承認・例外の期間内・例外の範囲一致 | `exception-covers` / `control-required` |
 | `governance.change_reverify` | 変更の種別（文言・対象範囲・有効期間・例外期間・承認失効） | 次に確かめ直すこと |
 
-三つの表は数値入力を持たないため、`tei validate` は「答える範囲を証明できない」
+上の二つの表は真偽値だけを読み、8通りの組み合わせをすべて書いています。`tei validate`
+はそれを確かめ、警告を出しません。一つでも欠ければ、その組み合わせを `DECISION_GAP` で示します。
+
+`governance.change_reverify` は文字を読むため、「答える範囲を証明できない」
 `DECISION_UNPROVED` を警告として返します。**これは表の欠陥ではなく、証明できない
 ことの正直な申告です。** 文字の入力の全体は表が書いていない、という意味です。
 
@@ -58,12 +61,10 @@ go run ./cmd/tei validate -workspace examples/regulation-governance
 go run ./cmd/tei decisions -workspace examples/regulation-governance
 ```
 
-`validate` の出力（2026-12-09にこのツリーで実行）:
+`validate` の出力（2026-12-30にこのツリーで実行）:
 
 ```
-semantic/governance/applicability.tei.md:21:23	warning	DECISION_UNPROVED	...
 semantic/governance/change-reverify.tei.md:16:23	warning	DECISION_UNPROVED	...
-semantic/governance/exception-coverage.tei.md:23:23	warning	DECISION_UNPROVED	...
 ok
 ```
 
@@ -145,7 +146,7 @@ go run ./tools/readme-bdd -readme examples/regulation-governance/README.md
 | G2 | 三つの値がすべて成立したときは、行1の `exception-covers` を答える | §試すの記述（2026-12-15実測: `row 1	answer "exception-covers"`） |
 | G3 | 適用範囲も、宣言した行の答えへ写す（組織単位が一致しなければ `not-applies`） | §決定表の `governance.regulation_applies` の行3と§試すの記述（2026-12-15実測: `row 3	answer "not-applies"`） |
 | G4 | 存在しない決定表を尋ねたら、実在する三つを名指して拒否し、既定の答えを作らない | §決定表の表一覧と実測（2026-12-15: 標準出力0行・stderrが `governance.nope` と表一覧を名指す） |
-| G5 | 表が数値入力を持たないことは `DECISION_UNPROVED` として警告し、隠さずに `ok` で終わる | §試すの2026-12-09の出力記録と実測（2026-12-15: 警告3件・末尾 `ok`・終了コード0） |
+| G5 | 文字を読む表の範囲を証明できないことは `DECISION_UNPROVED` として警告し、隠さずに `ok` で終わる。真偽値の全組み合わせを書いた二つの表には警告を出さない | §決定表の説明（#8025）と実測（2026-12-30: 警告1件・末尾 `ok`・終了コード0） |
 
 ```tei-readme-bdd
 {
@@ -227,7 +228,8 @@ go run ./tools/readme-bdd -readme examples/regulation-governance/README.md
   "expect": {
     "exitCode": 0,
     "stdoutEndsWith": "ok",
-    "stdoutContains": ["DECISION_UNPROVED"]
+    "stdoutContains": ["change-reverify.tei.md:16:23\twarning\tDECISION_UNPROVED"],
+    "stdoutNotContains": ["applicability.tei.md", "exception-coverage.tei.md"]
   }
 }
 ```
@@ -311,7 +313,8 @@ go test ./tools/reference-regulation-governance \
 - **決定表の答えは業務の許可ではありません。** `applies` も `exception-covers` も
   判断であり、実行の許可・保存・外部効果の成功ではありません。
 - **`DECISION_UNPROVED` が出ていることは「表が正しい」の証明ではありません。**
-  数値入力が無いため、表が答える範囲を証明できないという意味です。
+  文字の入力の全体が書かれていないため、表が答える範囲を証明できないという意味です。
+  警告の無い二つの表も、全組み合わせに行があることだけを確かめています。
 - **効果規則の実行は参照実行の中だけ。** `governance.exception.requires_approval` と
   `governance.exception.revocation_withdraws_approval` は、同じ取引で承認を書く/
   取り消すことを宣言します。`tools/reference-regulation-governance` の受入は

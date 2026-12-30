@@ -89,11 +89,12 @@ func TestExampleWorkspaceStatesTheModelTheReferenceExecutes(t *testing.T) {
 	if source.Incomplete {
 		t.Fatal("the product validator could not cover every source of the example Workspace")
 	}
-	// The three decision tables read truth and text inputs, so the validator
-	// cannot prove their domain. It states that as an advisory; a workspace that
-	// made this a denial would be claiming a proof it does not have.
-	if len(source.Warnings) != 3 {
-		t.Fatalf("the validator stated %d advisories for the three decisions; want 3: %v", len(source.Warnings), source.Warnings)
+	// Two decision tables read truths only and write every combination, so the
+	// validator proves them. The third reads a text, whose domain it cannot
+	// prove. It states that as an advisory; a workspace that made this a denial
+	// would be claiming a proof it does not have.
+	if len(source.Warnings) != 1 || !strings.Contains(source.Warnings[0], "change-reverify.tei.md") {
+		t.Fatalf("the validator stated %d advisories; want one, for the table over a text: %v", len(source.Warnings), source.Warnings)
 	}
 	for _, warning := range source.Warnings {
 		if warning == "" {
@@ -317,10 +318,10 @@ func TestPreflightPassesACleanCandidateWithoutBecomingAnApproval(t *testing.T) {
 	if report.Counts.Deny != 0 || report.Counts.Unknown != 0 {
 		t.Fatalf("clean candidate has deny %d unknown %d: %+v", report.Counts.Deny, report.Counts.Unknown, report.Checks)
 	}
-	// The validator's three unproved-domain advisories are reported, not hidden,
-	// and they do not become a denial.
-	if report.Counts.Advisory != 3 {
-		t.Fatalf("advisories %d; want the three decision-domain advisories", report.Counts.Advisory)
+	// The validator's unproved-domain advisory is reported, not hidden, and it
+	// does not become a denial.
+	if report.Counts.Advisory != 1 {
+		t.Fatalf("advisories %d; want the one decision-domain advisory", report.Counts.Advisory)
 	}
 }
 
