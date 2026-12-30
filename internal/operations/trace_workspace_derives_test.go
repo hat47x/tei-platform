@@ -2,10 +2,14 @@ package operations
 
 import (
 	"path/filepath"
+	"reflect"
 	"testing"
 
+	"tei/internal/index"
 	"tei/internal/modelref"
+	"tei/internal/modelref/derivedbridge"
 	"tei/internal/subject"
+	"tei/internal/workspace"
 )
 
 // The decision tables are not part of ir.World, so the Derived Index cannot
@@ -37,5 +41,59 @@ func TestTraceShowsWhatADecisionTableDerives(t *testing.T) {
 		if got != probe.want {
 			t.Errorf("%s %s: %d derives-from edges, want %d", probe.kind, probe.id, got, probe.want)
 		}
+	}
+}
+
+func TestDecisionDerivationsLeaveOtherReadsAlone(t *testing.T) {
+	load := func(example string) workspace.Result {
+		loaded, err := workspace.Load(filepath.Join("..", "..", "examples", example))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return loaded
+	}
+	derivesFrom := func(graph modelref.Graph) (edges, operators int) {
+		for _, edge := range graph.Edges {
+			if edge.Relation == "derives-from" {
+				edges++
+			}
+		}
+		for _, node := range graph.Nodes {
+			if node.Key.Subject.Kind == "semantic-operator" {
+				operators++
+			}
+		}
+		return edges, operators
+	}
+
+	// A Workspace that derives nothing keeps the Derived Index it had.
+	plain := load("shop-catalog")
+	if got := addDecisionDerivations(index.Build(plain.World), plain, ""); !reflect.DeepEqual(got, index.Build(plain.World)) {
+		t.Errorf("a Workspace without derives changed the Derived Index")
+	}
+
+	// The graph read (tei graph, Studio) carries neither the edges nor the operators.
+	graph, err := WorkspaceGraph(filepath.Join("..", "..", "examples", "regulation-governance"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edges, operators := derivesFrom(graph); edges != 0 || operators != 0 {
+		t.Errorf("graph: %d derives-from edges and %d operators, want none", edges, operators)
+	}
+
+	// A rule that two inputs derive from is one edge.
+	loaded := load("regulation-governance")
+	for i := range loaded.DecisionTables {
+		table := &loaded.DecisionTables[i]
+		if len(table.Derivations) == 0 {
+			continue
+		}
+		again := table.Derivations[0]
+		again.Input = "another_input"
+		table.Derivations = append(table.Derivations, again)
+	}
+	projection := derivedbridge.FromIndex(addDecisionDerivations(index.Build(loaded.World), loaded, ""), "semantic")
+	if edges, operators := derivesFrom(projection.Graph); edges != 12 || operators != 1 {
+		t.Errorf("repeated rules: %d derives-from edges and %d operators, want 12 and 1", edges, operators)
 	}
 }
