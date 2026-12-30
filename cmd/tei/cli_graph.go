@@ -18,7 +18,8 @@ import (
 )
 
 // The graph command is the read-only surface of the four view layers: it reads
-// the same typed candidate graph `trace` reads, projects it into one figure, and
+// the typed candidate graph of the Derived Index (`trace` also adds the
+// derives-from edges of the decision tables), projects it into one figure, and
 // optionally lays it out. It never writes a Source, never records acceptance and
 // never returns a coordinate as meaning.
 //

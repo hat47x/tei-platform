@@ -223,7 +223,7 @@ go run ./cmd/tei model catalog -workspace reference/workspace -namespace sales
 
 **同じ宣言を両方向から辿れます。** 規則が属性を制約していれば、属性の`incoming`にその規則が`validation-attribute`で現れ、規則の`outgoing`にも同じ属性が現れます。片方向だけを返すと、属性を見ている人が「この項目を制約する規則は無い」と読み、変更影響の起点を取り違えます（2026-12-02に修正）。
 
-**`tei trace`とは辺の集合が違います。** `locate`は`coverage.derived`の族だけを歩き、`trace`はDerived Indexの依存辺（`maps-column`・`reads`・`writes`・`realizes`など）を返します。重なりはありますが、どちらも他方の上位集合ではありません。同じSubjectで行数が違っても、片方が誤りとは限りません。
+**`tei trace`とは辺の集合が違います。** `locate`は`coverage.derived`の族だけを歩き、`trace`はDerived Indexの依存辺（`maps-column`・`reads`・`writes`・`realizes`など）と、決定表の`derives`から作る`derives-from`の辺を返します。重なりはありますが、どちらも他方の上位集合ではありません。同じSubjectで行数が違っても、片方が誤りとは限りません。
 
 `coverage.notDerived`に挙がる関係（業務イベントの流れ、状態遷移、Queryのデータ依存、実装・試験との対応）は、まだ導出していません。`incoming`が空でも「その種類の関係が無い」とは読まないでください。存在しない要素は`SUBJECT_NOT_FOUND`、重複宣言された要素は`SUBJECT_AMBIGUOUS`（どちらも終了コード1）で返し、どちらかの宣言を選んで位置を答えることはしません。`worldFingerprint`・`sourceIndexFingerprint`・`modelRevision`は`model catalog`と同じ読込みから出るため、図表とこの結果が同じ版かを照合できます。MCPの参照adapterでは`tei_model_locate`が同じ結果を返します。設計上の位置づけは[三要素Method §19.8](../plan/design/THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md)を参照してください。
 
@@ -291,7 +291,7 @@ go run ./cmd/tei inspect \
 
 `inspect`は`tei.cli.inspect/v0`形式のJSONを返します。成功時の`result.canonical`は既存の正規化した全体モデルから選択した要素そのもの、`result.sources`は既存入力元索引の参照と成果物の照合値です。`worldFingerprint`は読取り時点の正本となる全体モデルの内容を識別するためのハッシュであり、競合更新を防ぐ版を示す値や変更の受理証跡ではありません。`result.snapshotFingerprint`は`worldFingerprint`と`sourceIndexFingerprint`を1つにまとめた値で、同じ対象をもう一度読むときに`-expected-fingerprint`へ渡せます。渡した値と一致しない場合は`error.code=STALE_SNAPSHOT`・終了コード2で答えます。これは2回の読み取りの間に入力元が変わっていないことを示すだけであり、変更の受理や書込みの許可ではありません。`sourceStatus=not-indexed`は入力元索引に参照がないことを意味し、正本となる定義の不存在とは区別します。
 
-業務モデルの要素が何を参照し、何から参照されているかを調べるには、読み取り専用の`trace`を使います。`inspect`と同じ種類・識別子（例：`semantic-relation: sales.order.customer`）を指定して、意味の情報と参照関係を確認できます。現在扱えるのは、既存の派生索引で表現できる、宣言済みの直接参照だけです。
+業務モデルの要素が何を参照し、何から参照されているかを調べるには、読み取り専用の`trace`を使います。`inspect`と同じ種類・識別子（例：`semantic-relation: sales.order.customer`）を指定して、意味の情報と参照関係を確認できます。現在扱えるのは、宣言済みの直接参照だけです。派生索引にある参照に加えて、決定表の`derives`を、演算子（`semantic-operator`）から規則（`semantic-validation`）への`derives-from`の辺として返します。
 
 ```bash
 go run ./cmd/tei trace \

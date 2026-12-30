@@ -635,8 +635,6 @@ func (r storedRow) Scan(dest ...any) error {
 	return r.rows.Close()
 }
 
-// ReadSnapshot reads the current stored values of the requested entities through
-// the pool, so a before-hook of a save sees the stored state and not a value the
 // CheckImmutableChange refuses an update that changes a column whose semantic
 // attribute is declared immutable.
 //
@@ -743,6 +741,8 @@ func (s *PostgresStore) immutableAttributes(data core.CanonicalID) map[core.Cano
 	return out
 }
 
+// ReadSnapshot reads the current stored values of the requested entities through
+// the pool, so a before-hook of a save sees the stored state and not a value the
 // unit is about to write.
 func (s *PostgresStore) ReadSnapshot(keys []EntityKey) (StoreSnapshot, error) {
 	return s.readSnapshot(keys, func(query string, args []any) rowScanner {

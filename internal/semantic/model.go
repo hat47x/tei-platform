@@ -477,12 +477,15 @@ type Capability struct {
 	EmptyPolicy EmptyPolicy `json:"emptyPolicy,omitempty"`
 }
 
-// DetailGuardKind names a declared guard for a collection save's detail set.
+// DetailGuardKind names a declared guard for the detail set of a collection save
+// or of an update of the header alone.
 type DetailGuardKind string
 
 const (
 	// DetailGuardDigest requires the caller to state the digest of the detail
-	// set it read; the save applies only while that set is unchanged.
+	// set it read; the save applies only if the set read in its transaction has
+	// the same digest. Changes after that comparison are not covered (see
+	// internal/saveunit/README.md).
 	DetailGuardDigest DetailGuardKind = "digest"
 )
 
