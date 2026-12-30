@@ -18,6 +18,10 @@ type Error struct {
 	Message string
 	// Cause is the underlying error, if any.
 	Cause error
+	// Records are the run's records when a required one could not be stored, so a
+	// boundary that returns only an error does not lose them. They are not in the
+	// error text.
+	Records []Record
 
 	kind          failure.Kind
 	retry         failure.RetryPolicy

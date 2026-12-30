@@ -36,7 +36,7 @@ func TestReferenceRefusalsAreBusinessRejections(t *testing.T) {
 		}{
 			{direct, "COMMAND_BUSINESS_DENIED", failure.NotRetryable},
 			// A wrapper may have written before it returned the same refusal.
-			{wrappedReference{direct}, "COMMAND_EXECUTION_FAILED", failure.Retryable},
+			{wrappedReference{direct}, "COMMAND_EXECUTION_FAILED", failure.LookupFirst},
 		} {
 			_, err := Invoker{World: world, Executor: run.executor, Authorizer: ReferenceAuthorizer{}}.Invoke(context.Background(), request())
 			var got *ExecutionError

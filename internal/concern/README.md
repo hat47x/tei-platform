@@ -31,7 +31,7 @@
 3. 保護対象の操作を**ちょうど1回**実行する。貢献には操作を実行する手段を渡さない。`UnitOfWork.Begin`が取引を返さない場合（nil・型付きnil）は、宣言した境界を守れないため**操作の前に**拒否する。取引が`ContextTransaction`として返すcontextがnil・型付きnilの場合は、束縛したと報告せず（`OperationTransaction=false`）元のcontextで操作を実行する。
 4. 取引をCommitする。Commit失敗は効果不明として記録し、Observerを`skipped-unresolved`にする。
 5. `after-effect`の貢献（Observer）を宣言順で実行する。Observerは確定済みの効果を書き換えられない。任意Observerを警告として継続できるのは分類済みで効果不明でない失敗だけ。効果不明の失敗は`CONCERN_OBSERVER_UNRESOLVED`で停止し、未分類のエラーも停止する（同じ観測を二度送らない）。
-6. 記録をSinkへ渡す。記録は必ず`Result.Records`として呼出し側へも返る（全貢献ぶん・未実行含む）。`Sink`を設定した場合、必須（`Required`）の記録を保存できなければ成功扱いにせず`CONCERN_RECORD_FAILED`を返す。操作が走った後の失敗は常に`LookupFirst`で返し、Commitを観測していなければ効果不明として扱う。
+6. 記録をSinkへ渡す。記録は必ず`Result.Records`として呼出し側へも返る（全貢献ぶん・未実行含む）。`Sink`を設定した場合、必須（`Required`）の記録を保存できなければ成功扱いにせず`CONCERN_RECORD_FAILED`を返す。保存できなかった記録は、そのエラー（`*concern.Error`）の`Records`にも載る。操作が走った後の失敗は常に`LookupFirst`で返し、Commitを観測していなければ効果不明として扱う。
 
 宣言の検証は型付きnilのHandlerも拒否する（`CONCERN_HANDLER_REQUIRED`）。nilのまま通すと実行時にpanicするため。保護対象が無い場合も、非空Planなら全貢献の`not-reached`記録を返しSinkへ渡す（「動かなかった」を「何もしなかった」と報告しない）。
 
