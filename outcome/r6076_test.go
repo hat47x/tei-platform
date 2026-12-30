@@ -52,7 +52,7 @@ func TestReview6076OlderBinary(t *testing.T) {
 		if c.data != "" {
 			l5Exec(t, dsn, c.data)
 		}
-		say("old query", old, "query", "order_entry.recent_orders", "2026-01-01")
+		say("old query", old, "query", "order_entry.recent_orders", "10", "2026-01-01")
 		say("old migrate again", old, "migrate")
 	}
 	// 4: the database cannot be observed, so nothing about it can be said.
@@ -60,7 +60,7 @@ func TestReview6076OlderBinary(t *testing.T) {
 		{"4a a database never migrated", filepath.Join(t.TempDir(), "empty.db")},
 		{"4b a path that cannot be opened", filepath.Join(t.TempDir(), "missing", "app.db")},
 	} {
-		out, err := l5Run(t, old, c.dsn, "query", "order_entry.recent_orders", "2026-01-01")
+		out, err := l5Run(t, old, c.dsn, "query", "order_entry.recent_orders", "10", "2026-01-01")
 		t.Logf("SAYS %s | old query | ok=%v | %s", c.name, err == nil, strings.Join(strings.Fields(out), " "))
 	}
 	t.Logf("SAYS after | old binary=%s same=%v", sum(old), sum(old) == first)
