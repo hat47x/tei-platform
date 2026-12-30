@@ -208,6 +208,26 @@ func TestStudioSavesOneRequiredCellThroughSharedAcceptance(t *testing.T) {
 	}
 }
 
+// A capability that names the Data adds usages to the Source index. They are not
+// further definitions, so the written change must not be answered as unknown.
+func TestStudioSavesACellOfADataThatACapabilityNames(t *testing.T) {
+	root := copyDefinition(t)
+	if err := os.WriteFile(filepath.Join(root, "semantic", "studio", "archive.tei"),
+		[]byte("namespace studio\n\ncapability studio.archive {\n    input response studio.inspection_response\n    output studio.inspection_response\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := newSaveFixture(t, []string{root}, writeGrant(t, root, nil))
+	plan := mustPlan(t, f, "workspace-1")
+	got := f.bridge.AcceptRequiredCellChange("workspace-1", plan.CandidateFingerprint, plan.ReviewFingerprint)
+	raw, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(definitionPath)))
+	if !strings.Contains(string(raw), rowAfter) {
+		t.Fatalf("the change was not written: %+v", got.Failure)
+	}
+	if !got.OK || got.Value == nil || got.Value.Saved == nil || got.Value.Saved.SourcePath != definitionPath {
+		t.Fatalf("a written change was not answered as saved: %+v %+v", got.Value, got.Failure)
+	}
+}
+
 func TestStudioRefusesAStaleSnapshot(t *testing.T) {
 	root := copyDefinition(t)
 	f := newSaveFixture(t, []string{root}, writeGrant(t, root, nil))
