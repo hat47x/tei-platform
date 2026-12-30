@@ -495,11 +495,11 @@ $ tei decisions -workspace <workspace> -operator sales.band -format markdown
 
 この表の mark が規則から導出すると宣言した入力です。規則は mark に書いた順です。値は記録ごとに決まるので、このページには出ません（`tei decide` の答えのページに出ます）。
 
-- `exception_granted` の宣言された規則: `governance.exception.approved_on_is_stated`、…（7規則）…
+- `exception_granted` の宣言された規則: `governance.exception.approved_on_is_stated`、…（10規則）…
 - `exception_in_period` の宣言された規則: `governance.exception.valid_from_not_after_evaluated_on`、`governance.exception.evaluated_on_not_after_valid_to`
 ```
 
-**このページは値を持ちません。** 表のページは記録を持たないので導出の値は出せず、記録を当てたときの値は `tei decide` の答えのページ（§13.10）に出ます。並ぶ規則は **mark が宣言した一覧**（書いた順）であり、**評価した規則の全量ではありません**（短絡した規則は宣言されていても読まれない。評価済みの一覧は #8141 の残件）。
+**このページは値を持ちません。** 表のページは記録を持たないので導出の値は出せず、記録を当てたときの値は `tei decide` の答えのページ（§13.10）に出ます。並ぶ規則は **mark が宣言した一覧**（書いた順）であり、**評価した規則の全量ではありません**（短絡した規則は宣言されていても読まれないため、実際の評価範囲は記録を当てた答えのページで確認します）。
 
 **指摘は同じページに、節として出ます。** 環になっている二つの決定（A が B の後、B が A の後）があるとき、決定 A のページに次の節が加わります。
 
@@ -542,10 +542,9 @@ the decisions wait for each other: sales.a -> sales.b; a decision in a cycle can
 **実装されています**。宣言した真偽値の入力は既存規則の三値評価から導かれ、
 `tei decide -record` が記録から答えます。**ページとJSONは、導出した入力について
 「宣言された規則（mark に書いた順）」と「導出の値、または判定できない理由」を
-述べます**（§13.10 に実測出力）。ただし **宣言が実際に評価した規則の一覧**は
-まだ返さず、[#8141](https://github.com/hat47x/tei-platform/issues/8141) が扱います。
-短絡した規則は「宣言はされているが読まれなかった」ことがあり、**ページが述べる
-一覧は宣言であって評価の全量ではありません**。
+述べます**（§13.10 に実測出力）。[#8141](https://github.com/hat47x/tei-platform/issues/8141)
+では、宣言された規則と実際の評価範囲を分けて返します。短絡した規則は宣言されていても
+読まれないことがあります。判定できなかった導出には、実際に観測した理由と規則・属性を添えます。
 実DBの行を読む `tei view -environment` も、同じ宣言から行ごとに導きます（§13.7）。
 
 ### 13.7 事実の導出を宣言する（`derives`）
@@ -570,8 +569,8 @@ the decisions wait for each other: sales.a -> sales.b; a decision in a cycle can
 - 宣言の読み取り・解決と `tei decide -record` による記録からの導出は
   [#8141](https://github.com/hat47x/tei-platform/issues/8141)（PR #8206）で実装済みです。
 - **`tei view -environment` も、読んだ行から同じ導出をします。** 導く計算をContract QueryのSQLに
-  もう一度書く必要はありません。規則を判定できない行では、入力は決まらないままです。
-  JSONの `decisionPerRow` の `derived` と、HTMLの各行の理由に、導いた値か、決まらなかった理由が出ます。
+  もう一度書く必要はありません。規則を判定できない行では、ほかの規則で不成立と決まる場合を除いて、入力は決まらないままです。
+  JSONの `decisionPerRow` の `derived` と、HTMLの各行の理由に、導いた値か、決まらなかった理由が出ます。JSONの `derived` には、実際に評価した規則（`evaluatedRules`）も出ます。規則そのものが未決のときは `undecidedReasons` も出ます。SQLの値との食い違いや、行だけでは判定できない規則が理由のときは、`undecidedReasons` は出ず、理由は `undecided` の文だけに出ます。
 - **規則が読む項目と、入力と同じ名前の項目の両方をSQLが返すときは、二つの値が一致する行だけ決まります。**
   食い違う行と、SQLの値がNULLの行は決まりません。SQLの側だけが見ている条件を、黙って外さないためです。
 - **同じ名前の項目の値は、規則の代わりにしません。** 規則が読む項目をSQLが返さなければ、その入力は未決です。
@@ -719,8 +718,13 @@ tei decide -workspace examples/regulation-governance \
 
 これは **mark が宣言した規則の一覧**（書いた順）と、**その導出が決めた値**です。
 短絡した規則は宣言されていても読まれないことがあるため、**この一覧は「評価した規則の
-全量」ではありません**。評価済みの範囲を返すことは [#8141](https://github.com/hat47x/tei-platform/issues/8141)
-の残件です。`-record` を付けない `-values` の答えには、この節は出ません（導出をしていないため）。
+全量」ではありません**。答えのページでは実際の評価範囲も別に示し、JSON の `result.derived`
+には `evaluatedRules` と、未決の場合は観測された `undecidedReasons`（規則・理由・属性・関連）を
+添えます。これらは導出時の情報です。前段の答えが当該入力に束縛される場合は、答えを供給できなかった
+場合も `replacedByPredecessor` で前段を名指しし、元の導出の不足を最終判定の原因とはしません。
+text 形式では、最終判定に残った導出由来の未決理由を補足します。従来の `undecided` 文字列、
+正常な判定不能の成功封筒・終了コード 0 は維持します。
+`-record` を付けない `-values` の答えには、この節は出ません（導出をしていないため）。
 
 - `-record <file>` は **canonical属性ID→値** のJSONオブジェクト一つ（例
   `{"governance.exception.approved_on":"2026-03-15", ...}`）。表が宣言した導出だけを
