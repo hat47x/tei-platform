@@ -175,7 +175,7 @@ func TestDiscoveryArgumentValuesMatchImplementation(t *testing.T) {
 		sets[record.Name] = record.ArgumentValues
 		defaults[record.Name] = record.ArgumentDefaults
 	}
-	graphKinds := append(append([]string(nil), operations.TraceSubjectKinds...), diagrambridge.DiagramSubjectKinds...)
+	graphKinds := append(append([]string(nil), graphSubjectKinds...), diagrambridge.DiagramSubjectKinds...)
 	for name, want := range map[string]map[string][]string{
 		"graph": {
 			"subject-kind":    graphKinds,

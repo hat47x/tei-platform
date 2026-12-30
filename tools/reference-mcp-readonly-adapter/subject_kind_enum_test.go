@@ -72,7 +72,9 @@ func TestSubjectKindEnumsMatchTheAdvertisedKindLists(t *testing.T) {
 		t.Fatalf("inspection kinds changed to %d; update the CLI advertisement and this pin together",
 			len(operations.InspectionSubjectKinds))
 	}
-	if len(operations.TraceSubjectKinds) != 13 {
+	// Trace moved 13 -> 14 with semantic-operator, for the derives-from edges of
+	// the decision tables (#2482).
+	if len(operations.TraceSubjectKinds) != 14 {
 		t.Fatalf("trace kinds changed to %d; update the CLI advertisement and this pin together",
 			len(operations.TraceSubjectKinds))
 	}
