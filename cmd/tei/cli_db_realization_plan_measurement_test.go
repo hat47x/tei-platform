@@ -224,3 +224,40 @@ func TestAcceptedListFlagsAreRepeatable(t *testing.T) {
 		}
 	}
 }
+
+// Two files about the same database or query are refused; two about different
+// ones are both read (#8183).
+func TestRepeatedObservationFilesNameDifferentSubjects(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		writeDBRealizationFixture(t, path, body)
+		return path
+	}
+	one := file("one.json", `{"database":"sales_core"}`)
+	other := file("other.json", `{"database":"billing"}`)
+	again := file("again.json", `{"database":"sales_core"}`)
+	states, err := applyStateFiles(nil, []string{one, other})
+	if err != nil || len(states) != 2 {
+		t.Fatalf("states of two databases: %d %v", len(states), err)
+	}
+	for _, paths := range [][]string{{one, again}, {again, one}, {one, one}} {
+		if _, err := applyStateFiles(nil, paths); err == nil || !strings.Contains(err.Error(), "both describe database sales_core") {
+			t.Fatalf("states %v: %v", paths, err)
+		}
+		if _, _, _, err := loadObservations(nil, paths, nil); err == nil || !strings.Contains(err.Error(), "both describe database sales_core") {
+			t.Fatalf("schemas %v: %v", paths, err)
+		}
+	}
+	if _, snapshots, _, err := loadObservations(nil, []string{one, other}, nil); err != nil || len(snapshots) != 2 {
+		t.Fatalf("schemas of two databases: %d %v", len(snapshots), err)
+	}
+	q := file("q.json", `{"query":"sales.list"}`)
+	r := file("r.json", `{"query":"sales.find"}`)
+	if analyses, _, _, err := loadObservations([]string{q, r}, nil, nil); err != nil || len(analyses) != 2 {
+		t.Fatalf("analyses of two queries: %d %v", len(analyses), err)
+	}
+	if _, _, _, err := loadObservations([]string{q, q}, nil, nil); err == nil || !strings.Contains(err.Error(), "both describe query sales.list") {
+		t.Fatalf("analyses of one query: %v", err)
+	}
+}
