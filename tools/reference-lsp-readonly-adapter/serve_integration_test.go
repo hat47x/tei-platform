@@ -330,7 +330,7 @@ func symbolsForFile(index sourceindex.Index, rel string) []expectedSymbol {
 	grouped := map[sourceindex.Subject]entry{}
 	var order []sourceindex.Subject
 	for _, ref := range index.References {
-		if ref.ArtifactPath != rel {
+		if ref.ArtifactPath != rel || ref.Role == sourceindex.RoleUsage {
 			continue
 		}
 		existing, ok := grouped[ref.Subject]

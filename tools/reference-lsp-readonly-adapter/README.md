@@ -21,7 +21,7 @@ textDocument/didChange         -> より新しい version だけ受理し、publ
 textDocument/didClose          -> メモリから破棄する
 textDocument/definition        -> 位置を含む Reference のうち role=="definition" を Location で返す
 textDocument/references        -> 同じ Subject の全出現を Location 配列で返す（includeDeclaration を尊重）
-textDocument/documentSymbol    -> ファイル内の Subject ごとに DocumentSymbol を返す
+textDocument/documentSymbol    -> ファイルが宣言する Subject ごとに DocumentSymbol を返す（使っているだけの名前は含めない）
 textDocument/hover             -> 位置の Subject の InspectSubject 結果を markdown のコードブロックで返す
 textDocument/completion        -> 直前の識別子を接頭辞として、宣言済み Subject ID を前方一致で返す（上限100件）
 shutdown                       -> result: null
