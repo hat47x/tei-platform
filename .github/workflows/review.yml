@@ -13,16 +13,6 @@ jobs:
       - shell: bash
         run: |
           set +e
-          go build -o /tmp/base ./cmd/tei
-          R=origin/review/02-7154-20261224
-          git show $R:outcome/trace_workspace.go > internal/operations/trace_workspace.go
-          git show $R:outcome/projection.go > internal/modelref/derivedbridge/projection.go
-          echo "count gofmt [$(gofmt -l internal/operations internal/modelref)]"
-          go build -o /tmp/new ./cmd/tei; echo "count BUILD $?"
-          t() { b=$1; w=$2; k=$3; i=$4; $b trace -workspace $w -scope semantic -subject-kind $k -subject-id $i -mode full -direction both >/tmp/o 2>&1; echo "count $(basename $b) $w $k $i exit=$? $(jq -c '{total, fp:(.snapshotFingerprint//null|tostring|.[0:16]), rel:([..|objects|select(has("from") and has("to"))|.relation]|group_by(.)|map({(.[0]):length})|add)}' /tmp/o 2>/dev/null || head -c 300 /tmp/o)"; }
-          G=examples/regulation-governance; W=examples/shop-catalog
-          cp -r $G /tmp/w
-          /tmp/base rename-plan -workspace /tmp/w -subject-kind semantic-validation -subject-id governance.exception.approved_on_is_stated -new-name governance.exception.approved_on_present >/tmp/r 2>&1; echo "count PLAN exit=$?"
-          jq -c '.result|del(.edits)' /tmp/r | cut -c1-1500 | sed 's/^/count /'
-          echo "count UNCOVERED $(jq -c '.result.uncovered' /tmp/r | cut -c1-900)"
-          echo "count DERIVES-IN-PLAN $(jq -c '[..|objects|select((.path? // "")|test("exception-coverage"))]' /tmp/r | cut -c1-600)"
+          git show origin/review/02-7154-20261224:outcome/model.json > testdata/three-element/tei-self-model/model.json
+          go test -count=1 ./internal/threeelement/... ./cmd/tei >/tmp/g 2>&1; echo "count GOTEST exit=$?"
+          grep -E '^(ok|FAIL|--- FAIL)|_test.go:[0-9]+' /tmp/g | head -40 | sed 's/^ */count /' | cut -c1-500
