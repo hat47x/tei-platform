@@ -271,6 +271,11 @@ export const WORKBENCH_UNRECORDED_NOTICE_MAIN_BLOB = 'd24af07e56f5e759a8befea0fe
 export const WORKBENCH_KEPT_SELECTION_HEAD = 'c697a9de273bd7e3dd58ceec17a795d2ddcc2529';
 export const WORKBENCH_KEPT_SELECTION_MAIN_BLOB = '2ea4f3032402a1693c6c008daa7ff7498ff98f40';
 
+// #5859: a late duplicate lookup no longer clears a newer unknown save. Only
+// main.ts differs.
+export const WORKBENCH_STALE_LOOKUP_HEAD = '1b0cb09c2825f2fce2042c982a4263f72e3d2469';
+export const WORKBENCH_STALE_LOOKUP_MAIN_BLOB = 'd2e70cebca2e2ff1cd7e43f05ece2b24cda99c91';
+
 export const WORKBENCH_PINS = Object.freeze([
   Object.freeze({head: WORKBENCH_HEAD, mainBlob: WORKBENCH_MAIN_BLOB,
     commandHead: '26f47772ed49f5c4a9e1c50026c335783bc5e153',
@@ -471,6 +476,13 @@ export const WORKBENCH_PINS = Object.freeze([
     closureBlobs: WORKBENCH_UNKNOWN_ANSWER_CLOSURE}),
   Object.freeze({head: WORKBENCH_KEPT_SELECTION_HEAD,
     mainBlob: WORKBENCH_KEPT_SELECTION_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_UNKNOWN_ANSWER_CLOSURE}),
+  Object.freeze({head: WORKBENCH_STALE_LOOKUP_HEAD,
+    mainBlob: WORKBENCH_STALE_LOOKUP_MAIN_BLOB,
     commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
     commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
