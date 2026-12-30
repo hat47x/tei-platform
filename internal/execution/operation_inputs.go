@@ -52,6 +52,20 @@ func UndeclaredOperationInputs(world ir.World, plan semantic.RunPlan, values map
 	return undeclared
 }
 
+// ConflictingReadValues refuses read values that some step of the plan would
+// refuse whatever the database holds. The step would refuse them itself, but
+// only after the steps before it have saved.
+func ConflictingReadValues(world ir.World, plan semantic.RunPlan, values map[string]string) error {
+	for _, operation := range plan.Operations {
+		if capability, ok := declaredCapability(world, operation); ok {
+			if err := command.CheckInputConflict(world, &capability, values); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // DeclaredInputNames lists the input names the plan's capabilities declare, in
 // sorted order, so a message can name what the caller could have supplied.
 func DeclaredInputNames(world ir.World, plan semantic.RunPlan) []string {

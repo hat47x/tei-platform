@@ -2,15 +2,18 @@ package execution_test
 
 import (
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"tei/internal/application"
+	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/execution"
 	"tei/internal/ir"
+	"tei/internal/runlog"
 	"tei/internal/semantic"
 )
 
@@ -197,19 +200,22 @@ func TestTheRequestCarriesReservedCheckInputs(t *testing.T) {
 	}
 }
 
-// One value map serves every step, but a create refuses any read value and an
-// update refuses one of another Data. Each step gets only what its own effect
-// compares; a name no step compares is still refused before the first step.
-func TestEachStepGetsOnlyTheReadValuesItsEffectCompares(t *testing.T) {
-	data := func(id core.CanonicalID) (semantic.Data, persistence.Mapping) {
-		status := id + ".status"
-		return semantic.Data{ID: id, Attributes: []semantic.Attribute{{ID: status}}},
-			persistence.Mapping{SemanticData: id, Columns: []persistence.ColumnMapping{{Attribute: status, Column: "status"}}}
+// readValueWorld is a plan of four steps: a create of a log line, an update of
+// an order, an update of a stock whose Data declares a version, and a step that
+// saves nothing.
+func readValueWorld() (ir.World, semantic.RunPlan) {
+	data := func(id core.CanonicalID, names ...core.CanonicalID) (semantic.Data, persistence.Mapping) {
+		declared, mapping := semantic.Data{ID: id}, persistence.Mapping{SemanticData: id}
+		for _, name := range names {
+			declared.Attributes = append(declared.Attributes, semantic.Attribute{ID: id + "." + name})
+			mapping.Columns = append(mapping.Columns, persistence.ColumnMapping{Attribute: id + "." + name, Column: string(name)})
+		}
+		return declared, mapping
 	}
-	order, orderMapping := data("sales.order")
-	stock, stockMapping := data("sales.stock")
-	log, logMapping := data("sales.log")
-	stockMapping.VersionAttribute = "sales.stock.status"
+	order, orderMapping := data("sales.order", "status")
+	stock, stockMapping := data("sales.stock", "status", "revision")
+	log, logMapping := data("sales.log", "status")
+	stockMapping.VersionAttribute = "sales.stock.revision"
 	capability := func(id, target core.CanonicalID, kind semantic.DataEffectKind) semantic.Capability {
 		return semantic.Capability{ID: id, Effect: &semantic.DataEffect{Kind: kind, Data: target}}
 	}
@@ -229,17 +235,25 @@ func TestEachStepGetsOnlyTheReadValuesItsEffectCompares(t *testing.T) {
 		plan.Operations = append(plan.Operations, item.ID)
 	}
 	world.Applications = []application.Application{app}
+	return world, plan
+}
+
+// One value map serves every step, but a create refuses any read value and an
+// update refuses one of another Data. Each step gets only what its own effect
+// compares; a name no step compares is still refused before the first step.
+func TestEachStepGetsOnlyTheReadValuesItsEffectCompares(t *testing.T) {
+	world, plan := readValueWorld()
 	values := map[string]string{
-		"expected:sales.order.status":      "open",
-		"expected_null:sales.stock.status": "",
-		"expected_version":                 "3",
-		"expected:status":                  "open",
+		"expected:sales.order.status": "open",
+		"expected:sales.stock.status": "open",
+		"expected_version":            "3",
+		"expected:status":             "open",
 	}
 	commands := execution.NewPlanCommands(world, "app")
 	for operation, want := range map[core.CanonicalID][]string{
 		"sales.add_log": nil,
 		"sales.close":   {"expected:sales.order.status", "expected:status"},
-		"sales.count":   {"expected:status", "expected_null:sales.stock.status", "expected_version"},
+		"sales.count":   {"expected:sales.stock.status", "expected:status", "expected_version"},
 		"sales.look":    nil,
 	} {
 		request, err := commands.Request(operation, values)
@@ -260,5 +274,82 @@ func TestEachStepGetsOnlyTheReadValuesItsEffectCompares(t *testing.T) {
 	_, steps, err := execution.RunPlanThroughCommands(execution.PlanRunRequest{Plan: plan, Commands: commands, World: world, Values: values})
 	if err == nil || !strings.Contains(err.Error(), "expected:sales.order.stauts") || len(steps) != 0 {
 		t.Errorf("steps=%v err=%v, want the run refused before its first step", steps, err)
+	}
+}
+
+// runReadValuePlan runs the plan through the command boundary and returns the
+// capabilities its executor was asked to run.
+func runReadValuePlan(world ir.World, plan semantic.RunPlan, values map[string]string, journal execution.Journal) ([]core.CanonicalID, []execution.StepResult, error) {
+	executor := &recordingExecutor{}
+	_, steps, err := execution.RunPlanThroughCommands(execution.PlanRunRequest{
+		Plan: plan, World: world, Values: values, Journal: journal, Commands: execution.NewPlanCommands(world, "app"),
+		Invoker: command.Invoker{World: world, Executor: executor, Authorizer: command.ReferenceAuthorizer{}},
+	})
+	var ran []core.CanonicalID
+	for _, request := range executor.got {
+		ran = append(ran, request.Capability)
+	}
+	return ran, steps, err
+}
+
+// A capability that declares a reserved name as its own input is refused at its
+// step whatever it saves, so the plan is refused before the steps before it.
+func TestAReservedNameDeclaredAsAnInputStopsThePlanBeforeItsFirstStep(t *testing.T) {
+	world, plan := readValueWorld()
+	slices.Reverse(plan.Operations)
+	world.Semantics[0].Capabilities[0].Inputs = []semantic.Parameter{{Name: "expected_version"}} // sales.add_log, a create
+	ran, _, err := runReadValuePlan(world, plan, map[string]string{"expected_version": "3"}, runlog.File{Path: filepath.Join(t.TempDir(), "run.jsonl")})
+	if err == nil || !strings.Contains(err.Error(), "name collision") || len(ran) != 0 {
+		t.Fatalf("err=%v ran=%v, want the collision refused before any step", err, ran)
+	}
+}
+
+// A contradiction the input alone shows is refused before the first step: found
+// at its own step, it would leave what the steps before it saved (#1127).
+func TestAContradictionInTheReadValuesStopsThePlanBeforeItsFirstStep(t *testing.T) {
+	world, plan := readValueWorld()
+	for _, c := range []struct {
+		name   string
+		values map[string]string
+		want   string // empty when every step runs
+	}{
+		{"each Data states its own", map[string]string{"expected:sales.order.status": "open", "expected_null:sales.stock.status": "", "expected_version": "3"}, ""},
+		{"a local name shared by two Data", map[string]string{"expected:status": "open", "expected_version": "3"}, ""},
+		{"the same value under two names", map[string]string{"expected:status": "open", "expected:sales.stock.status": "open", "expected_version": "3"}, ""},
+		{"the same version under two names", map[string]string{"expected:sales.stock.revision": "3", "expected_version": "3"}, ""},
+		{"no version is left to the step", map[string]string{"expected:sales.order.status": "open"}, ""},
+		{"value and NULL under two names", map[string]string{"expected:status": "open", "expected_null:sales.stock.status": "", "expected_version": "3"}, "both a value and NULL"},
+		{"value and NULL under one name", map[string]string{"expected:sales.stock.status": "open", "expected_null:sales.stock.status": "", "expected_version": "3"}, "both as a value and as NULL"},
+		{"two values under two names", map[string]string{"expected:status": "open", "expected:sales.stock.status": "shut", "expected_version": "3"}, "different values"},
+		{"NULL with a value", map[string]string{"expected_null:sales.stock.status": "open", "expected_version": "3"}, "NULL has none"},
+		{"two versions", map[string]string{"expected:sales.stock.revision": "2", "expected_version": "3"}, "two different business versions"},
+		{"the version twice", map[string]string{"expected_version": "3", "expectedVersion": "3"}, "more than once"},
+		{"a version that is NULL", map[string]string{"expected_null:sales.stock.revision": ""}, "cannot be expected NULL"},
+		{"a value for no attribute", map[string]string{"expected:": "open"}, "names no attribute"},
+		{"NULL for no attribute", map[string]string{"expected_null:": ""}, "names no attribute"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			journal := runlog.File{Path: filepath.Join(t.TempDir(), "run.jsonl")}
+			_, preflightErr := execution.PreflightRun(execution.PreflightRequest{Plan: plan, World: world, Values: c.values})
+			ran, steps, runErr := runReadValuePlan(world, plan, c.values, journal)
+			_, recorded, err := journal.Last(runlog.RunKey(string(plan.ID), nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.want == "" {
+				if preflightErr != nil || runErr != nil || !slices.Equal(ran, plan.Operations) {
+					t.Fatalf("preflight=%v run=%v ran=%v steps=%+v, want every step", preflightErr, runErr, ran, steps)
+				}
+				return
+			}
+			for _, err := range []error{preflightErr, runErr} {
+				if err == nil || !strings.Contains(err.Error(), c.want) {
+					t.Errorf("err=%v, want %q", err, c.want)
+				}
+			}
+			if len(ran) != 0 || len(steps) != 0 || recorded {
+				t.Errorf("ran=%v steps=%v recorded=%v, want nothing run and nothing recorded", ran, steps, recorded)
+			}
+		})
 	}
 }

@@ -2,6 +2,8 @@ package command
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"tei/internal/applicationview"
@@ -66,6 +68,45 @@ func EffectReadsCheckInput(world ir.World, effect *semantic.DataEffect, name str
 	}
 	_, stored := mappedColumnForAttribute(mapping, attribute)
 	return stored
+}
+
+// CheckInputConflict refuses the preconditions that a save of this capability
+// would refuse from the declarations and the input alone: one attribute stated
+// both as a value and as NULL (under one name or two), two different versions, a
+// NULL that carries a value, a prefix that names no attribute, or a reserved
+// name that the capability declares as its own input. A run plan asks
+// it for every step before the first one saves. A missing precondition is not
+// judged here: a step that an earlier attempt finished needs none.
+func CheckInputConflict(world ir.World, capability *semantic.Capability, values map[string]string) error {
+	if capability == nil {
+		return nil
+	}
+	stated := map[string]string{}
+	for name, value := range values {
+		if name == ExpectedStateInputPrefix || name == ExpectedNullInputPrefix || EffectReadsCheckInput(world, capability.Effect, name) {
+			stated[name] = value
+		}
+	}
+	var plan applicationview.CommandPlan
+	for _, input := range capability.Inputs {
+		name := string(input.Name)
+		plan.Inputs = append(plan.Inputs, applicationview.CommandPlanInput{Name: name})
+		if value, given := values[name]; given && IsCheckInputName(name) {
+			stated[name] = value // a declared input under a reserved name is always refused
+		}
+	}
+	if len(stated) == 0 {
+		return nil
+	}
+	_, state, version, err := extractCheckInputs(plan, stated)
+	if err == nil {
+		mapping, _ := persistenceMappingFor(world, capability.Effect.Data)
+		_, _, _, err = resolveExpectations(world, capability.Effect, mapping, Request{ExpectedState: state, ExpectedVersion: version}, nil)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w (its read values: %s)", capability.ID, err, strings.Join(slices.Sorted(maps.Keys(stated)), ", "))
+	}
+	return nil
 }
 
 // extractCheckInputs removes the reserved precondition names from the write

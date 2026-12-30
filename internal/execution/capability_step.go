@@ -355,6 +355,9 @@ func RunPlanThroughCommands(req PlanRunRequest) (runlog.Decision, []StepResult, 
 			return runlog.Decision{}, nil, fmt.Errorf("no step of %s compares the read value %s", req.Plan.ID, name)
 		}
 	}
+	if err := ConflictingReadValues(req.Commands.world, req.Plan, req.Values); err != nil {
+		return runlog.Decision{}, nil, err
+	}
 	// A plan that declares one run at a time is checked before any step, and
 	// a run whose declaration cannot be checked refuses: starting would break
 	// the promise the plan made. The same rule answers the preflight, so the
