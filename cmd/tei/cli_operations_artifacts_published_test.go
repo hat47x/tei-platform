@@ -41,3 +41,27 @@ func TestArtifactsFailureAfterPublicationSaysTheSetIsPublished(t *testing.T) {
 		}
 	}
 }
+
+// #2604: the evidence lists the published files, so the next publication can
+// remove its own stale ones without touching anything else.
+func TestArtifactsEvidenceListsThePublishedFiles(t *testing.T) {
+	outDir := t.TempDir()
+	if err := runArtifactsCommand(filepath.Join("..", "..", "reference", "standard-crud", "workspace"), "ledger", outDir, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	var bundle artifact.EvidenceBundle
+	if err := json.Unmarshal([]byte(readPublicationFile(t, outDir, "evidence.json")), &bundle); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(outDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Everything but manifest.json and evidence.json is listed.
+	if bundle.Output == nil || len(bundle.Output.Files) != len(entries)-2 {
+		t.Fatalf("evidence must list the published files, got %+v", bundle.Output)
+	}
+	for _, file := range bundle.Output.Files {
+		readPublicationFile(t, outDir, file.Path)
+	}
+}

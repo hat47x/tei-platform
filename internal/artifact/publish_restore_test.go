@@ -40,11 +40,11 @@ func TestPublishStageRestoresThePreviousSetWhenAMoveFails(t *testing.T) {
 			}
 		}
 	}
-	previous := map[string]string{"manifest.json": "R1", "a.md": "R1", "b.md": "R1", "evidence.json": "R1", "notes.txt": "mine"}
+	previous := map[string]string{"manifest.json": "R1", "a.md": "R1", "b.md": "R1", "evidence.json": `{"output":{"files":[{"path":"a.md"},{"path":"b.md"}]}}`, "notes.txt": "mine"}
 	next := map[string]string{"manifest.json": "R2", "a.md": "R2", "evidence.json": "R2"}
 
-	// 5 files move aside, then 3 move in.
-	for failAt := 1; failAt <= 8; failAt++ {
+	// 4 files move aside (notes.txt is not the publisher's), then 3 move in.
+	for failAt := 1; failAt <= 7; failAt++ {
 		outDir := t.TempDir()
 		write(outDir, previous)
 		stage := t.TempDir()
@@ -64,5 +64,30 @@ func TestPublishStageRestoresThePreviousSetWhenAMoveFails(t *testing.T) {
 		if got := dirBytes(t, outDir); !reflect.DeepEqual(got, previous) {
 			t.Fatalf("move %d: the previous set changed: %v", failAt, got)
 		}
+	}
+	// Success removes what the previous set listed and no longer has, only that.
+	renameFile = os.Rename
+	outDir, stage := t.TempDir(), t.TempDir()
+	write(outDir, previous)
+	write(stage, next)
+	if err := PublishStage(stage, outDir); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"manifest.json": "R2", "a.md": "R2", "evidence.json": "R2", "notes.txt": "mine"}
+	if got := dirBytes(t, outDir); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after publication: %v", got)
+	}
+
+	// A directory where a file is to go is not the publisher's to delete.
+	outDir, stage = t.TempDir(), t.TempDir()
+	write(stage, next)
+	if err := os.Mkdir(filepath.Join(outDir, "a.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := PublishStage(stage, outDir); err == nil {
+		t.Fatal("expected the directory to refuse the publication")
+	}
+	if got := dirBytes(t, outDir); !reflect.DeepEqual(got, map[string]string{"a.md/": ""}) {
+		t.Fatalf("after refusal: %v", got)
 	}
 }

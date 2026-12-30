@@ -156,7 +156,13 @@ func NewEvidenceBundle(root, applicationID string, loaded workspace.Result, inde
 	}
 
 	if outDir != "" {
+		// The next publication reads this list to know which files are its own
+		// to remove.
 		output := OutputEvidence{Directory: outDir}
+		for _, a := range set.Artifacts {
+			name, body := ArtifactFileName(a)
+			output.Files = append(output.Files, OutputFile{Path: name, Digest: sourceindex.Fingerprint([]byte(body))})
+		}
 		bundle.Output = &output
 	}
 
@@ -174,6 +180,7 @@ func WriteEvidenceBundle(outDir string, bundle EvidenceBundle) (EvidenceBundle, 
 	output := OutputEvidence{Directory: outDir}
 	if bundle.Output != nil && bundle.Output.Directory != "" {
 		output.Directory = bundle.Output.Directory
+		output.Files = bundle.Output.Files
 	}
 	bundle.Output = &output
 
@@ -249,8 +256,10 @@ func StageArtifacts(outDir string, set WorkspaceSet) (string, error) {
 // renameFile is os.Rename; tests replace it to fail a publication midway.
 var renameFile = os.Rename
 
-// PublishStage replaces the published set in outDir with the staged one. Files
-// outDir no longer produces are removed. The previous files are moved aside
+// PublishStage replaces the published set in outDir with the staged one. A file
+// is removed only when the previous evidence.json lists it and the new set no
+// longer has it; every other file in outDir is left alone, and a directory in
+// the way of a new file refuses the publication. The previous files are moved aside
 // first and put back if a move fails, so a failed publication leaves outDir as
 // it was. manifest.json leaves first and arrives last, but this is not atomic:
 // a reader must check every member against the manifest and refuse a mismatch.
@@ -264,6 +273,7 @@ func PublishStage(stageDir, outDir string) error {
 		return err
 	}
 	produced := map[string]bool{}
+	previous := previousFiles(outDir)
 	for _, entry := range staged {
 		produced[entry.Name()] = true
 	}
@@ -294,7 +304,14 @@ func PublishStage(stageDir, outDir string) error {
 	}
 
 	for _, entry := range existing {
-		if entry.IsDir() && !produced[entry.Name()] {
+		name := entry.Name()
+		if entry.IsDir() {
+			if produced[name] {
+				return restore(fmt.Errorf("%s is a directory where a file is to be published", filepath.Join(outDir, name)))
+			}
+			continue
+		}
+		if !produced[name] && !previous[name] {
 			continue
 		}
 		if err := move(filepath.Join(outDir, entry.Name()), filepath.Join(backup, entry.Name())); err != nil {
@@ -310,6 +327,24 @@ func PublishStage(stageDir, outDir string) error {
 		return fmt.Errorf("the new set is published, but removing the previous files in %s failed: %w", backup, err)
 	}
 	return nil
+}
+
+// previousFiles names the files the last publication into outDir wrote, as its
+// evidence.json lists them. Without that list nothing is treated as its own.
+func previousFiles(outDir string) map[string]bool {
+	names := map[string]bool{}
+	raw, err := os.ReadFile(filepath.Join(outDir, "evidence.json"))
+	if err != nil {
+		return names
+	}
+	var bundle EvidenceBundle
+	if json.Unmarshal(raw, &bundle) != nil || bundle.Output == nil {
+		return names
+	}
+	for _, file := range bundle.Output.Files {
+		names[file.Path] = true
+	}
+	return names
 }
 
 // VerifyStagedSet checks that the files in dir are the given set, and that the

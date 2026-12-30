@@ -164,8 +164,8 @@ func TestPublishStageMovesFilesAndRemovesStaleFiles(t *testing.T) {
 	if !seen["manifest.json"] {
 		t.Fatal("manifest.json must be published")
 	}
-	if seen["stale-file.txt"] {
-		t.Fatal("stale files must be removed after publish")
+	if !seen["stale-file.txt"] {
+		t.Fatal("a file no publication listed must be left alone")
 	}
 }
 
