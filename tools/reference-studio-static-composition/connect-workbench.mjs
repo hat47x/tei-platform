@@ -268,8 +268,8 @@ export const WORKBENCH_UNRECORDED_NOTICE_MAIN_BLOB = 'd24af07e56f5e759a8befea0fe
 
 // #5859: a late save answer no longer drops what the user chose meanwhile.
 // Only main.ts differs.
-export const WORKBENCH_KEPT_SELECTION_HEAD = '3ac483e9754690fc4abf8efd622a6c5aff9c3b39';
-export const WORKBENCH_KEPT_SELECTION_MAIN_BLOB = 'd98cddc3ccbdbc72478ed6af592289577a66eb3c';
+export const WORKBENCH_KEPT_SELECTION_HEAD = '4641e6f76b84357279bfe530016fdf14fa884b2e';
+export const WORKBENCH_KEPT_SELECTION_MAIN_BLOB = '8c896b35e577b4c094280760cb3fb04617ab3aab';
 
 export const WORKBENCH_PINS = Object.freeze([
   Object.freeze({head: WORKBENCH_HEAD, mainBlob: WORKBENCH_MAIN_BLOB,
