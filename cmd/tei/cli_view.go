@@ -482,10 +482,10 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 					CommandID:  *lifecycleCommand,
 					Owner:      *lifecycleOwner,
 					Generation: *lifecycleGeneration,
-					// Recovering from an unknown outcome is an operator decision: it
-					// needs a new owner and a larger generation, and the boundary
-					// refuses a command that is not unknown. The invoker performs the
-					// takeover instead of a dispatch, so the attempt is recorded once.
+					// A takeover runs the command again, so the boundary allows it only
+					// for an executor whose receipt can answer the repeat. None of the
+					// executors above keeps one: the boundary refuses the takeover and
+					// leaves the recorded stage unchanged.
 					Takeover: *lifecycleTakeover,
 				})
 			} else {

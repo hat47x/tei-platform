@@ -209,29 +209,17 @@ go test ./tools/reference-operation-result-display -count=1 -v
 These are current-code observations from this display work. This change does
 not modify the entry or save boundaries.
 
-1. **The command wrapper drops a save-unit effect-unknown.** `Invoker.execute`
-   ([`internal/command/invoke.go`](../../internal/command/invoke.go)) wraps an
-   executor error as `ExecutionError{Code: "COMMAND_EXECUTION_FAILED",
-   EffectUnknown: EffectMayBeUnknown(err)}`. `command.EffectMayBeUnknown`
-   only checks `*ExecutionError`, so a `saveunit.SaveError{EffectUnknown: true}`
-   underneath is not seen. The outer axes currently read
-   `code=COMMAND_EXECUTION_FAILED retryable=retryable effectUnknown=false`
-   (the test logs this). `command.ReportedFailure` and
-   `execution.CapabilityStepRunner.StepFunc` read these axes, so a lost commit
-   or a post-commit receipt failure can be shown as an ordinary retryable /
-   rejected result outside this display layer. The display here walks the
-   unwrap chain and still shows unknown, but the upstream loss should be fixed
-   by the save/command owner.
-   *Follow-up:* PR #9281 adds cause-chain preservation to
-   `EffectMayBeUnknown` and `ReportedFailure`, so the effect-unknown loss above
-   is being fixed by the save/command owner. The display still walks the chain
-   and works with either version. A separate case remains at the boundary: a
-   plain executor error (not satisfying `failure.Failure`) under
-   `COMMAND_EXECUTION_FAILED` gets the wrapper's derived `retryable` policy, so
-   the display treats that unclassified wrapper as needing a lookup and does
-   not offer a blind retry; lookup is guided only with a supplied operation ID
-   and usable authorized entry, otherwise it says `照会不可`. The boundary
-   should classify its pre-write refusals.
+1. **The command wrapper keeps a save-unit effect-unknown.**
+   `command.EffectMayBeUnknown` walks the cause chain, so `Invoker.execute`
+   ([`internal/command/invoke.go`](../../internal/command/invoke.go)) reports a
+   `saveunit.SaveError{EffectUnknown: true}` as unknown and `lookup_first`. An
+   executor failure that cannot be shown to have left nothing written is also
+   `lookup_first`. When nothing was written, a refusal the Invoker recognizes
+   gets its own code, such as `COMMAND_RESOURCE_CONFLICT` or
+   `COMMAND_BUSINESS_DENIED`. The display still walks the chain itself, and does
+   not offer a blind retry for an unclassified cause under
+   `COMMAND_EXECUTION_FAILED`; lookup is guided only with a supplied operation ID
+   and usable authorized entry, otherwise it says `照会不可`.
 2. **`submit.Outcome` does not carry the cause of `Uncertain`.** A commit
    failure, a lost commit acknowledgement, and a post-commit record failure
    all become `Uncertain` at that layer. The display therefore never names a

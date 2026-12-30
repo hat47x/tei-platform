@@ -330,7 +330,7 @@ command境界のAuthorizerで観測しています。
 | --- | --- |
 | 実DBの記録に対する適用範囲・例外被覆 | **このブランチで実装**。Workspaceのdatabase/persistence/relation-storage/contract/query-realization/application/environmentと、`cmd/tei` の実DB試験・CI workflowを足した。PR #8054 のCIで実DB試験・`repository-health`・`regulation-governance` のPASSを観測（#8017） |
 | 承認roleの実在 | 組織・所属・時点の契約（#2386）と承認のOwnerへ、roleの解決を返す。参照実装はroleを推測しない |
-| Effect境界の認可・失効管理 | **S1・S3・S5・S4を実装**。付与・失効のcommand宣言と2つの効果規則、`command.Invoker`＋effect-commit境界を通る実DB受入（9サブテスト）、after-effectの監査・通知（PR #8001統合後）。残りはS6（実承認role・現在Grant、#2386統合後）と、製品`Invoker`の拒否分類（`COMMAND_EXECUTION_FAILED`へ包む既存契約）とeffect-commitの`StatusDenied`の区別（#8018） |
+| Effect境界の認可・失効管理 | **S1・S3・S5・S4を実装**。付与・失効のcommand宣言と2つの効果規則、`command.Invoker`＋effect-commit境界を通る実DB受入（9サブテスト）、after-effectの監査・通知（PR #8001統合後）。残りはS6（実承認role・現在Grant、#2386統合後）と、製品全体の拒否分類と、effect-commitの`StatusDenied`が権限の失効と業務の拒否を区別しないこと（#8018） |
 | 変更影響の既存基盤との接続 | [`reference-change-assurance`](../../tools/reference-change-assurance/README.md) の変更packetと、ここのbinding宣言を同じ変更IDで照合する（#8019） |
 | 製品CLIの入口 | 適用範囲・例外被覆・変更影響・事前検証を、既存の封筒・失敗コード・help・`authorityLimits` で問える入口を決める（#8020） |
 | 参照実装自身の規則実行 | 実DBの受入は製品の `tei view -environment` が行別規則を評価する。参照実装も同じ分離で `internal/semantic/validationeval` の経路へ接続するかをOwnerと決める |

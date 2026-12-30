@@ -206,9 +206,10 @@ func (r CapabilityStepRunner) readsFor(operation core.CanonicalID) []ReadValue {
 // StepFunc returns the runner as a StepFunc for `RunPlanBound`.
 //
 // The result's Status is "resolved" when the boundary returned a business
-// result, "rejected" when the boundary refused the call as a business outcome
-// (a closed period, a declined authorization, an invalid input — each already
-// recorded by the boundary), and "failed" otherwise. An execution error that
+// result, "rejected" when the boundary returned an error that asks for no
+// lookup (a closed period, a declined authorization, an invalid input, and also
+// a technical failure before anything was written), and "failed" when the
+// request could not be built or the result must be looked up first. An execution error that
 // may have applied its effect, or that asks for a lookup first, sets
 // EffectUnknown, so the run records the operation as unresolved instead of
 // repeating a write that may have landed.

@@ -80,7 +80,8 @@ type Result struct {
 // LifecycleInvokerはunknownとして記録する（rejectedとしては記録しない）。
 // 適用の有無を確定させるには、Executor側が同じ取引へ参加するか、実行後に
 // 独立した観測で確かめる必要がある。参照実装の`ReferenceExecutor`は
-// プロセス内のStoreを書き換えるだけで、外部の永続化を持たない。
+// 何も書かず、`ReferenceDataExecutor`はプロセス内のStoreを書き換えるだけで、
+// どちらも外部の永続化を持たない。
 type Executor interface {
 	Execute(ctx context.Context, request Request) (Result, error)
 }

@@ -489,11 +489,11 @@ func TestCommitFailureAndLostResponseStayUnknownWithoutACause(t *testing.T) {
 	}
 }
 
-// TestDisplayKeepsUnknownWhenTheCommandWrapperDropsIt constructs the wrapper
-// the way command.Invoker.execute does today. The current outer
-// command.ExecutionError can report no effect-unknown even though its saveunit
-// cause says the effect is unknown. The display walks the unwrap chain, so the
-// person still gets "unknown" instead of a retryable failure.
+// TestDisplayKeepsUnknownWhenTheCommandWrapperDropsIt wraps a saveunit error
+// whose effect is unknown in a command.ExecutionError. The Invoker keeps that
+// mark on the outer error, and so does this wrapper. The display also walks the
+// unwrap chain itself, so the person gets "unknown" instead of a retryable
+// failure.
 func TestDisplayKeepsUnknownWhenTheCommandWrapperDropsIt(t *testing.T) {
 	saveErr := &saveunit.SaveError{
 		Code:          "SAVE_TRANSACTION_COMMIT_FAILED",
