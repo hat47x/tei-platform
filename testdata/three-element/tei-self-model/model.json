@@ -924,8 +924,7 @@
         {
           "id": "schemaVersion",
           "name": "Schema version",
-          "type": "text",
-          "key": true
+          "type": "text"
         },
         {
           "id": "candidates",
@@ -946,7 +945,8 @@
         {
           "id": "fingerprint",
           "name": "Fingerprint",
-          "type": "text"
+          "type": "text",
+          "key": true
         },
         {
           "id": "authorityLimits",
@@ -971,7 +971,7 @@
         }
       ],
       "compositeKey": [
-        "schemaVersion"
+        "fingerprint"
       ]
     },
     {
@@ -1552,9 +1552,6 @@
           "type": "list",
           "nullable": true
         }
-      ],
-      "compositeKey": [
-        "schemaVersion"
       ]
     },
     {
@@ -1696,9 +1693,6 @@
           "type": "list",
           "nullable": true
         }
-      ],
-      "compositeKey": [
-        "schemaVersion"
       ]
     },
     {
@@ -2030,9 +2024,6 @@
           "type": "list",
           "nullable": true
         }
-      ],
-      "compositeKey": [
-        "schemaVersion"
       ]
     },
     {
