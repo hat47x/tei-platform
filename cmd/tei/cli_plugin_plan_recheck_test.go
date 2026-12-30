@@ -109,7 +109,8 @@ func TestRecheckCLINamesAMovementWithoutRefusing(t *testing.T) {
 }
 
 // Once the selection changes, the lock no longer fits. A new plan refuses it as
-// an input; the recheck of the recorded plan still names what moved.
+// an input. The recheck does too, unless a fact it compares also moved: then it
+// names that movement. It never answers that the facts match.
 func TestRecheckCLINamesTheMovementUnderALockThatNoLongerFits(t *testing.T) {
 	binary, repo, root := buildSignatureProbe(t)
 	reference := filepath.Join(repo, "reference", "workspace")
@@ -120,7 +121,6 @@ func TestRecheckCLINamesTheMovementUnderALockThatNoLongerFits(t *testing.T) {
 
 	changed := filepath.Join(root, "changed")
 	copyWorkspaceForRecheck(t, reference, changed)
-	appendRecheckManifestLine(t, changed)
 	environment := filepath.Join(changed, "environments", "development", "environment.tei")
 	content, err := os.ReadFile(environment)
 	if err != nil {
@@ -137,7 +137,12 @@ func TestRecheckCLINamesTheMovementUnderALockThatNoLongerFits(t *testing.T) {
 	if raw, code := runRecheckCommand(t, binary, repo, append(plan, "-workspace", changed)...); code != 2 || !strings.Contains(raw, "INVALID_PLUGIN_LOCK") {
 		t.Fatalf("plan with a lock that does not fit: code=%d %s", code, raw)
 	}
-	raw, code := runRecheck(t, binary, repo, root, "-workspace", changed, "-plan", planPath, "-plugin-lock", lockPath)
+	recheck := []string{"-workspace", changed, "-plan", planPath, "-plugin-lock", lockPath}
+	if raw, code := runRecheck(t, binary, repo, root, recheck...); code != 2 || !strings.Contains(raw, "INVALID_PLUGIN_LOCK") {
+		t.Fatalf("recheck with only the selection changed: code=%d %s", code, raw)
+	}
+	appendRecheckManifestLine(t, changed)
+	raw, code := runRecheck(t, binary, repo, root, recheck...)
 	if code != 0 {
 		t.Fatalf("recheck: code=%d %s", code, raw)
 	}

@@ -169,7 +169,7 @@ func pluginPlanRecheckJSON(out io.Writer, planPath, workspacePath, worldPath str
 		SourceFingerprint:           sourceFingerprint,
 		SourceFingerprintProvenance: sourceProvenance,
 	})
-	// A lock that no longer fits is a movement, which the snapshots name.
+	// A lock that no longer fits still leaves a snapshot to compare.
 	if planErr != nil && !plugin.IsLockMismatch(planErr) {
 		var badAction *operations.InvalidPlanActionError
 		var unknownEnv *operations.UnknownEnvironmentError
@@ -186,6 +186,10 @@ func pluginPlanRecheckJSON(out io.Writer, planPath, workspacePath, worldPath str
 	}
 
 	recheck := operations.RecheckPlanSnapshot(recorded.Snapshot, currentPlan.Snapshot)
+	if planErr != nil && recheck.Matches {
+		// No compared fact moved, but the environment selection did.
+		return emitResult(out, resultFailure("plugin-plan-recheck", resultCodeInvalidPluginLock, planErr), 2)
+	}
 	report := pluginPlanRecheckReport{
 		SchemaVersion: resultSchemaVersion("plugin-plan-recheck"),
 		Action:        action,

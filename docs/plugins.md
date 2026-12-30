@@ -1036,6 +1036,7 @@ tei plugin-plan-recheck -workspace <作業領域> -plan plan.json
 - **答えは `matches` と `moved[]` です。** `moved[]` の各行は `field`・`recorded`・`current` を持ち、どの事実が何から何へ動いたかを読めます
 - **比べる語は閉じた6項目**です（`declaration-fingerprint`・`source-fingerprint`・`source-fingerprint-provenance`・`plugin-lock-fingerprint`・`target-lock-fingerprint`・`permission`）。並びは決まっているので、同じ記録と同じ現在の事実から毎回同じ答えが出ます。存在しない設定ストア用の`settings-version`や、v1で除去したexternal package/trustの比較語はありません。previously emitted recheck v0 records are not migrated.
 - **移動は拒否ではありません。** 事実が動いても応答は `ok:true` のまま返り、`matches:false` と `moved[]` で「適用すると危うい理由」を示します
+- **環境の選択は、比べる語に入っていません。** 選択だけが変わって渡したLockと合わなくなり、6項目がどれも動いていないときは、`matches:true`ではなく`INVALID_PLUGIN_LOCK`を返します。Lockを渡していない記録では、選択だけの変更は分かりません
 - **計画自身の `digest` が一致しない記録は拒否されます**（`INVALID_PLAN_DIGEST`）。計画として作られたものではないものを照合すると、事実を比べる対象が別物になるためです
 - **`matches:true` は適用の許可ではありません。** `notEstablished[]` に `apply`・`permission-grant`・`runtime-authority`・`consumer-adoption` が並びます。**適用に使うapplierはこの経路にありません**
 
