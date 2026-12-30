@@ -261,6 +261,11 @@ export const WORKBENCH_UNKNOWN_ANSWER_CLOSURE = Object.freeze({
   'reference/tei-studio-workbench/source-save.test.mjs': '4fb309753426220614efc54c794418882920d532',
 });
 
+// #8350: the screen now says when an accepted change has no Decision record,
+// and what to do about an unknown outcome. Only main.ts differs.
+export const WORKBENCH_UNRECORDED_NOTICE_HEAD = 'b12472cdbda410d0df94fa21d86d56077d2b5901';
+export const WORKBENCH_UNRECORDED_NOTICE_MAIN_BLOB = 'd24af07e56f5e759a8befea0feb46856023ebdd0';
+
 export const WORKBENCH_PINS = Object.freeze([
   Object.freeze({head: WORKBENCH_HEAD, mainBlob: WORKBENCH_MAIN_BLOB,
     commandHead: '26f47772ed49f5c4a9e1c50026c335783bc5e153',
@@ -447,6 +452,13 @@ export const WORKBENCH_PINS = Object.freeze([
     closureBlobs: WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE}),
   Object.freeze({head: WORKBENCH_UNKNOWN_ANSWER_HEAD,
     mainBlob: WORKBENCH_UNKNOWN_ANSWER_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_UNKNOWN_ANSWER_CLOSURE}),
+  Object.freeze({head: WORKBENCH_UNRECORDED_NOTICE_HEAD,
+    mainBlob: WORKBENCH_UNRECORDED_NOTICE_MAIN_BLOB,
     commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
     commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',

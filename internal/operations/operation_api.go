@@ -36,18 +36,17 @@ const OperationAPISchemaVersion = "tei.operations.operation-api/v0"
 const OperationAPIOpenAPIVersion = "3.1.0"
 
 // OperationAPITransportBindingNotDerived is the value x-tei-transport.binding
-// carries today. The contract declares what an operation takes and answers, not
-// how a caller reaches it: no path, verb, media type or security scheme is
-// declared anywhere the derivation can read, so none is invented here.
+// carries for an operation whose command declares no `bind http-api`: no route is
+// invented for it.
 const OperationAPITransportBindingNotDerived = "not-derived"
 
 // OperationAPI is the OpenAPI-shaped projection of one operation contract.
 //
 // It answers "what does this operation take and give back, in a form an external
-// client generator can read" and it answers nothing about where that operation is
-// published. `paths` is therefore always the empty object and `x-tei-transport`
-// says why: a document that carried an invented `POST /orders/{id}` would be read
-// as a deployed endpoint and as permission to call it.
+// client generator can read". `paths` holds the route its command declares and is
+// the empty object without one, and `x-tei-transport` says which: a document that
+// carried an invented `POST /orders/{id}` would be read as a deployed endpoint and
+// as permission to call it.
 //
 // The parts that ARE derived are the request and response schemas: each contract
 // field is turned into a JSON Schema from the semantic type the World declares,
@@ -67,7 +66,7 @@ type OperationAPI struct {
 	// verbatim, so a reader never has to look up the contract to know what kind
 	// of operation this is or which capability is bound to it.
 	XTeiOperation APIOperationRef `json:"x-tei-operation"`
-	// XTeiTransport states that no route is derived, with the reason. It is
+	// XTeiTransport states whether a route is declared, with the reason. It is
 	// present on every document so an empty `paths` object is never read as
 	// "this operation is published nowhere" or "it takes no input".
 	XTeiTransport APITransport `json:"x-tei-transport"`
@@ -1099,8 +1098,8 @@ const ApplicationAPISchemaVersion = "tei.operations.application-api/v0"
 // not express.
 //
 // Two things this document deliberately does NOT do. It does not invent routes:
-// `paths` is empty for the same reason the per-operation document's is, and
-// every operation says so in its own `x-tei-transport`. And it does not
+// `paths` holds only the routes commands declare, and every operation says in
+// its own `x-tei-transport` whether it has one. And it does not
 // renumber the business outcomes into HTTP status codes: an outcome named
 // `conflict` is a business refusal, and a consumer that mapped it to 409 would
 // have invented a transport contract TEI never declared.
@@ -1230,9 +1229,9 @@ func BuildApplicationAPI(world ir.World, applicationID core.CanonicalID) (Applic
 		})
 		// The entry above says how its caller reaches the operation; this
 		// document's paths must say the same thing, or one document would state
-		// the route twice and disagree with itself. Two operations claiming one
-		// route+method cannot share the address, so the document is refused
-		// rather than letting one overwrite the other.
+		// the route twice and disagree with itself. One route holds one
+		// operation, also under another method: a second one refuses the document
+		// rather than overwriting the first.
 		for route, item := range doc.Paths {
 			if _, exists := out.Paths[route]; exists {
 				return ApplicationAPI{}, fmt.Errorf(
