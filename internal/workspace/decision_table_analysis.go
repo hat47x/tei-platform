@@ -28,8 +28,8 @@ import (
 //
 // The analysis proves what it reports. An overlap is a non-empty intersection
 // of two written conditions. A gap is a number outside every merged interval
-// the rows of one group write. It does not sample, and it never turns "no
-// finding" into "the decision is right".
+// the rows of one group write, less what every other row answers. It does not
+// sample, and it never turns "no finding" into "the decision is right".
 //
 // What it does not claim:
 //
@@ -159,9 +159,9 @@ func AnalyzeDecisionTable(table DecisionTable) []DecisionFinding {
 
 	// Each number input is proved on its own: the rows are grouped by every
 	// other input, and the records of one group that the column's own
-	// conditions leave out are gaps. Two number inputs together would need the
-	// product of their ranges, which the rows do not state, so a record left
-	// out by the product alone is not reported here.
+	// conditions leave out, and no row outside the group answers, are gaps. A
+	// record whose other number no row of any group writes is left out by the
+	// product of the ranges alone, and is not reported here.
 	sort.Slice(numberColumns, func(i, j int) bool { return numberColumns[i] < numberColumns[j] })
 	for _, column := range numberColumns {
 		findings = append(findings, decisionGaps(table, column)...)
@@ -264,42 +264,39 @@ func decisionDomainGaps(table DecisionTable, column int, domain DecisionDomain) 
 	// and their span: that is the gap the table-level analysis already
 	// reports, and reporting it twice would name one defect twice.
 	var lowest *big.Rat
+	lowestClosed := false
 	for _, interval := range intervals {
 		if interval.from.Lower == nil {
 			// A row already reaches below every bound, so the domain adds
 			// nothing.
 			return nil
 		}
-		if lowest == nil || interval.from.Lower.Cmp(lowest) < 0 {
-			lowest = interval.from.Lower
+		comparison := -1
+		if lowest != nil {
+			comparison = interval.from.Lower.Cmp(lowest)
+		}
+		if comparison < 0 {
+			lowest, lowestClosed = interval.from.Lower, interval.from.LowerClosed
+		} else if comparison == 0 {
+			lowestClosed = lowestClosed || interval.from.LowerClosed
 		}
 	}
-	if lowest == nil || domain.Range.Lower == nil {
+	if domain.Range.Lower == nil {
 		return nil
 	}
-	// A domain whose lower bound is at or after the rows' lowest bound adds
-	// nothing the rows did not already state.
-	comparison := domain.Range.Lower.Cmp(lowest)
-	if comparison >= 0 {
+	// The records of the domain below every row. No row reaches there, so no
+	// row answers them whatever the other inputs hold. When there are none, the
+	// domain adds nothing the rows did not already state.
+	below, ok := intersectDecisionRanges(domain.Range, syntax.DecisionRange{Upper: lowest, UpperClosed: !lowestClosed})
+	if !ok {
 		return nil
 	}
-	// The records between the domain's start and the rows' start.
-	upperClosed := domain.Range.LowerClosed
-	point := new(big.Rat).Set(domain.Range.Lower)
-	if upperClosed {
-		// The domain's own first record is included; a point above it is the
-		// witness, so the record below the rows is named exactly.
-		point = new(big.Rat).Add(point, big.NewRat(1, 1))
-	}
-	// A row that already reaches below the rows' lowest bound would cover this
-	// point; the lowest bound was computed from the rows, so the point is
-	// below every row's lower bound and no row covers it.
 	return []DecisionFinding{{
 		Kind: DecisionFindingGap,
 		Message: fmt.Sprintf(
 			"the decision says it answers from %s, but its rows start at %s; a record between them is not answered",
 			renderDecisionBound(domain.Range.Lower), renderDecisionBound(lowest)),
-		Witness: []DecisionWitnessValue{{Input: table.Inputs[column].Name, Value: renderDecisionRat(point)}},
+		Witness: []DecisionWitnessValue{{Input: table.Inputs[column].Name, Value: renderDecisionPoint(below)}},
 		Ranges:  []sourceindex.Range{domain.At, intervals[0].at},
 	}}
 }
@@ -380,6 +377,10 @@ func sharedDecisionRecord(table DecisionTable, a, b DecisionTableRow) ([]Decisio
 // input's conditions are intervals; merging them shows the records the group
 // answers, and every other record is a gap.
 //
+// A row outside the group may still answer such a record when it writes another
+// range of the other number input, so the gap is what every row leaves out, and
+// a gap other rows answer in full is not reported.
+//
 // Only the part of the number line the group's rows write is reported, plus the
 // part above it. Below the lowest written bound this analysis says nothing: a
 // record there is a question about the input's domain, not about the table.
@@ -414,9 +415,27 @@ func decisionGaps(table DecisionTable, column int) []DecisionFinding {
 	sort.Strings(order)
 
 	var findings []DecisionFinding
+	splits := decisionSplitLimit
 	for _, key := range order {
 		collected := groups[key]
+		first := table.Rows[collected.rows[0]-1]
 		for _, gap := range decisionGroupGaps(collected.intervals) {
+			region := make([]syntax.DecisionRange, len(table.Inputs))
+			for i := range table.Inputs {
+				region[i] = first.Conditions[i].RangeValue
+			}
+			region[column] = gap.region
+			left := decisionUnanswered(table, first, region, table.Rows, &splits)
+			if splits < 0 {
+				return append(findings, DecisionFinding{
+					Kind:    DecisionFindingUnproved,
+					Message: fmt.Sprintf("the rows write too many overlapping ranges for this analysis to compare; a record the rows leave out on input %s may not be reported", table.Inputs[column].Name),
+					Ranges:  []sourceindex.Range{table.OperatorRange},
+				})
+			}
+			if left == nil {
+				continue
+			}
 			finding := DecisionFinding{
 				Kind:    DecisionFindingGap,
 				Message: gap.message,
@@ -424,16 +443,15 @@ func decisionGaps(table DecisionTable, column int) []DecisionFinding {
 				Ranges:  gap.ranges,
 			}
 			witness := make([]DecisionWitnessValue, 0, len(table.Inputs))
-			first := table.Rows[collected.rows[0]-1]
 			for i, input := range table.Inputs {
 				if i == column {
-					witness = append(witness, DecisionWitnessValue{Input: input.Name, Value: renderDecisionRat(gap.value)})
+					witness = append(witness, DecisionWitnessValue{Input: input.Name, Value: renderDecisionPoint(left[i])})
 					continue
 				}
-				// Another number input writes a range in this group, so the
-				// witness names the range the author wrote, not one value.
+				// Another number input is named as a range: the part of what
+				// the author wrote in which no row answers any value.
 				if input.Input.Type == semantic.OperatorInputNumber {
-					witness = append(witness, DecisionWitnessValue{Input: input.Name, Value: renderDecisionRange(first.Conditions[i].RangeValue)})
+					witness = append(witness, DecisionWitnessValue{Input: input.Name, Value: renderDecisionRange(left[i])})
 					continue
 				}
 				witness = append(witness, DecisionWitnessValue{Input: input.Name, Value: renderDecisionExact(input, first.Conditions[i].ExactValue)})
@@ -445,11 +463,79 @@ func decisionGaps(table DecisionTable, column int) []DecisionFinding {
 	return findings
 }
 
+// decisionSplitLimit is how many times one column's gaps may be split around
+// other rows before the analysis says it cannot decide. The splits can grow
+// with the rows to the power of the number inputs.
+const decisionSplitLimit = 10000
+
+// decisionUnanswered returns a part of region that none of the rows answers, or
+// nil when they answer all of it. A region holds one range per number input;
+// its other inputs hold the values first writes.
+//
+// Each row that reaches into the region is cut out of it, and what is left on
+// either side is compared with the remaining rows. The answer is exact. splits
+// counts the cuts left; once it is below zero the answer means nothing.
+func decisionUnanswered(table DecisionTable, first DecisionTableRow, region []syntax.DecisionRange, rows []DecisionTableRow, splits *int) []syntax.DecisionRange {
+	for rowIndex, row := range rows {
+		if !decisionRowReaches(table, first, region, row) {
+			continue
+		}
+		if *splits--; *splits < 0 {
+			return nil
+		}
+		rest := append([]syntax.DecisionRange(nil), region...)
+		for i, input := range table.Inputs {
+			if input.Input.Type != semantic.OperatorInputNumber {
+				continue
+			}
+			written := row.Conditions[i].RangeValue
+			var sides []syntax.DecisionRange
+			if written.Lower != nil {
+				sides = append(sides, syntax.DecisionRange{Upper: written.Lower, UpperClosed: !written.LowerClosed})
+			}
+			if written.Upper != nil {
+				sides = append(sides, syntax.DecisionRange{Lower: written.Upper, LowerClosed: !written.UpperClosed})
+			}
+			for _, side := range sides {
+				outside, ok := intersectDecisionRanges(rest[i], side)
+				if !ok {
+					continue
+				}
+				part := append([]syntax.DecisionRange(nil), rest...)
+				part[i] = outside
+				if left := decisionUnanswered(table, first, part, rows[rowIndex+1:], splits); left != nil || *splits < 0 {
+					return left
+				}
+			}
+			// The next input is cut only where this one is inside the row.
+			rest[i], _ = intersectDecisionRanges(rest[i], written)
+		}
+		return nil
+	}
+	return region
+}
+
+// decisionRowReaches reports whether a row answers some record of the region.
+func decisionRowReaches(table DecisionTable, first DecisionTableRow, region []syntax.DecisionRange, row DecisionTableRow) bool {
+	for i, input := range table.Inputs {
+		if input.Input.Type != semantic.OperatorInputNumber {
+			if row.Conditions[i].ExactValue != first.Conditions[i].ExactValue {
+				return false
+			}
+			continue
+		}
+		if _, ok := intersectDecisionRanges(region[i], row.Conditions[i].RangeValue); !ok {
+			return false
+		}
+	}
+	return true
+}
+
 // decisionGroupKey names the group of rows one record belongs to, by the values
 // the rows write for every input that is not the column being proved. With two
 // number inputs, proving one column groups the rows by the other column's
-// written ranges too: two rows that write different ranges of the other number
-// never apply to the same record, so they belong to different groups.
+// written ranges too. Two such ranges may share a number, so rows of different
+// groups can answer the same record; decisionUnanswered compares them.
 func decisionGroupKey(table DecisionTable, row DecisionTableRow, column int) string {
 	var builder strings.Builder
 	for i, input := range table.Inputs {
@@ -457,9 +543,7 @@ func decisionGroupKey(table DecisionTable, row DecisionTableRow, column int) str
 			continue
 		}
 		// A number input other than the one being proved writes a range, not
-		// one value: two rows that write different ranges never apply to the
-		// same record, so the range belongs in the key. Its words are what the
-		// author wrote, which is the same distinction the text columns make.
+		// one value, so the range belongs in the key.
 		value := row.Conditions[i].ExactValue
 		if input.Input.Type == semantic.OperatorInputNumber {
 			value = renderDecisionRange(row.Conditions[i].RangeValue)
@@ -480,10 +564,10 @@ type decisionInterval struct {
 	at   sourceindex.Range
 }
 
-// decisionGapFinding is one record no interval covers, with what to tell the
-// author about it.
+// decisionGapFinding is one range of records no interval covers, with what to
+// tell the author about it.
 type decisionGapFinding struct {
-	value   *big.Rat
+	region  syntax.DecisionRange
 	message string
 	ranges  []sourceindex.Range
 }
@@ -550,12 +634,14 @@ func decisionGroupGaps(intervals []decisionInterval) []decisionGapFinding {
 	var findings []decisionGapFinding
 	for i := 0; i+1 < len(union); i++ {
 		left, right := union[i], union[i+1]
-		point := decisionGapBetween(left.high, left.highClosed, right.low, right.lowClosed)
-		if point == nil {
+		between, ok := intersectDecisionRanges(
+			syntax.DecisionRange{Lower: left.high, LowerClosed: !left.highClosed},
+			syntax.DecisionRange{Upper: right.low, UpperClosed: !right.lowClosed})
+		if !ok {
 			continue
 		}
 		findings = append(findings, decisionGapFinding{
-			value: point,
+			region: between,
 			message: fmt.Sprintf(
 				"no row of this group applies to a record between %s and %s; the rows stop on one side and start after it",
 				renderDecisionBound(left.high), renderDecisionBound(right.low)),
@@ -565,9 +651,9 @@ func decisionGroupGaps(intervals []decisionInterval) []decisionGapFinding {
 	last := union[len(union)-1]
 	if last.high != nil {
 		findings = append(findings, decisionGapFinding{
-			value: new(big.Rat).Add(last.high, big.NewRat(1, 1)),
+			region: syntax.DecisionRange{Lower: last.high, LowerClosed: !last.highClosed},
 			message: fmt.Sprintf(
-				"no row of this group applies to a record above %s; the rows stop there and nothing covers what is above",
+				"no row of this group applies to a record above %s; the rows stop there and nothing in the group covers what is above",
 				renderDecisionRat(last.high)),
 			ranges: []sourceindex.Range{last.at},
 		})
@@ -594,25 +680,6 @@ func intervalsTouch(left, right struct {
 		return left.highClosed || right.lowClosed
 	}
 	return false
-}
-
-// decisionGapBetween returns a number between two bounds that neither includes,
-// or nil when the two bounds meet at a number one of them includes.
-func decisionGapBetween(high *big.Rat, highClosed bool, low *big.Rat, lowClosed bool) *big.Rat {
-	if high == nil || low == nil {
-		return nil
-	}
-	switch comparison := low.Cmp(high); {
-	case comparison > 0:
-		sum := new(big.Rat).Add(high, low)
-		return sum.Quo(sum, big.NewRat(2, 1))
-	case comparison == 0:
-		if highClosed || lowClosed {
-			return nil
-		}
-		return new(big.Rat).Set(high)
-	}
-	return nil
 }
 
 // intersectDecisionRanges returns the numbers both ranges contain.
@@ -684,6 +751,23 @@ func renderDecisionRange(r syntax.DecisionRange) string {
 		}
 	}
 	return left + lower + ", " + upper + right
+}
+
+// renderDecisionPoint writes one number of a range the way `tei decide` reads
+// it. Halving and adding one keep a written decimal a finite decimal, so the
+// digits are exact.
+func renderDecisionPoint(r syntax.DecisionRange) string {
+	point := new(big.Rat)
+	switch {
+	case r.Lower != nil && r.Upper != nil:
+		point.Add(r.Lower, r.Upper).Quo(point, big.NewRat(2, 1))
+	case r.Lower != nil:
+		point.Add(r.Lower, big.NewRat(1, 1))
+	case r.Upper != nil:
+		point.Sub(r.Upper, big.NewRat(1, 1))
+	}
+	digits, _ := point.FloatPrec()
+	return point.FloatString(digits)
 }
 
 // renderDecisionBound writes one end of a range.
