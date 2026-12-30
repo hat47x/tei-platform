@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -190,6 +191,26 @@ func postgresPhysicalReadAllowsComplete(
 	resolution driver.ResolvedHeaderDetailContractQuery,
 ) (bool, string) {
 	return driver.PostgresPhysicalReadAllowsComplete(ctx, tx, world, resolution)
+}
+
+// contractQueryTables names the declared tables of the Database that the selected
+// SQL mentions. A callable form has no SQL here, so it names none.
+func contractQueryTables(world ir.World, target realization.ContractQueryTarget, provider environment.DatabaseProvider) []string {
+	var tables []string
+	for _, selected := range world.ContractQuerySQLRealizations {
+		if selected.Target != target || selected.Provider != provider {
+			continue
+		}
+		for _, mapping := range world.Persistence {
+			name := mapping.Table[strings.LastIndex(mapping.Table, ".")+1:]
+			if mapping.Database == target.Database && name != "" && !slices.Contains(tables, mapping.Table) &&
+				regexp.MustCompile(`(?i)\b`+regexp.QuoteMeta(name)+`\b`).MatchString(selected.Source) {
+				tables = append(tables, mapping.Table)
+			}
+		}
+	}
+	slices.Sort(tables)
+	return tables
 }
 
 // destinationDeclarationFrom reports the binding's own statement about how many
@@ -458,6 +479,17 @@ func readEnvironmentRowsWithDeciderAndTables(
 	// The qualification names the coverage itself: a missing realization or
 	// mapping is unestablished, not a partly read relation. A failed query
 	// still keeps its error contract (no rows were read to qualify).
+	restricted, err := postgresquery.RowSecurityActive(ctx, tx, contractQueryTables(world, execution.Execution.Resolution.Binding.Target, instance.Provider))
+	if err != nil {
+		return destinationRead{}, fmt.Errorf("the row security of the tables the Contract Query reads could not be verified")
+	}
+	if len(restricted) != 0 {
+		note := "row security is active in this session on " + strings.Join(restricted, ", ") + "; rows may be hidden"
+		if qualification.Reason != "" {
+			note = qualification.Reason + "; " + note
+		}
+		qualification.Reason = note
+	}
 	coverage := qualification.Coverage
 	if coverage == "" {
 		coverage = validationeval.CoveragePartial

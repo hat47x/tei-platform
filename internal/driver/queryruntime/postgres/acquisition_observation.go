@@ -152,6 +152,26 @@ func ObserveAcquisition(
 	return obs, nil
 }
 
+// RowSecurityActive names the tables whose rows row security may hide from this
+// session. A table that does not exist is not named.
+func RowSecurityActive(ctx context.Context, tx *sql.Tx, tables []string) ([]string, error) {
+	var active []string
+	for _, table := range tables {
+		ident, err := qualified(table)
+		if err != nil {
+			return nil, err
+		}
+		var on bool
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(row_security_active(to_regclass($1)), false)`, ident).Scan(&on); err != nil {
+			return nil, err
+		}
+		if on {
+			active = append(active, table)
+		}
+	}
+	return active, nil
+}
+
 // planFacts reads the relations (schema-qualified) and node types out of EXPLAIN JSON.
 func planFacts(raw []byte) (relations, nodes []string, err error) {
 	var docs []map[string]any

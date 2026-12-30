@@ -19,7 +19,13 @@ SELECT
     NULLIF(e.approved_by, '') AS approved_by,
     NULLIF(e.approver_role, '') AS approver_role,
     -- 条項に結び付く統制が要求する役割。候補が無ければ NULL になる。
-    ctl.approval_role AS required_role,
+    -- 行レベル保護で候補が隠れうる間は、見えている一件が唯一の候補だと言えない。
+    -- そのときも NULL にする。候補の表を結合に足したら、この条件にも足す。
+    CASE WHEN row_security_active('public.governance_policies')
+           OR row_security_active('public.governance_controls')
+         THEN NULL
+         ELSE ctl.approval_role
+    END AS required_role,
     CAST(:as_of AS date) AS evaluated_on,
     (e.scope_ref = :scope_ref) AS exception_scope_matches,
     (c.target_kind = :subject_kind) AS subject_kind_matches,

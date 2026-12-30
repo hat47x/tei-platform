@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -693,6 +694,140 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 			}
 		})
 	}
+
+	// Row security can hide a candidate control, and the rows then look exactly
+	// like a single candidate. One visible candidate does not prove that it is the
+	// only one, so the required role stays unknown (#8412). What refutes the
+	// approval without the control still answers, and the reason names the table.
+	t.Run("row-security-can-hide-a-candidate", func(t *testing.T) {
+		const role, password = "tei_regulation_reader", "local_fixture_only"
+		for _, statement := range []string{
+			"DROP ROLE IF EXISTS " + role,
+			"CREATE ROLE " + role + " LOGIN PASSWORD '" + password + "'",
+			"GRANT SELECT ON " + strings.Join(tables, ", ") + " TO " + role,
+		} {
+			if _, err := db.Exec(statement); err != nil {
+				t.Fatalf("prepare the limited role: %v", err)
+			}
+		}
+		t.Cleanup(func() {
+			if _, err := db.Exec("DROP OWNED BY " + role + "; DROP ROLE " + role); err != nil {
+				t.Errorf("remove the limited role: %v", err)
+			}
+		})
+		limited, err := url.Parse(dsn)
+		if err != nil {
+			t.Fatal("the test DSN is not a URL")
+		}
+		limited.User = url.UserPassword(role, password)
+
+		covers := governanceDecision{Outcome: "matched", Row: 1, Answer: `"exception-covers"`}
+		refuted := governanceDecision{Outcome: "matched", Row: 5, Answer: `"control-required"`}
+		undecided := governanceDecision{Outcome: "undecided"}
+		for _, tc := range []struct {
+			name, table, visible string
+			active               governanceDecision
+		}{
+			{"no-row-security", "", "", covers},
+			{"second-control-hidden", "public.governance_controls", "control_id <> 'CTRL-HIDDEN'", undecided},
+			{"second-policy-hidden", "public.governance_policies", "policy_id <> 'POL-HIDDEN'", undecided},
+			{"every-control-hidden", "public.governance_controls", "false", undecided},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if tc.table != "" {
+					t.Cleanup(func() {
+						if _, err := db.Exec(`DROP POLICY IF EXISTS reader ON ` + tc.table + `;
+							ALTER TABLE ` + tc.table + ` DISABLE ROW LEVEL SECURITY;
+							DELETE FROM public.governance_controls WHERE control_id = 'CTRL-HIDDEN';
+							DELETE FROM public.governance_policies WHERE policy_id = 'POL-HIDDEN'`); err != nil {
+							t.Errorf("restore the candidates: %v", err)
+						}
+					})
+					if _, err := db.Exec(`
+						INSERT INTO public.governance_policies (policy_id, clause_id, statement, enforcement)
+						VALUES ('POL-HIDDEN', 'CLAUSE-SALES-3.2', 'A second policy', 'blocking');
+						INSERT INTO public.governance_controls
+						    (control_id, policy_id, control_kind, evidence_class, approval_role)
+						VALUES ('CTRL-HIDDEN', 'POL-HIDDEN', 'preventive', 'blocking-approval', 'role-hidden');
+						ALTER TABLE ` + tc.table + ` ENABLE ROW LEVEL SECURITY;
+						CREATE POLICY reader ON ` + tc.table + ` FOR SELECT TO ` + role + ` USING (` + tc.visible + `)`); err != nil {
+						t.Fatalf("hide a candidate: %v", err)
+					}
+				}
+				t.Setenv("TEI_VIEW_PG_DSN", limited.String())
+				view := runCLIProcessWithStreams(t, binary,
+					"view", "-workspace", workspace,
+					"-application", "exception_register",
+					"-pattern", "exception_register.exceptions",
+					"-environment", "development",
+					"-input", "regulation_id=REG-SALES-01",
+					"-input", "as_of=2026-12-09",
+					"-input", "scope_ref=sales.order.submit",
+					"-input", "subject_kind=operation",
+					"-input", "org_unit=sales",
+					"-format", "json",
+				)
+				var observed struct {
+					OK     bool `json:"ok"`
+					Result struct {
+						CoverageReason string                                          `json:"coverageReason"`
+						DecisionPerRow map[string]map[string]governanceDerivedDecision `json:"decisionPerRow"`
+					} `json:"result"`
+				}
+				if err := json.Unmarshal([]byte(view.stdout), &observed); err != nil {
+					t.Fatalf("limited view JSON: %v (%s)", err, view.stdout)
+				}
+				if view.code != 0 || !observed.OK {
+					t.Fatalf("limited read failed: code=%d stdout=%s stderr=%s", view.code, view.stdout, view.stderr)
+				}
+				for _, secret := range []string{"CTRL-HIDDEN", "POL-HIDDEN", "role-hidden", password} {
+					if strings.Contains(view.stdout+view.stderr, secret) {
+						t.Errorf("the output discloses %q", secret)
+					}
+				}
+
+				want := map[string]governanceDecision{
+					"EXC-ACTIVE":       tc.active,
+					"EXC-SOD":          refuted,
+					"EXC-REVOKED":      refuted,
+					"EXC-REVOKE-EARLY": refuted,
+					"EXC-LATE":         refuted,
+					"EXC-NO-APPROVAL":  refuted,
+					"EXC-NO-APPROVER":  refuted,
+				}
+				if tc.table == "" {
+					if strings.Contains(observed.Result.CoverageReason, "row security") {
+						t.Errorf("reason without row security = %q", observed.Result.CoverageReason)
+					}
+				} else {
+					if !strings.Contains(observed.Result.CoverageReason, "row security is active in this session on "+tc.table+";") {
+						t.Errorf("reason = %q, want it to name %s", observed.Result.CoverageReason, tc.table)
+					}
+					// Only the hidden control could refute this one.
+					want["EXC-ROLE"] = undecided
+					// The period is known to be false, but the table answers only
+					// when every input is known, so the open approval keeps it open.
+					want["EXC-EXPIRED"], want["EXC-REVERSED"] = undecided, undecided
+				}
+				for key, answer := range want {
+					if got := observed.Result.DecisionPerRow[key]["governance.exception_coverage"].governanceDecision; got != answer {
+						t.Errorf("%s = %+v, want %+v", key, got, answer)
+					}
+				}
+				for _, key := range []string{"EXC-EXPIRED", "EXC-REVERSED"} {
+					if got := observed.Result.DecisionPerRow[key]["governance.exception_coverage"].derived("exception_in_period"); got != "false" {
+						t.Errorf("%s period = %q, want false", key, got)
+					}
+				}
+				for _, key := range wantKeys {
+					before := report.Result.DecisionPerRow[key]["governance.regulation_applies"]
+					if got := observed.Result.DecisionPerRow[key]["governance.regulation_applies"].governanceDecision; got != before || before.Outcome == "" {
+						t.Errorf("%s regulation_applies = %+v, want the unrestricted answer %+v", key, got, before)
+					}
+				}
+			})
+		}
+	})
 
 	// The two facts are separate. A missing start leaves the approval open, since
 	// "approved before the start" cannot be judged, and does not refute it (#8412).
