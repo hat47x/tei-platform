@@ -5,6 +5,8 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rsa"
+	"crypto/x509"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -52,6 +54,7 @@ type declaredUpdateStartupConfig struct {
 		ProviderID      string `json:"providerId"`
 		Issuer          string `json:"issuer"`
 		ClientID        string `json:"clientId"`
+		Algorithm       string `json:"algorithm,omitempty"`
 		KeyID           string `json:"keyId"`
 		PublicKey       string `json:"publicKey"`
 		PrincipalPrefix string `json:"principalPrefix"`
@@ -98,6 +101,35 @@ func readDeclaredUpdateStartupConfig(path string) (declaredUpdateStartupConfig, 
 		return declaredUpdateStartupConfig{}, errors.New("declared update config needs links")
 	}
 	return config, nil
+}
+
+// declaredSessionConfig pins both the signing algorithm and the public key
+// in deployment configuration. The callback and the update Host use the same
+// verifier inputs. No token header can select a different trust source.
+func declaredSessionConfig(config declaredUpdateStartupConfig) (oidclogin.Config, error) {
+	s := config.Session
+	key := oidcjws.Key{Kid: s.KeyID}
+	raw, err := base64.RawURLEncoding.DecodeString(s.PublicKey)
+	switch oidcjws.Algorithm(s.Algorithm) {
+	case "", oidcjws.AlgEdDSA:
+		if err != nil || len(raw) != ed25519.PublicKeySize {
+			return oidclogin.Config{}, errors.New("declared update session publicKey must be a base64url raw Ed25519 public key")
+		}
+		key.Alg, key.Public = oidcjws.AlgEdDSA, ed25519.PublicKey(raw)
+	case oidcjws.AlgRS256:
+		parsed, parseErr := x509.ParsePKIXPublicKey(raw)
+		public, ok := parsed.(*rsa.PublicKey)
+		if err != nil || parseErr != nil || !ok || public.N.BitLen() < 2048 {
+			return oidclogin.Config{}, errors.New("RS256 requires a base64url PKIX DER RSA public key of at least 2048 bits")
+		}
+		key.Alg, key.Public = oidcjws.AlgRS256, public
+	default:
+		return oidclogin.Config{}, errors.New("declared update session algorithm must be EdDSA or RS256")
+	}
+	return oidclogin.Config{
+		ProviderID: s.ProviderID, ExpectedIssuer: s.Issuer, ClientID: s.ClientID,
+		ClockSkew: 30 * time.Second, Keys: []oidcjws.Key{key},
+	}, nil
 }
 
 // orderScopedKey reports whether the derived key is one the order scope guard
@@ -265,17 +297,13 @@ func buildDeclaredUpdateWiring(
 		return nil, fmt.Errorf("compose the workspace operator implementations for the declared update: %w", err)
 	}
 
-	publicKey, err := base64.RawURLEncoding.DecodeString(config.Session.PublicKey)
-	if err != nil || len(publicKey) != ed25519.PublicKeySize {
-		return nil, errors.New("declared update session publicKey must be a base64url raw Ed25519 public key")
+	sessionConfig, err := declaredSessionConfig(config)
+	if err != nil {
+		return nil, err
 	}
 	verifier := webcomposition.TokenSessionVerifier{
 		HeaderName: config.Session.HeaderName,
-		Config: oidclogin.Config{
-			ProviderID: config.Session.ProviderID, ExpectedIssuer: config.Session.Issuer,
-			ClientID: config.Session.ClientID, ClockSkew: 30 * time.Second,
-			Keys: []oidcjws.Key{{Kid: config.Session.KeyID, Alg: oidcjws.AlgEdDSA, Public: ed25519.PublicKey(publicKey)}},
-		},
+		Config:     sessionConfig,
 		PrincipalID: func(identity identitylink.ExternalIdentity) (string, error) {
 			return config.Session.PrincipalPrefix + identity.Subject, nil
 		},
@@ -401,10 +429,12 @@ func buildDeclaredUpdateWiring(
 		}
 		return confirming
 	}
-	host, err := webcomposition.NewHost(webcomposition.Policy{
+	policy := webcomposition.Policy{
 		Path: update.Route, Method: http.MethodPost, ActionID: config.ActionID,
 		Providers: map[string]string{config.Session.ProviderID: config.Session.Issuer},
-	}, webcomposition.Dependencies{
+	}
+	var protectedLookup http.Handler
+	deps := webcomposition.Dependencies{
 		VerifySession: verifier.VerifySession,
 		VerifyCSRF:    csrfVerifier.VerifyCSRF,
 		Authorize:     authorize,
@@ -431,6 +461,44 @@ func buildDeclaredUpdateWiring(
 				}
 				return link.SubjectID, true
 			}
+			lookup, valid := declaredAttemptMode(r, update.Route)
+			if !valid {
+				refuseDeclaredUpdate(w, http.StatusConflict, "ATTEMPT_MODE_MISMATCH", "result lookup and save routes cannot be interchanged")
+				return
+			}
+			if !validResumeMode(r.Header, lookup, config.Writer) {
+				refuseDeclaredUpdate(w, http.StatusBadRequest, "INVALID_ATTEMPT", "a resumable save requires a bound attempt")
+				return
+			}
+			var resumed *declaredResumeMaterial
+			var acknowledge bool
+			if lookup {
+				subjectID, ok := subject()
+				if !ok {
+					return
+				}
+				if len(r.Header.Values("X-Tei-Attempt")) == 0 {
+					listDeclaredPending(w, r, config, update, revision, subjectID, store, protectedLookup)
+					return
+				}
+				if resumed, acknowledge, ok = restoreDeclaredAttempt(w, r, config, update, revision, subjectID, store); !ok {
+					return
+				}
+			}
+			withAttempt := func(call command.Invoker) (command.Invoker, bool) {
+				if !lookup && len(r.Header.Values("X-Tei-Attempt")) == 0 {
+					return call, true
+				}
+				subjectID, ok := subject()
+				if !ok {
+					return call, false
+				}
+				if config.Writer == "" || (orderScoped && hostEffect == nil) {
+					refuseDeclaredUpdate(w, http.StatusForbidden, "ATTEMPT_UNAVAILABLE", "this Host cannot verify the attempt")
+					return call, false
+				}
+				return bindDeclaredAttempt(w, r, lookup, acknowledge, config, update, revision, subjectID, resumed, call)
+			}
 			if !orderScoped {
 				subjectID, ok := subject()
 				if !ok {
@@ -443,6 +511,7 @@ func buildDeclaredUpdateWiring(
 					rule, err = legacyauthorization.LoadFixtureRule(authorizationPath)
 				}
 				if err != nil {
+					log.Printf("declared update rules could not be read: %q", webcomposition.LogReason(err))
 					refuseDeclaredUpdate(w, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE",
 						"the target permission could not be determined")
 					return
@@ -465,6 +534,10 @@ func buildDeclaredUpdateWiring(
 				perTarget := invoker
 				perTarget.Authorizer = authorizer
 				perTarget.Executor = confirmed(subjectID, authorizer.rules.Resource)
+				perTarget, ok = withAttempt(perTarget)
+				if !ok {
+					return
+				}
 				if creates {
 					webcomposition.DeclaredCreateHandler{
 						Application: create.Application, Pattern: create.Pattern, Capability: create.Capability, Keys: create.Keys, Invoker: perTarget,
@@ -524,6 +597,7 @@ func buildDeclaredUpdateWiring(
 					err = hostEffect(r.Context(), subjectID, resource)
 				}
 				if err != nil {
+					log.Printf("declared update refused by the Host effect check: %q", hostEffectLogReason(err))
 					if errors.Is(err, errHostEffectDenied) {
 						refuseDeclaredUpdate(w, http.StatusForbidden, "TARGET_PERMISSION_DENIED",
 							"the subject is not authorized for this target")
@@ -534,7 +608,11 @@ func buildDeclaredUpdateWiring(
 					return
 				}
 			}
-			declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: scoped, Revision: revision}
+			bound, ok := withAttempt(scoped)
+			if !ok {
+				return
+			}
+			declared := webcomposition.DeclaredUpdateHandler{Update: update, Invoker: bound, Revision: revision}
 			if update.Transition != nil && len(update.Transition.Requires) != 0 {
 				guardExpected, refusal := evaluateDeclaredTransitionGuards(r, update, revision, loaded, store, operators, nil, afterGuardRead)
 				if refusal != nil && !refusal.stale {
@@ -547,7 +625,8 @@ func buildDeclaredUpdateWiring(
 			declared.ServeHTTP(w, r)
 		}),
 		Audit: func(webcomposition.AuditRecord) {},
-	})
+	}
+	host, err := webcomposition.NewHost(policy, deps)
 	if err != nil {
 		return nil, err
 	}
@@ -558,6 +637,14 @@ func buildDeclaredUpdateWiring(
 		}
 	}
 	wired := &declaredUpdateWiring{Route: update.Route, Handler: host, closeWriter: closeWriter}
+	if config.Writer != "" {
+		policy.Path += "/result"
+		wired.resultHandler, err = webcomposition.NewHost(policy, deps)
+		protectedLookup = wired.resultHandler
+		if err != nil {
+			return nil, err
+		}
+	}
 	closeWriter = nil
 	return wired, nil
 }
