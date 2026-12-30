@@ -154,6 +154,61 @@ func TestDecisionGapLeavesOutWhatRowsOfOtherGroupsAnswer(t *testing.T) {
 	}
 }
 
+// Every number of a gap is written as a decimal, because `tei decide` reads no
+// fraction: the other number input and the message as well as the proved one.
+func TestDecisionGapWritesEveryNumberAsADecimal(t *testing.T) {
+	cases := []struct {
+		name     string
+		rows     string
+		want     []string
+		messages []string
+		tried    [][2]string
+	}{
+		{
+			name:     "the other number is one value",
+			rows:     "| \"a\" | 0.5 | 0 .. 10 | 0 |\n",
+			want:     []string{`member_class = "a", quantity = 1.5, unit_price = [0, 10]`, `member_class = "a", quantity = 0.5, unit_price = 11`},
+			messages: []string{"above 0.5;", "above 10;"},
+			tried:    [][2]string{{"1.5", "0"}, {"1.5", "10"}, {"0.5", "11"}},
+		},
+		{
+			name:     "the other number is a range",
+			rows:     "| \"a\" | 0.5 .. 2.5 | 0 .. | 0 |\n| \"a\" | 2.5 .. | 0 .. 0.25 | 0 |\n",
+			want:     []string{`member_class = "a", quantity = 3.5, unit_price = (0.25, +inf)`, `member_class = "a", quantity = (2.5, +inf), unit_price = 1.25`},
+			messages: []string{"above 2.5;", "above 0.25;"},
+			tried:    [][2]string{{"3.5", "0.26"}, {"2.6", "1.25"}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			markdown := "<!-- tei: decision of sales.discount unique -->\n" +
+				"| member_class | quantity | unit_price | answer |\n| --- | --- | --- | --- |\n" + tc.rows
+			loaded, err := Load(multiNumberWorkspace(t, markdown))
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			table := loaded.DecisionTables[0]
+			findings := AnalyzeDecisionTable(table)
+			got := gapWitnesses(findings)
+			if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
+				t.Fatalf("gaps = %q, want %q", got, tc.want)
+			}
+			var messages string
+			for _, finding := range findings {
+				messages += finding.Message + "\n"
+			}
+			for _, want := range tc.messages {
+				if !strings.Contains(messages, want) {
+					t.Fatalf("messages = %q, want one to say %q", messages, want)
+				}
+			}
+			for _, pair := range tc.tried {
+				wantNoMatch(t, table, map[string]string{"member_class": "a", "quantity": pair[0], "unit_price": pair[1]})
+			}
+		})
+	}
+}
+
 func wantNoMatch(t *testing.T, table DecisionTable, values map[string]string) {
 	t.Helper()
 	record := DecisionRecord{}

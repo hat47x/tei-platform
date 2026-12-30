@@ -734,18 +734,18 @@ func intersectDecisionRanges(a, b syntax.DecisionRange) (syntax.DecisionRange, b
 // renderDecisionRange writes a range the way a business reader reads it.
 func renderDecisionRange(r syntax.DecisionRange) string {
 	if r.Lower != nil && r.Upper != nil && r.Lower.Cmp(r.Upper) == 0 && r.LowerClosed && r.UpperClosed {
-		return r.Lower.RatString()
+		return renderDecisionRat(r.Lower)
 	}
 	left, right := "(", ")"
 	lower, upper := "-inf", "+inf"
 	if r.Lower != nil {
-		lower = r.Lower.RatString()
+		lower = renderDecisionRat(r.Lower)
 		if r.LowerClosed {
 			left = "["
 		}
 	}
 	if r.Upper != nil {
-		upper = r.Upper.RatString()
+		upper = renderDecisionRat(r.Upper)
 		if r.UpperClosed {
 			right = "]"
 		}
@@ -753,9 +753,7 @@ func renderDecisionRange(r syntax.DecisionRange) string {
 	return left + lower + ", " + upper + right
 }
 
-// renderDecisionPoint writes one number of a range the way `tei decide` reads
-// it. Halving and adding one keep a written decimal a finite decimal, so the
-// digits are exact.
+// renderDecisionPoint writes one number of a range.
 func renderDecisionPoint(r syntax.DecisionRange) string {
 	point := new(big.Rat)
 	switch {
@@ -766,8 +764,7 @@ func renderDecisionPoint(r syntax.DecisionRange) string {
 	case r.Upper != nil:
 		point.Sub(r.Upper, big.NewRat(1, 1))
 	}
-	digits, _ := point.FloatPrec()
-	return point.FloatString(digits)
+	return renderDecisionRat(point)
 }
 
 // renderDecisionBound writes one end of a range.
@@ -775,7 +772,7 @@ func renderDecisionBound(value *big.Rat) string {
 	if value == nil {
 		return "+inf"
 	}
-	return value.RatString()
+	return renderDecisionRat(value)
 }
 
 // renderDecisionExact writes one exact value the way the input reads it.
@@ -786,12 +783,15 @@ func renderDecisionExact(input DecisionInput, value string) string {
 	return value
 }
 
-// renderDecisionRat writes one number.
+// renderDecisionRat writes one number the way `tei decide` reads it: 0.5, not
+// 1/2. Every number here is a written decimal, or one halved or moved by one,
+// so it is a finite decimal and the digits are exact.
 func renderDecisionRat(value *big.Rat) string {
 	if value == nil {
 		return ""
 	}
-	return value.RatString()
+	digits, _ := value.FloatPrec()
+	return value.FloatString(digits)
 }
 
 // decisionDuplicates reports every pair of rows that write the same conditions.
