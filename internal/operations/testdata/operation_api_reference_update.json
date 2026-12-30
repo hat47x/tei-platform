@@ -6,7 +6,7 @@
   "info": {
     "title": "update sales.order",
     "version": "tei.operations.operation-api/v0",
-    "description": "Derived from one TEI operation contract. The request and response schemas are derived; the HTTP route is not.",
+    "description": "Derived from one TEI operation contract. The request and response schemas are derived; an HTTP route appears only when the command declares one.",
     "x-tei-source": {
       "contractSchemaVersion": "tei.operations.operation-contract/v0",
   "surfaceRule": "tei.operation-surface/standard-crud/v7",

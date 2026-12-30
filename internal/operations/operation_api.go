@@ -317,7 +317,7 @@ func apiForContract(world ir.World, applicationID core.CanonicalID, contract Ope
 		Info: APIInfo{
 			Title:       apiTitle(contract),
 			Version:     OperationAPISchemaVersion,
-			Description: "Derived from one TEI operation contract. The request and response schemas are derived; the HTTP route is not.",
+			Description: "Derived from one TEI operation contract. The request and response schemas are derived; an HTTP route appears only when the command declares one.",
 			XTeiSource: APISourceShape{
 				ContractSchemaVersion: contract.SchemaVersion,
 				SurfaceRule:           operationSurfaceRuleID + "/" + operationSurfaceRuleVersion,
@@ -1180,7 +1180,7 @@ func BuildApplicationAPI(world ir.World, applicationID core.CanonicalID) (Applic
 		Info: APIInfo{
 			Title:       "operations of " + string(applicationID),
 			Version:     ApplicationAPISchemaVersion,
-			Description: "Derived from the operation surface and one contract per operation. The request and response schemas are derived; the HTTP route is not.",
+			Description: "Derived from the operation surface and one contract per operation. The request and response schemas are derived; an HTTP route appears only for an operation whose command declares one.",
 			XTeiSource: APISourceShape{
 				ContractSchemaVersion: OperationContractSchemaVersion,
 				SurfaceRule:           operationSurfaceRuleID + "/" + operationSurfaceRuleVersion,

@@ -335,7 +335,7 @@ func contextNotDerived(reading Reading, design Design) []NotDerived {
 	}
 	sort.Strings(keys)
 	details := []NotDerived{
-		{Code: "operation-transport-not-derived", Detail: "no route, verb, media type or security scheme is declared for any operation"},
+		{Code: "operation-transport-not-derived", Detail: "this context does not read HTTP routes, verbs, body formats or secret names; `tei operation-api` states those an operation declares"},
 		{Code: "runtime-state-not-observed", Detail: "no runtime state, deployment status or database content is read"},
 		{Code: "operator-contacts-not-declared", Detail: "escalation contacts, on-call rosters and shift rules are not part of the Workspace"},
 		{Code: "manual-prose-not-interpreted", Detail: "prose outside tei-ops-step tables is not read as a statement; only canonical-shaped inline-code references are resolved"},
