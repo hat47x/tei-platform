@@ -70,6 +70,7 @@ CIで`@latest`を毎回実行しない。採用する場合、依存物の正確
 - イベントは公開名・payload・bubble/composed・キャンセル可能性を契約化。Shadow境界を越えない非公開イベントを業務操作へ誤接続しない。
 - UIは「注文確定要求」等を通知し、上位Adapterが現在のTarget/Grant/Attempt/Resultと対応付ける。Wails Service呼出しを表示部品へ直書きしない。
 - 非同期結果にはWorkspace/Subject/Selection/Pin/Request/Source Revisionの適切なスコープを持たせ、後着・A→B→A・失効した応答は現在のDOM/ARIA/操作可否に採用しない。Client側の二重クリック抑制は、ProviderのIdempotencyやEffectの不存在を証明しない。
+- 表への貼付けは、利用者が選んだ範囲に対応させる。一つのセルならそこを左上にデータの大きさへ広げ、複数セルの選択が大きさと違えば拒否する（切り詰めも繰り返しもしない）。編集できない列を含む時と、属性の意味型で解析できない値がある時は、貼付けの全体を拒否して該当セルを示し、数値や識別子を暗黙に変換しない。貼った値は入力中の値で、明示の保存まで保存しない（[#5858](https://github.com/hat47x/tei-platform/issues/5858)の判断）。編集できる表の部品は、まだない。
 - 参照実行、実Provider Effect、Receipt、独立Read、Ownerの業務完了を別表示。現在の開示資格のない内容をDOM/ARIA/テストログ・AI入力へ漏らさない。
 - 生成物には選択した部品Contract/Provider版・Theme Token版・CSS/JS Asset Digest・Wails/Browser Target・Root/Sourceを記録する。Bundleのbyte一致だけで意味受理や実行権限が復活することはない。
 
