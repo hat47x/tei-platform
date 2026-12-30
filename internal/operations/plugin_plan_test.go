@@ -569,6 +569,55 @@ func TestPluginPlanUpdateRestartRequirementUsesTargetLockVersion(t *testing.T) {
 	}
 }
 
+// A stop is planned on the versions the current lock pins, not on the version
+// the declarations would select next. A lock that no longer matches the
+// declarations cannot say what stays, so it is an input problem.
+func TestPluginPlanStopsTheVersionsTheCurrentLockPins(t *testing.T) {
+	target := pbuiltin(t, "target")
+	env := penv(t, "development", "r", "target")
+	for _, tc := range []struct {
+		name           string
+		oldUses, nowOn bool // whether r@1.0.0 and r@1.1.0 require the target
+	}{{"only the pinned version uses the target", true, false}, {"only the next version uses the target", false, true}} {
+		pinned, next := pbuiltin(t, "r"), pbuiltin(t, "r")
+		next.Version = "1.1.0"
+		if tc.oldUses {
+			pinned.Requires = []plugin.Requirement{preq(t, "target", 1)}
+		}
+		if tc.nowOn {
+			next.Requires = []plugin.Requirement{preq(t, "target", 1)}
+		}
+		lock, err := (plugin.Catalog{Plugins: []plugin.Definition{pinned, target}}).BuildLockScoped([]environment.Environment{env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := PluginPlanInput{Plugins: []plugin.Definition{pinned, next, target}, Environments: []environment.Environment{env},
+			Environment: env.ID, Action: PlanActionDisable, Plugin: target.ID}
+		for _, with := range []struct {
+			lock *plugin.Lock
+			uses bool
+		}{{&lock, tc.oldUses}, {nil, tc.nowOn}} {
+			input.Lock = with.lock
+			plan, err := PluginPlan(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stops := slices.Contains(plan.Additional, "r"); stops != with.uses || slices.Contains(plan.Unchanged, "r") == with.uses {
+				t.Errorf("%s, lock=%t: additional=%v unchanged=%v", tc.name, with.lock != nil, plan.Additional, plan.Unchanged)
+			}
+		}
+
+		pinned.Provides = []plugin.Capability{pdbProvider(t, "database.x", environment.ProviderPostgres)}
+		input.Plugins, input.Lock = []plugin.Definition{pinned, next, target}, &lock
+		for _, action := range []string{PlanActionDisable, PlanActionRemove, PlanActionDeleteData, PlanActionConvertData} {
+			input.Action = action
+			if plan, err := PluginPlan(input); !plugin.IsLockMismatch(err) || plan.Snapshot.PluginLockFingerprint == "" {
+				t.Errorf("%s with a stale lock: %v, %+v", action, err, plan)
+			}
+		}
+	}
+}
+
 func TestPluginPlanTargetLockIsIgnoredOutsideUpdate(t *testing.T) {
 	p := pbuiltin(t, "p")
 	env := penv(t, "development", "p")

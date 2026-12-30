@@ -115,6 +115,8 @@ func pluginPlanJSON(out io.Writer, workspacePath, worldPath, environmentID, acti
 			return resultInvalidArgument(out, "plugin-plan", "invalid -action: "+planErr.Error())
 		case errors.As(planErr, &unknownEnv):
 			return emitResult(out, resultFailure("plugin-plan", resultCodeUnknownEnvironment, planErr), 2)
+		case plugin.IsInvalidLock(planErr), plugin.IsLockMismatch(planErr):
+			return emitResult(out, resultFailure("plugin-plan", resultCodeInvalidPluginLock, planErr), 2)
 		default:
 			return emitResult(out, resultFailure("plugin-plan", resultCodePluginResolveFailed, planErr), 2)
 		}

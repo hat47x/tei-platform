@@ -421,7 +421,8 @@ func (g declaredGraph) findCycle(subset map[string]bool) []string {
 
 // PluginPlan derives a read-only preview. It never edits a selection, writes a
 // lock, starts a plugin or grants permission, and never mutates input: every
-// definition is worked on through a deep copy.
+// definition is worked on through a deep copy. When the current lock does not fit
+// the declarations, the error comes with the snapshot alone.
 func PluginPlan(in PluginPlanInput) (Plan, error) {
 	if !IsPlanAction(in.Action) {
 		return Plan{}, &InvalidPlanActionError{Action: in.Action}
@@ -466,6 +467,15 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 		Permission:                  "unknown",
 	}
 	catalog := plugin.Catalog{Plugins: plugins, Bundles: in.Bundles}
+	// A stop or a data change is planned on the versions the current lock pins;
+	// without a lock, on the versions the declarations select next.
+	var lockErr error
+	if in.Lock != nil && slices.Contains([]string{PlanActionDisable, PlanActionRemove, PlanActionDeleteData, PlanActionConvertData}, in.Action) {
+		var locked []plugin.Definition
+		if _, locked, lockErr = plugin.ResolveEnvironmentWithLockedDefinitions(catalog, env, *in.Lock); lockErr == nil {
+			catalog.Plugins = locked
+		}
+	}
 	g := buildGraph(plugins)
 	active, resolvedSelection, selectionErr := activePluginIDs(catalog, env, plugins)
 	// A selection refused only for a capability still says which versions it holds.
@@ -528,6 +538,10 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 		if fp, err := plugin.EnvironmentLockFingerprint(*in.Lock, env.ID); err == nil {
 			plan.Snapshot.PluginLockFingerprint = fp
 		}
+	}
+	if lockErr != nil {
+		// A lock that does not fit is an input problem, not a planning outcome.
+		return Plan{Snapshot: plan.Snapshot}, lockErr
 	}
 	// An update is made from two locks. The diff describes what those two said,
 	// so the target lock rides in the snapshot the same way the current one

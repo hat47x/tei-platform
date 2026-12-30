@@ -108,6 +108,44 @@ func TestRecheckCLINamesAMovementWithoutRefusing(t *testing.T) {
 	}
 }
 
+// Once the selection changes, the lock no longer fits. A new plan refuses it as
+// an input; the recheck of the recorded plan still names what moved.
+func TestRecheckCLINamesTheMovementUnderALockThatNoLongerFits(t *testing.T) {
+	binary, repo, root := buildSignatureProbe(t)
+	reference := filepath.Join(repo, "reference", "workspace")
+	lockPath, planPath := filepath.Join(root, "lock.json"), filepath.Join(root, "plan.json")
+	writePlanFromCLI(t, binary, repo, root, reference, lockPath, "plugin-lock", "-workspace", reference, "-environment", "development")
+	plan := []string{"plugin-plan", "-environment", "development", "-action", "disable", "-plugin", "tei.database.postgres", "-plugin-lock", lockPath}
+	writePlanFromCLI(t, binary, repo, root, reference, planPath, append(plan, "-workspace", reference)...)
+
+	changed := filepath.Join(root, "changed")
+	copyWorkspaceForRecheck(t, reference, changed)
+	appendRecheckManifestLine(t, changed)
+	environment := filepath.Join(changed, "environments", "development", "environment.tei")
+	content, err := os.ReadFile(environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(content), "plugin tei.editor.intelligence.sql ^1", "", 1)
+	if edited == string(content) {
+		t.Fatal("the fixture row is gone")
+	}
+	if err := os.WriteFile(environment, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if raw, code := runRecheckCommand(t, binary, repo, append(plan, "-workspace", changed)...); code != 2 || !strings.Contains(raw, "INVALID_PLUGIN_LOCK") {
+		t.Fatalf("plan with a lock that does not fit: code=%d %s", code, raw)
+	}
+	raw, code := runRecheck(t, binary, repo, root, "-workspace", changed, "-plan", planPath, "-plugin-lock", lockPath)
+	if code != 0 {
+		t.Fatalf("recheck: code=%d %s", code, raw)
+	}
+	if moved := recheckMovedFields(t, decodeVerifyEnvelope(t, raw)["recheck"].(map[string]any)); !reflect.DeepEqual(moved, []string{"source-fingerprint"}) {
+		t.Fatalf("moved=%v", moved)
+	}
+}
+
 // A recorded plan that does not carry the digest of its own content is refused:
 // the recheck would be comparing facts to something that was never a plan.
 func TestRecheckCLIRejectsTamperedAndUnsupportedPlanSchemas(t *testing.T) {
