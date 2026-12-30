@@ -423,7 +423,7 @@ func TestStagedSetVerifiesEvidenceFileWhenPresent(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(stage, "evidence.json"), []byte("{\"schemaVersion\":\"tampered\"}"), 0o644); err != nil {
 		t.Fatalf("tamper evidence: %v", err)
 	}
-	if err := verifyStagedSet(stage, set); err == nil {
+	if err := VerifyStagedSet(stage, set); err == nil {
 		t.Fatal("tampered evidence must fail staged verification")
 	}
 }

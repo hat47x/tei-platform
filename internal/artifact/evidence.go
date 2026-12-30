@@ -164,13 +164,17 @@ func NewEvidenceBundle(root, applicationID string, loaded workspace.Result, inde
 }
 
 // WriteEvidenceBundle writes the bundle as evidence.json in outDir and returns
-// the updated bundle with its file digest.
+// the updated bundle with its file digest. A directory the bundle already names
+// is kept, so evidence written to a staging area names the published path.
 func WriteEvidenceBundle(outDir string, bundle EvidenceBundle) (EvidenceBundle, error) {
 	if outDir == "" {
 		return bundle, nil
 	}
 
 	output := OutputEvidence{Directory: outDir}
+	if bundle.Output != nil && bundle.Output.Directory != "" {
+		output.Directory = bundle.Output.Directory
+	}
 	bundle.Output = &output
 
 	raw, err := json.MarshalIndent(bundle, "", "  ")
@@ -234,7 +238,7 @@ func StageArtifacts(outDir string, set WorkspaceSet) (string, error) {
 		return "", err
 	}
 
-	if err := verifyStagedSet(tmpDir, set); err != nil {
+	if err := VerifyStagedSet(tmpDir, set); err != nil {
 		os.RemoveAll(tmpDir)
 		return "", err
 	}
@@ -242,46 +246,75 @@ func StageArtifacts(outDir string, set WorkspaceSet) (string, error) {
 	return tmpDir, nil
 }
 
-// PublishStage moves every file from the staging directory into outDir. It
-// removes stale files that are no longer produced and leaves the staging
-// directory empty.
+// renameFile is os.Rename; tests replace it to fail a publication midway.
+var renameFile = os.Rename
+
+// PublishStage replaces the published set in outDir with the staged one. Files
+// outDir no longer produces are removed. The previous files are moved aside
+// first and put back if a move fails, so a failed publication leaves outDir as
+// it was. manifest.json leaves first and arrives last, but this is not atomic:
+// a reader must check every member against the manifest and refuse a mismatch.
 func PublishStage(stageDir, outDir string) error {
-	entries, err := os.ReadDir(stageDir)
+	staged, err := os.ReadDir(stageDir)
 	if err != nil {
 		return err
 	}
-
-	seen := map[string]bool{}
-	for _, entry := range entries {
-		src := filepath.Join(stageDir, entry.Name())
-		dst := filepath.Join(outDir, entry.Name())
-		if err := os.RemoveAll(dst); err != nil {
-			return err
-		}
-		if err := os.Rename(src, dst); err != nil {
-			return err
-		}
-		seen[entry.Name()] = true
-	}
-
-	// Remove files that were in outDir but are no longer produced.
 	existing, err := os.ReadDir(outDir)
 	if err != nil {
 		return err
 	}
-	for _, entry := range existing {
-		if entry.IsDir() || seen[entry.Name()] {
-			continue
-		}
-		if err := os.Remove(filepath.Join(outDir, entry.Name())); err != nil {
+	produced := map[string]bool{}
+	for _, entry := range staged {
+		produced[entry.Name()] = true
+	}
+	isManifest := func(entries []os.DirEntry, i int) bool { return entries[i].Name() == "manifest.json" }
+	sort.SliceStable(existing, func(i, j int) bool { return isManifest(existing, i) && !isManifest(existing, j) })
+	sort.SliceStable(staged, func(i, j int) bool { return !isManifest(staged, i) && isManifest(staged, j) })
+
+	backup, err := os.MkdirTemp(outDir, ".tei-artifacts-previous-")
+	if err != nil {
+		return err
+	}
+	var moved [][2]string
+	move := func(from, to string) error {
+		if err := renameFile(from, to); err != nil {
 			return err
 		}
+		moved = append(moved, [2]string{from, to})
+		return nil
+	}
+	restore := func(cause error) error {
+		for i := len(moved) - 1; i >= 0; i-- {
+			if err := renameFile(moved[i][1], moved[i][0]); err != nil {
+				return fmt.Errorf("publication failed (%w) and the previous set could not be restored (%v); its files are in %s", cause, err, backup)
+			}
+		}
+		os.Remove(backup)
+		return fmt.Errorf("publication failed, the previous set is unchanged: %w", cause)
 	}
 
+	for _, entry := range existing {
+		if entry.IsDir() && !produced[entry.Name()] {
+			continue
+		}
+		if err := move(filepath.Join(outDir, entry.Name()), filepath.Join(backup, entry.Name())); err != nil {
+			return restore(err)
+		}
+	}
+	for _, entry := range staged {
+		if err := move(filepath.Join(stageDir, entry.Name()), filepath.Join(outDir, entry.Name())); err != nil {
+			return restore(err)
+		}
+	}
+	if err := os.RemoveAll(backup); err != nil {
+		return fmt.Errorf("the new set is published, but removing the previous files in %s failed: %w", backup, err)
+	}
 	return nil
 }
 
-func verifyStagedSet(dir string, set WorkspaceSet) error {
+// VerifyStagedSet checks that the files in dir are the given set, and that the
+// evidence beside them, if present, names the same manifest.
+func VerifyStagedSet(dir string, set WorkspaceSet) error {
 	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
 		return err
