@@ -19,8 +19,7 @@
         {
           "id": "schemaVersion",
           "name": "Schema version",
-          "type": "text",
-          "key": true
+          "type": "text"
         },
         {
           "id": "effect",
@@ -3232,8 +3231,7 @@
         {
           "id": "schemaVersion",
           "name": "Schemaversion",
-          "type": "text",
-          "key": true
+          "type": "text"
         },
         {
           "id": "modelId",
