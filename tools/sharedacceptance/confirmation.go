@@ -351,6 +351,22 @@ func resolveBasis(s snapshot, subjects []SubjectRef) ([]BasisEntry, []SubjectRef
 	for _, a := range s.index.Artifacts {
 		fingerprints[a.Path] = a.Fingerprint
 	}
+	// The names a decision table writes are not part of the premise: a recorded
+	// answer must not be asked again because the index began to list them
+	// (#2482). Other usages stay, as recorded answers already hold them.
+	type position struct {
+		path   string
+		offset int
+	}
+	inTable := map[position]bool{}
+	for _, table := range s.loaded.DecisionTables {
+		inTable[position{table.File, table.OperatorRange.Start.Offset}] = true
+		for _, derivation := range table.Derivations {
+			for _, rng := range derivation.RuleRanges {
+				inTable[position{table.File, rng.Start.Offset}] = true
+			}
+		}
+	}
 	seen := map[SubjectRef]bool{}
 	var out []BasisEntry
 	var unresolved []SubjectRef
@@ -361,6 +377,9 @@ func resolveBasis(s snapshot, subjects []SubjectRef) ([]BasisEntry, []SubjectRef
 		seen[subject] = true
 		paths := map[string]bool{}
 		for _, ref := range s.index.ReferencesFor(sourceindex.Subject{Kind: subject.Kind, ID: subject.ID}) {
+			if ref.Role == sourceindex.RoleUsage && inTable[position{ref.ArtifactPath, ref.Range.Start.Offset}] {
+				continue
+			}
 			paths[ref.ArtifactPath] = true
 		}
 		if len(paths) == 0 {
