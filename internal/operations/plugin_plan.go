@@ -269,7 +269,7 @@ func (e *InvalidPlanActionError) Error() string {
 }
 
 // declaredGraph is the reverse required-dependency view of the declared
-// plugins. It is a dependency analysis over declarations, not a resolver: it
+// plugins, or of the selected versions once readDependenciesOf narrows it. It is a dependency analysis over declarations, not a resolver: it
 // selects no version and builds no runtime set. The resolver is reused
 // separately for the active set.
 type declaredGraph struct {
@@ -318,14 +318,20 @@ func buildGraph(plugins []plugin.Definition) declaredGraph {
 	return g
 }
 
-// addCapabilityDependents makes a plugin that requires a capability a dependent
-// of the plugin providing it in this selection, when there is exactly one. The
-// resolver adds no other provider when that one is stopped.
-func (g declaredGraph) addCapabilityDependents(plugins []plugin.Definition, selection plugin.ResolvedSet) {
+// readDependenciesOf narrows the graph to the versions this selection resolves
+// to: another declared version's requirement is not this environment's. A plugin
+// that requires a capability also depends on the plugin providing it, when there
+// is exactly one; the resolver adds no other provider when that one is stopped.
+func (g *declaredGraph) readDependenciesOf(plugins []plugin.Definition, selection plugin.ResolvedSet) {
+	var selected []plugin.Definition
 	for _, p := range plugins {
-		if !slices.Contains(selection.Plugins, plugin.Identity{ID: p.ID, Version: p.Version}) {
-			continue
+		if slices.Contains(selection.Plugins, plugin.Identity{ID: p.ID, Version: p.Version}) {
+			selected = append(selected, p)
 		}
+	}
+	resolved := buildGraph(selected)
+	g.dependents, g.requires = resolved.dependents, resolved.requires
+	for _, p := range selected {
 		for _, need := range p.RequiresCapabilities {
 			if provider, ok := selection.Capability(need.Kind, need.ID); ok && !need.Optional && provider.Plugin.ID != p.ID {
 				id := string(provider.Plugin.ID)
@@ -470,8 +476,13 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 		resolvedIdentities = resolvedSelection.Plugins
 	}
 	// A selection refused for one capability still has the dependents of others.
-	if selection, err := resolveWithoutCapabilityNeeds(catalog, env); err == nil {
-		g.addCapabilityDependents(plugins, selection)
+	selection, idErr := resolveWithoutCapabilityNeeds(catalog, env)
+	if idErr == nil {
+		g.readDependenciesOf(plugins, selection)
+		active = map[string]bool{}
+		for _, identity := range selection.Plugins {
+			active[string(identity.ID)] = true
+		}
 	}
 	runtimeKind := runtimeKindByResolvedIdentities(plugins, resolvedIdentities)
 	if selectionErr != nil {
@@ -503,6 +514,14 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 	switch in.Action {
 	case PlanActionDisable, PlanActionRemove:
 		planStopClosure(&plan, g, active, runtimeKind, in.Plugin)
+		if idErr == nil && len(plan.Candidates) > 0 {
+			// A dependency only the stopped plugins brought in leaves with them.
+			// If it provided a required capability, what remains does not resolve.
+			if err := resolveWithoutPlugins(catalog, env, plan.Candidates); err != nil {
+				appendResolveFailureReasons(&plan, err, in.Plugin)
+				plan.ConfirmationRequired = true
+			}
+		}
 	case PlanActionDeleteData, PlanActionConvertData:
 		planDataChange(&plan, g, active, runtimeKind, in.Plugin, in.Action)
 	case PlanActionUpdate:
@@ -972,6 +991,22 @@ func resolveWithoutCapabilityNeeds(catalog plugin.Catalog, env environment.Envir
 		catalog.Plugins[i].RequiresCapabilities = nil
 	}
 	return catalog.ResolveEnvironment(env)
+}
+
+// resolveWithoutPlugins resolves what the environment still selects, directly or
+// through a Bundle, once the stopped plugins are taken out.
+func resolveWithoutPlugins(catalog plugin.Catalog, env environment.Environment, stopped []string) error {
+	env.Plugins = slices.DeleteFunc(slices.Clone(env.Plugins), func(row environment.ExtensionRequirement) bool {
+		return slices.Contains(stopped, string(row.ID))
+	})
+	catalog.Bundles = slices.Clone(catalog.Bundles)
+	for i, bundle := range catalog.Bundles {
+		catalog.Bundles[i].Plugins = slices.DeleteFunc(slices.Clone(bundle.Plugins), func(row plugin.Requirement) bool {
+			return slices.Contains(stopped, string(row.Plugin))
+		})
+	}
+	_, err := catalog.ResolveEnvironment(env)
+	return err
 }
 
 // multipleProviderConflicts reports provider overlap in the current selected
