@@ -167,8 +167,16 @@ func TestDBCallBindsTypedDateInputOnRealPostgres(t *testing.T) {
 		t.Fatalf("the function did not receive SQL NULL: %#v", surface.Rows)
 	}
 	err = runDBCallCommand(root, "master_data", "find_by_day", "postgres", nullInput, filepath.Join(root, "required-null-call.json"))
-	if err == nil || !strings.Contains(err.Error(), "NULL を受け付けません") {
+	if err == nil || !strings.Contains(err.Error(), "ordered_on is required") {
 		t.Fatalf("a required input accepted an explicit null: %v", err)
+	}
+	// Neither an empty string nor a missing key is read as null.
+	for name, body := range map[string]string{"empty-date": `{"ordered_on": ""}`, "no-date": `{}`} {
+		input := filepath.Join(root, name+".json")
+		writeDBRealizationFixture(t, input, body)
+		if err := runDBCallCommand(root, "master_data", "find_by_optional_day", "postgres", input, filepath.Join(root, name+"-call.json")); err == nil {
+			t.Fatalf("%s was accepted for an optional input", body)
+		}
 	}
 
 	// A non-date spelling is refused by the typed conversion before connecting
