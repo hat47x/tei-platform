@@ -165,9 +165,11 @@ SQL
         local live=1 archive_mode=watch
         if [[ ${TEI_VOLUME_VM:-} == 1 ]]; then
             start_memory_witness volume
-            # The live writer now runs in the guest. Keep only durable evidence outside.
-            live=0
-            archive_mode=serve
+            # Only the archive rollback case needs an additional live witness.
+            if [[ ${TEI_INDEPENDENT_VM:-} != 1 ]]; then
+                live=0
+                archive_mode=serve
+            fi
         fi
         start_receipt_archive archive archive_volume "$archive_mode"
         channel=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/channel"}}{{.Name}}{{end}}{{end}}' "$archive")
@@ -254,6 +256,9 @@ CREATE USER MAPPING FOR CURRENT_USER SERVER ${role}_read OPTIONS (user 'writer_r
 SQL
                 docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <"testdata/writer-$role-link.sql"
             done
+            if [[ ${TEI_VOLUME_VM:-} == 1 && ${TEI_INDEPENDENT_VM:-} == 1 ]]; then
+                docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <testdata/writer-archive-link.sql
+            fi
         fi
         docker exec -i "$proof" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d proof <<SQL
 CREATE EXTENSION postgres_fdw;

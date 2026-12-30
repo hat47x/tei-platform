@@ -67,11 +67,15 @@ cleanup() {
     if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null; fi
 }
 trap cleanup EXIT
-if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm|--independent-vm|--channel-vm|--seal-vm|--issuer-vm|--volume-vm|--live-vm]" >&2; exit 2; fi
+if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm|--independent-vm|--channel-vm|--seal-vm|--issuer-vm|--volume-vm|--live-vm|--archive-vm]" >&2; exit 2; fi
 case "${1:-}" in
     "") cid=$(docker create --rm -p 127.0.0.1::8080 "$image" \
             start-dev --cache=local --import-realm) ;;
-    --two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm|--independent-vm|--channel-vm|--seal-vm|--issuer-vm|--volume-vm|--live-vm)
+    --two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm|--independent-vm|--channel-vm|--seal-vm|--issuer-vm|--volume-vm|--live-vm|--archive-vm)
+        if [[ "$1" == --archive-vm ]]; then
+            export TEI_INDEPENDENT_VM=1
+            set -- --live-vm
+        fi
         if [[ "$1" == --live-vm ]]; then
             export TEI_VOLUME_VM=1
             set -- --issuer-vm
@@ -269,7 +273,7 @@ PY
             authority=$(create_node management-fixture)
         fi
         unset POSTGRES_PASSWORD ;;
-    *) echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm|--independent-vm|--channel-vm|--seal-vm|--issuer-vm|--volume-vm|--live-vm]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm|--independent-vm|--channel-vm|--seal-vm|--issuer-vm|--volume-vm|--live-vm|--archive-vm]" >&2; exit 2 ;;
 esac
 # Stream a per-run realm into the disposable container. Never write credentials
 # to the checkout or pass them on the Docker command line.

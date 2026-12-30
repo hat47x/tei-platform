@@ -199,6 +199,37 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	fenceSQL := func(q string) string { return fixtureSQL(t, "TEI_FENCE_FIXTURE", "fence", q) }
 	issuerVM := os.Getenv("TEI_ISSUER_VM") == "1"
 	volumeVM := os.Getenv("TEI_VOLUME_VM") == "1"
+	archiveVM := volumeVM && independent
+	archiveFault := func(action string) {
+		t.Helper()
+		scope := guardSQL("select cut_scope(issuer) from writer_checkpoint")
+		if !archiveVM || !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(scope) || identity() != liveWriter {
+			t.Fatal("invalid archive fixture")
+		}
+		cmd := exec.CommandContext(t.Context(), "docker", "exec", "-u", "postgres", archiveID, "sh", "-ec", `
+case "$1" in
+gap) mv "/retention/$2-1" /tmp/first ;;
+repair) mv /tmp/first "/retention/$2-1" ;;
+selective)
+  # Start from the complete latest set, then withdraw only the revocation.
+  diff -r /tmp/before /retention
+  cp -a /tmp/latest/. /retention/
+  diff -r /tmp/latest /retention
+  set -- /retention/"$2"-*
+  n=$#
+  test "$n" -gt 1
+  mv "${1%-*}-$n" /tmp/withdrawn
+  diff -r /tmp/before /retention ;;
+*) exit 2 ;;
+esac`, "sh", action, scope)
+		if cmd.Run() != nil {
+			t.Fatalf("archive fault %s failed", action)
+		}
+	}
+	archiveMatch := "select matches_live_cut(c) from writer_checkpoint c"
+	if archiveVM {
+		archiveMatch = "select matches_archive_cut(c) from writer_checkpoint c"
+	}
 	var volumeBoot, issuerBoot, channelBoot string
 	observeChannel := func(cut string, admitted bool) {
 		t.Helper()
@@ -231,7 +262,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 				guardSQL("select matches_live_cut(c) from writer_checkpoint c") != "t" {
 				t.Fatal("volume memory, files or socket did not follow the image")
 			}
-			if !admitted {
+			if !admitted && !archiveVM {
 				if guardSQL("select matches_channel_cut(c),matches_issuer_cut(c),matches_live_cut(c),retained(c) from writer_checkpoint c") != "t|t|t|f" {
 					t.Fatal("external receipt must independently refuse the restored cut")
 				}
@@ -403,6 +434,17 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		if independent && (identity() != liveWriter || !matches(retained, digest) || guardSQL("select count(*) from live_application_cut") != "1") {
 			t.Fatal("latest cut not live")
 		}
+		if archiveVM {
+			archiveFault("gap")
+			if guardSQL("select retained(c),matches_archive_cut(c) from writer_checkpoint c") != "t|f" || guardSQL("select count(*) from live_application_cut") != "0" {
+				t.Fatal("interior deletion admitted")
+			}
+			archiveFault("repair")
+			if guardSQL("select count(*) from live_application_cut") != "1" {
+				t.Fatal("complete history not recovered")
+			}
+			t.Log("archive: missing first receipt refused despite intact latest, repaired history admitted")
+		}
 		if restoreGuard && (archiveReceipt(t, "TEI_GUARD_ARCHIVE", guardSQL, "cut_number") != digest || guardSQL("select count(*) from retained_application_cut") != "1") {
 			t.Fatal("missing independent disabled cut")
 		}
@@ -511,7 +553,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 														if independent {
 															old := guardSQL("select cut_digest(c) from writer_checkpoint c")
 															if identity() != liveWriter || !matches(retained, digest) || matches(beforeCheckpoint, old) ||
-																guardSQL("select matches_live_cut(c) from writer_checkpoint c") != "f" ||
+																guardSQL(archiveMatch) != "f" ||
 																archiveReceipt(t, "TEI_GUARD_ARCHIVE", guardSQL, "cut_number") != old ||
 																guardSQL("select count(*) from retained_application_cut") != "1" ||
 																guardSQL("select count(*) from live_application_cut") != "0" {
@@ -606,6 +648,15 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 				if dual {
 					p.vm.restore(t)
 				}
+				if archiveVM {
+					archiveFault("selective")
+					if identity() != liveWriter || !matches(retained, digest) ||
+						guardSQL("select matches_channel_cut(c),matches_issuer_cut(c),matches_live_cut(c),retained(c),matches_archive_cut(c) from writer_checkpoint c") != "t|t|t|t|f" ||
+						guardSQL("select count(*) from live_application_cut") != "0" {
+						t.Fatal("selective removal admitted")
+					}
+					t.Log("archive: only revocation withdrawn from latest, three sockets and files match, running witness refuses")
+				}
 				p.rejectStale(t, "combined", reject)
 			} else {
 				reject("disable")
@@ -664,7 +715,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		if restoreFence {
 			if restoreGuard {
 				restoreFixtureImage(t, true, "guard", "latest")
-				if independent && (identity() != liveWriter || !matches(retained, digest) || guardSQL("select matches_live_cut(c) from writer_checkpoint c") != "t" ||
+				if independent && (identity() != liveWriter || !matches(retained, digest) || guardSQL(archiveMatch) != "t" ||
 					guardSQL("select count(*) from live_application_cut") != map[bool]string{true: "0", false: "1"}[channel]) {
 					t.Fatal("unexpected publication before guest recovery")
 				}
@@ -676,7 +727,14 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 						if guardSQL("select matches_issuer_cut(c) from writer_checkpoint c") != "f" {
 							t.Fatal("issuer admitted before its recovery")
 						}
-						t.Log("volume: files recovered, both guests stale, publication refused")
+						if archiveVM {
+							if guardSQL("select matches_live_cut(c) from writer_checkpoint c") != "f" {
+								t.Fatal("volume admitted before recovery")
+							}
+							t.Log("archive: files recovered, all three guests stale, publication refused")
+						} else {
+							t.Log("volume: files recovered, both guests stale, publication refused")
+						}
 					} else {
 						t.Log("seal: issuer recovered, guest stale, publication refused")
 					}

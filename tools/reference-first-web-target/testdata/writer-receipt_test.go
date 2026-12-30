@@ -50,3 +50,46 @@ func TestLatestReceiptSurvivesVolumeRestore(t *testing.T) {
 	expect(first, false)
 	expect("?"+first, false)
 }
+
+func TestVerifiedHistoryRejectsPartialRestore(t *testing.T) {
+	dir := t.TempDir()
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	latest := make(frontier)
+	expect := func(prefix, scope string, n int, digest string, want bool) {
+		t.Helper()
+		in := fmt.Sprintf("%s%s\t%d\t%s\n", prefix, scope, n, digest)
+		if got := latest.process(dir, strings.NewReader(in)); got != want {
+			t.Fatalf("phase %q generation %d got %t", prefix, n, got)
+		}
+	}
+	expect("", a, 1, a, true)
+	expect("", a, 2, b, true)
+	expect("", a, 3, a, true)
+	expect("", b, 1, b, true)
+	expect("!", a, 3, a, true)
+	expect("!", a, 2, b, false)
+	expect("!", a, 3, b, false)
+	middle := filepath.Join(dir, a+"-2")
+	if err := os.Remove(middle); err != nil {
+		t.Fatal(err)
+	}
+	expect("?", a, 3, a, true)
+	expect("!", a, 3, a, false)
+	expect("!", b, 1, b, true)
+	expect("", a, 4, b, false)
+	if err := os.WriteFile(middle, []byte(a), 0600); err != nil {
+		t.Fatal(err)
+	}
+	expect("!", a, 3, a, false)
+	if err := os.WriteFile(middle, []byte(b), 0600); err != nil {
+		t.Fatal(err)
+	}
+	expect("!", a, 3, a, true)
+	if err := os.Remove(filepath.Join(dir, a+"-3")); err != nil {
+		t.Fatal(err)
+	}
+	expect("!", a, 3, a, false)
+	expect("!", a, 2, b, false)
+	expect("", a, 3, a, false)
+	expect("", a, 4, b, false)
+}
