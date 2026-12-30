@@ -54,7 +54,7 @@ CIで`@latest`を毎回実行しない。採用する場合、依存物の正確
 
 ## 3. Web標準とCSSを使う範囲
 
-1. **構造とアクセシビリティ**：適切なHTML（button、label、dialog、popover等）とDOMの意味を先に選ぶ。ARIAはネイティブの意味を補う場合のみ使用。フォーカス、キーボード、IME、スクリーンリーダー、縮小画面を最初から受入対象とする。
+1. **構造とアクセシビリティ**：適切なHTML（button、label、dialog、popover等）とDOMの意味を先に選ぶ。ARIAはネイティブの意味を補う場合のみ使用。フォーカス、キーボード、IME、スクリーンリーダー、縮小画面を最初から受入対象とする。IMEの変換中のEnterでは編集を確定しない（[#6098](https://github.com/hat47x/tei-platform/issues/6098)）。変換中かはブラウザーのcompositionの状態（`isComposing`、または`compositionstart`から`compositionend`まで）で判定し、キーの種類から推測しない。変換中のTabとEscはIMEに任せ、入力もフォーカスも保つ。実機の日本語IMEで、変換中のEnterは保存の要求が0件、確定後のEnterは1件であることを確かめる。
 2. **レイアウト**：通常はCSS Grid/Flexbox、必要時はSubgrid/Container Queriesを利用する。固定座標はGraph/Canvas等の正当な用途に限定。レイアウト測定のためのJS常時ループを原則避ける。
 3. **デザイントークン**：色・タイポグラフィ・余白・密度・角丸・動きの意味別トークンを正本として共有し、CSS Custom Propertiesへ生成する。TEIの業務意味と表示トークンを混ぜない。公式Design Tokens形式は相互運用候補とし、特定の変換器を標準化する前に差分・再生成を比較する。
 4. **優先順位**：`@layer reset, tokens, base, layout, components, utilities, overrides;`を候補基線とする。ただしLight DOMのアプリ全体とShadow DOM内部のカスケードは別。レイヤー外の通常宣言・`!important`・高詳細度セレクタによる無秩序な上書きをLint・レビューで検出。
