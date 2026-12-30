@@ -5,6 +5,12 @@ on:
   pull_request:
     branches: [main]
     paths:
+      # Include changes to the linked Go sources, not only the reference host.
+      - 'internal/**'
+      - 'core/**'
+      - 'cmd/tei/**'
+      - 'reference/web-composition/go-host/**'
+      - 'tools/internal/postgresdb/**'
       - 'tools/reference-first-web-two-unit-e1/**'
       - 'tools/reference-first-web-target/**'
       - '.github/workflows/tei-browser-json-api-e1-ci.yml'
@@ -15,6 +21,12 @@ on:
   push:
     branches: [main]
     paths:
+      # Include changes to the linked Go sources, not only the reference host.
+      - 'internal/**'
+      - 'core/**'
+      - 'cmd/tei/**'
+      - 'reference/web-composition/go-host/**'
+      - 'tools/internal/postgresdb/**'
       - 'tools/reference-first-web-two-unit-e1/**'
       - 'tools/reference-first-web-target/**'
       - '.github/workflows/tei-browser-json-api-e1-ci.yml'
