@@ -354,7 +354,7 @@ func invocationAnswer(err error) (int, DeclaredUpdateAnswer) {
 	switch {
 	case err == nil:
 		return http.StatusOK, DeclaredUpdateAnswer{Status: "applied"}
-	case command.EffectMayBeUnknown(err):
+	case command.EffectMayBeUnknown(err), code == "COMMAND_EFFECT_UNKNOWN":
 		log.Printf("declared update effect unknown: %q", LogReason(err))
 		return http.StatusBadGateway, DeclaredUpdateAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "the change may have been applied; read the row before deciding, do not resend"}
 	// An Executor that wraps the save may have written before the conflict, and

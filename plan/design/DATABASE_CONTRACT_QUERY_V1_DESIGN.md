@@ -75,6 +75,16 @@ contract-query-sql-realization {
 
 `input order_id -> order_id`のように名前が同じ場合でも対応を省略しません。名前の一致から暗黙に接続することを防ぐためです。
 
+### 省略できる入力
+
+省略できることは、signatureの入力に一度だけ書きます（`input to type std.date optional`）。実現の対応には繰り返しません。
+
+`optional`を書いた入力は、実現へNULLを渡せます。生成アプリ（画面、`/read`、`-read`）は、指定なし・空欄をNULLにします。製品の実行経路（`MapRuntimeParameters`）は今も全入力のkeyを要求し、省略ではなく明示のNULLだけを受け付けます（欠落とNULLを混ぜない。[入力不在と明示NULL](DATABASE_QUERY_INPUT_NULLABILITY_2026-10.md) §10）。NULLのときに「その条件で絞り込まない」ことは、SQLやcallableが満たす業務上の約束で、TEIは検査しません。期待する行を別に用意して試験します。
+
+### 方言SQLの書き方（PostgreSQL）
+
+次はPostgreSQLのSQLに固有の制約で、TEIの記述には表れません。指定がない入力をSQLで調べる時は、型を書きます：`(:to::date IS NULL OR o.ordered_on < :to::date)`。型を書かない`(:to IS NULL OR …)`は、値を渡しても型を決められず実行できません（SQLSTATE 42P08。実PostgreSQL 16で確認）。生成器はSQLを書き換えません。
+
 `ValidateContract`は、realizationとsignatureの対応が明示情報だけで一意に決まることを検査します。SQL本文を解析してparameterやresult列を推測しません。native SQLはauthoritative sourceのまま保持し、Canonicalの第二正本にしません。
 
 ## ③ Environment上のexecutor選択

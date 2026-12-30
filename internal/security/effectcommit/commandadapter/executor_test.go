@@ -66,6 +66,12 @@ type fakeProvider struct {
 	// read fail. nil resource means "not found".
 	resource    []byte
 	resourceErr error
+	// guarantee is the level this provider declares.
+	guarantee effectcommit.GuaranteeLevel
+}
+
+func (p fakeProvider) Guarantee() effectcommit.Guarantee {
+	return effectcommit.Guarantee{Level: p.guarantee}
 }
 
 func (p fakeProvider) Begin(context.Context) (effectcommit.Transaction, error) {
@@ -391,5 +397,76 @@ func TestExecutorResourceReadMismatchIsNotObserved(t *testing.T) {
 	}
 	if result.Persistence != command.PersistenceNotObserved {
 		t.Fatalf("persistence=%q, want not-observed", result.Persistence)
+	}
+}
+
+// A denial and a conflict roll the only transaction back. An executor that embeds
+// the adapter inherits its methods, but may have written before it, and a Provider
+// that declares it is not atomic may have committed a part.
+func TestOnlyTheAdapterItselfProvesARefusal(t *testing.T) {
+	type wrapper struct{ Executor }
+	for code, provider := range map[string]fakeProvider{
+		"COMMAND_BUSINESS_DENIED":   {allowed: false},
+		"COMMAND_RESOURCE_CONFLICT": {allowed: true, conflict: true},
+	} {
+		adapter := Executor{Runner: effectcommit.Runner{Provider: provider}, Grant: grant(), OperationID: "op-1"}
+		split := adapter
+		provider.guarantee = effectcommit.GuaranteeNotAtomic
+		split.Runner.Provider = provider
+		for _, run := range []struct {
+			executor command.Executor
+			code     string
+			stage    command.Stage
+		}{
+			{adapter, code, command.StageObserved},
+			{wrapper{adapter}, "COMMAND_EXECUTION_FAILED", command.StageUnknown},
+			{split, "COMMAND_EXECUTION_FAILED", command.StageUnknown},
+		} {
+			lifecycle := command.NewLifecycle()
+			invoker := command.LifecycleInvoker{Lifecycle: lifecycle, Invoker: command.Invoker{
+				Authorizer: command.ReferenceAuthorizer{}, World: adapterWorld(), Executor: run.executor,
+			}}
+			_, err := invoker.Invoke(context.Background(), request(), command.DispatchOptions{CommandID: "cmd-1", Owner: "owner-a", Generation: 1})
+			var execution *command.ExecutionError
+			if !errors.As(err, &execution) || execution.Code != run.code {
+				t.Errorf("%T: %v, want %s", run.executor, err, run.code)
+			}
+			if attempt, _ := lifecycle.Attempt("cmd-1"); attempt.Stage != run.stage {
+				t.Errorf("%T %s: stage=%s, want %s", run.executor, code, attempt.Stage, run.stage)
+			}
+		}
+		for _, held := range []command.Executor{wrapper{adapter}, split} {
+			if adapter.AnswersRepeat(held) {
+				t.Errorf("%T was trusted to repeat an operation", held)
+			}
+		}
+	}
+}
+
+// A refused repeat does not say that the attempt it took over wrote nothing.
+func TestARefusedTakeoverStaysUnknown(t *testing.T) {
+	store := &receiptStore{byID: map[string]effectcommit.Receipt{}}
+	lifecycle := command.NewLifecycle()
+	run := func(provider fakeProvider, options command.DispatchOptions) error {
+		provider.store = store
+		_, err := command.LifecycleInvoker{Lifecycle: lifecycle, Invoker: command.Invoker{
+			Authorizer: command.ReferenceAuthorizer{}, World: adapterWorld(),
+			Executor: Executor{Runner: effectcommit.Runner{Provider: provider}, Grant: grant(), OperationID: "op-1"},
+		}}.Invoke(context.Background(), request(), options)
+		return err
+	}
+	takeover := func(owner string, generation int) command.DispatchOptions {
+		return command.DispatchOptions{CommandID: "cmd-1", Owner: owner, Generation: generation, Takeover: true}
+	}
+	_ = run(fakeProvider{allowed: true, commitErr: errors.New("reset after send")}, command.DispatchOptions{CommandID: "cmd-1", Owner: "owner-a", Generation: 1})
+	err := run(fakeProvider{allowed: false}, takeover("owner-b", 2))
+	if attempt, _ := lifecycle.Attempt("cmd-1"); attempt.Stage != command.StageUnknown || !command.EffectMayBeUnknown(err) {
+		t.Fatalf("a revoked permission settled the earlier attempt: %+v err=%v", attempt, err)
+	}
+	if err := run(fakeProvider{allowed: true}, takeover("owner-c", 3)); err != nil {
+		t.Fatal(err)
+	}
+	if attempt, _ := lifecycle.Attempt("cmd-1"); attempt.Stage != command.StageObserved || attempt.Outcome == command.OutcomeRejected {
+		t.Fatalf("the recorded receipt did not settle the attempt: %+v", attempt)
 	}
 }
