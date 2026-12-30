@@ -220,6 +220,10 @@ type PreflightRequest struct {
 // PreflightRun decides what the plan would do, without doing it.
 func PreflightRun(req PreflightRequest) (Preflight, error) {
 	plan := req.Plan
+	// The runner refuses these before its first step, so no step is ready.
+	if err := ConflictingReadValues(req.World, plan, req.Values); err != nil {
+		return Preflight{}, err
+	}
 	out := Preflight{
 		SchemaVersion: PreflightSchemaVersion,
 		Effect:        "read-only",
@@ -418,7 +422,7 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 			if !ok {
 				continue
 			}
-			out.Steps[i].InputsNotRead = InputsNotReadByStep(capability, req.Values)
+			out.Steps[i].InputsNotRead = InputsNotReadByStep(req.World, capability, req.Values)
 		}
 	}
 
