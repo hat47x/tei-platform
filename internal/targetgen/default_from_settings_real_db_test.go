@@ -491,7 +491,10 @@ func defaultFromOptionalBound(t *testing.T) {
 	}
 	addr := freeAddress(t)
 	command := exec.Command(defaultFromBinary(t, app), "-serve")
-	command.Env = append(os.Environ(), "TEI_TARGET_ADDR="+addr, "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	command.Env = append(os.Environ(), "BUSINESSDATE="+defaultFromBusinessDate, "FROMOFFSETDAYS=365",
+		"TEI_TARGET_ADDR="+addr, "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
 	if err := command.Start(); err != nil {
 		t.Fatalf("start the optional bound screen: %v", err)
 	}
@@ -500,7 +503,7 @@ func defaultFromOptionalBound(t *testing.T) {
 		_, _ = command.Process.Wait()
 	})
 	if err := waitForServer(addr, 20*time.Second); err != nil {
-		t.Fatalf("the optional bound screen did not answer: %v", err)
+		t.Fatalf("the optional bound screen did not answer: %v\n%s", err, stderr.String())
 	}
 	from := "/?from=" + defaultFromBeforeDay
 	for _, tc := range []struct {
@@ -569,6 +572,8 @@ func defaultFromRange(t *testing.T) {
 	command := exec.Command(defaultFromBinary(t, app), "-serve")
 	command.Env = append(os.Environ(), "BUSINESSDATE="+defaultFromBusinessDate, "FROMOFFSETDAYS=365",
 		"TEI_TARGET_ADDR="+addr, "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
 	if err := command.Start(); err != nil {
 		t.Fatalf("start the range screen: %v", err)
 	}
@@ -577,7 +582,7 @@ func defaultFromRange(t *testing.T) {
 		_, _ = command.Process.Wait()
 	})
 	if err := waitForServer(addr, 20*time.Second); err != nil {
-		t.Fatalf("the range screen did not answer: %v", err)
+		t.Fatalf("the range screen did not answer: %v\n%s", err, stderr.String())
 	}
 	// The form keeps the declared order although the SQL names :to first.
 	form, status := getScreen(t, "http://"+addr+"/")
