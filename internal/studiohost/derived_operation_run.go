@@ -237,7 +237,7 @@ func refuseMalformedVersion(world ir.World, application core.CanonicalID, operat
 	const name = operations.DeclaredUpdateExpectedVersionField
 	// An explicit null states no version, as an omitted one does.
 	stated := inputs[name]
-	if stated == nil || operation.Kind != "update" {
+	if stated == nil || (operation.Kind != "update" && operation.Kind != "save_collection") {
 		return nil
 	}
 	form, err := operations.BuildOperationForm(world, application, core.CanonicalID(operation.ID))

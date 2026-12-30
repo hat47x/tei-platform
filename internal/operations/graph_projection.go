@@ -12,8 +12,10 @@ import (
 
 // The graph projection is the read-only read of the four view layers over one
 // Workspace. It answers "what would this figure show for this Workspace", never
-// "what does this Workspace mean": the graph it projects is the same typed
-// candidate graph TraceWorkspace walks, and a projection is not Acceptance.
+// "what does this Workspace mean": the graph it projects is the typed candidate
+// graph of the Derived Index, and a projection is not Acceptance. TraceWorkspace
+// additionally walks the derives-from edges of the decision tables; this graph
+// does not carry them.
 const graphProjectionDefaultScope = "reference-observation"
 
 // GraphProjectionScope names the scope the projection uses when the caller does
