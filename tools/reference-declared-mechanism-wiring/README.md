@@ -78,6 +78,9 @@ go run ./tools/reference-declared-mechanism-wiring -write-baseline tools/referen
 
 ### 水位を上げた記録
 
+同じパッケージの水位を上げるPRが2本並ぶと、同じ数を書いた時に基準のファイルは競合せずに通り、統合後に足りなくなる。
+記録は、同じパッケージの前の記録のすぐ後に書く。そうすれば、この一覧が競合して気づける。後から入る方が数を足し直す。
+
 - #8563: `internal/saveunit` 56→59（`EncodeKey`・`KeyText`・`KeyResource`）、`internal/standardadapter` 5→11（`UnsupportedKeyError` の `failure.Failure` 実装6メソッド）。
   `KeyResource` は参照Host（`tools/reference-first-web-target`）が行ごとの認可に使うが、測定の起点は `cmd/` だけなので数えられる。
   ほかはどれも本番で呼ばれるが、呼出し元が Store・`failure.Failure` の interface 経由で、この呼出しグラフが辿れない偽陽性。呼出しを足すためだけの呼出しは作らず、水位を上げた。
@@ -85,6 +88,10 @@ go run ./tools/reference-declared-mechanism-wiring -write-baseline tools/referen
 - #9368: `internal/saveunit` 59→62（`CheckDefaultIsolation`・`ReadCommittedUnitOfWork`・`DetailDigestUnsupported`）。どれも偽陽性。
   1つ目は参照Hostの起動時検査（`tools/reference-first-web-target`、測定の起点の外）が呼び、残る2つは `PostgresDataExecutor.Execute` が呼ぶ（`Executor` の interface 経由で、このグラフが辿れない）。
 - #9397: `internal/saveunit` 62→63（`Scan`）。偽陽性。`char(n)` の末尾の空白を除いて1行を読む `storedRow` のメソッドで、保存と読取りが `rowScanner` の interface 経由で呼ぶ。
+- #9368: `internal/saveunit` 69→70（`LockGuardedHeaders`）、`internal/standardadapter` 11→12（`Semantics`）。どちらも偽陽性。
+  1つ目は `PostgresStore.ApplyChanges` と `Adapter` の1行の書込みが呼び、2つ目は1つ目が `SemanticWorld` として呼ぶ（どれも interface 経由で、このグラフが辿れない）。
 - #9368: `internal/database/blankpadded` 0→3（`Columns`・`Text`・`Values`）。偽陽性。`CollectionAdapter` の保存と要約値の読取りが呼ぶ（adapterのメソッド経由で、このグラフが辿れない）。
+- #8350: `internal/security/effectcommit/commandadapter` 3→5（`AnswersRepeat`・`RefusalCode`）。偽陽性。`command.Invoker` の `mayRepeat` と `receiptRefusalCode` が、
+  `receiptExecutor` の interface 経由で呼ぶ（このグラフが辿れない）。もとからある3つ（`Execute`・`Observe`・`ObservePersistence`）も同じ理由である。
 - #1127: `internal/application` 6→7（`InstantIn`）、`internal/applicationview` 2→3（`MomentZone`）。
   どちらも参照Hostの新規作成の受け口（`reference/web-composition/go-host`、測定の起点の外）が、時差のない日時を宣言した時間帯で読むために呼ぶ。`tei target` の生成物からは、まだ呼ばれない。
