@@ -14,10 +14,12 @@ import (
 func TestPlanReportsComparableFormsWhenBothFormsAreMeasured(t *testing.T) {
 	native := measurementFixture(func(m *DBRealizationMeasurement) {
 		m.Form = realization.DBExecutionFormNativeSQL
+		m.ContractSignature, m.InputFingerprint = "sha256:contract", "sha256:inputs"
 	})
 	function := measurementFixture(func(m *DBRealizationMeasurement) {
 		m.Form = realization.DBExecutionFormDatabaseFunction
 		m.Callable = "customer_api.find_customer"
+		m.ContractSignature, m.InputFingerprint = "sha256:contract", "sha256:inputs"
 	})
 
 	// The round-9 fixture declares a native SQL and a database-function realization
