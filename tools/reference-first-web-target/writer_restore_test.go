@@ -34,7 +34,7 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 	if db == "identity" {
 		key = "TEI_IDENTITY_FIXTURE"
 	}
-	if (db == "watcher" && os.Getenv("TEI_WATCHER_VM") == "1") || (db == "receipt" && os.Getenv("TEI_RECEIPT_VM") == "1") || (db == "history" && os.Getenv("TEI_HISTORY_VM") == "1") || (db == "volume" && os.Getenv("TEI_VOLUME_VM") == "1") || (db == "issuer" && os.Getenv("TEI_ISSUER_VM") == "1") || (db == "witness" && os.Getenv("TEI_MEMORY_VM") == "1") || (db == "fence" && os.Getenv("TEI_SURVIVOR_VM") == "1") {
+	if (db == "keeper" && os.Getenv("TEI_KEEPER_VM") == "1") || (db == "watcher" && os.Getenv("TEI_WATCHER_VM") == "1") || (db == "receipt" && os.Getenv("TEI_RECEIPT_VM") == "1") || (db == "history" && os.Getenv("TEI_HISTORY_VM") == "1") || (db == "volume" && os.Getenv("TEI_VOLUME_VM") == "1") || (db == "issuer" && os.Getenv("TEI_ISSUER_VM") == "1") || (db == "witness" && os.Getenv("TEI_MEMORY_VM") == "1") || (db == "fence" && os.Getenv("TEI_SURVIVOR_VM") == "1") {
 		dir := os.Getenv("TEI_MEMORY_DIR")
 		if db == "fence" {
 			dir = os.Getenv("TEI_FENCE_DIR")
@@ -44,6 +44,9 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 		}
 		if db == "volume" {
 			dir = os.Getenv("TEI_VOLUME_DIR")
+		}
+		if db == "keeper" {
+			dir = os.Getenv("TEI_KEEPER_DIR")
 		}
 		if db == "watcher" {
 			dir = os.Getenv("TEI_WATCHER_DIR")
@@ -195,6 +198,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	guardSQL := func(q string) string { return fixtureSQL(t, "TEI_SURVIVOR_FIXTURE", "guard", q) }
 	channel := os.Getenv("TEI_CHANNEL_VM") == "1"
 	historyVM := os.Getenv("TEI_HISTORY_VM") == "1"
+	keeperVM := os.Getenv("TEI_KEEPER_VM") == "1"
+	keeperSQL := func(q string) string { return fixtureSQL(t, "TEI_KEEPER_FIXTURE", "issuer", q) }
+	var keeperBoot string
 	ledgerVM := os.Getenv("TEI_LEDGER_VM") == "1"
 	ledgerSQL := func(q string) string { return fixtureSQL(t, "TEI_LEDGER_FIXTURE", "issuer", q) }
 	watcherVM := os.Getenv("TEI_WATCHER_VM") == "1"
@@ -220,6 +226,8 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		checkMode = "--verify"
 	}
 	switch {
+	case keeperVM:
+		archiveID = os.Getenv("TEI_REGISTER_FIXTURE")
 	case ledgerVM:
 		archiveID = os.Getenv("TEI_LEDGER_ARCHIVE")
 	case watcherVM:
@@ -239,9 +247,11 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		return string(b)
 	}
 	matches := func(cut, sum string) bool {
-		if (watcherVM && !ledgerVM) || (receiptVM && !anchorDBVM) {
+		if keeperVM || (watcherVM && !ledgerVM) || (receiptVM && !anchorDBVM) {
 			key := "TEI_ANCHOR_FIXTURE_DB"
-			if watcherVM {
+			if keeperVM {
+				key = "TEI_REGISTER_FIXTURE"
+			} else if watcherVM {
 				key = "TEI_LEDGER_FIXTURE"
 			}
 			return latestRow != "" && latestDigest == sum &&
@@ -364,6 +374,20 @@ esac`, "sh", action, scope)
 								}
 							}
 							if ledgerVM {
+								if keeperVM {
+									sample := sampleLauncher(t, cut, true, "keeper")
+									if keeperBoot == "" {
+										keeperBoot = sample
+									}
+									for _, other := range []string{watcherBoot, receiptBoot, historyBoot, volumeBoot, issuerBoot, channelBoot} {
+										if strings.Split(sample, "/")[0] == strings.Split(other, "/")[0] {
+											t.Fatal("ledger watcher guest is not distinct")
+										}
+									}
+									if sample != keeperBoot || keeperSQL("select cut_number,incarnation from live_application_cut") != cut || keeperSQL(rawRow) != ledgerSQL(rawRow) {
+										t.Fatal("ledger watcher memory, socket or receipts did not follow image")
+									}
+								}
 								if ledgerSQL(rawRow) != watcherSQL(rawRow) || ledgerSQL("select has_table_privilege('writer_reader','public.writer_checkpoint','SELECT')") != "f" {
 									t.Fatal("ledger PGDATA or reader grants do not match restore phase")
 								}
@@ -521,6 +545,9 @@ esac`, "sh", action, scope)
 									restoreFixtureImage(t, false, "watcher", "prior")
 									if ledgerVM {
 										restoreFixtureImage(t, false, "ledger", "prior")
+										if keeperVM {
+											restoreFixtureImage(t, false, "keeper", "prior")
+										}
 									}
 								}
 							}
@@ -592,6 +619,9 @@ esac`, "sh", action, scope)
 									restoreFixtureImage(t, false, "watcher", "latest")
 									if ledgerVM {
 										restoreFixtureImage(t, false, "ledger", "latest")
+										if keeperVM {
+											restoreFixtureImage(t, false, "keeper", "latest")
+										}
 									}
 								}
 							}
@@ -676,6 +706,9 @@ esac`, "sh", action, scope)
 										restoreFixtureImage(t, true, "watcher", "prior")
 										if ledgerVM {
 											restoreFixtureImage(t, true, "ledger", "prior")
+											if keeperVM {
+												restoreFixtureImage(t, true, "keeper", "prior")
+											}
 										}
 									}
 								}
@@ -761,7 +794,16 @@ esac`, "sh", action, scope)
 																			notarySQL("select count(*) from anchor_frontier") != "0" {
 																			t.Fatal("restored watcher and both checkpoints must agree locally, external successor must prevent publication")
 																		}
-																		if ledgerVM {
+																		if keeperVM {
+																			if keeperSQL("select cut_digest(c) from writer_checkpoint c") != old ||
+																				ledgerSQL("select count(*) from receipt_frontier r join writer_checkpoint c on row(r.*) is not distinct from row(c.*)") != "1" ||
+																				ledgerSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||
+																				ledgerSQL("select count(*) from live_application_cut") != "0" ||
+																				anchorSQL("select count(*) from anchor_frontier") != "0" {
+																				t.Fatal("restored ledger and its watcher must agree locally, external successor must prevent publication")
+																			}
+																			t.Log("keeper: old receipt history verified locally, external register alone differs, ledger frontier empty")
+																		} else if ledgerVM {
 																			if matches(beforeCheckpoint, old) || ledgerSQL("select cut_digest(c) from writer_checkpoint c") != old ||
 																				ledgerSQL("select count(*) from live_application_cut") != "0" ||
 																				anchorSQL("select count(*) from anchor_frontier") != "0" ||
@@ -977,6 +1019,14 @@ esac`, "sh", action, scope)
 					if anchorDBVM {
 						if ledgerVM {
 							restoreFixtureImage(t, true, "ledger", "latest")
+							if keeperVM {
+								if ledgerSQL(rawRow) != latestRow || ledgerSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||
+									ledgerSQL("select count(*) from live_application_cut") != "0" || guardSQL("select count(*) from live_application_cut") != "0" {
+									t.Fatal("published while ledger watcher stale")
+								}
+								t.Log("keeper: latest ledger and register agree, stale watcher refused")
+								restoreFixtureImage(t, true, "keeper", "latest")
+							}
 							if identity() != liveWriter || !matches(retained, digest) || ledgerSQL(rawRow) != latestRow ||
 								ledgerSQL("select cut_number,incarnation from live_application_cut") != retained ||
 								anchorSQL("select count(*) from live_application_cut") != "0" || guardSQL("select count(*) from live_application_cut") != "0" {
@@ -1195,6 +1245,9 @@ func sampleLauncher(t *testing.T, cut string, appendVM bool, watch string) strin
 	}
 	if watch == "volume" {
 		dir = os.Getenv("TEI_VOLUME_DIR")
+	}
+	if watch == "keeper" {
+		dir = os.Getenv("TEI_KEEPER_DIR")
 	}
 	if watch == "watcher" {
 		dir = os.Getenv("TEI_WATCHER_DIR")

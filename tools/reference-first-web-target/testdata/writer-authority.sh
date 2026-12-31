@@ -180,7 +180,13 @@ SQL
                 start_memory_witness receipt
                 if [[ ${TEI_WATCHER_VM:-} == 1 ]]; then
                     start_memory_witness watcher
-                    if [[ ${TEI_LEDGER_VM:-} == 1 ]]; then
+                    if [[ ${TEI_KEEPER_VM:-} == 1 ]]; then
+                        start_memory_witness keeper
+                        register_db=$(docker run --rm -d --network "$network" --network-alias writer-register \
+                            -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
+                        export TEI_REGISTER_FIXTURE="$register_db"
+                        start_checkpoint_relay ledger ledger_db
+                    elif [[ ${TEI_LEDGER_VM:-} == 1 ]]; then
                         start_attested_checkpoint ledger ledger_db ledger_archive
                         export TEI_LEDGER_ARCHIVE="$ledger_archive"
                     else
@@ -266,7 +272,7 @@ SQL
         if [[ ${TEI_ISSUER_VM:-} == 1 ]]; then
             local issue_role observe_role schema member role
             local target target_db checkpoint_only link
-            for role in issuer volume history notary receipt anchor watcher ledger; do
+            for role in issuer volume history notary receipt anchor watcher ledger keeper register; do
                 link=$role
                 checkpoint_only=0
                 target=$business
@@ -291,19 +297,25 @@ SQL
                     docker exec "$notary" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer -c 'CREATE EXTENSION postgres_fdw'
                 fi
                 if [[ $role == anchor ]]; then member=$anchor_db; fi
-                if [[ $role == watcher || $role == ledger ]]; then
-                    [[ ${TEI_WATCHER_VM:-} == 1 ]] || continue
-                    target=$anchor_db
-                    target_db=issuer
-                    if [[ $role == watcher ]]; then
-                        member=$watcher_vm
+                # Reuse the same SQL contract for both relay pairs. Link
+                # names are local to the parent, hosts remain role-specific.
+                case "$role" in
+                    watcher|ledger)
+                        [[ ${TEI_WATCHER_VM:-} == 1 ]] || continue
+                        target=$anchor_db
+                        if [[ $role == watcher ]]; then member=$watcher_vm; else member=$ledger_db; fi ;;
+                    keeper|register)
+                        [[ ${TEI_KEEPER_VM:-} == 1 ]] || continue
+                        target=$ledger_db
+                        if [[ $role == keeper ]]; then member=$keeper_vm; else member=$register_db; fi ;;
+                esac
+                case "$role" in
+                    watcher|keeper)
+                        target_db=issuer
                         link=receipt
-                        docker exec "$target" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer -c 'CREATE EXTENSION postgres_fdw'
-                    else
-                        member=$ledger_db
-                        link=anchor
-                    fi
-                fi
+                        docker exec "$target" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer -c 'CREATE EXTENSION postgres_fdw' ;;
+                    ledger|register) target_db=issuer; link=anchor ;;
+                esac
                 issue_role=$(openssl rand -hex 24)
                 observe_role=$(openssl rand -hex 24)
                 # The image first starts a socket-only postmaster to create
@@ -326,7 +338,8 @@ SQL
 CREATE ROLE writer_reader LOGIN PASSWORD '$observe_role';
 CREATE ROLE cut_append LOGIN PASSWORD '$issue_role';
 SQL
-                if [[ $role == ledger && ${TEI_LEDGER_VM:-} != 1 ]] ||
+                if [[ $role == register ]] ||
+                   [[ $role == ledger && ( ${TEI_LEDGER_VM:-} != 1 || ${TEI_KEEPER_VM:-} == 1 ) ]] ||
                    [[ $role == anchor && ( ${TEI_ANCHOR_DB_VM:-} != 1 || ${TEI_WATCHER_VM:-} == 1 ) ]] ||
                    [[ $role == notary && ( ${TEI_NOTARY_VM:-} != 1 || ${TEI_RECEIPT_VM:-} == 1 ) ]]; then
                     checkpoint_only=1
@@ -344,7 +357,7 @@ SQL
                 case "$role" in
                     issuer|volume) docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <"testdata/writer-$role-link.sql" ;;
                     notary|anchor|ledger) [[ $checkpoint_only == 0 ]] || continue ;&
-                    history|receipt|watcher) docker exec -i "$member" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-history.sql ;;
+                    history|receipt|watcher|keeper) docker exec -i "$member" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-history.sql ;;
                 esac
             done
             if [[ ${TEI_HISTORY_VM:-} == 1 ]]; then
@@ -352,6 +365,9 @@ SQL
                 if [[ ${TEI_NOTARY_VM:-} == 1 ]]; then
                     if [[ ${TEI_RECEIPT_VM:-} == 1 ]]; then
                         if [[ ${TEI_WATCHER_VM:-} == 1 ]]; then
+                            if [[ ${TEI_KEEPER_VM:-} == 1 ]]; then
+                                docker exec -i "$ledger_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-receipt-link.sql
+                            fi
                             docker exec -i "$anchor_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-receipt-link.sql
                             if [[ ${TEI_LEDGER_VM:-} == 1 ]]; then
                                 docker exec "$anchor_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer \
