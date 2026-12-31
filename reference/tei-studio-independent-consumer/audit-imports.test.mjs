@@ -31,6 +31,18 @@ test('scanner detects transitive TEI dependency, missing import, and computed dy
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('a shared part importing the Workbench is rejected', () => {
+  const root = mkdtempSync(join(tmpdir(), 'tei-independent-audit-'));
+  try {
+    for (const dir of ['graph', 'tei-studio-workbench']) mkdirSync(join(root, dir));
+    writeFileSync(join(root, 'graph', 'graph.ts'), "import '../tei-studio-workbench/source-save.ts';\n");
+    writeFileSync(join(root, 'tei-studio-workbench', 'source-save.ts'), 'export {};\n');
+    const { errors } = auditImportGraph(['graph/graph.ts'], root);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /TEI-specific dependency/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('missing shared components do not count as integrated', () => {
   const status = availability([]);
   assert.equal(status.found.length, 0);

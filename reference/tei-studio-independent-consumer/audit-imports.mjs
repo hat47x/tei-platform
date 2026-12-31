@@ -8,6 +8,8 @@ const forbidden = [
   /(^|[/@])tei(?:-platform)?(?:\/|$)/i,
   /(?:^|\/)internal\/(?:operations|desktophost|servicehost)(?:\/|$)/i,
   /(?:^|\/)(?:workspace|acceptance|semantic-subject)(?:\/|$)/i,
+  // The Workbench owns what a Source or a Rule means; a shared part must not (#6687).
+  /(?:^|\/)tei-studio-workbench(?:\/|$)/i,
 ];
 const importPattern = /\b(?:import|export)\s+(?:[^'"`\n]*?\s+from\s*)?['"]([^'"\n]+)['"]|\bimport\s*\(\s*['"]([^'"\n]+)['"]\s*\)/g;
 const extensions = ['', '.mjs', '.js', '.ts', '.mts', '/index.mjs', '/index.js'];
