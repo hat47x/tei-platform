@@ -150,7 +150,13 @@ const show = (state, text) => { answer.dataset.state = state; answer.textContent
 form.addEventListener("submit", event => event.preventDefault());
 // Raised while a referenced row is being read; its proposals are not in yet.
 let lookupsPending = 0;
-let lockKeys = () => {};
+// While a save is in flight or settled, the screen shows only what was sent.
+let locked = [];
+const lockInputs = () => {
+  locked = Array.from(form.elements).filter(item => item.name && !item.disabled);
+  for (const item of locked) item.disabled = true;
+};
+const unlockInputs = () => { for (const item of locked) item.disabled = false; };
 button.addEventListener("click", async () => {
   if (button.disabled) return;
   if (lookupsPending) {
@@ -168,7 +174,7 @@ button.addEventListener("click", async () => {
     body[item.name.split(".").pop()] = item.type === "checkbox" ? String(item.checked) : item.value;
   }
   button.disabled = true;
-  lockKeys(true);
+  lockInputs();
   show("sending", "送信中です。");
   let result = null;
   try {
@@ -185,7 +191,7 @@ button.addEventListener("click", async () => {
   } else if (result && result.status === "rejected" && ["INVALID_REQUEST", "KEY_INCOMPLETE", "INVALID_COMMAND_INPUT"].includes(code)) {
     show("not-saved", "保存していません。入力を直してください。" + (result.message || ""));
     button.disabled = false;
-    lockKeys(false);
+    unlockInputs();
   } else if (result && result.status === "rejected" && refusals.includes(code)) {
     show("refused", "受け付けられませんでした（" + code + "）。同じ番号がすでにあるか、権限がない場合があります。送り直す前に、保存済みかどうかを確かめてください。");
   } else {
