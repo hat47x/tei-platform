@@ -47,7 +47,10 @@ archive_image() {
     ' sh "$1" "$mode"
 }
 
-if [[ ${2:-identity} == register ]]; then
+if [[ ${2:-identity} == frontier ]]; then
+    db=${TEI_FRONTIER_FIXTURE:?}
+    label=frontier
+elif [[ ${2:-identity} == register ]]; then
     db=${TEI_REGISTER_FIXTURE:?}
     label=register
 elif [[ ${2:-identity} == ledger ]]; then
@@ -192,7 +195,7 @@ elif [[ $label == isolated && "$1" == rewind ]]; then
         docker pause "$standby" >/dev/null
     fi
 fi
-# Allow for physical recovery after restoring all ten guest images.
+# Allow for physical recovery after restoring the guest images.
 # Never restart twice or proceed without a ready postmaster.
 restart_timeout=60
 if [[ ${TEI_LEDGER_VM:-} == 1 ]]; then restart_timeout=180; fi
@@ -216,8 +219,26 @@ docker exec -u postgres "$db" sh -ec '
             mv latest live
             ;;
     esac
+    if [ "$4" = 1 ]; then
+        # Start exactly once. Probe the local socket and the new boot nonce,
+        # without using wall-clock ordering to decide readiness after restore.
+        test ! -e "$PGDATA/postmaster.pid"
+        pg_ctl -D "$PGDATA" -o "-c cluster_name=$2" -l /tmp/fixture-restart.log -W start >/dev/null
+        remaining=$3
+        while [ "$remaining" -gt 0 ]; do
+            if probe=$(PGCONNECT_TIMEOUT=2 psql -XAtq -v ON_ERROR_STOP=1 -d postgres \
+                -c "SHOW cluster_name" -c "SHOW data_directory" -c "SELECT pg_is_in_recovery()" 2>/dev/null); then
+                test "$probe" = "$(printf "%s\n%s\nf" "$2" "$PGDATA")"
+                exit 0
+            fi
+            remaining=$((remaining - 1))
+            sleep 1
+        done
+        echo "restored primary did not become ready" >&2
+        exit 1
+    fi
     pg_ctl -D "$PGDATA" -o "-c cluster_name=$2" -l /tmp/fixture-restart.log -t "$3" -w start >/dev/null
-' sh "$1" "$node" "$restart_timeout"
+' sh "$1" "$node" "$restart_timeout" "${TEI_FRONTIER_VM:-0}"
 if [[ $label == isolated && ${TEI_OUTSIDE_VM:-} == 1 ]]; then
     exit 0
 elif [[ $label == isolated && ${TEI_TOTAL_VM:-} == 1 ]]; then

@@ -93,7 +93,11 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 		key = "TEI_REGISTER_FIXTURE"
 		database = "issuer"
 	}
-	joint := db == "register" || db == "ledger" || db == "anchor" || db == "notary" || db == "guard" || db == "fence" || db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
+	if db == "frontier" {
+		key = "TEI_FRONTIER_FIXTURE"
+		database = "issuer"
+	}
+	joint := db == "frontier" || db == "register" || db == "ledger" || db == "anchor" || db == "notary" || db == "guard" || db == "fence" || db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
 	if joint || (db == "identity" && os.Getenv("TEI_PHYSICAL_VM") == "1") {
 		if joint {
 			switch name {
@@ -205,6 +209,8 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	guardSQL := func(q string) string { return fixtureSQL(t, "TEI_SURVIVOR_FIXTURE", "guard", q) }
 	channel := os.Getenv("TEI_CHANNEL_VM") == "1"
 	historyVM := os.Getenv("TEI_HISTORY_VM") == "1"
+	frontierVM := os.Getenv("TEI_FRONTIER_VM") == "1"
+	frontierSQL := func(q string) string { return fixtureSQL(t, "TEI_FRONTIER_FIXTURE", "issuer", q) }
 	sentinelVM := os.Getenv("TEI_SENTINEL_VM") == "1"
 	sentinelSQL := func(q string) string { return fixtureSQL(t, "TEI_SENTINEL_FIXTURE", "issuer", q) }
 	var sentinelBoot string
@@ -238,6 +244,8 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		checkMode = "--verify"
 	}
 	switch {
+	case frontierVM:
+		archiveID = os.Getenv("TEI_FRONTIER_ARCHIVE")
 	case sentinelVM:
 		archiveID = os.Getenv("TEI_FRONTIER_FIXTURE")
 	case registerVM:
@@ -263,7 +271,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		return string(b)
 	}
 	matches := func(cut, sum string) bool {
-		if sentinelVM || (keeperVM && !registerVM) || (watcherVM && !ledgerVM) || (receiptVM && !anchorDBVM) {
+		if (sentinelVM && !frontierVM) || (keeperVM && !registerVM) || (watcherVM && !ledgerVM) || (receiptVM && !anchorDBVM) {
 			key := "TEI_ANCHOR_FIXTURE_DB"
 			if sentinelVM {
 				key = "TEI_FRONTIER_FIXTURE"
@@ -411,6 +419,14 @@ esac`, "sh", action, scope)
 											for _, other := range []string{keeperBoot, watcherBoot, receiptBoot, historyBoot, volumeBoot, issuerBoot, channelBoot} {
 												if strings.Split(sample, "/")[0] == strings.Split(other, "/")[0] {
 													t.Fatal("register watcher guest is not distinct")
+												}
+											}
+											if frontierVM {
+												if frontierSQL(rawRow) != sentinelSQL(rawRow) || frontierSQL("select has_table_privilege('writer_reader','public.writer_checkpoint','SELECT')") != "f" {
+													t.Fatal("frontier PGDATA or reader grants do not match restore phase")
+												}
+												if admitted && frontierSQL("select cut_number,incarnation from live_application_cut") != cut {
+													t.Fatal("frontier missing externally verified cut")
 												}
 											}
 											if sample != sentinelBoot || sentinelSQL("select cut_number,incarnation from live_application_cut") != cut || sentinelSQL(rawRow) != registerSQL(rawRow) {
@@ -591,6 +607,9 @@ esac`, "sh", action, scope)
 												restoreFixtureImage(t, false, "register", "prior")
 												if sentinelVM {
 													restoreFixtureImage(t, false, "sentinel", "prior")
+													if frontierVM {
+														restoreFixtureImage(t, false, "frontier", "prior")
+													}
 												}
 											}
 										}
@@ -671,6 +690,9 @@ esac`, "sh", action, scope)
 												restoreFixtureImage(t, false, "register", "latest")
 												if sentinelVM {
 													restoreFixtureImage(t, false, "sentinel", "latest")
+													if frontierVM {
+														restoreFixtureImage(t, false, "frontier", "latest")
+													}
 												}
 											}
 										}
@@ -764,6 +786,9 @@ esac`, "sh", action, scope)
 													restoreFixtureImage(t, true, "register", "prior")
 													if sentinelVM {
 														restoreFixtureImage(t, true, "sentinel", "prior")
+														if frontierVM {
+															restoreFixtureImage(t, true, "frontier", "prior")
+														}
 													}
 												}
 											}
@@ -855,7 +880,6 @@ esac`, "sh", action, scope)
 																		if keeperVM {
 																			if keeperSQL("select cut_digest(c) from writer_checkpoint c") != old ||
 																				ledgerSQL("select count(*) from receipt_frontier r join writer_checkpoint c on row(r.*) is not distinct from row(c.*)") != "1" ||
-
 																				ledgerSQL("select count(*) from live_application_cut") != "0" ||
 																				anchorSQL("select count(*) from anchor_frontier") != "0" {
 																				t.Fatal("restored ledger and its watcher must agree locally, external successor must prevent publication")
@@ -863,12 +887,26 @@ esac`, "sh", action, scope)
 																			if sentinelVM {
 																				if sentinelSQL("select cut_digest(c) from writer_checkpoint c") != old ||
 																					registerSQL("select count(*) from receipt_frontier r join writer_checkpoint c on row(r.*) is not distinct from row(c.*)") != "1" ||
-																					registerSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||
+
 																					registerSQL("select count(*) from live_application_cut") != "0" ||
 																					ledgerSQL("select count(*) from anchor_frontier") != "0" {
 																					t.Fatal("restored register and its watcher must agree locally, external successor must prevent publication")
 																				}
-																				t.Log("sentinel: old receipt history verified locally, external frontier alone differs, register frontier empty")
+																				if frontierVM {
+																					if matches(beforeCheckpoint, old) || frontierSQL("select cut_digest(c) from writer_checkpoint c") != old ||
+																						frontierSQL("select count(*) from live_application_cut") != "0" ||
+																						registerSQL("select count(*) from anchor_frontier") != "0" ||
+																						archiveReceipt(t, "TEI_FRONTIER_ARCHIVE", frontierSQL, "cut_number") != old ||
+																						archiveReceipt(t, "TEI_FRONTIER_ARCHIVE", frontierSQL, "cut_number+1") != digest {
+																						t.Fatal("frontier rewind must hide the old cut while external history retains its successor")
+																					}
+																					t.Log("frontier: restored sentinel and frontier agree on old history, external successor verified, frontier empty")
+																				} else {
+																					if registerSQL("select row_to_json(c) from anchor_frontier c") != latestRow {
+																						t.Fatal("outside frontier disagrees with latest cut")
+																					}
+																					t.Log("sentinel: old receipt history verified locally, external frontier alone differs, register frontier empty")
+																				}
 																			} else if registerVM {
 																				if matches(beforeCheckpoint, old) || registerSQL("select cut_digest(c) from writer_checkpoint c") != old ||
 																					registerSQL("select count(*) from live_application_cut") != "0" ||
@@ -1100,6 +1138,15 @@ esac`, "sh", action, scope)
 					if anchorDBVM {
 						if ledgerVM {
 							if registerVM {
+								if frontierVM {
+									restoreFixtureImage(t, true, "frontier", "latest")
+									if identity() != liveWriter || !matches(retained, digest) || frontierSQL(rawRow) != latestRow ||
+										frontierSQL("select cut_number,incarnation from live_application_cut") != retained ||
+										registerSQL("select count(*) from live_application_cut") != "0" || guardSQL("select count(*) from live_application_cut") != "0" {
+										t.Fatal("frontier recovery alone must not publish")
+									}
+									t.Log("frontier: latest external and frontier agree, stale register refused")
+								}
 								restoreFixtureImage(t, true, "register", "latest")
 								if sentinelVM {
 									if registerSQL(rawRow) != latestRow || registerSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||
