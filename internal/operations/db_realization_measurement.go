@@ -58,6 +58,9 @@ type DBRealizationMeasurement struct {
 	// an external routine or its dependencies.
 	ContractSignature      string `json:"contractSignature,omitempty"`
 	DeclarationFingerprint string `json:"declarationFingerprint,omitempty"`
+	// InputFingerprint identifies the typed inputs bound to the measured run.
+	// Empty means they were not identified, and such a record compares with none.
+	InputFingerprint string `json:"inputFingerprint,omitempty"`
 
 	SampleCount     int    `json:"sampleCount"`
 	P50Microseconds int64  `json:"p50Microseconds"`
@@ -217,12 +220,15 @@ func readDBRealizationMeasurements(blobs [][]byte, sources []string) ([]DBRealiz
 func ValidateDBRealizationMeasurement(m DBRealizationMeasurement) error {
 	switch m.SchemaVersion {
 	case DBRealizationMeasurementSchemaVersion:
-		if m.ContractSignature != "" || m.DeclarationFingerprint != "" {
+		if m.ContractSignature != "" || m.DeclarationFingerprint != "" || m.InputFingerprint != "" {
 			return fmt.Errorf("v0 measurement cannot carry declaration attribution")
 		}
 	case DBRealizationRevisionMeasurementSchemaVersion:
 		if !validMeasurementFingerprint(m.ContractSignature) || !validMeasurementFingerprint(m.DeclarationFingerprint) {
 			return fmt.Errorf("v1 measurement requires sha256 contractSignature and declarationFingerprint")
+		}
+		if m.InputFingerprint != "" && !validMeasurementFingerprint(m.InputFingerprint) {
+			return fmt.Errorf("inputFingerprint must be sha256 when present")
 		}
 	default:
 		return fmt.Errorf("unsupported measurement schemaVersion %q", m.SchemaVersion)
