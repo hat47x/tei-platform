@@ -42,6 +42,9 @@ type messageTextPageData struct {
 	// Writable is false when no write-side store is attached. The surface
 	// still shows the texts, but every form is disabled.
 	Writable bool
+	// unknownColumn is the language of a save or approval that ended without an
+	// answer, empty otherwise.
+	unknownColumn string
 }
 
 // messageTextColumnData is one language column of one message.
@@ -55,6 +58,12 @@ type messageTextColumnData struct {
 	CurrentText string
 	// CurrentFound is true when the store holds a saved text for this column.
 	CurrentFound bool
+	// ReadFailed is true when the current text could not be read. It is not the
+	// same as no saved text, so the column offers no form.
+	ReadFailed bool
+	// Unknown is true when this request's save or approval of the column ended
+	// without an answer. The page then offers no form to send it again.
+	Unknown bool
 }
 
 // messageTextTemplate is parsed once per process; the rows carry the values.
@@ -90,7 +99,11 @@ button { font: inherit; padding: 8px 14px; margin-top: 10px; }
 <div class="column">
 <h3>{{.Tag}}{{if .Delegated}} <span class="pill">委譲</span>{{else}} <span class="pill">設計の本文</span>{{end}}</h3>
 <div class="design"><span class="muted">設計の本文:</span> {{.DesignText}}</div>
-{{if and $.Writable .Delegated}}
+{{if .ReadFailed}}<p class="notice refused">現在の本文を読み取れませんでした。未保存とは限りません。読み直してから保守してください。</p>
+<p><a href="/messages/maintenance?sheet={{$.Sheet}}&amp;message={{$.Message}}">読み直す</a></p>
+{{else if .Unknown}}<p class="notice refused">{{if .CurrentFound}}現在の本文: {{.CurrentText}}{{else}}保存された本文はありません。{{end}} 本文が見えても、承認されたかは分かりません。</p>
+<p><a href="/messages/maintenance?sheet={{$.Sheet}}&amp;message={{$.Message}}">読み直してから操作する</a></p>
+{{else if and $.Writable .Delegated}}
 <form method="post" action="/messages/maintenance">
 <input type="hidden" name="sheet" value="{{$.Sheet}}">
 <input type="hidden" name="message" value="{{$.Message}}">
@@ -142,7 +155,7 @@ func (s *webTargetServer) handleMessageTextMaintenance(w http.ResponseWriter, r 
 		return
 	}
 	query := r.URL.Query()
-	s.renderMessageTextPage(w, http.StatusOK, messageTextPageData{
+	s.renderMessageTextPage(w, r.Method, http.StatusOK, messageTextPageData{
 		Sheet:    query.Get("sheet"),
 		Message:  query.Get("message"),
 		Writable: s.messageTextStore != nil,
@@ -167,24 +180,30 @@ func (s *webTargetServer) applyMessageTextAction(w http.ResponseWriter, r *http.
 	case r.FormValue("message") == "" || language == "":
 		data.Outcome = "メッセージと言語を指定してください"
 	case r.FormValue("action") == "approve":
-		if err := settingmaint.ApproveMessageText(s.messageTextStore,
-			core.CanonicalID(data.Sheet), core.CanonicalID(data.Message), language); err != nil {
-			data.Outcome = "承認の記録に失敗しました"
-			data.Approved = false
-			s.renderMessageTextPage(w, http.StatusInternalServerError, data)
+		refusal, err := settingmaint.ApproveMessageText(s.messageDeclarations, s.messageTextStore,
+			core.CanonicalID(data.Sheet), core.CanonicalID(data.Message), language)
+		if err != nil {
+			data.Outcome = "承認の結果を確認できませんでした"
+			data.unknownColumn = language
+			s.renderMessageTextPage(w, r.Method, http.StatusInternalServerError, data)
 			return
 		}
-		data.Outcome = "承認しました。表示に届きます"
-		data.Approved = true
-	default:
+		if refusal != nil {
+			data.Outcome = "承認できませんでした: " + refusal.Rule + " — " + refusal.Detail
+		} else {
+			data.Outcome = "承認しました。表示に届きます"
+			data.Approved = true
+		}
+	case r.FormValue("action") == "save":
 		// The judgment and the write are one call: a save that breaks the
 		// placeholder contract never reaches the store.
 		result, err := settingmaint.SaveMessageText(s.messageDeclarations, s.messageTextStore,
 			core.CanonicalID(data.Sheet), core.CanonicalID(data.Message), language, r.FormValue("text"))
 		if err != nil {
-			data.Outcome = "ストアの書き込みに失敗しました。保存されていません"
-			data.Saved = false
-			s.renderMessageTextPage(w, http.StatusInternalServerError, data)
+			// The store may have written before it answered with an error.
+			data.Outcome = "保存の結果を確認できませんでした。再送信する前に現在の本文を確認してください"
+			data.unknownColumn = language
+			s.renderMessageTextPage(w, r.Method, http.StatusInternalServerError, data)
 			return
 		}
 		if result.Decision == settingmaint.DecisionAccept {
@@ -194,12 +213,14 @@ func (s *webTargetServer) applyMessageTextAction(w http.ResponseWriter, r *http.
 			data.Outcome = "保存できませんでした: " + result.Refusal.Rule + " — " + result.Refusal.Detail
 			data.Saved = false
 		}
+	default:
+		data.Outcome = "保存か承認を指定してください"
 	}
-	s.renderMessageTextPage(w, http.StatusOK, data)
+	s.renderMessageTextPage(w, r.Method, http.StatusOK, data)
 }
 
 // renderMessageTextPage renders the columns of one message through the stores.
-func (s *webTargetServer) renderMessageTextPage(w http.ResponseWriter, status int, data messageTextPageData) {
+func (s *webTargetServer) renderMessageTextPage(w http.ResponseWriter, method string, status int, data messageTextPageData) {
 	if s.delegatedTextStore != nil {
 		sheet := core.CanonicalID(data.Sheet)
 		message := core.CanonicalID(data.Message)
@@ -209,18 +230,25 @@ func (s *webTargetServer) renderMessageTextPage(w http.ResponseWriter, status in
 				continue
 			}
 			for _, column := range table.Languages {
-				columnData := messageTextColumnData{Tag: column.Tag, Delegated: column.Editable}
+				columnData := messageTextColumnData{Tag: column.Tag, Delegated: column.Editable,
+					Unknown: column.Editable && column.Tag == data.unknownColumn}
 				for _, definition := range table.Messages {
 					if definition.ID != message {
 						continue
 					}
 					columnData.DesignText = definition.Texts[column.Tag]
-					if s.delegatedTextStore != nil {
+					if column.Editable && s.delegatedTextStore != nil {
 						if text, found, err := s.delegatedTextStore.LookupText(sheet, message, column.Tag); err == nil {
 							columnData.CurrentText = text
 							columnData.CurrentFound = found
 						} else {
 							logMessageTextFailure(err)
+							columnData.ReadFailed = true
+							// A read failure makes a GET unavailable. A POST keeps
+							// the answer it already has about its own save.
+							if method == http.MethodGet {
+								status = http.StatusServiceUnavailable
+							}
 						}
 					}
 				}
@@ -229,6 +257,7 @@ func (s *webTargetServer) renderMessageTextPage(w http.ResponseWriter, status in
 			break
 		}
 	}
+	w.WriteHeader(status)
 	if err := messageTextTemplate.Execute(w, data); err != nil {
 		logMessageTextFailure(err)
 	}
