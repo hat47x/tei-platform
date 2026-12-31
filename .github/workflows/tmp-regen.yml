@@ -1,0 +1,18 @@
+name: regen-catalog
+on:
+  push:
+    branches: ['review/01-regen-*']
+permissions:
+  contents: read
+jobs:
+  regen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: |
+          go run ./tools/repository-ci-selection -catalog-out tools/repository-ci-selection/testdata/ci-selection-catalog.json
+          echo BEGIN_DIFF; git diff -U3 tools/repository-ci-selection/testdata/ci-selection-catalog.json; echo END_DIFF
