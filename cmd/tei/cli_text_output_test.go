@@ -92,7 +92,11 @@ func TestTextInvocationsDoNotEmitTheJSONEnvelope(t *testing.T) {
 		if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
 			t.Fatalf("%q: JSON invocation is not one envelope: %v (%q)", args, err, stdout)
 		}
-		if envelope.SchemaVersion != "tei.cli."+args[0]+"/v0" {
+		want := "tei.cli." + args[0] + "/v0"
+		if args[0] == "view" {
+			want = "tei.cli.view/v1"
+		}
+		if envelope.SchemaVersion != want {
 			t.Fatalf("%q: schemaVersion=%q", args, envelope.SchemaVersion)
 		}
 	}

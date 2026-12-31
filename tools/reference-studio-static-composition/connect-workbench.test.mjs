@@ -24,7 +24,8 @@ import {
   WORKBENCH_SETTINGS_DESIGN_VIEW_HEAD, WORKBENCH_RECIPES_V7_FIELDS_HEAD, WORKBENCH_RECIPES_V7_FIELDS_CLOSURE,
   WORKBENCH_RECIPES_WORKSPACE_SCOPE_HEAD, WORKBENCH_RECIPES_WORKSPACE_SCOPE_CLOSURE,
   WORKBENCH_RECIPES_COMPOSITION_APPLICATION_HEAD, WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE,
-  WORKBENCH_UNKNOWN_ANSWER_HEAD,
+  WORKBENCH_UNKNOWN_ANSWER_HEAD, WORKBENCH_UNRECORDED_NOTICE_HEAD,
+  WORKBENCH_KEPT_SELECTION_HEAD, WORKBENCH_STALE_LOOKUP_HEAD,
   WORKBENCH_SETTINGS_TABLE_SECTION_HEAD, WORKBENCH_SETTINGS_TABLE_SECTION_CLOSURE,
   WORKBENCH_RECIPES_SECTION_HEAD, WORKBENCH_RECIPES_SECTION_CLOSURE,
 } from './connect-workbench.mjs';
@@ -50,19 +51,19 @@ function historicalSource(path, root) {
 
 test('historical Workbench pins and exact PR1 candidate reject unknown revisions', () => {
   const historicalPins = WORKBENCH_PINS.slice(0, 12);
-  assert.equal(WORKBENCH_PINS.length, 26);
+  assert.equal(WORKBENCH_PINS.length, 29);
   assert.deepEqual(historicalPins.map(pin => pin.graphBlob),
     [undefined, undefined, ...Array(10).fill('436c7d07c56802dbbc6d1dfeb1251470fca75cf6')]);
-  const candidate = WORKBENCH_PINS.at(-14);
-  const snapshot = WORKBENCH_PINS.at(-13);
-  const current = WORKBENCH_PINS.at(-12);
-  const requiredSave = WORKBENCH_PINS.at(-11);
-  const combined = WORKBENCH_PINS.at(-10);
-  const graphProjection = WORKBENCH_PINS.at(-9);
-  const viewRecipes = WORKBENCH_PINS.at(-8);
-  const designView = WORKBENCH_PINS.at(-7);
-  const recipesSection = WORKBENCH_PINS.at(-6);
-  // The settings-table section (at(-2)) and the recipes v7-fields pin (at(-1))
+  const candidate = WORKBENCH_PINS.at(-17);
+  const snapshot = WORKBENCH_PINS.at(-16);
+  const current = WORKBENCH_PINS.at(-15);
+  const requiredSave = WORKBENCH_PINS.at(-14);
+  const combined = WORKBENCH_PINS.at(-13);
+  const graphProjection = WORKBENCH_PINS.at(-12);
+  const viewRecipes = WORKBENCH_PINS.at(-11);
+  const designView = WORKBENCH_PINS.at(-10);
+  const recipesSection = WORKBENCH_PINS.at(-9);
+  // The settings-table section (at(-4)) and the recipes v7-fields pin (at(-3))
   // are qualified in the later block by their heads.
   assert.equal(viewRecipes.head, WORKBENCH_VIEW_RECIPES_HEAD);
   // The ViewRecipes pin re-pins only the client source; every other blob is the
@@ -398,13 +399,25 @@ test('new generated Inspector closure is qualified separately from historical na
       [path, await historicalSource(path, root)])));
   assert.equal(inspectPinnedDependencies(
     compositionApplication, commandSource, responsesSource, graphSource, compositionApplicationClosure), true);
-  // The newest pin is the one the checkout itself qualifies.
   const unknownAnswer = WORKBENCH_PINS.find(value => value.head === WORKBENCH_UNKNOWN_ANSWER_HEAD);
   assert.ok(unknownAnswer);
+  assert.equal(pinnedWorkbenchRevision(await readFile(
+    new URL('./testdata/unrecorded-notice-before/main.ts.snapshot', import.meta.url), 'utf8'), graphSource), unknownAnswer);
+  const unrecordedNotice = WORKBENCH_PINS.find(value => value.head === WORKBENCH_UNRECORDED_NOTICE_HEAD);
+  assert.ok(unrecordedNotice);
+  assert.equal(pinnedWorkbenchRevision(await readFile(
+    new URL('./testdata/kept-selection-before/main.ts.snapshot', import.meta.url), 'utf8'), graphSource), unrecordedNotice);
+  const keptSelection = WORKBENCH_PINS.find(value => value.head === WORKBENCH_KEPT_SELECTION_HEAD);
+  assert.ok(keptSelection);
+  assert.equal(pinnedWorkbenchRevision(await readFile(
+    new URL('./testdata/stale-lookup-before/main.ts.snapshot', import.meta.url), 'utf8'), graphSource), keptSelection);
+  // The newest pin is the one the checkout itself qualifies.
+  const staleLookup = WORKBENCH_PINS.find(value => value.head === WORKBENCH_STALE_LOOKUP_HEAD);
+  assert.ok(staleLookup);
   assert.equal(pinnedWorkbenchRevision(
-    await readFile(new URL('reference/tei-studio-workbench/main.ts', root), 'utf8'), graphSource), unknownAnswer);
-  assert.equal(inspectPinnedDependencies(unknownAnswer, commandSource, responsesSource, graphSource,
-    Object.fromEntries(await Promise.all(Object.keys(unknownAnswer.closureBlobs).map(async path =>
+    await readFile(new URL('reference/tei-studio-workbench/main.ts', root), 'utf8'), graphSource), staleLookup);
+  assert.equal(inspectPinnedDependencies(staleLookup, commandSource, responsesSource, graphSource,
+    Object.fromEntries(await Promise.all(Object.keys(staleLookup.closureBlobs).map(async path =>
       [path, await readFile(new URL(path, root), 'utf8')])))), true);
   assert.throws(() => pinnedWorkbenchRevision(currentSource, historicalGraphSource), /graph_revision_mismatch/);
   assert.equal(inspectPinnedDependencies(workspaceScope, commandSource, responsesSource, graphSource, workspaceScopeClosure), true);

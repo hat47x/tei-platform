@@ -939,6 +939,38 @@ func TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown(
 		detailGuardUnchanged(t, independent, before)
 	})
 
+	// The trigger stands in for the server: it raises the codes inside the save's
+	// own transaction, after the header is locked.
+	for _, abort := range []struct {
+		state, code string
+		status      int
+		shown       operationresultdisplay.Category
+	}{
+		{"40001", "COMMAND_RESOURCE_CONFLICT", http.StatusConflict, operationresultdisplay.CategoryKnownConflict},
+		{"40P01", "COMMAND_RESOURCE_CONFLICT", http.StatusConflict, operationresultdisplay.CategoryKnownConflict},
+		{"55P03", "COMMAND_EXECUTION_FAILED", http.StatusBadRequest, operationresultdisplay.CategoryFailed},
+	} {
+		t.Run("the database ends the save with "+abort.state, func(t *testing.T) {
+			detailGuardReset(t, db)
+			body := chain.guardedBody(t)
+			before := guardRows(t, independent)
+			const drop = `drop function if exists public.end_save() cascade`
+			t.Cleanup(func() { _, _ = db.Exec(drop) })
+			detailGuardExec(t, db, drop, fmt.Sprintf(`create function public.end_save() returns trigger language plpgsql as $$
+				begin raise exception 'synthetic' using errcode = '%s'; end $$`, abort.state),
+				`create trigger end_save before update on public.orders for each row execute function public.end_save()`)
+			code, answer := chain.submit(t, chain.appURL, body)
+			if code != abort.status || answer.Status != "rejected" || answer.Code != abort.code || answer.Conflict != "" || strings.Contains(answer.Message, "synthetic") {
+				t.Fatalf("save: status=%d answer=%+v, want %d rejected %s", code, answer, abort.status, abort.code)
+			}
+			detailGuardShownAs(t, answer, abort.shown)
+			detailGuardUnchanged(t, independent, before)
+			detailGuardExec(t, db, drop)
+			code, answer = chain.submit(t, chain.appURL, body)
+			detailGuardApplied(t, independent, before, code, answer)
+		})
+	}
+
 	for _, commit := range []bool{true, false} {
 		for repetition := 1; repetition <= 3; repetition++ {
 			t.Run(fmt.Sprintf("save waits for the header lock then writer commit=%t #%d", commit, repetition), func(t *testing.T) {
@@ -1234,6 +1266,60 @@ func TestTheDeclaredDetailGuardComparesDaysAndMoments(t *testing.T) {
 				return
 			}
 			detailGuardApplied(t, independent, before, code, answer)
+		})
+	}
+}
+
+// A declared update of one line meets a session that holds the line's header.
+// It waits only where an operation compares the lines of that header (#9368).
+func TestADeclaredLineUpdateWaitsForAHeaderWhoseLinesAreCompared(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	for _, guarded := range []bool{true, false} {
+		t.Run(fmt.Sprintf("compared=%t", guarded), func(t *testing.T) {
+			detailGuardReset(t, db)
+			host := buildGuardWiring(t, detailGuardWorkspace(t, guarded, false), normalStartOperationID, normalStartHostAction, db, nil)
+			server := httptest.NewServer(host.wiring.Handler)
+			defer server.Close()
+			var order, price string
+			if err := db.QueryRow(`select order_id::text, unit_price::text from public.order_lines where order_line_id=3`).Scan(&order, &price); err != nil {
+				t.Fatal(err)
+			}
+			holder, err := db.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = holder.Rollback() }()
+			var pid int
+			if err := holder.QueryRow(`select pg_backend_pid() from public.orders where order_id=` + order + ` for update`).Scan(&pid); err != nil {
+				t.Fatal(err)
+			}
+			code, done := 0, make(chan struct{})
+			go func() {
+				defer close(done)
+				code, _ = host.send(t, server.URL, map[string]any{
+					"order_line_id": "3", "unit_price": "777", "expected": map[string]string{"unit_price": price},
+					"expectedVersion": "1", "workspaceRevision": host.revision,
+				})
+			}()
+			if guarded {
+				waitBlockedBy(t, db, pid, done)
+				if err := holder.Rollback(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case <-done:
+			case <-time.After(20 * time.Second):
+				t.Fatal("the update did not finish")
+			}
+			var stored string
+			if err := db.QueryRow(`select unit_price::numeric(12,0)::text from public.order_lines where order_line_id=3`).Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			if code != http.StatusOK || stored != "777" {
+				t.Errorf("status=%d stored=%s, want 200 and 777", code, stored)
+			}
 		})
 	}
 }

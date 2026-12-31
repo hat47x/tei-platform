@@ -10,6 +10,7 @@ package main
 // The two tests below are the caller-visible half of that gate.
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -88,5 +89,32 @@ func TestRunPlanWithoutExecuteNeedsNeitherRunLogNorApplication(t *testing.T) {
 	}
 	if failure, ok := envelope["error"].(map[string]any); ok && failure != nil {
 		t.Fatalf("a read-only run was refused for a reason only -execute needs: %v", envelope)
+	}
+}
+
+// Read values that contradict each other are an argument error before the run
+// is recorded, with or without -execute.
+func TestRunPlanRefusesContradictoryReadValues(t *testing.T) {
+	root := cliViewTransitionWorkspace(t, false)
+	for _, execute := range []bool{false, true} {
+		logPath := filepath.Join(t.TempDir(), "run.jsonl")
+		_, envelope := runRunPlan(t, runPlanInputs{
+			Workspace:       root,
+			Plan:            "sales.order.set_status_batch",
+			Inputs:          []string{"order_id=1001"},
+			OperationInputs: []string{"order_id=1001", "status=approved", "expected:status=draft", "expected_null:sales.order.status="},
+			RunLogPath:      logPath,
+			Application:     "order_entry",
+			Execute:         execute,
+		})
+		failure, _ := envelope["error"].(map[string]any)
+		message, _ := failure["message"].(string)
+		if failure["code"] != "INVALID_ARGUMENT" || !strings.Contains(message, "both a value and NULL") ||
+			!strings.Contains(message, "expected:status, expected_null:sales.order.status") || strings.Contains(message, "draft") {
+			t.Errorf("execute=%v: %v, want INVALID_ARGUMENT naming both inputs and no value", execute, envelope)
+		}
+		if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+			t.Errorf("execute=%v: the refused run left a record: %v", execute, err)
+		}
 	}
 }
