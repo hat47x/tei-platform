@@ -802,14 +802,14 @@ func (a *Adapter) exec(ctx context.Context, statement sqlgen.SQL, mapping persis
 	}
 	result, err := tx.ExecContext(ctx, statement.Statement, statement.Args...)
 	if err != nil {
-		return 0, fmt.Errorf("execute write on %s: %w", statement.Statement, err)
+		return 0, fmt.Errorf("execute write on %s: %w", statement.Statement, failureAtStatement(err))
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
 		return 0, fmt.Errorf("read affected rows: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit write: %w", err)
+		return 0, fmt.Errorf("commit write: %w", failureAtCommit(err))
 	}
 	return affected, nil
 }
