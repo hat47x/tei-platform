@@ -58,6 +58,9 @@ type DBRealizationMeasurement struct {
 	// an external routine or its dependencies.
 	ContractSignature      string `json:"contractSignature,omitempty"`
 	DeclarationFingerprint string `json:"declarationFingerprint,omitempty"`
+	// InputFingerprint identifies the typed inputs bound to the measured run.
+	// Empty means they were not identified, and such a record compares with none.
+	InputFingerprint string `json:"inputFingerprint,omitempty"`
 
 	SampleCount     int    `json:"sampleCount"`
 	P50Microseconds int64  `json:"p50Microseconds"`
@@ -169,7 +172,7 @@ func ReadDBRealizationMeasurementsFromBytes(blobs [][]byte) ([]DBRealizationMeas
 
 func readDBRealizationMeasurements(blobs [][]byte, sources []string) ([]DBRealizationMeasurement, error) {
 	var out []DBRealizationMeasurement
-	seen := map[string]string{}
+	seen := map[[4]string]string{}
 	for i, encoded := range blobs {
 		source := sources[i]
 		decoder := json.NewDecoder(bytes.NewReader(encoded))
@@ -198,7 +201,8 @@ func readDBRealizationMeasurements(blobs [][]byte, sources []string) ([]DBRealiz
 			return nil, fmt.Errorf("measurement %s: %w", source, err)
 		}
 		identity := measurement.Binding().Identity()
-		condition := identity + "|" + measurement.DatasetDigest + "|" + measurement.WorkloadDigest + "|" + measurement.ExpectedDigest
+		// An array, not a joined string: a digest may contain any separator.
+		condition := [4]string{identity, measurement.DatasetDigest, measurement.WorkloadDigest, measurement.ExpectedDigest}
 		if previous, exists := seen[condition]; exists {
 			return nil, fmt.Errorf(
 				"measurement %s and %s declare the same identity and the same dataset/workload/Expected for %s; two identical conditions are ambiguous",
@@ -217,12 +221,15 @@ func readDBRealizationMeasurements(blobs [][]byte, sources []string) ([]DBRealiz
 func ValidateDBRealizationMeasurement(m DBRealizationMeasurement) error {
 	switch m.SchemaVersion {
 	case DBRealizationMeasurementSchemaVersion:
-		if m.ContractSignature != "" || m.DeclarationFingerprint != "" {
+		if m.ContractSignature != "" || m.DeclarationFingerprint != "" || m.InputFingerprint != "" {
 			return fmt.Errorf("v0 measurement cannot carry declaration attribution")
 		}
 	case DBRealizationRevisionMeasurementSchemaVersion:
 		if !validMeasurementFingerprint(m.ContractSignature) || !validMeasurementFingerprint(m.DeclarationFingerprint) {
 			return fmt.Errorf("v1 measurement requires sha256 contractSignature and declarationFingerprint")
+		}
+		if m.InputFingerprint != "" && !validMeasurementFingerprint(m.InputFingerprint) {
+			return fmt.Errorf("inputFingerprint must be sha256 when present")
 		}
 	default:
 		return fmt.Errorf("unsupported measurement schemaVersion %q", m.SchemaVersion)
