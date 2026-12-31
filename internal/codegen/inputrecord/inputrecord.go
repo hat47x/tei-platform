@@ -11,6 +11,7 @@ package inputrecord
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -187,7 +188,10 @@ func ObserveRules(loaded workspace.Result, root string, ids []string) (Workspace
 
 func pinRule(loaded workspace.Result, index sourceindex.Index, id string) (record.SourcePin, error) {
 	subject := sourceindex.Subject{Kind: "semantic-validation", ID: id}
-	refs := index.ReferencesFor(subject)
+	// A decision table can name the rule too; only its definition is pinned.
+	refs := slices.DeleteFunc(index.ReferencesFor(subject), func(ref sourceindex.Reference) bool {
+		return ref.Role == sourceindex.RoleUsage
+	})
 	if len(refs) != 1 {
 		return record.SourcePin{}, fmt.Errorf("input record needs exactly one Source definition for %s, found %d", id, len(refs))
 	}
