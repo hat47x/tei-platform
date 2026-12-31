@@ -4,10 +4,10 @@ permissions: {contents: read}
 jobs:
   apply:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "7b1e504bada047b27b01ee666eed1a82c79a94b0", fetch-depth: 0}
+        with: {ref: "c6355c5b80b128757690e776fe68700836b0e11d", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
@@ -15,3 +15,5 @@ jobs:
           go build -o /tmp/tei ./cmd/tei || exit 1
           git show origin/review/02-7154-20261224:outcome/ma.py > /tmp/ma.py
           python3 -I /tmp/ma.py /tmp/tei "$PWD/reference/workspace"
+          go test -count=1 -run 'Migration' ./cmd/tei >/tmp/t 2>&1; echo "count apply-test exit=$?"; grep -E -- '--- FAIL|_test.go:[0-9]+:|^FAIL' /tmp/t | sed 's/^ */count apply-test /' | head
+          echo "count apply-gofmt [$(gofmt -l cmd/tei)]"; go vet ./cmd/tei; echo "count apply-vet=$?"
