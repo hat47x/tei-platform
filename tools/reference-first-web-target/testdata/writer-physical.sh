@@ -47,7 +47,10 @@ archive_image() {
     ' sh "$1" "$mode"
 }
 
-if [[ ${2:-identity} == frontier ]]; then
+if [[ ${2:-identity} == watermark ]]; then
+    db=${TEI_WATERMARK_FIXTURE:?}
+    label=watermark
+elif [[ ${2:-identity} == frontier ]]; then
     db=${TEI_FRONTIER_FIXTURE:?}
     label=frontier
 elif [[ ${2:-identity} == register ]]; then

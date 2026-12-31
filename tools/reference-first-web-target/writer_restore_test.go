@@ -73,7 +73,10 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 		if load {
 			action = "loadvm"
 		}
-		if exec.CommandContext(t.Context(), "python3", "testdata/vm-monitor.py", dir, action, tag).Run() != nil {
+		if err := exec.CommandContext(t.Context(), "python3", "testdata/vm-monitor.py", dir, action, tag).Run(); err != nil {
+			if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 124 {
+				t.Fatalf("%s %s %s timed out awaiting snapshot response; not replayed", db, action, tag)
+			}
 			t.Fatalf("%s %s %s failed", db, action, tag)
 		}
 		t.Logf("%s QEMU %s %s", db, action, tag)
@@ -100,7 +103,11 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 		key = "TEI_FRONTIER_FIXTURE"
 		database = "issuer"
 	}
-	joint := db == "frontier" || db == "register" || db == "ledger" || db == "anchor" || db == "notary" || db == "guard" || db == "fence" || db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
+	if db == "watermark" {
+		key = "TEI_WATERMARK_FIXTURE"
+		database = "issuer"
+	}
+	joint := db == "watermark" || db == "frontier" || db == "register" || db == "ledger" || db == "anchor" || db == "notary" || db == "guard" || db == "fence" || db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
 	if joint || (db == "identity" && os.Getenv("TEI_PHYSICAL_VM") == "1") {
 		if joint {
 			switch name {
@@ -212,6 +219,8 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	guardSQL := func(q string) string { return fixtureSQL(t, "TEI_SURVIVOR_FIXTURE", "guard", q) }
 	channel := os.Getenv("TEI_CHANNEL_VM") == "1"
 	historyVM := os.Getenv("TEI_HISTORY_VM") == "1"
+	watermarkVM := os.Getenv("TEI_WATERMARK_VM") == "1"
+	watermarkSQL := func(q string) string { return fixtureSQL(t, "TEI_WATERMARK_FIXTURE", "issuer", q) }
 	attestorVM := os.Getenv("TEI_ATTESTOR_VM") == "1"
 	attestorSQL := func(q string) string { return fixtureSQL(t, "TEI_ATTESTOR_FIXTURE", "issuer", q) }
 	var attestorBoot string
@@ -250,6 +259,8 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		checkMode = "--verify"
 	}
 	switch {
+	case watermarkVM:
+		archiveID = os.Getenv("TEI_WATERMARK_ARCHIVE")
 	case attestorVM:
 		archiveID = os.Getenv("TEI_WATERMARK_FIXTURE")
 	case frontierVM:
@@ -279,7 +290,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		return string(b)
 	}
 	matches := func(cut, sum string) bool {
-		if attestorVM || (sentinelVM && !frontierVM) || (keeperVM && !registerVM) || (watcherVM && !ledgerVM) || (receiptVM && !anchorDBVM) {
+		if (attestorVM && !watermarkVM) || (sentinelVM && !frontierVM) || (keeperVM && !registerVM) || (watcherVM && !ledgerVM) || (receiptVM && !anchorDBVM) {
 			key := "TEI_ANCHOR_FIXTURE_DB"
 			if attestorVM {
 				key = "TEI_WATERMARK_FIXTURE"
@@ -440,6 +451,14 @@ esac`, "sh", action, scope)
 													for _, other := range []string{sentinelBoot, keeperBoot, watcherBoot, receiptBoot, historyBoot, volumeBoot, issuerBoot, channelBoot} {
 														if strings.Split(sample, "/")[0] == strings.Split(other, "/")[0] {
 															t.Fatal("frontier watcher guest is not distinct")
+														}
+													}
+													if watermarkVM {
+														if watermarkSQL(rawRow) != attestorSQL(rawRow) || watermarkSQL("select has_table_privilege('writer_reader','public.writer_checkpoint','SELECT')") != "f" {
+															t.Fatal("watermark PGDATA or reader grants do not match restore phase")
+														}
+														if admitted && watermarkSQL("select cut_number,incarnation from live_application_cut") != cut {
+															t.Fatal("watermark missing externally verified cut")
 														}
 													}
 													if sample != attestorBoot || attestorSQL("select cut_number,incarnation from live_application_cut") != cut || attestorSQL(rawRow) != frontierSQL(rawRow) {
@@ -635,6 +654,9 @@ esac`, "sh", action, scope)
 														restoreFixtureImage(t, false, "frontier", "prior")
 														if attestorVM {
 															restoreFixtureImage(t, false, "attestor", "prior")
+															if watermarkVM {
+																restoreFixtureImage(t, false, "watermark", "prior")
+															}
 														}
 													}
 												}
@@ -721,6 +743,9 @@ esac`, "sh", action, scope)
 														restoreFixtureImage(t, false, "frontier", "latest")
 														if attestorVM {
 															restoreFixtureImage(t, false, "attestor", "latest")
+															if watermarkVM {
+																restoreFixtureImage(t, false, "watermark", "latest")
+															}
 														}
 													}
 												}
@@ -820,6 +845,9 @@ esac`, "sh", action, scope)
 															restoreFixtureImage(t, true, "frontier", "prior")
 															if attestorVM {
 																restoreFixtureImage(t, true, "attestor", "prior")
+																if watermarkVM {
+																	restoreFixtureImage(t, true, "watermark", "prior")
+																}
 															}
 														}
 													}
@@ -920,7 +948,6 @@ esac`, "sh", action, scope)
 																			if sentinelVM {
 																				if sentinelSQL("select cut_digest(c) from writer_checkpoint c") != old ||
 																					registerSQL("select count(*) from receipt_frontier r join writer_checkpoint c on row(r.*) is not distinct from row(c.*)") != "1" ||
-
 																					registerSQL("select count(*) from live_application_cut") != "0" ||
 																					ledgerSQL("select count(*) from anchor_frontier") != "0" {
 																					t.Fatal("restored register and its watcher must agree locally, external successor must prevent publication")
@@ -928,12 +955,25 @@ esac`, "sh", action, scope)
 																				if attestorVM {
 																					if attestorSQL("select cut_digest(c) from writer_checkpoint c") != old ||
 																						frontierSQL("select count(*) from receipt_frontier r join writer_checkpoint c on row(r.*) is not distinct from row(c.*)") != "1" ||
-																						frontierSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||
 																						frontierSQL("select count(*) from live_application_cut") != "0" ||
 																						registerSQL("select count(*) from anchor_frontier") != "0" {
 																						t.Fatal("restored frontier and its watcher must agree locally, external successor must prevent publication")
 																					}
-																					t.Log("attestor: old receipt history verified locally, external watermark alone differs, frontier view empty")
+																					if watermarkVM {
+																						if matches(beforeCheckpoint, old) || watermarkSQL("select cut_digest(c) from writer_checkpoint c") != old ||
+																							watermarkSQL("select count(*) from live_application_cut") != "0" ||
+																							frontierSQL("select count(*) from anchor_frontier") != "0" ||
+																							archiveReceipt(t, "TEI_WATERMARK_ARCHIVE", watermarkSQL, "cut_number") != old ||
+																							archiveReceipt(t, "TEI_WATERMARK_ARCHIVE", watermarkSQL, "cut_number+1") != digest {
+																							t.Fatal("watermark rewind must hide the old cut while external history retains its successor")
+																						}
+																						t.Log("watermark: restored attestor and watermark agree on old history, external successor verified, frontier empty")
+																					} else {
+																						if frontierSQL("select row_to_json(c) from anchor_frontier c") != latestRow {
+																							t.Fatal("outside watermark disagrees with latest cut")
+																						}
+																						t.Log("attestor: old receipt history verified locally, external watermark alone differs, frontier view empty")
+																					}
 																				} else if frontierVM {
 																					if matches(beforeCheckpoint, old) || frontierSQL("select cut_digest(c) from writer_checkpoint c") != old ||
 																						frontierSQL("select count(*) from live_application_cut") != "0" ||
@@ -1181,6 +1221,15 @@ esac`, "sh", action, scope)
 						if ledgerVM {
 							if registerVM {
 								if frontierVM {
+									if watermarkVM {
+										restoreFixtureImage(t, true, "watermark", "latest")
+										if identity() != liveWriter || !matches(retained, digest) || watermarkSQL(rawRow) != latestRow ||
+											watermarkSQL("select cut_number,incarnation from live_application_cut") != retained ||
+											frontierSQL("select count(*) from live_application_cut") != "0" || guardSQL("select count(*) from live_application_cut") != "0" {
+											t.Fatal("watermark recovery alone must not publish")
+										}
+										t.Log("watermark: latest external and watermark agree, stale frontier refused")
+									}
 									restoreFixtureImage(t, true, "frontier", "latest")
 									if attestorVM {
 										if frontierSQL(rawRow) != latestRow || frontierSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||

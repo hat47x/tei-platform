@@ -186,8 +186,13 @@ SQL
                             start_memory_witness sentinel
                             if [[ ${TEI_ATTESTOR_VM:-} == 1 ]]; then
                                 start_memory_witness attestor
-                                watermark_db=$(docker run --rm -d --network "$network" --network-alias writer-watermark \
-                                    -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
+                                if [[ ${TEI_WATERMARK_VM:-} == 1 ]]; then
+                                    start_attested_checkpoint watermark watermark_db watermark_archive
+                                    export TEI_WATERMARK_ARCHIVE="$watermark_archive"
+                                else
+                                    watermark_db=$(docker run --rm -d --network "$network" --network-alias writer-watermark \
+                                        -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
+                                fi
                                 export TEI_WATERMARK_FIXTURE="$watermark_db"
                                 start_checkpoint_relay frontier frontier_db
                             elif [[ ${TEI_FRONTIER_VM:-} == 1 ]]; then
@@ -368,7 +373,7 @@ SQL
 CREATE ROLE writer_reader LOGIN PASSWORD '$observe_role';
 CREATE ROLE cut_append LOGIN PASSWORD '$issue_role';
 SQL
-                if [[ $role == watermark ]] ||
+                if [[ $role == watermark && ${TEI_WATERMARK_VM:-} != 1 ]] ||
                    [[ $role == frontier && ( ${TEI_FRONTIER_VM:-} != 1 || ${TEI_ATTESTOR_VM:-} == 1 ) ]] ||
                    [[ $role == register && ( ${TEI_REGISTER_VM:-} != 1 || ${TEI_SENTINEL_VM:-} == 1 ) ]] ||
                    [[ $role == ledger && ( ${TEI_LEDGER_VM:-} != 1 || ${TEI_KEEPER_VM:-} == 1 ) ]] ||
@@ -388,7 +393,7 @@ CREATE USER MAPPING FOR CURRENT_USER SERVER ${link}_read OPTIONS (user 'writer_r
 SQL
                 case "$role" in
                     issuer|volume) docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <"testdata/writer-$role-link.sql" ;;
-                    notary|anchor|ledger|register|frontier) [[ $checkpoint_only == 0 ]] || continue ;&
+                    notary|anchor|ledger|register|frontier|watermark) [[ $checkpoint_only == 0 ]] || continue ;&
                     history|receipt|watcher|keeper|sentinel|attestor) docker exec -i "$member" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-history.sql ;;
                 esac
             done
@@ -401,6 +406,10 @@ SQL
                                 if [[ ${TEI_SENTINEL_VM:-} == 1 ]]; then
                                     if [[ ${TEI_ATTESTOR_VM:-} == 1 ]]; then
                                         docker exec -i "$frontier_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-receipt-link.sql
+                                        if [[ ${TEI_WATERMARK_VM:-} == 1 ]]; then
+                                            docker exec "$frontier_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer \
+                                                -c "ALTER FOREIGN TABLE public.anchor_frontier OPTIONS (SET table_name 'live_application_cut')"
+                                        fi
                                     fi
                                     docker exec -i "$register_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-receipt-link.sql
                                     if [[ ${TEI_FRONTIER_VM:-} == 1 ]]; then

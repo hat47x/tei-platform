@@ -1,5 +1,6 @@
 """Private QMP channel for this test's disposable VM."""
 import json
+import os
 import socket
 import sys
 
@@ -27,7 +28,16 @@ with socket.socket(socket.AF_UNIX) as sock:
     if action == "quit":
         execute("quit")
         sys.exit(0)
-    if execute("human-monitor-command", **{"command-line": action + " " + tag}):
+    # Snapshot I/O for thirteen guests can outlast the ordinary monitor
+    # timeout. A lost response is terminal. Never issue the command twice.
+    if os.getenv("TEI_WATERMARK_VM") == "1":
+        sock.settimeout(240)
+    try:
+        reply = execute("human-monitor-command", **{"command-line": action + " " + tag})
+    except socket.timeout:
+        sys.exit(124)
+    if reply:
         raise RuntimeError("snapshot command failed")
+    sock.settimeout(90)
     if not execute("query-status")["running"]:
         raise RuntimeError("guest not running")
