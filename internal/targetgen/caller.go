@@ -58,7 +58,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader 
 		// These imports are emitted only when a reader exists: a program that
 		// reads a record does not use them, and an unused import is a compile
 		// error.
-		b.WriteString("\t\"context\"\n")
+		b.WriteString("\t\"context\"\n\t\"crypto/sha256\"\n")
 		b.WriteString("\t\"encoding/json\"\n")
 		b.WriteString("\t\"fmt\"\n")
 		b.WriteString("\t\"html/template\"\n")
@@ -327,7 +327,13 @@ func readRecord(input io.Reader) (record, error) {
 			b.WriteString("\t\t\t\tvalues[parameter] = given[len(given)-1]\n")
 			b.WriteString("\t\t\t}\n")
 			b.WriteString("\t\t}\n")
-			b.WriteString("\t\tnullable := map[string]bool{}\n")
+			b.WriteString("\t\tnullable := map[string]bool{\n")
+			for _, input := range reader.Inputs {
+				if input.Nullable {
+					fmt.Fprintf(&b, "\t\t\t%s: true,\n", quote(input.Parameter))
+				}
+			}
+			b.WriteString("\t\t}\n")
 			b.WriteString("\t\tctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)\n")
 			b.WriteString("\t\tdefer cancel()\n")
 			b.WriteString("\t\tdb, err := openReader(ctx)\n")
@@ -430,7 +436,7 @@ func serve() {
 		writeIdentityHandler(&b, reader)
 		if detailReader != nil {
 			var detail bytes.Buffer
-			if err := writeScreenHandler(&detail, detailReader, nil, "/detail", true, nil, operations); err != nil {
+			if err := writeScreenHandler(&detail, detailReader, nil, "/detail", true, nil, offeredFrom(operations, detailReader)); err != nil {
 				return nil, err
 			}
 			writeIdentityHandler(&detail, detailReader)

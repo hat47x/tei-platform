@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,9 +21,12 @@ import (
 	"testing"
 	"time"
 
+	"regexp"
 	"tei/internal/command"
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/failure"
+	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/saveunit"
 	"tei/internal/sourceindex"
@@ -487,8 +491,8 @@ func TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget(t *testing.T) {
 	answered = guardedShelfSend(func() shelfAnswer { return send("editor", "SL-2", "1") })
 	query := strings.ToLower(f.waiting(t, answered))
 	_, where, _ := strings.Cut(query, " where ")
-	if !strings.HasPrefix(query, "update") {
-		t.Fatalf("the Host waits on %q, want its update", query)
+	if !strings.HasPrefix(query, "update") && !strings.HasSuffix(query, "for no key update") {
+		t.Fatalf("the Host waits on %q, want its update or the row lock before it", query)
 	}
 	// The driver writes the values into the statement text, so compare them too.
 	compact := strings.Join(strings.Fields(where), " ")
@@ -929,7 +933,7 @@ if not found then return false; end if; return v_enabled and v_policy=p_policy; 
 		}
 		saved := make(chan string, 1)
 		go func() { saved <- save(true) }()
-		waiting(t, pid, "update%order_lines%")
+		waiting(t, pid, "%order_lines%")
 		var savePid int
 		if err := db.QueryRow(`select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid)) limit 1`, pid).Scan(&savePid); err != nil {
 			t.Fatal(err)
@@ -971,4 +975,116 @@ if not found then return false; end if; return v_enabled and v_policy=p_policy; 
 		exec(`update public.order_lines set order_id=1002 where order_line_id=3`)
 		want(t, save(true), "conflict", "3|1002|2|C-300|5.00|0.00||v1")
 	})
+}
+
+func TestDeclaredWriterIsAnExactSingleExpectation(t *testing.T) {
+	const a = "development/sales/sales_core.order_line"
+	const b = "development/other/other_core.order_line"
+	for _, tc := range []struct {
+		want     string
+		values   []string
+		accepted bool
+	}{
+		{"", nil, true}, {"", []string{a}, false}, {a, nil, false}, {a, []string{a}, true},
+		{a, []string{b}, false}, {a, []string{a, b}, false}, {a, []string{a, a}, false},
+		{a, []string{a + "," + b}, false},
+	} {
+		h := make(http.Header)
+		for _, v := range tc.values {
+			h.Add("X-Tei-Writer", v)
+		}
+		if matchesDeclaredWriter(h, tc.want) != tc.accepted {
+			t.Errorf("Host %q, request %q: want match=%t", tc.want, tc.values, tc.accepted)
+		}
+	}
+}
+
+func TestDeclaredWriterScopeUsesMappedNames(t *testing.T) {
+	w := ir.World{Persistence: []persistence.Mapping{{
+		SemanticData: "sales.order_line", Table: "legacy.items",
+		Columns: []persistence.ColumnMapping{{Attribute: "sales.order_line.order_line_id", Column: "item_key"}},
+		RelationStorage: []persistence.RelationStorageMapping{{
+			Relation:   declaredOrderScopeRelation,
+			Components: []persistence.RelationStorageComponentMapping{{SourceAttribute: declaredOrderScopeAttribute, Column: "parent_key"}},
+		}},
+	}}}
+	got, err := orderLineScopeQuery(w)
+	if err != nil || got != `select "parent_key"::text from "legacy"."items" where "item_key"::text = $1` {
+		t.Fatalf("scope query = %q (%v)", got, err)
+	}
+	w.Persistence[0].RelationStorage = nil
+	if _, err := orderLineScopeQuery(w); err == nil {
+		t.Fatal("unmapped scope must never fall back to the reference table")
+	}
+}
+
+func TestDeclaredWriterRejectsIncompletePhysicalIdentity(t *testing.T) {
+	for _, in := range [][3]string{{"", "a", "1"}, {"password=private", "", "1"}, {"password=private", "a", ""}, {"postgres://%zz:private", "a", "1"}} {
+		db, err := openDeclaredWriter(in[0], in[1], in[2])
+		if db != nil || err == nil || !strings.Contains(err.Error(), "WRITER_TARGET_MISMATCH") || strings.Contains(err.Error(), "private") {
+			t.Fatal("expected a refusal without connection fragments")
+		}
+		// A connection opened later meets the same refusal inside a permission read.
+		reason := webcomposition.LogReason(fmt.Errorf("%w: %w", webcomposition.ErrTargetPermissionUnavailable, err))
+		if !strings.Contains(reason, "WRITER_TARGET_MISMATCH") || strings.Contains(reason, "private") {
+			t.Fatalf("the Host log must name the refusal: %q", reason)
+		}
+	}
+}
+
+// A declared route's request cannot carry a row, so an application generated
+// for such an operation could never run it: `tei target` refuses to make one.
+func TestTargetRefusesAnOperationThatTakesARow(t *testing.T) {
+	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
+	cli := filepath.Join(t.TempDir(), "tei.exe")
+	build := exec.Command("go", "build", "-o", cli, "./cmd/tei")
+	build.Dir = repo
+	if raw, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, raw)
+	}
+	for name, tc := range map[string]struct {
+		workspace func(t *testing.T) string
+		operation string
+		want      string
+	}{
+		"create": {func(t *testing.T) string {
+			root := shelfNoteWorkspace(t, "")
+			guardedShelfEdit(t, root, "semantic/sales/shelf-note.tei", "    output sales.shelf_note\n", "    input shelf_note sales.shelf_note\n    output sales.shelf_note\n")
+			return root
+		}, noteOperation, "shelf_note: a request to the declared route cannot carry this row input"},
+		"create with another data's row": {func(t *testing.T) string {
+			root := shelfNoteWorkspace(t, "")
+			guardedShelfEdit(t, root, "semantic/sales/shelf-note.tei", "    output sales.shelf_note\n", "    input line sales.order_line\n    output sales.shelf_note\n")
+			return root
+		}, noteOperation, "line: a request to the declared route cannot carry this row input"},
+		"update": {func(t *testing.T) string {
+			root := normalStartWorkspace(t)
+			// With input bindings the update derivation already refuses this.
+			for _, pattern := range []string{"line-update.tei", "line-update-http.tei"} {
+				full := filepath.Join(root, "applications", "order-entry", "patterns", pattern)
+				raw, err := os.ReadFile(full)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(full, regexp.MustCompile(`(?m)^ +input .*\n`).ReplaceAll(raw, nil), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			guardedShelfEdit(t, root, "semantic/sales/line-actions.tei", "    input order_line_id sales.order_line_id\n", "    input order_line_id sales.order_line_id\n    input order_line sales.order_line\n")
+			return root
+		}, normalStartOperationID, "order_line: a request to the declared route cannot carry this row input"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := tc.workspace(t)
+			dest := filepath.Join(t.TempDir(), "app")
+			raw, err := exec.Command(cli, "target", "-workspace", root, "-out", dest, "-module", "example.com/row",
+				"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres", "-operation", tc.operation, "-no-checkout").CombinedOutput()
+			if err == nil || !strings.Contains(string(raw), tc.want) {
+				t.Fatalf("tei target: %v\n%s", err, raw)
+			}
+			if _, err := os.Stat(dest); !os.IsNotExist(err) {
+				t.Fatal("an application was generated")
+			}
+		})
+	}
 }

@@ -26,10 +26,10 @@
 
 ### 1. 送信先は契約ではなく配備が名指す
 
-契約が経路・動詞・認証を導出することは U13 のとおり not-derived のままとする（意味の正本は宣言、経路は配備の判断）。したがって:
+画面は、`bind http-api` で宣言した経路（U13）を写さない。どの経路で送るかは配備の判断とする。したがって:
 
 - 生成テンプレートは**配備が供給する任意の `commandBase`** を受ける。供給されたとき、フォームの action は `#<operationID>` から `<commandBase>/<operationID>` へ置き換わる（CLI: `-command-base`。実装済み）
-- **画面は操作のIDだけを名指し、配備がそのIDを capability へ解決する。** 画面に binding を写さない理由は二つ: 画面は「自分が置いた操作」を名指すのであり、どの capability がその操作を仕えるかは World と配備の判断であること（U13 の not-derived と同じ分割）。これにより markup モデル（`tei.operations.screen-markup/v0`）は変わらない
+- **画面は操作のIDだけを名指し、配備がそのIDを capability へ解決する。** 画面に binding を写さない理由は二つ: 画面は「自分が置いた操作」を名指すのであり、どの capability がその操作を仕えるかは World と配備の判断であること。これにより markup モデル（`tei.operations.screen-markup/v0`）は変わらない
 - `commandBase` が無いとき、action は識別子のまま（現行どおり）。画面は実行権限を持たないという authority limit は変わらない
 - 配備側は、仕える Capability ごとに endpoint を1つ宣言する。宣言は Environment の既存 binding 分割（論理IDは宣言、実体はホスト）に倣う
 
@@ -58,7 +58,7 @@ endpoint は `/scenario/submit-bound` と**同じ Runner** を呼ぶ（`runner.E
 
 ## 非目標
 
-- 契約からの経路・動詞・認証の導出（U13 の not-derived を維持）
+- 宣言した経路・動詞を画面へ写すこと（U13）
 - 認証・権限の新設（既存の Authorizer と grant を使う）
 - CSS・コンポーネントの新設（U8 の残る限界のまま）
 

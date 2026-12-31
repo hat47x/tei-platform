@@ -72,8 +72,8 @@
     "code": "COMMAND_EXECUTION_FAILED",
     "message": "CONCERN_GUARD_REFUSED: a required guard refused the operation (REFERENCE_INSPECTION_REFUSED: refused)",
     "kind": "technical_failure",
-    "retryable": "retryable",
-    "effectUnknown": false,
+    "retryable": "lookup_first",
+    "effectUnknown": true,
     "cause": {
       "code": "CONCERN_GUARD_REFUSED",
       "message": "a required guard refused the operation",

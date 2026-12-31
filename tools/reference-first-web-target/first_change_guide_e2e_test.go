@@ -301,7 +301,7 @@ func TestFirstChangeGuideRunsEndToEnd(t *testing.T) {
 				t.Fatalf("step 5: order %s does not show the independently expected Relation answer %s",
 					choice.orderID, choice.relationAnswer)
 			}
-			t.Log("actual shipped form Chrome submission verified for order " + choice.orderID)
+			t.Log("actual shipped form Chrome submission verified for order " + choice.orderID + " (" + t.Name() + ")")
 		})
 	}
 	t.Run("documented-step-5-go-run", func(t *testing.T) {
@@ -488,7 +488,7 @@ func verifyDocumentedGuideGoRunWeb(t *testing.T, handbook, root, dsn, browser, f
 			if !strings.Contains(dom, "sales.order.lines.line_number_unique "+choice.relationAnswer) {
 				t.Fatalf("step 5's documented go run gave the wrong Relation answer for order %s", choice.orderID)
 			}
-			t.Log("actual shipped form Chrome submission verified for order " + choice.orderID)
+			t.Log("actual shipped form Chrome submission verified for order " + choice.orderID + " (" + t.Name() + ")")
 		})
 	}
 	t.Log("step 5 documented go run shell reached real PostgreSQL and Chrome for both orders through the shipped form; only listen port changed for CI")

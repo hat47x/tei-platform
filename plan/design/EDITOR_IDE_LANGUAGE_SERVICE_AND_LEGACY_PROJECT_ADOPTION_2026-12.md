@@ -49,23 +49,23 @@ Adapterが持つのはプロトコルの状態（開いている文書、版、C
 
 ### 3.2 位置の契約
 
-[ADR-0004](../adr/0004-source-to-canonical-traceability.md)のbyte offsetを正本とし、LSPの境界で変換する。LSP 3.17以降は`initialize`の結果で`positionEncoding`を宣言できる。TEIのSource位置は有効なUTF-8に対してはUTF-8のコード単位と一致するため、Adapterは**`positionEncoding: "utf-8"`を宣言する**。
+[ADR-0004](../adr/0004-source-to-canonical-traceability.md)のbyte offsetを正本とし、LSPの境界で変換する。LSP 3.17以降は`initialize`の結果で`positionEncoding`を宣言できる。TEIのSource位置は有効なUTF-8に対してはUTF-8のコード単位と一致するため、Adapterは、クライアントが`utf-8`を挙げれば**`utf-8`を選び、挙げなければLSP既定の`utf-16`を選んで答える**。受け取る位置も返す範囲も、選んだ単位で数える。
 
-宣言しないまま実装だけbyte基準にすると、LSP既定のUTF-16を前提にしたクライアントが非ASCII行で位置を取り違える。宣言することと、実装が実際にその単位で数えることは別の性質であり、両方を試験で固定する。
+相手が挙げていない`utf-8`で答えると、LSP既定のUTF-16を前提にしたクライアントが非ASCII行で位置を取り違える。選んだ単位を答えることと、実装が実際にその単位で数えることは別の性質であり、両方を試験で固定する。
 
-UTF-16しか話さないクライアントとの整合は、**実エディタで確かめた**（§6。VS Codeは `utf-8` 宣言を尊重した）。**宣言を無視するクライアント**との整合は、それぞれの実装次第であり、未検証である。検証しない限り、その組み合わせで正しいとは書かない。**BMP外の絵文字**（UTF-16で2符号、UTF-8で4バイト）についても、実エディタで確かめた（§6。絵文字が上にあっても位置がずれない）。
+UTF-16の位置と範囲がUTF-8と同じバイトを指すことは、試験で確かめた（`position_encoding_test.go`）。実エディタの実測（§6）は、常に`utf-8`を答えていた時点（2026-12-08）のものである。単位を選ぶようにした後（[#8111](https://github.com/hat47x/tei-platform/pull/8111)）に、VS Codeでどちらが選ばれるかは記録していない。**答えた単位を無視するクライアント**との整合は、それぞれの実装次第であり、未検証である。検証しない限り、その組み合わせで正しいとは書かない。**BMP外の絵文字**（UTF-16で2符号、UTF-8で4バイト）についても、実エディタで確かめた（§6。絵文字が上にあっても位置がずれない）。
 
 ### 3.3 E0の受入で確かめること
 
 1. フレーミング（分割読み・連続メッセージ・ヘッダ大小文字・Content-Length欠落の拒否）。
 2. 版の単調性（古い版の変更で診断を再送しない）。
 3. 位置変換（マルチバイト・絵文字・CRLF・LF）。
-4. 実Workspaceに対する`definition`・`references`・`documentSymbol`が、同じ操作を直接呼んだ結果と一致すること。
+4. 実Workspaceに対する`definition`・`references`・`documentSymbol`が、同じ操作を直接呼んだ結果と一致すること。`documentSymbol`は、そのファイルの定義と、作成・実装などのSource参照を並べ、使用だけのSubjectは含めない。使用は`references`で返す。
 5. 診断が該当ファイルに位置付きで出ること。該当が無いファイルには空配列を送ること（クライアントが古い診断を消せるように）。
 6. 実プロセスとのstdioハンドシェイクで、上が実際に返ること。
 7. 補完が、**宣言済みSubjectのID接頭辞**に限って候補を返すこと。空の接頭辞では何も返さないこと。上限（100件）を超えないこと。返す`kind`が`documentSymbol`と同じ写像であること（同じSubject種別について二つの答えが食い違わないこと）。
 
-**確かめないこと**：実IDEでの表示、UTF-16クライアントとの整合、未保存バッファの意味解析、複数Workspaceの同時購読、インクリメンタル同期、意味・型に基づく補完、補完候補の自動適用。
+**確かめないこと**：実IDEでの表示、UTF-16の実クライアントとの整合、未保存バッファの意味解析、複数Workspaceの同時購読、インクリメンタル同期、意味・型に基づく補完、補完候補の自動適用。
 
 ## 4. デバッグ（D0）
 
@@ -212,13 +212,13 @@ public sealed record TeiFailure(
 ## 6. 現在地と次の一歩
 
 - **動く**：E0の参照Adapter（診断・definition・references・documentSymbol・hover・補完、stdio、起動時Workspace固定）。E3のJava併存例（`examples/legacy-java-adoption/`）。
-- **試験だけ**：E0の各能力は上の受入1〜7をテストと実プロセスで確認済み。ただし実IDE・UTF-16クライアント・複数Workspaceは未検証。Java併存例はjavac/javaが使える環境でのみ実行され、.NET SDKの無いこの環境ではC#側を確かめていない。
+- **試験だけ**：E0の各能力は上の受入1〜7をテストと実プロセスで確認済み。ただし実IDE・UTF-16の実クライアント・複数Workspaceは未検証。Java併存例はjavac/javaが使える環境でのみ実行され、.NET SDKの無いこの環境ではC#側を確かめていない。
 - **一部動く（D0）**：`internal/executionobservation/`が、既存の実行記録（`internal/runlog`）を読み取り専用で投影する。**実行の入口がこれらを書く経路も通った**：`CapabilityStepRunner` が、capabilityが宣言する入力ごとに reads を記録する。Runごとの最新試行・完走したStep・**効果の適用が確認できていない操作**（`unresolved`。完走したStepとは別に返す）・**各操作が答えたことと、答えるときに読んだ入力の値**（`stepResults`。runnerの三値`resolved`／`blocked`／`failed`とdetail、そして`reads`：入力ごとの値。**読んでいない入力は`unread`として返し、空として読んだこととは区別する**。レコードの状態語彙とは別の語彙で検証する）・試行が動いた宣言とSourceの版・全試行の履歴と、`running`／`completed`／`blocked`／`failed`の区別を返す。**`blocked`を失敗と混同しない。** 記録が無いことと読めていないことを`Complete`で区別する。**実行の入口がこれらを書く経路も通っている**：`CapabilityStepRunner`が、capabilityが宣言する入力ごとにreadsを記録する（呼出し側が値を渡したものは値を、渡していないものは`unread`を）。
 - **動く（E1、診断とナビゲーション）**：`reference/tei-vscode-lsp-client/`について、`run-in-editor.mjs`が`@vscode/test-electron`で**本物のVS Codeを起動し、拡張ホストの中で試験を走らせ**、エディタのAPIで**実際に保持しているもの**を読む。五つの経路を、**利用者が触るのと同じコマンド**で確かめた。実測は`diagnostics=1 code=RULE_PHYSICAL_ENFORCEMENT_UNDECLARED range=6:11-6:47`、`definition=...order.tei:6:5-6:10`、`references=3 at=["order.tei:21","validation.tei:8","validation.tei:12"]`、`documentSymbols=22`、`completions=24 includes-sales.order`である。対象は読み取り専用の`reference/workspace`。
 - **この一連の検査が実際に見つけて直したもの**：`go run ./tools/...`のcwd誤り（Workspaceを渡すと起動しない）、エージェント環境由来の`ELECTRON_RUN_AS_NODE`でVS CodeがNodeとして起動してしまうこと、`@vscode/test-electron`が自前の user-data を使うため`settings.json`が読まれないこと、`vscode-languageclient` v12がVS Code ^1.91.0を要求すること、**構文エラーのあるWorkspaceにはSource Indexが無くdefinitionに答えられない**こと。**「コマンド文字列がそれらしい」「拡張が受け付けられた」だけでは、いずれも見えなかった。**
-- **一部動く（E2、改名計画の算出と読み取り専用での提示）**：`internal/sourceedit`が計画を作り、`tools/reference-lsp-readonly-adapter`が`textDocument/prepareRename`（名指すべき文字列と範囲）と`textDocument/rename`（**WorkspaceEditではなく計画**）で答える。対象は**名前ではなくSubject**で選び、宣言と使用を同じ計画に載せる。参照集合が確定できないときは`complete: false`と未収載の場所を出して、人が判断できるようにする。実データで確かめたところ、Source Indexは全出行を載せるのでなく、**永続化マッピングとSQL書き換えが書く場所も未収載になる**（参照Workspaceで3件）。このため、計画の完全性は断言できない。
+- **一部動く（E2、改名計画の算出と読み取り専用での提示）**：`internal/sourceedit`が計画を作り、`tools/reference-lsp-readonly-adapter`が`textDocument/prepareRename`（カーソルがある出現の文字列と範囲）と`textDocument/rename`（**WorkspaceEditではなく計画**）で答える。対象は**名前ではなくSubject**で選び、宣言と使用を同じ計画に載せる。参照集合が確定できないときは`complete: false`と未収載の場所を出して、人が判断できるようにする。実データで確かめたところ、Source Indexは全出行を載せるのでなく、**永続化マッピングとSQL書き換えが書く場所も未収載になる**（参照Workspaceで3件）。このため、計画の完全性は断言できない。
 - **動く（E1、F2とquick fixの経路）**：`e1-editor.test.ts`が、エディタ自身の `executeDocumentRenameProvider`（F2が押す道）と `executeCodeActionProvider`（quick fixが押す道）を呼び、**読み取り専用の境界そのもの**を確かめた。実測は`rename-path=not-applicable`（改名計画は提供され、何も適用されない）と`codeActions=0`（Adapterが宣言しないので、0件が正しい答え）である。もし改名経路がWorkspaceEditを返していたら、Adapterが読み取り専用の境界を破っており、試験がFAILする。
-- **動く（E1、非ASCII行の整合）**：`e1-editor.test.ts`が、**日本語の見出しを持つ**`predicates.tei.md`の`sales.code_non_empty`を、エディタの標準コマンドで問い、**宣言位置へ届いた**ことを確かめた（実測： `match=true`）。VS CodeはAdapterが宣言した `positionEncoding: "utf-8"` を尊重した。
+- **動く（E1、非ASCII行の整合）**：`e1-editor.test.ts`が、**日本語の見出しを持つ**`predicates.tei.md`の`sales.code_non_empty`を、エディタの標準コマンドで問い、**宣言位置へ届いた**ことを確かめた（実測： `match=true`）。この実測は、Adapterが常に `positionEncoding: "utf-8"` を答えていた時点のものである（§3.2）。
 - **動く（E1、絵文字行の整合）**：`e1-editor.test.ts`が、**BMP外の絵文字（😀）を日本語の見出しに含む**`emoji-probe.tei.md`の`sales.emoji_probe`を、エディタの標準コマンドで問い、**宣言位置へ届いた**ことを確かめた（実測： `match=true`）。fixtureはlauncherが作る一時copyへ置く。**tracked な `reference/workspace` に置くと、受理baselineを固定している定数が壊れる**（実測： CIの`tagged-target-binaries`が赤になった）。確かめ用のfixtureは共有の対象ではなく、各自の一時copyに置く。
 - **動く（E2、実IDE経由の適用）**：クライアント拡張の `applyPlan.applyRenamePlan` が、完全な計画をWorkspaceEditへ写して `Workspace.applyEdit` に渡す。**書く権限はエディタの保存経路にあり、サーバは書かない**（§5.4.2の設計どおり）。部分的な計画は拡張側でも拒む（adapterの `planToWorkspaceEdit` と同じguard）。サーバが検証していない計画（`applicable` が `true` でない）、取り直すと変わる計画、未保存の本文も拒む。
 - **動く（E2、CLI入口）**：`tei rename-plan` が、計画の算出と適用の**二つの入口のうちのCLI側**を提供する。既定は読み取り専用（計画を答えて何も書かない）、`-apply` で `ApplyRename` 経由の**全体か無か**の適用（diskが計画と違えば `RENAME_APPLY_REFUSED` で拒否し、何も書かない）。旗は `{-workspace, -subject-kind, -subject-id, -new-name, -apply}`。**計画することと適用することは二つの決断**であり、既定が書かないのはそのためである。

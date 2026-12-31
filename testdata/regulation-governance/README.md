@@ -26,7 +26,9 @@
 
 ## 事実を誰が用意するか
 
-評価に使う6つの真偽値（`exception_granted`・`exception_in_period`・`exception_scope_matches`・`subject_kind_matches`・`org_unit_matches`・`regulation_in_period`）は、`databases/governance-core/query-realizations/exception-find-by-regulation.sql` が現在の日付・対象・組織の入力から導く。保存列ではなく、決定表はその結果だけを読む。読めない事実はNULLとして返し、決定表は `undecided` を返す（falseに丸めない）。
+承認と期間の事実（`exception_granted`・`exception_in_period`）は、決定表の `derives` が名指す規則が、読んだ行の値から導く。SQLは日付・申請者・承認者・承認role・統制の要求role・評価時点を返すだけで、この2つを計算しない。
+
+残る4つの真偽値（`exception_scope_matches`・`subject_kind_matches`・`org_unit_matches`・`regulation_in_period`）は、`databases/governance-core/query-realizations/exception-find-by-regulation.sql` が評価時点・対象・組織の入力から導く。保存列ではなく、決定表はその結果だけを読む。読めない事実はNULLとして返し、決定表は `undecided` を返す（falseに丸めない）。
 
 ## 実行
 

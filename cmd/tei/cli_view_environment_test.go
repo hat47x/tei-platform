@@ -95,7 +95,7 @@ func TestDestinationRuntimeViewRequiresExplicitInputsAndConnection(t *testing.T)
 			var out bytes.Buffer
 			args := append(append([]string(nil), base...), tc.args...)
 			exit, err := runViewCommand(args, &out)
-			if err != nil || exit == 0 {
+			if err != nil || exit != 2 {
 				t.Fatalf("exit=%d err=%v json=%s", exit, err, out.String())
 			}
 			var result struct {

@@ -119,6 +119,11 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if err != nil {
 		return Result{}, err
 	}
+	for _, input := range plan.Inputs {
+		if input.Null {
+			change.Fields[string(input.Attribute)] = saveunit.FieldChange{SetNull: true}
+		}
+	}
 	if err := applyPostgresExpectations(e.World, capability.Effect, change, request, nil); err != nil {
 		return Result{}, err
 	}
@@ -364,7 +369,7 @@ func postgresAttributeValues(world ir.World, plan applicationview.CommandPlan, d
 	attributes := dataAttributes(world, data)
 	out := map[core.CanonicalID]string{}
 	for _, input := range plan.Inputs {
-		if !input.Provided {
+		if !input.Provided || input.Null {
 			continue
 		}
 		attribute, ok := bindings[input.Name]
@@ -504,7 +509,8 @@ func postgresEntityChange(world ir.World, effect *semantic.DataEffect, values ma
 // where the pattern contract needs absence. Both sources are merged rather
 // than one silently winning. An expectation on a create is refused, as is an
 // undeclared attribute. An update or a delete of a Data whose mapping declares a
-// version column must state the version it read.
+// version column must state the version it read; an update of any other Data must
+// state the value it read for each attribute it writes.
 //
 // The mapping's declared version attribute is split out of expected state: its
 // value becomes ExpectedVersion and is advanced by the Store in the same UPDATE,
@@ -525,6 +531,42 @@ func applyPostgresExpectations(world ir.World, effect *semantic.DataEffect, chan
 	if !ok {
 		return fmt.Errorf("%s has no persistence mapping, so the effect has nowhere to be applied", effect.Data)
 	}
+	expected, expectedNull, version, err := resolveExpectations(world, effect, mapping, request, declared)
+	if err != nil {
+		return err
+	}
+	if mapping.VersionAttribute != "" && version == nil {
+		return invalidExpectedInput("%s declares the version column %s, so an update or a delete must state the version it read", effect.Data, mapping.VersionAttribute)
+	}
+	change.ExpectedVersion = version
+	if change.Kind == saveunit.ChangeKindUpdate {
+		written := make([]core.CanonicalID, 0, len(change.Fields))
+		for attribute := range change.Fields {
+			written = append(written, core.CanonicalID(attribute))
+		}
+		missing := operations.UnstatedReads(mapping, written, func(attribute core.CanonicalID) bool {
+			_, stated := expected[attribute]
+			return stated || expectedNull[attribute]
+		})
+		if len(missing) > 0 {
+			return invalidExpectedInput("the update of %s does not state the value read for %s; name it as %s%s, or as %s%s if there was none", effect.Data, missing[0], ExpectedStateInputPrefix, missing[0], ExpectedNullInputPrefix, missing[0])
+		}
+	}
+	if len(expected) > 0 {
+		change.ExpectedState = expected
+	}
+	if len(expectedNull) > 0 {
+		change.ExpectedNullState = expectedNull
+	}
+	return nil
+}
+
+// resolveExpectations reads the stated preconditions as canonical attributes of
+// the effect's Data, with the version split out, and refuses statements that
+// contradict each other. It needs only the declarations and the input, so a run
+// plan asks it before its first step (CheckInputConflict). A missing version is
+// a nil answer, for the caller to judge.
+func resolveExpectations(world ir.World, effect *semantic.DataEffect, mapping persistence.Mapping, request Request, declared map[core.CanonicalID]string) (map[core.CanonicalID]string, map[core.CanonicalID]bool, *string, error) {
 	attributes := dataAttributes(world, effect.Data)
 	expected := map[core.CanonicalID]string{}
 	expectedNull := map[core.CanonicalID]bool{}
@@ -547,69 +589,62 @@ func applyPostgresExpectations(world ir.World, effect *semantic.DataEffect, chan
 	}
 	for attribute, value := range declared {
 		if _, ok := attributes[attribute]; !ok {
-			return invalidExpectedInput("expected state names %s, which is not an attribute of %s", attribute, effect.Data)
+			return nil, nil, nil, invalidExpectedInput("expected state names %s, which is not an attribute of %s", attribute, effect.Data)
 		}
 		if _, mapped := mappedColumnForAttribute(mapping, attribute); !mapped {
-			return invalidExpectedInput("expected state names %s, which the persistence mapping of %s does not store", attribute, effect.Data)
+			return nil, nil, nil, invalidExpectedInput("expected state names %s, which the persistence mapping of %s does not store", attribute, effect.Data)
 		}
 		if err := setValue(attribute, value); err != nil {
-			return err
+			return nil, nil, nil, err
 		}
 	}
 	for name, value := range request.ExpectedState {
 		attribute, ok := expectedAttribute(attributes, name)
 		if !ok {
-			return invalidExpectedInput("expected state names %s, which is not an attribute of %s", name, effect.Data)
+			return nil, nil, nil, invalidExpectedInput("expected state names %s, which is not an attribute of %s", name, effect.Data)
 		}
 		if _, mapped := mappedColumnForAttribute(mapping, attribute); !mapped {
-			return invalidExpectedInput("expected state names %s, which the persistence mapping of %s does not store", name, effect.Data)
+			return nil, nil, nil, invalidExpectedInput("expected state names %s, which the persistence mapping of %s does not store", name, effect.Data)
 		}
 		if value == nil {
 			if err := setNull(attribute); err != nil {
-				return err
+				return nil, nil, nil, err
 			}
 			continue
 		}
 		if err := setValue(attribute, *value); err != nil {
-			return err
+			return nil, nil, nil, err
 		}
 	}
 
 	versionAttribute := mapping.VersionAttribute
-	if versionAttribute != "" {
-		if expectedNull[versionAttribute] {
-			return invalidExpectedInput("%s declares %s as its version column; that required counter cannot be expected NULL", effect.Data, versionAttribute)
-		}
-		version, hasVersion := expected[versionAttribute]
+	if versionAttribute == "" {
 		if request.ExpectedVersion != nil {
-			if hasVersion && version != *request.ExpectedVersion {
-				return invalidExpectedInput("%s has two different business versions: %q and %q", effect.Data, version, *request.ExpectedVersion)
-			}
-			version = *request.ExpectedVersion
-			hasVersion = true
+			return nil, nil, nil, invalidExpectedInput("%s declares no version column, so the expected version cannot be compared", effect.Data)
 		}
-		if !hasVersion {
-			return invalidExpectedInput("%s declares the version column %s, so an update or a delete must state the version it read", effect.Data, versionAttribute)
+		return expected, expectedNull, nil, nil
+	}
+	if expectedNull[versionAttribute] {
+		return nil, nil, nil, invalidExpectedInput("%s declares %s as its version column; that required counter cannot be expected NULL", effect.Data, versionAttribute)
+	}
+	version, hasVersion := expected[versionAttribute]
+	if request.ExpectedVersion != nil {
+		if hasVersion && version != *request.ExpectedVersion {
+			return nil, nil, nil, invalidExpectedInput("%s has two different business versions", effect.Data)
 		}
-		if hasVersion {
-			if column, mapped := mappedColumnForAttribute(mapping, versionAttribute); mapped && column.Storage == persistence.StorageInt64 {
-				if _, err := strconv.ParseInt(version, 10, 64); err != nil {
-					return invalidExpectedInput("business version %q is not an int64 counter for %s", version, effect.Data)
-				}
-			}
-			delete(expected, versionAttribute)
-			change.ExpectedVersion = &version
+		version = *request.ExpectedVersion
+		hasVersion = true
+	}
+	if !hasVersion {
+		return expected, expectedNull, nil, nil
+	}
+	if column, mapped := mappedColumnForAttribute(mapping, versionAttribute); mapped && column.Storage == persistence.StorageInt64 {
+		if _, err := strconv.ParseInt(version, 10, 64); err != nil {
+			return nil, nil, nil, invalidExpectedInput("the business version is not an int64 counter for %s", effect.Data)
 		}
-	} else if request.ExpectedVersion != nil {
-		return invalidExpectedInput("%s declares no version column, so the expected version cannot be compared", effect.Data)
 	}
-	if len(expected) > 0 {
-		change.ExpectedState = expected
-	}
-	if len(expectedNull) > 0 {
-		change.ExpectedNullState = expectedNull
-	}
-	return nil
+	delete(expected, versionAttribute)
+	return expected, expectedNull, &version, nil
 }
 
 // applyPostgresScopeValues adds the server's business-context expectations to
@@ -655,7 +690,7 @@ func applyPostgresScopeValues(world ir.World, effect *semantic.DataEffect, chang
 			change.ExpectedState = map[core.CanonicalID]string{}
 		}
 		if prior, present := change.ExpectedState[attribute]; present && prior != value {
-			return invalidExpectedInput("%s expects scope attribute %s to be both %q and %q", effect.Data, attribute, prior, value)
+			return invalidExpectedInput("%s expects scope attribute %s to have two different values", effect.Data, attribute)
 		}
 		change.ExpectedState[attribute] = value
 	}

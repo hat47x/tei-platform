@@ -5,7 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"tei/internal/semantic"
+	"tei/internal/workspace"
 	"testing"
 
 	"tei/internal/core"
@@ -114,7 +117,7 @@ func TestTheEntranceRunsTheBindingTheSurfaceNamed(t *testing.T) {
 		Outcome:    "created",
 		Payload:    map[string]any{"order_id": "1"},
 	}}
-	host := hostWithExecution(t, service)
+	host := hostWithValidationExecution(t, service)
 
 	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
 		map[string]any{
@@ -254,9 +257,9 @@ func TestTheEntranceKeepsTheWorkspaceAllowlist(t *testing.T) {
 // business rejection and not a claim that nothing ran.
 func TestTheEntranceDoesNotClaimAnEffectItCannotKnow(t *testing.T) {
 	service := &recordingExecution{err: errors.New("connection lost mid-statement")}
-	host := hostWithExecution(t, service)
+	host := hostWithValidationExecution(t, service)
 	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
-		map[string]any{"sales.order.order_id": "1"})
+		map[string]any{"sales.order.order_id": "1", "sales.order.status": "open"})
 	if r.OK || r.Failure == nil {
 		t.Fatalf("an execution error was reported as success: %+v", r)
 	}
@@ -279,7 +282,7 @@ func TestAPerRootExecutionTakesPrecedenceOverTheHostOne(t *testing.T) {
 	rootService := &recordingExecution{result: capabilityinvoke.BusinessResult{
 		Capability: "sales.order.register", Mode: capabilityinvoke.ResultOutcome, Outcome: "created",
 	}}
-	host, err := NewReadOnlyWithFactoryAndObserver([]string{standardCRDWorkspace(t)},
+	host, err := NewReadOnlyWithFactoryAndObserver([]string{validationWorkspace(t)},
 		func(string) (RootServices, error) {
 			return RootServices{Execution: rootService}, nil
 		}, nil)
@@ -289,7 +292,7 @@ func TestAPerRootExecutionTakesPrecedenceOverTheHostOne(t *testing.T) {
 	host.Execution = hostService
 
 	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
-		map[string]any{"sales.order.order_id": "1"})
+		map[string]any{"sales.order.order_id": "1", "sales.order.status": "open"})
 	if !r.OK {
 		t.Fatalf("the derived create did not run: %+v", r)
 	}
@@ -396,10 +399,7 @@ func TestTheEntranceRunsOnlyOperationsTheSurfaceDerived(t *testing.T) {
 // answer may say nothing was written. The same service failing by itself proves
 // nothing about the row and stays unknown.
 func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
-	versioned := filepath.Join(t.TempDir(), "workspace")
-	if err := os.CopyFS(versioned, os.DirFS(standardCRDWorkspace(t))); err != nil {
-		t.Fatal(err)
-	}
+	versioned := validationWorkspace(t)
 	for file, edit := range map[string][2]string{
 		"semantic/sales/order.tei": {"attribute status type std.code", "attribute status type std.code\n    attribute revision type std.integer"},
 		"databases/sales-core/persistence/order.tei": {"primary-key sales.order.order_id",
@@ -419,20 +419,26 @@ func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
 		}
 	}
 	const update, create = "ledger.update.sales.order", "ledger.create.sales.order"
+	explicitNull := struct{}{} // the request names the version and gives it null
 	for _, c := range []struct {
 		name, root, operation string
 		version               any
-		refused               bool
+		refused               string
 	}{
-		{"not a number", versioned, update, "abc", true},
-		{"empty", versioned, update, "", true},
-		{"a fraction", versioned, update, "3.0", true},
-		{"beyond int64", versioned, update, "9223372036854775808", true},
-		{"an integer", versioned, update, "3", false},
-		{"an integer with spaces", versioned, update, " 3 ", false},
-		{"not stated", versioned, update, nil, false},
-		{"a create has no version to compare", versioned, create, "abc", false},
-		{"no declared version", standardCRDWorkspace(t), update, "abc", false},
+		{"not a number", versioned, update, "abc", "INVALID_ARGUMENT"},
+		{"empty", versioned, update, "", "INVALID_ARGUMENT"},
+		{"a fraction", versioned, update, "3.0", "INVALID_ARGUMENT"},
+		{"beyond int64", versioned, update, "9223372036854775808", "INVALID_ARGUMENT"},
+		{"an integer", versioned, update, "3", ""},
+		{"an integer with spaces", versioned, update, " 3 ", ""},
+		{"not stated", versioned, update, nil, ""},
+		{"a create has no version to compare", versioned, create, nil, ""},
+		// Not the version check: a version is no input of a create.
+		{"a create that names a version", versioned, create, "abc", "INVALID_COMMAND_INPUT"},
+		{"no declared version", standardCRDWorkspace(t), update, "3", "INVALID_ARGUMENT"},
+		{"no declared version, empty", standardCRDWorkspace(t), update, "", "INVALID_ARGUMENT"},
+		{"no declared version, a number", standardCRDWorkspace(t), update, 3, "INVALID_ARGUMENT"},
+		{"no declared version, null", standardCRDWorkspace(t), update, explicitNull, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			host, err := NewReadOnly([]string{c.root})
@@ -442,20 +448,165 @@ func TestAMalformedVersionIsRefusedBeforeTheWriteRuns(t *testing.T) {
 			service := &recordingExecution{err: errors.New("an integer column received text")}
 			host.Execution = service
 			inputs := map[string]any{"sales.order.order_id": "1"}
-			if c.version != nil {
+			if c.operation == create {
+				inputs["sales.order.status"] = "open"
+			}
+			if c.version == explicitNull {
+				inputs["expectedVersion"] = nil
+			} else if c.version != nil {
 				inputs["expectedVersion"] = c.version
 			}
 			r := host.ExecuteDerivedOperation("workspace-1", "ledger", c.operation, inputs)
-			if r.Failure == nil || service.ran == c.refused {
+			if r.Failure == nil || service.ran == (c.refused != "") {
 				t.Fatalf("service ran=%v, answer %+v", service.ran, r)
 			}
 			want := Failure{Code: "DERIVED_OPERATION_EXECUTION_FAILED", Kind: "technical_failure", Retryable: "lookup_first", EffectUnknown: true}
-			if c.refused {
-				want = Failure{Code: "INVALID_ARGUMENT", Kind: "business_rejection", Retryable: "not_retryable"}
+			if c.refused != "" {
+				want = Failure{Code: c.refused, Kind: "business_rejection", Retryable: "not_retryable"}
+			}
+			// The refusal does not repeat what was sent (#8350).
+			if text, ok := c.version.(string); ok && c.refused != "" && text != "" && text != "3" && strings.Contains(r.Failure.Message, text) {
+				t.Fatalf("the answer repeats %q: %s", text, r.Failure.Message)
 			}
 			if f := r.Failure; f.Code != want.Code || f.Kind != want.Kind || f.Retryable != want.Retryable || f.EffectUnknown != want.EffectUnknown {
 				t.Fatalf("failure=%+v, want %+v", *f, want)
 			}
 		})
+	}
+}
+
+// A save_collection states the version of its header, so a malformed one is
+// refused there as well.
+func TestAMalformedHeaderVersionIsRefusedForACollectionSave(t *testing.T) {
+	loaded, err := workspace.Load(filepath.Join("..", "..", "reference", "model-driven-pattern", "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := loaded.World
+	world.Persistence = slices.Clone(world.Persistence)
+	for i := range world.Persistence {
+		if world.Persistence[i].SemanticData == "school.course" {
+			world.Persistence[i].VersionAttribute = "school.course.revision"
+		}
+	}
+	// Two capabilities can save this set; the operation is derived for one.
+	for i, namespace := range world.Semantics {
+		world.Semantics[i].Capabilities = slices.DeleteFunc(slices.Clone(namespace.Capabilities), func(c semantic.Capability) bool {
+			return c.ID == "school.enrollment.save_all_direct"
+		})
+	}
+	operation := &operations.Operation{ID: "courses.save_collection.school.course", Kind: "save_collection", Target: "school.course"}
+	for text, refused := range map[string]bool{"abc": true, "": true, "3": false} {
+		failure := refuseMalformedVersion(world, "courses", operation, map[string]any{"expectedVersion": text})
+		if (failure != nil) != refused {
+			t.Errorf("%q: failure=%+v, want refused=%t", text, failure, refused)
+		}
+	}
+}
+
+// TestAnUpdateWithoutTheReadValueNeverReachesTheWriter fixes N-1127-03 at the
+// Studio entrance: the refusal says that nothing was written, which an error
+// from the writer could not.
+func TestAnUpdateWithoutTheReadValueNeverReachesTheWriter(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		read map[string]any
+		ran  bool
+	}{
+		{"nothing stated", nil, false},
+		{"another attribute stated", map[string]any{"expected:sales.order.order_id": "1"}, false},
+		{"the read value stated", map[string]any{"expected:sales.order.status": "open"}, true},
+		{"no value was read", map[string]any{"expected:sales.order.status": nil}, true},
+	} {
+		service := &recordingExecution{result: capabilityinvoke.BusinessResult{
+			Capability: "sales.order.cancel", Mode: capabilityinvoke.ResultOutcome, Outcome: "cancelled",
+		}}
+		inputs := map[string]any{"sales.order.order_id": "1", "sales.order.status": "cancelled"}
+		for name, value := range c.read {
+			inputs[name] = value
+		}
+		r := hostWithExecution(t, service).ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order", inputs)
+		if service.ran != c.ran || r.OK != c.ran {
+			t.Errorf("%s: writer ran=%v ok=%v failure=%+v, want ran=%v", c.name, service.ran, r.OK, r.Failure, c.ran)
+			continue
+		}
+		if !c.ran && (r.Failure.Code != "PRECONDITION_REQUIRED" || r.Failure.Kind != "business_rejection" || r.Failure.EffectUnknown ||
+			!strings.Contains(r.Failure.Message, "sales.order.status")) {
+			t.Errorf("%s: failure=%+v", c.name, r.Failure)
+		}
+	}
+}
+
+// An update must not empty an item a create would refuse to leave empty.
+func TestAnUpdateCannotEmptyARequiredItem(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		required    bool
+		value, read any
+		ran         bool
+	}{
+		{"emptied", true, "", "open", false},
+		{"cleared", true, nil, "open", false},
+		{"text over no value", true, "", nil, false},
+		{"stored empty and sent back", true, "", "", true},
+		{"changed", true, "cancelled", "open", true},
+		{"not required", false, "", "open", true},
+	} {
+		service := &recordingExecution{result: capabilityinvoke.BusinessResult{
+			Capability: "sales.order.cancel", Mode: capabilityinvoke.ResultOutcome, Outcome: "cancelled",
+		}}
+		root := standardCRDWorkspace(t)
+		if c.required {
+			path := filepath.Join(root, "semantic", "sales", "order.tei")
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const status = "attribute status type std.code"
+			if strings.Count(string(raw), status) != 1 {
+				t.Fatalf("expected one %q", status)
+			}
+			if err := os.WriteFile(path, []byte(strings.Replace(string(raw), status, status+" required", 1)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		host, err := NewReadOnly([]string{root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		host.Execution = service
+		r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order", map[string]any{
+			"sales.order.order_id": "1", "sales.order.status": c.value, "expected:sales.order.status": c.read})
+		if service.ran != c.ran || r.OK != c.ran {
+			t.Errorf("%s: writer ran=%v ok=%v failure=%+v, want ran=%v", c.name, service.ran, r.OK, r.Failure, c.ran)
+			continue
+		}
+		if !c.ran && (r.Failure.Code != "INVALID_COMMAND_INPUT" || r.Failure.EffectUnknown || !strings.Contains(r.Failure.Message, "sales.order.status")) {
+			t.Errorf("%s: failure=%+v", c.name, r.Failure)
+		}
+	}
+}
+
+// Only the written mapping says what an update must state. The other database
+// mapping the same data must not ask for read values the form never offers.
+func TestAVersionedWriteTargetAsksNoReadValues(t *testing.T) {
+	loaded, err := workspace.Load(filepath.Join("..", "..", "reference", "standard-crud", "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := loaded.World
+	world.Persistence = slices.Clone(world.Persistence)
+	for i := range world.Persistence {
+		switch world.Persistence[i].ID {
+		case "sales_core.order":
+			world.Persistence[i].VersionAttribute = "sales.order.order_id"
+		case "sales_archive.order":
+			// Same data, in a database this application does not write.
+			world.Persistence[i].Database = "sales_elsewhere"
+		}
+	}
+	operation := &operations.Operation{ID: "ledger.update.sales.order", Kind: "update", Target: "sales.order"}
+	if failure := refuseUnstatedReads(world, "ledger", operation, map[string]any{"sales.order.status": "open"}); failure != nil {
+		t.Errorf("failure=%+v, want none", failure)
 	}
 }

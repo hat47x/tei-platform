@@ -156,6 +156,195 @@ test("the parent key is the declared business key, not the first input in DOM or
   assert.equal(digest.getAttribute("data-digest-snapshot-key"), "17");
 });
 
+test("a refused value is reported at its field until the field is edited", async () => {
+  const {h, form, key} = await saveForm();
+  const reported = [];
+  let validity = "";
+  key.setCustomValidity = message => { validity = message; };
+  key.reportValidity = () => { reported.push(validity); };
+  key.value = "x";
+  form.emit("submit", {preventDefault() {}});
+  h.calls[1].resolve({ok: false, failure: {code: "INVALID_COMMAND_INPUT", message: "an integer is expected", input: "school.course.course_id"}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reported, ["an integer is expected"]);
+  assert.equal(key.value, "x", "the typed text stays");
+  key.emit("input");
+  assert.equal(validity, "");
+});
+
+test("a save can be sent again only when its result is known", async () => {
+  const saved = {operation: "roster.save_collection.school.course", binding: "roster.course_roster", outcome: "saved"};
+  for (const [name, reply, held] of [
+    ["saved", call => call.resolve(success(saved)), false],
+    ["refused", call => call.resolve({ok: false, failure: {code: "INVALID_COMMAND_INPUT", message: "x"}}), false],
+    ["the Host does not know", call => call.resolve({ok: false, failure: {code: "DERIVED_OPERATION_EXECUTION_FAILED", message: "x", effectUnknown: true}}), true],
+    ["the reply is lost", call => call.reject(new Error("closed")), true],
+    ["the reply has no result", call => call.resolve({ok: true}), true],
+    ["the result cannot be read", call => call.resolve(success({outcome: "saved"})), true],
+  ]) {
+    const {h, form} = await saveForm();
+    form.emit("submit", {preventDefault() {}});
+    const button = form.querySelector("[data-execute-operation]");
+    assert.equal(button.disabled, true, name + ": while it runs");
+    // requestSubmit() reaches the form even though the button is disabled.
+    form.emit("submit", {preventDefault() {}});
+    assert.equal(h.calls.length, 2, name + ": sent again while it runs");
+    reply(h.calls[1]);
+    await new Promise(resolve => setImmediate(resolve));
+    const said = h.element("operations-output").querySelector("[data-execute-result]").textContent;
+    assert.equal(button.disabled, held, name + ": " + said);
+    assert.equal(said.includes("効果は不明"), held, name + ": " + said);
+    form.emit("submit", {preventDefault() {}});
+    assert.equal(h.calls.length, held ? 2 : 3, name + ": sent again after the answer");
+    if (held) assert.equal(h.element("operations-output").querySelector("[data-execute-result]").textContent, said, name + ": the warning stays");
+  }
+});
+
+test("a form is not shown again while its save is in flight; after the answer it is", async () => {
+  const {h, form} = await saveForm();
+  const viewForm = h.element("view-operation-form");
+  assert.equal(viewForm.disabled, false, "the form can be shown while no save runs");
+  form.emit("submit", {preventDefault() {}});
+  assert.equal(h.calls.length, 2);
+  assert.equal(viewForm.disabled, true, "showing the form again is held while the save runs");
+  await viewForm.emit("click")[0];
+  assert.equal(h.calls.length, 2, "no form was asked for while the save runs");
+  assert.equal(h.form(), form, "the in-flight form stays shown");
+  h.calls[1].resolve({ok: false, failure: {code: "DERIVED_OPERATION_EXECUTION_FAILED", message: "x", effectUnknown: true}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(viewForm.disabled, false, "after the answer the form can be shown again");
+  const shownAgain = viewForm.emit("click")[0];
+  assert.equal(h.calls.length, 3);
+  assert.equal(h.calls[2].method, "main.StudioBridge.ViewOperationForm");
+  h.calls[2].resolve(success(plan()));
+  await shownAgain;
+  const redisplayed = h.form();
+  assert.ok(redisplayed && redisplayed !== form, "a new form is shown");
+  assert.ok(redisplayed.querySelector("[data-execute-operation]"), "the new form has its run button");
+  assert.equal(redisplayed.saveHeld, undefined, "the new form is not held");
+  assert.equal(form.saveHeld, true, "the old form stays held");
+});
+
+test("a save is not started while the form is being read", async () => {
+  const {h, form} = await saveForm();
+  const viewForm = h.element("view-operation-form");
+  // Begin showing the form again; the read has not answered yet.
+  const reading = viewForm.emit("click")[0];
+  assert.equal(h.calls.length, 2);
+  assert.equal(h.calls[1].method, "main.StudioBridge.ViewOperationForm");
+  form.emit("submit", {preventDefault() {}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.calls.length, 2, "no save while the display read is pending");
+  assert.equal(form.saveHeld, undefined, "the save did not start");
+  h.calls[1].resolve(success(plan()));
+  await reading;
+  assert.notEqual(h.form(), form, "the read's answer is shown after the read");
+  assert.equal(viewForm.disabled, false);
+});
+
+test("two forms on one screen keep the lane held until both saves answer", async () => {
+  const h = await boot();
+  const shown = h.element("view-application-screen").emit("click")[0];
+  assert.equal(h.calls[0].method, "main.StudioBridge.ViewApplicationScreen");
+  const formA = {...plan(), target: "sales.course"};
+  const formB = {...plan(), operation: "roster.save_collection.school.course2", target: "sales.course"};
+  const raw = {
+    application: "order_entry", effect: "read-only", navigation: [], unplaced: [],
+    authorityLimits: ["screen-is-composed-from-operation-forms-only", "screen-is-not-execution-authority", "placement-does-not-create-an-operation"],
+    screens: [{target: "sales.course", kind: "collection", title: "enrol", operations: [
+      {id: formA.operation, kind: "save_collection", binding: "roster.course_roster", form: formA},
+      {id: formB.operation, kind: "save_collection", binding: "roster.course_roster2", form: formB},
+    ]}],
+  };
+  h.calls[0].resolve(success(raw));
+  await shown;
+  const forms = [];
+  const walk = node => {
+    if (!node) return;
+    if (node.tag === "form") forms.push(node);
+    for (const child of node.children || []) walk(child);
+  };
+  for (const child of h.element("operations-output").children) walk(child);
+  assert.equal(forms.length, 2, "both forms are shown");
+  forms[0].emit("submit", {preventDefault() {}});
+  forms[1].emit("submit", {preventDefault() {}});
+  assert.equal(h.calls.length, 3, "each form sends its own operation");
+  const viewForm = h.element("view-operation-form");
+  assert.equal(viewForm.disabled, true, "the lane is held while the saves run");
+  const clearing = ["workspace", "application-id", "operation-id"].map(id => h.element(id));
+  assert.ok(clearing.every(node => node.disabled), "nothing that clears the forms can be changed");
+  // The second form's answer arrives first; the first form's save still runs.
+  h.calls[2].resolve(success({operation: formB.operation, binding: "roster.course_roster2", outcome: "saved"}));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(viewForm.disabled, true, "the first answer does not release the lane");
+  assert.equal(h.calls.length, 3, "the lane is not shown again while a save still runs");
+  h.calls[1].resolve(success({operation: formA.operation, binding: "roster.course_roster", outcome: "saved"}));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(viewForm.disabled, false, "the lane is released after both answers");
+  assert.ok(clearing.every(node => !node.disabled), "the inputs can be changed again");
+  const said = forms.map(form => form.querySelector("[data-execute-result]").textContent);
+  assert.ok(said[0].includes("roster.course_roster"), "the first form keeps its answer: " + said[0]);
+  assert.ok(said[1].includes("roster.course_roster2"), "the second form keeps its answer: " + said[1]);
+});
+
+test("text the declared type cannot hold is kept out, and only a changed value can be saved after it", async () => {
+  const raw = plan();
+  raw.fields[0].typing = "^[0-9\u{1F600}]{0,2}$";
+  const {key} = await saveFormWith(raw);
+  let said = "";
+  key.setCustomValidity = (message) => { said = message; };
+  key.reportValidity = () => {};
+  // As a browser does: an "input" event follows only a change it let through.
+  const edit = (value, data, inputType = "insertText", next = value + data, start = value.length) => {
+    let refused = false;
+    Object.assign(key, {value, selectionStart: start, selectionEnd: value.length});
+    key.emit("beforeinput", {data, inputType, preventDefault() { refused = true; }});
+    if (!refused && next !== value) {
+      key.value = next;
+      key.emit("input", {});
+    }
+    return refused;
+  };
+  assert.equal(edit("1", "\u{1F600}"), false, "a character, not a UTF-16 unit, is counted");
+  assert.equal(edit("1", "."), true);
+  assert.notEqual(said, "", "saving is refused and the reason is shown");
+  assert.equal(edit("1", "0"), true, "1.0 does not become 10");
+  key.emit("pointerdown", {});
+  key.emit("keydown", {key: "Backspace"});
+  edit("1", null, "deleteContentBackward", "1");
+  assert.notEqual(said, "", "a click or a Backspace that deletes nothing is no correction");
+  assert.equal(edit("1", null, "insertFromPaste"), true, "a paste whose text is unknown is refused");
+  assert.equal(edit("1", null, "insertLineBreak", "1"), false, "Enter still submits");
+  assert.notEqual(said, "");
+  key.value = "1.";
+  edit("1", ".");
+  key.value = "1.";
+  key.emit("input", {});
+  assert.equal(key.value, "1", "an insertion that could not be cancelled is taken back");
+  assert.notEqual(said, "");
+  assert.equal(edit("1", null, "deleteContentBackward", ""), false);
+  assert.equal(said, "", "deleting is a correction");
+  edit("1", ".");
+  assert.equal(edit("1", "2", "insertText", "2", 0), false, "so is typing over the selected value");
+  assert.equal(said, "");
+  edit("1", ".");
+  assert.equal(edit("1", "2", "insertFromPaste"), false, "a paste is judged on its own");
+  assert.equal(said, "");
+  assert.equal(edit("", "x"), true);
+  key.emit("keydown", {key: "Backspace"});
+  assert.equal(edit("", "5"), false, "an empty field can be released");
+  assert.equal(edit("12345", null, "deleteContentBackward", "1234"), false, "an old value that no longer fits can be shortened");
+  key.value = "12";
+  key.emit("compositionstart");
+  key.value = "12\u3042";
+  key.emit("compositionend");
+  assert.equal(key.value, "12");
+  assert.notEqual(said, "");
+  key.emit("compositionstart");
+  key.emit("compositionend");
+  assert.notEqual(said, "", "a cancelled composition is no correction");
+});
+
 test("a digest response for an older read is dropped, not written", async () => {
   const {h, key, digest, refresh} = await saveForm();
   key.value = "17";
@@ -292,6 +481,22 @@ test("a stale-digest conflict is displayed as the declared business answer", asy
   assert.match(result.textContent, /conflict/, "the declared conflict word is shown, not a generic failure");
 });
 
+test("a collection save asks for the header version that was read and sends it with the digest", async () => {
+  const {h, form, key, digest} = await saveFormWith({
+    ...plan(),
+    readPreconditions: [{name: "expectedVersion", role: "read-version", required: true, attribute: "school.course.revision"}],
+  });
+  const version = form.querySelector('input[data-attribute="expectedVersion"]');
+  assert.ok(version && version.required, "the version control is offered and required");
+  key.value = "17";
+  version.value = "3";
+  digest.value = "sha256:one";
+  form.emit("submit", {preventDefault() {}});
+  assert.equal(h.calls[1].method, "main.StudioBridge.ExecuteDerivedOperation");
+  assert.equal(h.calls[1].args[3].expectedVersion, "3");
+  assert.equal(h.calls[1].args[3].detail_digest, "sha256:one");
+});
+
 test("an update of a versioned row asks for the version that was read and sends it", async () => {
   const versioned = {
     effect: "read-only",
@@ -328,5 +533,108 @@ test("an update of a versioned row asks for the version that was read and sends 
     assert.equal(h.calls[1].method, "main.StudioBridge.ExecuteDerivedOperation");
     assert.deepEqual(Object.keys(h.calls[1].args[3]).sort(), [...names].sort());
     assert.equal(h.calls[1].args[3][names[2]], "3");
+  }
+});
+
+test("a value changed by script neither redirects an old form nor drops a running save", async () => {
+  const {h, form} = await saveFormWith();
+  const application = h.element("application-id");
+  application.value = "other"; // no event, as a script would set it
+  form.emit("submit", {preventDefault() {}});
+  assert.equal(h.calls.length, 1, "the old form is not sent to another application");
+  application.value = "";
+  const operation = h.element("operation-id"), drawn = operation.value;
+  operation.value = "other.operation";
+  form.emit("submit", {preventDefault() {}});
+  assert.equal(h.calls.length, 1, "nor while another operation is chosen");
+  operation.value = drawn;
+  form.emit("submit", {preventDefault() {}});
+  assert.equal(h.calls.length, 1, "a refused form stays refused after the values are put back");
+  h.element("view-operation-form").emit("click");
+  h.calls[1].resolve(success(plan()));
+  await new Promise(resolve => setImmediate(resolve));
+  const shown = h.form();
+  assert.notEqual(shown, form);
+  shown.querySelector('input[data-attribute="school.course.course_id"]').value = "C-1";
+  shown.emit("submit", {preventDefault() {}});
+  assert.equal(h.calls.length, 3, "the form shown again is sent");
+  application.emit("input", {});
+  assert.equal(h.form(), shown, "the running save keeps its form");
+  h.calls[2].resolve({ok: false, failure: {code: "OUTCOME_UNKNOWN", message: "unknown", effectUnknown: true}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(shown.querySelector("[data-execute-result]").textContent.includes("OUTCOME_UNKNOWN"));
+});
+
+test("an update without a version sends the value read for each edited field", async () => {
+  const raw = {
+    effect: "read-only",
+    operation: "roster.update.school.student",
+    title: "student",
+    kind: "update",
+    fields: [
+      {name: "student_id", attribute: "school.student.student_id", control: "text", required: true, readOnly: true, key: true},
+      {name: "status", attribute: "school.student.status", control: "text"},
+      {name: "note", attribute: "school.student.note", control: "text"},
+    ],
+    updateScope: {derived: true, attributes: ["school.student.status", "school.student.note"]},
+    readPreconditions: [{name: "expected", role: "read-state", required: true, fields: ["note", "status"]}],
+    businessKey: ["student_id"],
+    binding: "school.student.save",
+    authorityLimits: ["form-is-not-execution-authority"],
+  };
+  const h = await boot();
+  const shown = h.element("view-operation-form").emit("click")[0];
+  h.calls[0].resolve(success(raw));
+  await shown;
+  const typed = {
+    "school.student.status": "active", "expected:school.student.status": "pending",
+    "school.student.note": "", "expected:school.student.note": "left over",
+    "school.student.student_id": "1",
+  };
+  const controls = h.form().querySelectorAll("input[data-attribute]");
+  assert.deepEqual(controls.map((control) => control.getAttribute("data-attribute")), Object.keys(typed));
+  for (const control of controls) control.value = typed[control.getAttribute("data-attribute")];
+  const [, note] = h.form().querySelectorAll("input[data-read-null]");
+  note.checked = true;
+  h.form().emit("submit", {preventDefault() {}});
+  assert.equal(JSON.stringify(h.calls[1].args[3]), JSON.stringify({...typed, "expected:school.student.note": null}));
+});
+
+test("a read value left blank is not sent as an empty text", async () => {
+  const raw = {
+    effect: "read-only",
+    operation: "roster.update.school.student",
+    title: "student",
+    kind: "update",
+    fields: [
+      {name: "student_id", attribute: "school.student.student_id", control: "text", required: true, readOnly: true, key: true},
+      {name: "status", attribute: "school.student.status", control: "text"},
+      {name: "score", attribute: "school.student.score", control: "number"},
+    ],
+    updateScope: {derived: true, attributes: ["school.student.status", "school.student.score"]},
+    readPreconditions: [{name: "expected", role: "read-state", required: true, fields: ["score", "status"]}],
+    businessKey: ["student_id"],
+    binding: "school.student.save",
+    authorityLimits: ["form-is-not-execution-authority"],
+  };
+  const status = "expected:school.student.status";
+  for (const [checks, sent] of [[[], undefined], [["empty"], ""], [["null"], null], [["empty", "null"], null], [["null", "empty"], ""]]) {
+    const h = await boot();
+    const shown = h.element("view-operation-form").emit("click")[0];
+    h.calls[0].resolve(success(raw));
+    await shown;
+    // Only a text can have been read as an empty text.
+    assert.deepEqual(h.form().querySelectorAll("input[data-read-empty]").map((box) => box.getAttribute("data-read-empty")), [status]);
+    for (const kind of checks) {
+      const box = h.form().querySelector("input[data-read-" + kind + '="' + status + '"]');
+      box.checked = true;
+      box.emit("change");
+    }
+    h.form().emit("submit", {preventDefault() {}});
+    const inputs = h.calls[1].args[3];
+    assert.equal(inputs["school.student.status"], "");
+    assert.equal(Object.hasOwn(inputs, status), sent !== undefined, checks.join());
+    assert.equal(inputs[status], sent, checks.join());
+    assert.equal(Object.hasOwn(inputs, "expected:school.student.score"), false);
   }
 });

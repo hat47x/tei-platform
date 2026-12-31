@@ -101,19 +101,23 @@ data Exception {
     attribute approverRole type std.code
 
     // 決定表が読む事実。保存列ではなく、header-detail の Contract Query が
-    // 日付・承認・範囲から SQL 側で導いた結果を、そのままこの項目として運ぶ。
+    // 範囲・組織・規程の期間から SQL 側で導いた結果を、そのままこの項目として運ぶ。
     // 読めない事実は NULL（値なし）になり、決定表は undecided を返す。
-    attribute exception_granted type std.boolean
-    attribute exception_in_period type std.boolean
+    // 承認と期間の事実はここに無い。決定表の derives が規則から導く。
     attribute exception_scope_matches type std.boolean
     attribute subject_kind_matches type std.boolean
     attribute org_unit_matches type std.boolean
     attribute regulation_in_period type std.boolean
 
     // 評価時点（Owner判断D、#8221）。期間の内外を規則で導くための運び手であり、
-    // 保存しない（persistence の列を持たない）。`tei decide -record` の記録が
-    // この属性の値を運ぶ。渡さなければ未取得のまま、規則は undecided を返す。
+    // 値を保存しない（persistence の列は読み取りの宣言で、保存値は常に NULL）。`tei decide -record` の記録と
+    // Contract Query の行が、この属性の値を運ぶ。渡さなければ未取得のまま、
+    // 規則は undecided を返す。
     attribute evaluatedOn type std.date
+
+    // 対象の統制が要求する承認role。統制から読んで運ぶ値であり、例外には保存しない。
+    // 統制を一つに決められなければ値が無く、規則は undecided を返す（#8412）。
+    attribute requiredRole type std.code
 }
 
 data Approval {

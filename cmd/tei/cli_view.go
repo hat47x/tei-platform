@@ -118,7 +118,7 @@ func commandFailure(err error) (string, string, bool) {
 }
 
 func runViewCommand(args []string, out io.Writer) (int, error) {
-	report := cliViewReport{SchemaVersion: "tei.cli.view/v0"}
+	report := cliViewReport{SchemaVersion: "tei.cli.view/v1"}
 	fail := func(code, message string, exit int) (int, error) {
 		report.Error = &cliInspectionFailure{Code: code, Message: message}
 		return writeViewReport(out, report, exit)
@@ -158,7 +158,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	lifecycleCommand := fs.String("lifecycle-command", "", "stable command id recorded in the lifecycle state")
 	lifecycleOwner := fs.String("lifecycle-owner", "cli", "owner recorded in the lifecycle state")
 	lifecycleGeneration := fs.Int("lifecycle-generation", 1, "generation recorded in the lifecycle state")
-	lifecycleTakeover := fs.Bool("lifecycle-takeover", false, "claim a command whose outcome is unknown, before running it under -lifecycle-owner and -lifecycle-generation")
+	lifecycleTakeover := fs.Bool("lifecycle-takeover", false, "claim a command whose outcome is unknown and run it again; refused, because no executor here keeps a receipt that says whether the earlier run was applied")
 	reportBook := fs.Bool("report-book", false, "with -format pdf, add a title page and a table of contents")
 	reportFont := fs.String("report-font", "", "with -format pdf, a TrueType font file (.ttf) to embed for text the built-in faces cannot carry; the caller is responsible for the font license")
 	reportTemplatePlace := fs.String("report-template-place", "right", "how the declared XLSX template's fixed area pairs a label with its value: right fills the cell beside the label, below fills the cell under it")
@@ -170,7 +170,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	var allowedCapabilities inputFlag
 	fs.Var(&allowedCapabilities, "allow-capability", "capability allowed by the reference authorizer; repeatable")
 	var inputPairs inputFlag
-	fs.Var(&inputPairs, "input", "command input as name=value; repeatable")
+	fs.Var(&inputPairs, "input", "command input as name=value; an update or a delete in a real database also states what was read as expected:<attribute>=<value>, expected_null:<attribute>= or expected_version=<version>; repeatable")
 	format := fs.String("format", "text", "text, json, html, print, xlsx or pdf")
 	// The inquiry is a print-out, not a render: it reads the delivery records a
 	// caller keeps and answers what is known. It needs no -workspace and no
@@ -366,6 +366,9 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		plan, err := applicationview.BuildCommandPlan(loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID), core.CanonicalID(*commandID), values)
 		if err != nil {
 			return fail("VIEW_FAILED", err.Error(), 1)
+		}
+		if unknown := unknownViewInputs(loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID), plan, values); len(unknown) > 0 {
+			return fail("INVALID_COMMAND_INPUT", fmt.Sprintf("%s is not an input of %s, a read value, or an attribute a hook of %s reads: %s", "-input", *commandID, *patternID, strings.Join(unknown, ", ")), 1)
 		}
 		if *execute {
 			// A declared hook runs before the command when the reference run
@@ -627,8 +630,10 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 				return fail("INVALID_ARGUMENT", err.Error(), 2)
 			}
 			if err != nil {
-				report.Coverage = "unestablished"
-				return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+				if viewReadFailureCode(err) == "VIEW_EXECUTION_FAILED" {
+					report.Coverage = "unestablished"
+				}
+				return fail(viewReadFailureCode(err), err.Error(), envelopeExitCode(viewReadFailureCode(err)))
 			}
 			report.OK = true
 			report.Result = read
@@ -655,14 +660,15 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 				return fail("INVALID_ARGUMENT", err.Error(), 2)
 			}
 			if err != nil {
-				report.Coverage = "unestablished"
-				return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+				if viewReadFailureCode(err) == "VIEW_EXECUTION_FAILED" {
+					report.Coverage = "unestablished"
+				}
+				return fail(viewReadFailureCode(err), err.Error(), envelopeExitCode(viewReadFailureCode(err)))
 			}
 			if *format == "html" {
 				code, err := writeLookupProposalHTML(out, loaded.World, proposal, values, typed)
 				if code == 1 {
-					// The read succeeded; only the page could not be drawn.
-					return fail("VIEW_FAILED", err.Error(), 1)
+					return fail("VIEW_EXECUTION_FAILED", err.Error(), 2)
 				}
 				return code, err
 			}
@@ -687,7 +693,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			}
 			if err != nil {
 				report.Coverage = "unestablished"
-				return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+				return fail("VIEW_EXECUTION_FAILED", err.Error(), 2)
 			}
 			report.OK = true
 			report.Result = browse
@@ -727,7 +733,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		}
 		if err != nil {
 			report.Coverage = "unestablished"
-			return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+			return fail("VIEW_EXECUTION_FAILED", err.Error(), 2)
 		}
 		report.OK = true
 		report.Result = result

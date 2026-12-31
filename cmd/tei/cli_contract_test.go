@@ -49,6 +49,10 @@ func TestCommandCatalogReadOnlyDiscovery(t *testing.T) {
 			if cmd.Name == "graph" {
 				want = "tei.cli.graph/v1"
 			}
+			// view moved to v1 with the exit code of a failed real read (#6961).
+			if cmd.Name == "view" {
+				want = "tei.cli.view/v1"
+			}
 			if cmd.Name == "plugin-plan" {
 				want = "tei.cli.plugin-plan/v1"
 			}
@@ -140,6 +144,10 @@ func TestDiscoveryAdvertisesTheCommandsOwnSchemaVersion(t *testing.T) {
 		// Graph has a single v1 contract after the selector and exit code change.
 		if cmd.Name == "graph" {
 			want = "tei.cli.graph/v1"
+		}
+		// view moved to v1 with the exit code of a failed real read (#6961).
+		if cmd.Name == "view" {
+			want = "tei.cli.view/v1"
 		}
 		if cmd.Name == "plugin-plan" {
 			want = "tei.cli.plugin-plan/v1"

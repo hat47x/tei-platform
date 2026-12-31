@@ -27,6 +27,7 @@ on:
       - 'internal/database/sqlgen/**'
       - 'internal/command/lifecyclepg/**'
       - 'internal/command/**'
+      - 'internal/security/effectcommit/commandadapter/**'
       - 'internal/threeelementpersist/**'
       - 'internal/threeelementpg/**'
       - 'internal/driver/**'
@@ -297,6 +298,7 @@ on:
       - 'reference/standard-crud/**'
       - 'internal/command/lifecyclepg/**'
       - 'internal/command/**'
+      - 'internal/security/effectcommit/commandadapter/**'
       - 'internal/threeelementpersist/**'
       - 'internal/threeelementpg/**'
       - 'internal/driver/**'
@@ -841,18 +843,24 @@ jobs:
           # The generic save mechanism: a header and its detail rows in one real
           # transaction, the partial-update meanings, and the database's own
           # constraint refusals. The database name is confirmed before any DDL.
-          # BEGIN generated: ci-selection run "^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestShownDigestLeftOutIsNotRefusedByTheSaveUnit$|^TestShownEmptySet$|^TestShownLineValuesByType$|^TestShownLinesAndAWriterThatLeavesTheHeaderAlone$|^TestShownLinesAndAnAttachUnderAForeignKey$|^TestShownLinesAndDigestMustComeFromOneSnapshot$|^TestShownLinesGuardAHeaderWithoutAVersion$|^TestShownReadCannotTakeTheHeaderLock$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$"
-          go test -count=1 -v -timeout 10m -run '^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestShownDigestLeftOutIsNotRefusedByTheSaveUnit$|^TestShownEmptySet$|^TestShownLineValuesByType$|^TestShownLinesAndAWriterThatLeavesTheHeaderAlone$|^TestShownLinesAndAnAttachUnderAForeignKey$|^TestShownLinesAndDigestMustComeFromOneSnapshot$|^TestShownLinesGuardAHeaderWithoutAVersion$|^TestShownReadCannotTakeTheHeaderLock$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$' \
+          # BEGIN generated: ci-selection run "^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestALineMoveLocksItsTwoHeadersInKeyOrder$|^TestALineMovedWhileTheWriteWaitsLocksItsNewHeader$|^TestALineWriteLocksTheHeaderWhoseLinesAreCompared$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestShownDigestLeftOutIsNotRefusedByTheSaveUnit$|^TestShownEmptySet$|^TestShownLineValuesByType$|^TestShownLinesAndATEILineUpdateInProgress$|^TestShownLinesAndAWriterThatLeavesTheHeaderAlone$|^TestShownLinesAndAnAttachUnderAForeignKey$|^TestShownLinesAndDigestMustComeFromOneSnapshot$|^TestShownLinesGuardAHeaderWithoutAVersion$|^TestShownReadCannotTakeTheHeaderLock$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$"
+          go test -count=1 -v -timeout 10m -run '^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestALineMoveLocksItsTwoHeadersInKeyOrder$|^TestALineMovedWhileTheWriteWaitsLocksItsNewHeader$|^TestALineWriteLocksTheHeaderWhoseLinesAreCompared$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestShownDigestLeftOutIsNotRefusedByTheSaveUnit$|^TestShownEmptySet$|^TestShownLineValuesByType$|^TestShownLinesAndATEILineUpdateInProgress$|^TestShownLinesAndAWriterThatLeavesTheHeaderAlone$|^TestShownLinesAndAnAttachUnderAForeignKey$|^TestShownLinesAndDigestMustComeFromOneSnapshot$|^TestShownLinesGuardAHeaderWithoutAVersion$|^TestShownReadCannotTakeTheHeaderLock$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$' \
             ./internal/saveunit | tee -a "$log"
-          # END generated: ci-selection run "^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestShownDigestLeftOutIsNotRefusedByTheSaveUnit$|^TestShownEmptySet$|^TestShownLineValuesByType$|^TestShownLinesAndAWriterThatLeavesTheHeaderAlone$|^TestShownLinesAndAnAttachUnderAForeignKey$|^TestShownLinesAndDigestMustComeFromOneSnapshot$|^TestShownLinesGuardAHeaderWithoutAVersion$|^TestShownReadCannotTakeTheHeaderLock$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$"
+          # END generated: ci-selection run "^TestABlankPaddedColumnIsReadWithoutItsPadding$|^TestACompositeDetailKeyOrdersTheDigestByEveryKeyAttribute$|^TestALineMoveLocksItsTwoHeadersInKeyOrder$|^TestALineMovedWhileTheWriteWaitsLocksItsNewHeader$|^TestALineWriteLocksTheHeaderWhoseLinesAreCompared$|^TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown$|^TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath$|^TestAnExtraPhysicalColumnDoesNotReachTheDigest$|^TestHeaderOnlyUpdateComparesTheLinesThatWereShown$|^TestPostgresRecordsAConfirmedResult$|^TestPostgresSaveUnitAgainstIsolatedPostgres$|^TestShownDigestLeftOutIsNotRefusedByTheSaveUnit$|^TestShownEmptySet$|^TestShownLineValuesByType$|^TestShownLinesAndATEILineUpdateInProgress$|^TestShownLinesAndAWriterThatLeavesTheHeaderAlone$|^TestShownLinesAndAnAttachUnderAForeignKey$|^TestShownLinesAndDigestMustComeFromOneSnapshot$|^TestShownLinesGuardAHeaderWithoutAVersion$|^TestShownReadCannotTakeTheHeaderLock$|^TestTheDetailDigestRefusesAParentThatDoesNotExist$|^TestTheDetailDigestRefusesAValueItsStorageCannotCanonicalize$|^TestTheExactTextCastIsWhatTheCanonicalFormTakes$|^TestTheGenericStoreDigestsADateAndJSONDetailAttribute$|^TestTheSameSemanticValueHashesTheSameAcrossPhysicalStorage$|^TestTheStudioReadAndTheSaveunitWriteAgreeOnTheSameDetailSet$"
           # The product command path: a declared capability's effect applied to a
           # real database through the generic save mechanism, and the CLI entry
           # that selects this store (-postgres-store). The database name is
           # confirmed before any DDL.
-          # BEGIN generated: ci-selection run "^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$"
-          go test -count=1 -v -timeout 10m -run '^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$' \
+          # BEGIN generated: ci-selection run "^TestAKnownEffectIsNeitherUnknownNorRejected$|^TestAnUnknownEffectIsNeverProvenUnwritten$|^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve$|^TestLifecycleInvokerMarksAFailureItCannotProveUnknown$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestReferenceRefusalsAreBusinessRejections$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$"
+          go test -count=1 -v -timeout 10m -run '^TestAKnownEffectIsNeitherUnknownNorRejected$|^TestAnUnknownEffectIsNeverProvenUnwritten$|^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve$|^TestLifecycleInvokerMarksAFailureItCannotProveUnknown$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestReferenceRefusalsAreBusinessRejections$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$' \
             ./internal/command | tee -a "$log"
-          # END generated: ci-selection run "^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$"
+          # END generated: ci-selection run "^TestAKnownEffectIsNeitherUnknownNorRejected$|^TestAnUnknownEffectIsNeverProvenUnwritten$|^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve$|^TestLifecycleInvokerMarksAFailureItCannotProveUnknown$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestReferenceRefusalsAreBusinessRejections$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$"
+          # Only a component that proves it left nothing written may answer a
+          # refusal, and only one that finds the earlier receipt may repeat.
+          # BEGIN generated: ci-selection run "^TestARefusedTakeoverStaysUnknown$|^TestOnlyTheAdapterItselfProvesARefusal$"
+          go test -count=1 -v -timeout 10m -run '^TestARefusedTakeoverStaysUnknown$|^TestOnlyTheAdapterItselfProvesARefusal$' \
+            ./internal/security/effectcommit/commandadapter | tee -a "$log"
+          # END generated: ci-selection run "^TestARefusedTakeoverStaysUnknown$|^TestOnlyTheAdapterItselfProvesARefusal$"
           # The foreign key's delete and update actions must be read back from the
           # catalog, compared with the declaration, and a delete-action change
           # must be planned and applied. The update-time action has no
@@ -1019,10 +1027,10 @@ jobs:
           # END generated: ci-selection run "^TestAColumnWhoseInputComesFromAnotherAttributeIsAPartialRead$|^TestACoverageClaimIsWithheldForATableWithInheritedRows$|^TestACoverageClaimIsWithheldForAView$|^TestACoverageClaimNeedsTheDeclaredColumnsInTheTable$|^TestACoversSomeBindingIsReportedPartialAndDecidesRows$|^TestACoversStatementAboutAnotherRelationIsRefusedAtValidate$|^TestACrossSourceAssignmentIsReadByTheEvaluator$|^TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn$|^TestADayRuleDecidesRealPostgresRows$|^TestADuplicatePersistenceMappingIsRefusedBeforeTheCoverageIsQualified$|^TestADuplicateRelationStorageDeclarationIsRefusedBeforeTheCoverage$|^TestADuplicateSQLRealizationIsRefusedAtLoad$|^TestALimitThatKeepsBothRowsStillReadsPartly$|^TestALimitedQueryIsPartialAndKeepsFewerRows$|^TestAMissingPersistenceMappingIsRefusedBeforeTheCoverageIsQualified$|^TestAMissingSQLRealizationStopsTheReadAtExecution$|^TestAMissingStorageDeclarationIsUnestablished$|^TestANoOverlapRuleIsDecidedFromRealPostgresRows$|^TestANoOverlapRuleOnAPartlyReadRelation$|^TestANoOverlapRuleReportsARowThatStatesNoPeriod$|^TestANoOverlapRuleReportsAnUnknownGroupKey$|^TestANoOverlapRuleReportsAnUnreadGroupKey$|^TestANoOverlapRuleReportsAnUnreadPeriodEnd$|^TestAPeriodRuleWithGroupByComparesWithinOneGroup$|^TestAPlainTableCanBeCalledComplete$|^TestAPresenceRuleIsAnsweredPerRowFromPostgres$|^TestAQueryReadingAnotherTableIsAPartialRead$|^TestAQueryThatComparesAnotherColumnIsAPartialRead$|^TestAQueryThatComparesTooManyColumnsIsAPartialRead$|^TestAReferenceCalendarDayColumnDecidesRealPostgresRows$|^TestARequiredIfRuleIsDecidedFromRealPostgresRows$|^TestARequiredIfRuleIsUndecidedWhenTheRequiredAttributeWasNotRead$|^TestARequiredIfRuleIsUndecidedWhenTheTriggerWasNotRead$|^TestARowScopedDateAbsentMappingDecidesRealPostgresRows$|^TestARowScopedExistentialPresenceRuleDecidesRealPostgresRows$|^TestARowScopedPresenceRuleDecidesRealPostgresRows$|^TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows$|^TestARowScopedRuleOverAnEmptyRelationIsSatisfied$|^TestARowScopedTruthRuleDecidesRealPostgresRows$|^TestARowScopedTypedAbsentMappingDecidesRealPostgresRows$|^TestARowScopedTypedTextRuleDecidesRealPostgresRows$|^TestASecondRelationStorageBlockIsRefusedAtLoad$|^TestAStandardComponentBoundRuleIsAnsweredByTheAPIAndTheScreen$|^TestAStorageEntryWithNoComponentsIsRefusedAtParse$|^TestATextAndTruthAbsentMappingDecidesRealPostgresRows$|^TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows$|^TestATextAtMostLengthRuleIsAnsweredFromRealPostgresRows$|^TestATextBlankRuleIsAnsweredFromRealPostgresRows$|^TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows$|^TestATruthStoredAsABooleanColumnDecidesRealPostgresRows$|^TestATypedAbsentMappingDecidesRealPostgresRows$|^TestATypedCrossSourceAssignmentIsReadByTheEvaluator$|^TestATypedRowRuleIsAnsweredPerRelationFromPostgres$|^TestATypedRowRuleOverAnEmptyOrAbsentRelation$|^TestATypedRuleDecidesRealPostgresRows$|^TestAUndeclaredParameterStopsTheReadAtExecution$|^TestAUnionAllReadIsPartialAndStopsOnTheRepeatedKey$|^TestAbsentPriceIsReadAsZeroOnTheProductPath$|^TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres$|^TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres$|^TestAnEveryWithinRowRuleIsAnsweredFromPostgres$|^TestAnExistentialRuleDecidesAPartlyReadRelation$|^TestAnExistingGoHostAdoptsAGenerationAndKeepsItsOwnBusinessBehaviour$|^TestAnInvertedRangeIsAnEvaluationErrorFromPostgres$|^TestAnOpenEndedPeriodRuleIsDecidedFromRealPostgresRows$|^TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows$|^TestAnyExistentialDualsDecidePartialReadsFromPostgres$|^TestAnyExistentialDualsDecideRealPostgresRows$|^TestDayExistentialDualsDecidePartialReadsFromPostgres$|^TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack$|^TestDesiredSchemaSQLCreatesTheTableTheReadNeeds$|^TestDestinationOrderChangeReadViaCLIFromPostgres$|^TestEnvironmentDateInputReadsRealPostgresRows$|^TestEnvironmentReportsWhetherTheDeclarationWasChecked$|^TestExistentialPresenceRulesDecidePartialReadsFromPostgres$|^TestIndependentWarehouseDataFormThroughProductView$|^TestNoAuthoringSpellingDeclaresANullableInput$|^TestNoOverlapRowCountIsReadBack$|^TestNumberExistentialDualsDecidePartialReadsFromPostgres$|^TestNumberExistentialDualsDecideRealPostgresRows$|^TestNumberSomeNegativeDecidesPartialReadsFromPostgres$|^TestPresenceAbsencePredicatesReadRealPostgres$|^TestQueryShapesThatMayDropARowArePartialOnRealRows$|^TestRowScopedAnswerAppearsInTheRelationSectionOfTheHTMLPage$|^TestRowScopedAnswerIsPrintedOutsideTheRowBlocksInTheTextForm$|^TestRowScopedRuleDecidedFromPostgresRows$|^TestRowSetExampleNoValueSpellingsAreAnsweredFromPostgres$|^TestTextExistentialDualsDecidePartialReadsFromPostgres$|^TestTextExistentialDualsDecideRealPostgresRows$|^TestTheAtLeastImplementationsDecideRealPostgresRows$|^TestTheDayNotAfterImplementationsDecideRealPostgresRows$|^TestTheFixedCandidateFixtureAnswersRealPostgresRows$|^TestTheGeneratedApplicationAgreesWithTheViewOnARowComparison$|^TestTheGeneratedApplicationAgreesWithTheViewOnNoOverlap$|^TestTheGeneratedApplicationAgreesWithTheViewOnPartialExistentialReads$|^TestTheGeneratedApplicationAgreesWithTheViewOnRelationUnique$|^TestTheGeneratedApplicationAgreesWithTheViewOnTheNumberDuals$|^TestTheGeneratedApplicationDoesNotAnswerARelationFromAFanoutRead$|^TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm$|^TestTheReferencePresenceAndRowSetPredicatesDecideRealPostgres$|^TestTheReferenceRowSetTruthAndAnyPredicatesDecideRealPostgres$|^TestTheReferenceTruthAndAnyRowSetPredicatesDecideRealPostgres$|^TestTheReferenceTruthPredicateDecidesRealPostgresRows$|^TestTheReferenceTypedPredicatesDecideRealPostgresRows$|^TestTheViewAndTheGeneratedApplicationAgreeOnAStandardComponentBoundRule$|^TestTheViewAndTheGeneratedApplicationAgreeOnAnUnreadPrice$|^TestTheViewAndTheGeneratedApplicationAgreeOnTypedRowSets$|^TestTheViewAndTheGeneratedApplicationAgreeOnUnaryRowOperators$|^TestTheViewPathStatesAReadAttemptAndDecidesTheMultiInputRule$|^TestThreeOneRecordNumberImplementationsDecideRealPostgresRows$|^TestTruthExistentialDualsDecidePartialReadsFromPostgres$|^TestTruthExistentialDualsDecideRealPostgresRows$|^TestTypedValuePredicatesReadRealPostgres$|^TestWithinOperatorDecidesRealPostgresRows$"
           # The data half of the migration apply boundary and the reverse-
           # engineering coverage report are judged against real PostgreSQL.
-          # BEGIN generated: ci-selection run "^TestAnInstructionStepAppliesAlongsideSchema$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsViolationRowsOnRealRows$|^TestCancelledViolationCheckRecordsNothing$|^TestChangedServerIdentityIsRefused$|^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredCommitRefusedByDatabase$|^TestDeclaredCommitReplyLost$|^TestDeclaredWrongDatabase$|^TestDivergedRecordRefusesTheRunOnRealDatabase$|^TestHistoryRecordsTheApplicationAndJudgesTheReRun$|^TestNonIdempotentReRunIsRefusedOnRealDatabase$|^TestReverseEngineeringReadsRealPostgresColumns$|^TestServerIdentityIsRecordedAndMatchesTheNextApply$|^TestUnknownServerIdentityIsNotCompared$|^TestViolationRowsVerifyStepFailsWithoutRecordingHistory$|^TestViolationRowsVerifyStepRecordsHistoryWhenClean$"
-          go test -count=1 -v -timeout 10m -run '^TestAnInstructionStepAppliesAlongsideSchema$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsViolationRowsOnRealRows$|^TestCancelledViolationCheckRecordsNothing$|^TestChangedServerIdentityIsRefused$|^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredCommitRefusedByDatabase$|^TestDeclaredCommitReplyLost$|^TestDeclaredWrongDatabase$|^TestDivergedRecordRefusesTheRunOnRealDatabase$|^TestHistoryRecordsTheApplicationAndJudgesTheReRun$|^TestNonIdempotentReRunIsRefusedOnRealDatabase$|^TestReverseEngineeringReadsRealPostgresColumns$|^TestServerIdentityIsRecordedAndMatchesTheNextApply$|^TestUnknownServerIdentityIsNotCompared$|^TestViolationRowsVerifyStepFailsWithoutRecordingHistory$|^TestViolationRowsVerifyStepRecordsHistoryWhenClean$' \
+          # BEGIN generated: ci-selection run "^TestAnInstructionStepAppliesAlongsideSchema$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsViolationRowsOnRealRows$|^TestCancelledViolationCheckRecordsNothing$|^TestChangedServerIdentityIsRefused$|^TestCompareHistoryRejectsUnknownWithMatchingChecksum$|^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredCommitRefusedByDatabase$|^TestDeclaredCommitReplyLost$|^TestDeclaredWrongDatabase$|^TestDivergedRecordRefusesTheRunOnRealDatabase$|^TestHistoryFilteredByRowSecurityIsUnestablishedOnRealPostgreSQL$|^TestHistoryRecordsTheApplicationAndJudgesTheReRun$|^TestHistoryRowSecurityEnabledBeforeTheRowReadIsRefusedOnRealPostgreSQL$|^TestHistoryRowWithUnknownStateIsRefusedOnRealPostgreSQL$|^TestNonIdempotentReRunIsRefusedOnRealDatabase$|^TestReverseEngineeringReadsRealPostgresColumns$|^TestServerIdentityIsRecordedAndMatchesTheNextApply$|^TestUnknownServerIdentityIsNotCompared$|^TestViolationRowsVerifyStepFailsWithoutRecordingHistory$|^TestViolationRowsVerifyStepRecordsHistoryWhenClean$"
+          go test -count=1 -v -timeout 10m -run '^TestAnInstructionStepAppliesAlongsideSchema$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsViolationRowsOnRealRows$|^TestCancelledViolationCheckRecordsNothing$|^TestChangedServerIdentityIsRefused$|^TestCompareHistoryRejectsUnknownWithMatchingChecksum$|^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredCommitRefusedByDatabase$|^TestDeclaredCommitReplyLost$|^TestDeclaredWrongDatabase$|^TestDivergedRecordRefusesTheRunOnRealDatabase$|^TestHistoryFilteredByRowSecurityIsUnestablishedOnRealPostgreSQL$|^TestHistoryRecordsTheApplicationAndJudgesTheReRun$|^TestHistoryRowSecurityEnabledBeforeTheRowReadIsRefusedOnRealPostgreSQL$|^TestHistoryRowWithUnknownStateIsRefusedOnRealPostgreSQL$|^TestNonIdempotentReRunIsRefusedOnRealDatabase$|^TestReverseEngineeringReadsRealPostgresColumns$|^TestServerIdentityIsRecordedAndMatchesTheNextApply$|^TestUnknownServerIdentityIsNotCompared$|^TestViolationRowsVerifyStepFailsWithoutRecordingHistory$|^TestViolationRowsVerifyStepRecordsHistoryWhenClean$' \
             ./internal/database/migration | tee -a "$log"
-          # END generated: ci-selection run "^TestAnInstructionStepAppliesAlongsideSchema$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsViolationRowsOnRealRows$|^TestCancelledViolationCheckRecordsNothing$|^TestChangedServerIdentityIsRefused$|^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredCommitRefusedByDatabase$|^TestDeclaredCommitReplyLost$|^TestDeclaredWrongDatabase$|^TestDivergedRecordRefusesTheRunOnRealDatabase$|^TestHistoryRecordsTheApplicationAndJudgesTheReRun$|^TestNonIdempotentReRunIsRefusedOnRealDatabase$|^TestReverseEngineeringReadsRealPostgresColumns$|^TestServerIdentityIsRecordedAndMatchesTheNextApply$|^TestUnknownServerIdentityIsNotCompared$|^TestViolationRowsVerifyStepFailsWithoutRecordingHistory$|^TestViolationRowsVerifyStepRecordsHistoryWhenClean$"
+          # END generated: ci-selection run "^TestAnInstructionStepAppliesAlongsideSchema$|^TestApplyDataStepsBackfillsAndVerifiesRealRows$|^TestApplyDataStepsStopsOnRealExecutionError$|^TestApplyDataStepsVerifyFailureOnRealRows$|^TestApplyDataStepsViolationRowsOnRealRows$|^TestCancelledViolationCheckRecordsNothing$|^TestChangedServerIdentityIsRefused$|^TestCompareHistoryRejectsUnknownWithMatchingChecksum$|^TestDeclaredApplyBoundaryEnforcesDriftAndConsent$|^TestDeclaredCommitRefusedByDatabase$|^TestDeclaredCommitReplyLost$|^TestDeclaredWrongDatabase$|^TestDivergedRecordRefusesTheRunOnRealDatabase$|^TestHistoryFilteredByRowSecurityIsUnestablishedOnRealPostgreSQL$|^TestHistoryRecordsTheApplicationAndJudgesTheReRun$|^TestHistoryRowSecurityEnabledBeforeTheRowReadIsRefusedOnRealPostgreSQL$|^TestHistoryRowWithUnknownStateIsRefusedOnRealPostgreSQL$|^TestNonIdempotentReRunIsRefusedOnRealDatabase$|^TestReverseEngineeringReadsRealPostgresColumns$|^TestServerIdentityIsRecordedAndMatchesTheNextApply$|^TestUnknownServerIdentityIsNotCompared$|^TestViolationRowsVerifyStepFailsWithoutRecordingHistory$|^TestViolationRowsVerifyStepRecordsHistoryWhenClean$"
           # The DDL entry compares a live catalog with the declaration and applies
           # the rename, key replacement and constraint plans it renders.
           # BEGIN generated: ci-selection run "^TestRealPostgresConstraintRenameOntoAnotherConstraintOfTheTableIsUnresolved$|^TestRealPostgresConstraintRenameOntoUsedNameIsUnresolved$|^TestRealPostgresConstraintRenameWithoutObservationIsUnresolved$|^TestRealPostgresDeclaredConstraintNameAt63BytesIsRenamedAndConverges$|^TestRealPostgresDeclaredConstraintNamesAreRenamedAndConverge$|^TestRealPostgresExistingTablesWithCleanDataGetConstraints$|^TestRealPostgresExistingTablesWithViolationsAreRefusedWithCounts$|^TestRealPostgresExistingTablesWithoutObservationAreUnresolved$|^TestRealPostgresFailedPrimaryKeyReplacementLeavesOldKeyIntact$|^TestRealPostgresGeneratedConstraintNamesAreNotComparedWithObservedNames$|^TestRealPostgresGeneratedNamesMatchDatabasesCreatedWithoutNames$|^TestRealPostgresLongGeneratedNamesAreCreatedAsDecided$|^TestRealPostgresMissingReferencesAgreeWithTheForeignKey$|^TestRealPostgresPartitionReferencedForeignKeyRenameObservedOnce$|^TestRealPostgresPartitionedUniqueConstraintRenameObservedOnce$|^TestRealPostgresPrimaryKeyRemovalReferencedByForeignKeyIsRefused$|^TestRealPostgresPrimaryKeyRemovalUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementFollowsTheCurrentCatalogName$|^TestRealPostgresPrimaryKeyReplacementReferencedByForeignKeyIsRefusedNamingIt$|^TestRealPostgresPrimaryKeyReplacementUsesObservedNameAndConverges$|^TestRealPostgresPrimaryKeyReplacementWithDuplicatesIsRefusedWithCounts$|^TestRealPostgresPrimaryKeyReplacementWithoutObservationIsUnresolved$|^TestRealPostgresReferenceSalesCoreConverges$|^TestRealPostgresStaleConstraintRenamePlanIsRefused$|^TestRealPostgresUniqueAndForeignKeyConverge$"
@@ -1034,14 +1042,16 @@ jobs:
             ./internal/database/providers/postgres | tee -a "$log"
           # END generated: ci-selection run "^TestObservedDecimalWidthMatchesTheDeclaredWidth$"
           # The command store refuses a duplicate candidate key, an immutable
-          # change, and an out-of-domain value against real PostgreSQL. The job
+          # change, and an out-of-domain value, and stores truths and empty omittable
+          # values, against real PostgreSQL. It keeps an unchanged old value
+          # however the read value is stated. The job
           # already sets TEI_COMMAND_STORE_PG_DSN for tei_command_pg_e2e; these
-          # three tests were never selected, so the DSN-gated reachability check
+          # tests were never selected, so the DSN-gated reachability check
           # recorded them as unreachable (#8494).
-          # BEGIN generated: ci-selection run "^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$"
-          go test -count=1 -v -timeout 10m -run '^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$' \
+          # BEGIN generated: ci-selection run "^TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres$|^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$|^TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues$"
+          go test -count=1 -v -timeout 10m -run '^TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres$|^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$|^TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues$' \
             ./internal/command | tee -a "$log"
-          # END generated: ci-selection run "^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$"
+          # END generated: ci-selection run "^TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres$|^TestThePostgresExecutorRefusesADuplicateCandidateKey$|^TestThePostgresExecutorRefusesAnImmutableChange$|^TestThePostgresExecutorRefusesAnOutOfDomainValue$|^TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues$"
           # The three-element readers answer rows that really came from
           # PostgreSQL: a declared reference, relation storage, and a declared
           # table, plus the row reader and its whole-row statement.
@@ -1056,10 +1066,10 @@ jobs:
           # The standard adapter writes against real PostgreSQL, the reference
           # create path runs there, and two concurrent expected-state updates
           # serialize on one row.
-          # BEGIN generated: ci-selection run "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestADetailSaveAdvancesTheDeclaredVersions$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$"
-          go test -count=1 -v -timeout 10m -run '^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestADetailSaveAdvancesTheDeclaredVersions$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$' \
+          # BEGIN generated: ci-selection run "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestADetailSaveAdvancesTheDeclaredVersions$|^TestADetailSaveKeepsAnImmutableValue$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestAOneRowWriteLocksTheHeaderWhoseLinesAreCompared$|^TestASingleRowUpdateRefusesAnImmutableAttribute$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$"
+          go test -count=1 -v -timeout 10m -run '^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestADetailSaveAdvancesTheDeclaredVersions$|^TestADetailSaveKeepsAnImmutableValue$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestAOneRowWriteLocksTheHeaderWhoseLinesAreCompared$|^TestASingleRowUpdateRefusesAnImmutableAttribute$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$' \
             ./internal/standardadapter | tee -a "$log"
-          # END generated: ci-selection run "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestADetailSaveAdvancesTheDeclaredVersions$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$"
+          # END generated: ci-selection run "^TestABlankPaddedDetailKeyFindsItsStoredRow$|^TestADetailSaveAdvancesTheDeclaredVersions$|^TestADetailSaveKeepsAnImmutableValue$|^TestAMomentDigestsTheSameAcrossProvidersAndSessions$|^TestAOneRowWriteLocksTheHeaderWhoseLinesAreCompared$|^TestASingleRowUpdateRefusesAnImmutableAttribute$|^TestASingleRowWriteOwnsTheDeclaredVersion$|^TestConcurrentDigestSavesIncludeAnEmptyReplacement$|^TestConcurrentDigestSavesOnDifferentParentsBothApply$|^TestConcurrentDigestSavesSerializeOnTheParentRow$|^TestConcurrentExpectedStateUpdatesSerializeOnOneRow$|^TestTheAdapterWritesAgainstRealPostgres$|^TestTheReferenceCreatePathRunsAgainstRealPostgres$"
           # The acquisition observer must take the row locks it reports before
           # it observes them.
           # BEGIN generated: ci-selection run "^TestObserveAcquisitionLocksBeforeObserving$"
@@ -1106,10 +1116,10 @@ jobs:
           # Host and a CLI-generated application against the fixture database. They
           # skip inside a shared helper when the DSN is unset, so only this step
           # runs them against PostgreSQL (#9138).
-          # BEGIN generated: ci-selection run "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring$|^TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput$|^TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredDetailGuardComparesDaysAndMoments$|^TestTheDeclaredDetailGuardComparesFixedLengthText$|^TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheDetailGuardAndThePermissionCheckShareOneSave$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartConfirmsThePermissionInsideTheSave$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$|^TestTheSaveConfirmsTheAuthorityInItsOwnTransaction$"
-          go test -count=1 -v -timeout 20m -run '^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring$|^TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput$|^TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredDetailGuardComparesDaysAndMoments$|^TestTheDeclaredDetailGuardComparesFixedLengthText$|^TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheDetailGuardAndThePermissionCheckShareOneSave$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartConfirmsThePermissionInsideTheSave$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$|^TestTheSaveConfirmsTheAuthorityInItsOwnTransaction$' \
+          # BEGIN generated: ci-selection run "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused$|^TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart$|^TestADeclaredLineUpdateWaitsForAHeaderWhoseLinesAreCompared$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring$|^TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput$|^TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone$|^TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest$|^TestAnAttemptKeepsThePermissionCheckInsideTheSave$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOIDCBrowserBindsLoginAndOrigin$|^TestOIDCBrowserNonceAndForwarding$|^TestOIDCBrowserRejectsASessionThatEndsWhileItIsChecked$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredDetailGuardComparesDaysAndMoments$|^TestTheDeclaredDetailGuardComparesFixedLengthText$|^TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheDetailGuardAndThePermissionCheckShareOneSave$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartConfirmsThePermissionInsideTheSave$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalHostStartServesADeclaredCreatePage$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$|^TestTheSaveConfirmsTheAuthorityInItsOwnTransaction$"
+          go test -count=1 -v -timeout 20m -run '^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused$|^TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart$|^TestADeclaredLineUpdateWaitsForAHeaderWhoseLinesAreCompared$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring$|^TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput$|^TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone$|^TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest$|^TestAnAttemptKeepsThePermissionCheckInsideTheSave$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOIDCBrowserBindsLoginAndOrigin$|^TestOIDCBrowserNonceAndForwarding$|^TestOIDCBrowserRejectsASessionThatEndsWhileItIsChecked$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredDetailGuardComparesDaysAndMoments$|^TestTheDeclaredDetailGuardComparesFixedLengthText$|^TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheDetailGuardAndThePermissionCheckShareOneSave$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartConfirmsThePermissionInsideTheSave$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalHostStartServesADeclaredCreatePage$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$|^TestTheSaveConfirmsTheAuthorityInItsOwnTransaction$' \
             ./tools/reference-first-web-target | tee -a "$log"
-          # END generated: ci-selection run "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring$|^TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput$|^TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredDetailGuardComparesDaysAndMoments$|^TestTheDeclaredDetailGuardComparesFixedLengthText$|^TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheDetailGuardAndThePermissionCheckShareOneSave$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartConfirmsThePermissionInsideTheSave$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$|^TestTheSaveConfirmsTheAuthorityInItsOwnTransaction$"
+          # END generated: ci-selection run "^TestABlankInstructionChangedAfterTheGuardReadConflictsInTheSameUpdate$|^TestACapabilityInputAliasKeepsItsAttributeInTheScopeAndTheRouteIsRefused$|^TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart$|^TestADeclaredLineUpdateWaitsForAHeaderWhoseLinesAreCompared$|^TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether$|^TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring$|^TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput$|^TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone$|^TestAWriteScopeFieldWithoutCapabilityInputIsRemovedFromTheGeneratedRequest$|^TestAnAttemptKeepsThePermissionCheckInsideTheSave$|^TestGuardedShelfEmbeddedAfterGuardReadHook$|^TestGuardedShelfEmbeddedHostCheckAndKeys$|^TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget$|^TestGuardedShelfNormalHostRefusesAnUnmappedGuardRead$|^TestOIDCBrowserBindsLoginAndOrigin$|^TestOIDCBrowserNonceAndForwarding$|^TestOIDCBrowserRejectsASessionThatEndsWhileItIsChecked$|^TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute$|^TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute$|^TestScopeRaceBetweenScopeSelectAndUpdate$|^TestTheDeclaredDetailGuardComparesDaysAndMoments$|^TestTheDeclaredDetailGuardComparesFixedLengthText$|^TestTheDeclaredDetailGuardRefusesASaveWhoseDetailSetChangedSinceItWasShown$|^TestTheDeclaredTransitionGuardIsDecidedFromTheStoredRowAndBoundToTheSameUpdate$|^TestTheDeclaredTransitionGuardRefusesAnOperatorWithNoSelectedImplementation$|^TestTheDeclaredTransitionGuardRefusesAnUnfetchedRead$|^TestTheDeclaredTransitionUsesTheDeclaredSourceAndFixedTargetAgainstRealPG$|^TestTheDeclaredUpdatePassesTheConfirmedTargetToTheHostEffectEntry$|^TestTheDetailGuardAndThePermissionCheckShareOneSave$|^TestTheNormalHostAuthorizesAGeneratedUpdatePerTarget$|^TestTheNormalHostAuthorizesOneIntegerKeyInEverySpelling$|^TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank$|^TestTheNormalHostStartConfirmsThePermissionInsideTheSave$|^TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates$|^TestTheNormalHostStartServesADeclaredCreatePage$|^TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow$|^TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched$|^TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp$|^TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp$|^TestTheOrderLineScopeAndGuardShareTheSameAtomicUpdate$|^TestTheSaveConfirmsTheAuthorityInItsOwnTransaction$"
 
       - name: Studio入口の実PostgreSQL派生書込みを独立検証
         if: ${{ !cancelled() && steps.postgres_setup.outcome == 'success' }}
@@ -1240,15 +1250,22 @@ jobs:
             'TestACrossSourceAssignmentIsReadByTheEvaluator/order_1002'
             'TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn'
             'TestADayRuleDecidesRealPostgresRows'
+            'TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart'
+            'TestADeclaredLineUpdateWaitsForAHeaderWhoseLinesAreCompared'
             'TestADeclaredTransitionWithoutAStatusInputWritesStateAndMutableInputTogether'
             'TestADestructiveVersionFromAnEmptyDatabaseNeedsNoNaming'
             'TestADetailSaveAdvancesTheDeclaredVersions'
+            'TestADetailSaveKeepsAnImmutableValue'
             'TestADuplicatePersistenceMappingIsRefusedBeforeTheCoverageIsQualified'
             'TestADuplicateRelationStorageDeclarationIsRefusedBeforeTheCoverage'
             'TestADuplicateSQLRealizationIsRefusedAtLoad'
             'TestAGuardRefusalNeverOpensTheTransaction'
+            'TestAKnownEffectIsNeitherUnknownNorRejected'
             'TestALimitThatKeepsBothRowsStillReadsPartly'
             'TestALimitedQueryIsPartialAndKeepsFewerRows'
+            'TestALineMoveLocksItsTwoHeadersInKeyOrder'
+            'TestALineMovedWhileTheWriteWaitsLocksItsNewHeader'
+            'TestALineWriteLocksTheHeaderWhoseLinesAreCompared'
             'TestAMisboundDeclaredUpdateIsRefusedBeforeCLIGenerationAndHostWiring'
             'TestAMissingPersistenceMappingIsRefusedBeforeTheCoverageIsQualified'
             'TestAMissingSQLRealizationStopsTheReadAtExecution'
@@ -1265,6 +1282,7 @@ jobs:
             'TestANoOverlapRuleReportsAnUnknownGroupKey'
             'TestANoOverlapRuleReportsAnUnreadGroupKey'
             'TestANoOverlapRuleReportsAnUnreadPeriodEnd'
+            'TestAOneRowWriteLocksTheHeaderWhoseLinesAreCompared'
             'TestAPartialListReadShowsTypedKeyAndVersionWithoutClaimingCompleteCoverage'
             'TestAPartiallyBoundUpdateProjectsAndGeneratesTheUnboundInput'
             'TestAPeriodRuleWithGroupByComparesWithinOneGroup'
@@ -1281,6 +1299,7 @@ jobs:
             'TestAQueryThatComparesTooManyColumnsIsAPartialRead'
             'TestARecordLostAfterCommitLeavesTheRowConfirmedAndTheLookupUnknown'
             'TestAReferenceCalendarDayColumnDecidesRealPostgresRows'
+            'TestARefusedTakeoverStaysUnknown'
             'TestARequiredIfRuleIsDecidedFromRealPostgresRows'
             'TestARequiredIfRuleIsDecidedFromRealPostgresRows/a_discount_and_a_reason'
             'TestARequiredIfRuleIsDecidedFromRealPostgresRows/a_discount_and_no_reason'
@@ -1289,6 +1308,7 @@ jobs:
             'TestARequiredIfRuleIsUndecidedWhenTheRequiredAttributeWasNotRead'
             'TestARequiredIfRuleIsUndecidedWhenTheTriggerWasNotRead'
             'TestARequiredObserverFailureKeepsTheCommittedRow'
+            'TestAResumedLookupIsAuthorizedPerTargetFromTheKeyAlone'
             'TestARowScopedDateAbsentMappingDecidesRealPostgresRows'
             'TestARowScopedExistentialPresenceRuleDecidesRealPostgresRows'
             'TestARowScopedExistentialPresenceRuleDecidesRealPostgresRows/order_1041'
@@ -1307,6 +1327,7 @@ jobs:
             'TestARowScopedTypedAbsentMappingDecidesRealPostgresRows'
             'TestARowScopedTypedTextRuleDecidesRealPostgresRows'
             'TestASecondRelationStorageBlockIsRefusedAtLoad'
+            'TestASingleRowUpdateRefusesAnImmutableAttribute'
             'TestASingleRowWriteOwnsTheDeclaredVersion'
             'TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath'
             'TestAStorageEntryWithNoComponentsIsRefusedAtParse'
@@ -1336,6 +1357,7 @@ jobs:
             'TestAdoptionPlanFollowsAStagedChangeAndItsRollback'
             'TestAggregateOperationIDCannotBeReusedForChangedContent'
             'TestAggregateSaveCarriesIdentityAndSurvivesRetry'
+            'TestAnAttemptKeepsThePermissionCheckInsideTheSave'
             'TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres'
             'TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres/order_1050'
             'TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres/order_1051'
@@ -1359,6 +1381,7 @@ jobs:
             'TestAnOpenEndedPeriodRuleIsDecidedFromRealPostgresRows/an_open_period_starts_after_a_closed_one'
             'TestAnOpenEndedPeriodRuleIsDecidedFromRealPostgresRows/two_open_periods_overlap'
             'TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows'
+            'TestAnUnknownEffectIsNeverProvenUnwritten'
             'TestAnyExistentialDualsDecidePartialReadsFromPostgres'
             'TestAnyExistentialDualsDecidePartialReadsFromPostgres/order_1080'
             'TestAnyExistentialDualsDecidePartialReadsFromPostgres/order_1081'
@@ -1397,6 +1420,7 @@ jobs:
             'TestCollectionSaveIsOneTransaction'
             'TestCollectionSaveThroughTheGenericSaveUnitStore'
             'TestCommandVersionAndStatePreconditionsReachRealPostgres'
+            'TestCompareHistoryRejectsUnknownWithMatchingChecksum'
             'TestConnectionTargetSelectsBeforeReadingSecrets'
             'TestConnectionTargetSiblingInstances'
             'TestCrossDBConstraintClassificationAgrees'
@@ -1430,6 +1454,7 @@ jobs:
             'TestEnvironmentDateInputReadsRealPostgresRows/2026-04-01'
             'TestEnvironmentDateInputReadsRealPostgresRows/2026-05-01'
             'TestEnvironmentReportsWhetherTheDeclarationWasChecked'
+            'TestEverySpellingOfAReadValueKeepsAnOldValueOnRealPostgres'
             'TestExistentialPresenceRulesDecidePartialReadsFromPostgres'
             'TestExpectedStateAllowsTheSecondWriterAfterAReRead'
             'TestExpectedStateStopsTheSecondWriter'
@@ -1470,11 +1495,16 @@ jobs:
             'TestHandwrittenNotifyPartialFailureRollsBack'
             'TestHandwrittenNotifyWithIndependentRead'
             'TestHeaderOnlyUpdateComparesTheLinesThatWereShown'
+            'TestHistoryFilteredByRowSecurityIsUnestablishedOnRealPostgreSQL'
             'TestHistoryRecordsTheApplicationAndJudgesTheReRun'
+            'TestHistoryRowSecurityEnabledBeforeTheRowReadIsRefusedOnRealPostgreSQL'
+            'TestHistoryRowWithUnknownStateIsRefusedOnRealPostgreSQL'
             'TestHostWiredPostgresBrowseDrivesTheRunningWebSubmit'
             'TestIdentityLinkDeploymentServesProvisionAndResolveOverRealPostgres'
             'TestIndependentWarehouseDataFormThroughProductView'
+            'TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve'
             'TestLegacySchemaAdoptionPlanReportsEveryCoverageState'
+            'TestLifecycleInvokerMarksAFailureItCannotProveUnknown'
             'TestMayReplayRefusesDispatchedAndUnreadableAttempts'
             'TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres'
             'TestMigrationApplyRefusesAStalePlanAgainstRealPostgres'
@@ -1493,10 +1523,14 @@ jobs:
             'TestNumberSomeNegativeDecidesPartialReadsFromPostgres'
             'TestNumberSomeNegativeDecidesPartialReadsFromPostgres/order_1050'
             'TestNumberSomeNegativeDecidesPartialReadsFromPostgres/order_1051'
+            'TestOIDCBrowserBindsLoginAndOrigin'
+            'TestOIDCBrowserNonceAndForwarding'
+            'TestOIDCBrowserRejectsASessionThatEndsWhileItIsChecked'
             'TestObservedDecimalWidthMatchesTheDeclaredWidth'
             'TestOnDeletePolicyIsEnforcedByRealPostgres'
             'TestOnDeletePolicyRoundTripsThroughIntrospectionOnRealPostgres'
             'TestOneNormalHostAndOneGeneratedAppSelectTwoDeclaredOperationsByRoute'
+            'TestOnlyTheAdapterItselfProvesARefusal'
             'TestOperationsSharingOneCapabilityReachTheirOwnDeclaredRoute'
             'TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL'
             'TestOrderSubmitSchemaReadinessAgainstRealPostgres'
@@ -1585,6 +1619,7 @@ jobs:
             'TestRealPostgresReferenceSalesCoreConverges'
             'TestRealPostgresStaleConstraintRenamePlanIsRefused'
             'TestRealPostgresUniqueAndForeignKeyConverge'
+            'TestReferenceRefusalsAreBusinessRejections'
             'TestReferenceRuntimePreservesShippedOn'
             'TestRelationOwnedParentKeyGetsCompleteCoverage'
             'TestRepeatableReadReaderSeesTheSnapshotConsistentPast'
@@ -1623,6 +1658,7 @@ jobs:
             'TestShownDigestLeftOutIsNotRefusedByTheSaveUnit'
             'TestShownEmptySet'
             'TestShownLineValuesByType'
+            'TestShownLinesAndATEILineUpdateInProgress'
             'TestShownLinesAndAWriterThatLeavesTheHeaderAlone'
             'TestShownLinesAndAnAttachUnderAForeignKey'
             'TestShownLinesAndDigestMustComeFromOneSnapshot'
@@ -1698,11 +1734,17 @@ jobs:
             'TestTheNormalHostCancelsWhenTheStoredInstructionIsBlank'
             'TestTheNormalHostStartConfirmsThePermissionInsideTheSave'
             'TestTheNormalHostStartPassesTheEmbeddingCheckToPerTargetUpdates'
+            'TestTheNormalHostStartServesADeclaredCreatePage'
+            'TestTheNormalHostStartServesADeclaredCreatePage/from_a_generated_application'
+            'TestTheNormalHostStartServesADeclaredCreatePage/in_a_browser'
+            'TestTheNormalHostStartServesADeclaredCreatePage/the_published_request_is_what_the_Host_takes'
             'TestTheNormalReferenceHostCommandEvaluatesTheDeclaredTransitionGuardFromTheStoredRow'
             'TestTheNormalReferenceHostCommandRefusesAGuardWhoseStoredReadWasNotFetched'
             'TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGeneratedApp'
             'TestTheNormalReferenceHostCommandServesTheDeclaredUpdateFromACLIGeneratedApp'
             'TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp'
+            'TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp/a_refusal_says_why_and_writes_nothing'
+            'TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp/the_published_request_is_what_the_Host_takes'
             'TestTheObservedDeleteActionIsComparedAndChangedByARealPlan'
             'TestTheObservedUpdateActionIsReportedAsUndeclared'
             'TestTheObservedUpdateCascadeIsEnforced'
@@ -1710,6 +1752,7 @@ jobs:
             'TestThePlanFileRoundTripsThroughJSON'
             'TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText'
             'TestThePostgresExecutorAddressesASingleKeyHoldingASlash'
+            'TestThePostgresExecutorStoresTruthsAndEmptyOmittableValues'
             'TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths'
             'TestTheReceiptIdentityNamesTheWholeTarget'
             'TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm'
@@ -1757,39 +1800,46 @@ jobs:
           )
           # END generated: ci-selection required
           for name in "${required[@]}"; do
-            grep -Eq -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
+            # A subtest name may hold "." and other ERE characters; match it literally.
+            pattern="$(printf '%s' "$name" | sed 's/[][\.^$*+?(){}|]/\\&/g')"
+            grep -Eq -- "^[[:space:]]*--- PASS: ${pattern} \(" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
           done
-          # Before/after x three orders. Chrome must actually receive the DOM;
-          # simply installing a browser or skipping the optional test is not PASS.
-          browser_count="$(grep -Fc 'actual Chrome DOM verified for order' "$log" || true)"
-          test "$browser_count" -eq 6 || {
-            echo "Chrome DOM receipts: $browser_count; expected six" >&2
-            exit 1
+          # Chrome must actually receive the DOM; installing a browser or
+          # skipping the optional test is not PASS. Every expected receipt must
+          # appear exactly once, and no other receipt of the same kind: a count
+          # alone accepts a repeated case that hides a missing one.
+          receipts() {
+            local kind="$1" found wanted
+            shift
+            found="$( (grep -aF -- "$kind" "$log" || true) | sed "s/^.*${kind}/${kind}/" | sed 's/[[:space:]]*$//' | LC_ALL=C sort)"
+            wanted="$(printf '%s\n' "$@" | LC_ALL=C sort)"
+            test "$found" = "$wanted" || {
+              printf 'receipts for "%s" differ.\nexpected:\n%s\nfound:\n%s\n' "$kind" "$wanted" "$found" >&2
+              exit 1
+            }
           }
-          # The first Web Target must reach Chrome through HTTP; the CLI's
-          # static HTML Chrome test and the HTTP body assertion are separate.
-          guide_count="$(grep -Fc 'first-change guide steps 0-5 verified end to end' "$log" || true)"
-          test "$guide_count" -eq 1 || {
-            echo "first-change guide end-to-end receipt: $guide_count; expected one" >&2
-            exit 1
-          }
+          # Before/after x three orders.
+          dom='actual Chrome DOM verified for order'
+          dom_test=TestDestinationOrderChangeReadViaCLIFromPostgres
+          receipts "$dom" \
+            "$dom 1001 ($dom_test/before/1001)" "$dom 1002 ($dom_test/before/1002)" "$dom 1003 ($dom_test/before/1003)" \
+            "$dom 1001 ($dom_test/after/1001)" "$dom 1002 ($dom_test/after/1002)" "$dom 1003 ($dom_test/after/1003)"
           # Two orders from the shipped binary and two from the documented
           # go run: all four must originate at the *real* visible Web form.
-          shipped_form_count="$(grep -Fc 'actual shipped form Chrome submission verified for order' "$log" || true)"
-          test "$shipped_form_count" -eq 4 || {
-            echo "shipped form Chrome receipts: $shipped_form_count; expected four" >&2
-            exit 1
-          }
-          rule_change_chrome_count="$(grep -Fc 'actual rule-change Chrome DOM verified for order 1001' "$log" || true)"
-          test "$rule_change_chrome_count" -eq 2 || {
-            echo "rule-change Chrome DOM receipts: $rule_change_chrome_count; expected two (before and after)" >&2
-            exit 1
-          }
-          first_web_chrome_count="$(grep -Fc 'actual first Web HTTP Chrome DOM verified for order 1001' "$log" || true)"
-          test "$first_web_chrome_count" -eq 1 || {
-            echo "first Web real PostgreSQL HTTP Chrome DOM receipt is missing" >&2
-            exit 1
-          }
+          form='actual shipped form Chrome submission verified for order'
+          form_test=TestFirstChangeGuideRunsEndToEnd
+          receipts "$form" \
+            "$form 1001 ($form_test/selected-order-1001)" "$form 1002 ($form_test/selected-order-1002)" \
+            "$form 1001 ($form_test/documented-step-5-go-run/published-go-run-order-1001)" \
+            "$form 1002 ($form_test/documented-step-5-go-run/published-go-run-order-1002)"
+          rule='actual rule-change Chrome DOM verified for order'
+          receipts "$rule" "$rule 1001 (stage before)" "$rule 1001 (stage after)"
+          # The single receipts are sets of one: a count over a substring would
+          # also accept "order 10010", or a second case beside this one.
+          receipts 'first-change guide steps 0-5 verified end to end' \
+            "first-change guide steps 0-5 verified end to end against real PostgreSQL and Chrome: steps 0-4 literal shell; step 5 documented go run and shipped Web binary (both selected orders through the shipped form's visible inputs and Submit button)"
+          web='actual first Web HTTP Chrome DOM verified for order'
+          receipts "$web" "$web 1001"
 
       - name: 検証後の変更を検出
         if: always()
