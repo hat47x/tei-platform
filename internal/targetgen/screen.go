@@ -936,12 +936,12 @@ func (screenData) RecoverySources() map[string]string {
 	b.WriteString("\tfor _, parameter := range readerInputs {\n")
 	b.WriteString("\t\tvalue := \"\"\n")
 	if readerHasInputInitials(reader) {
-		// Only an absent URL parameter gets the settings-derived value. An
-		// explicit empty or non-empty parameter is already in values and is
-		// kept as submitted; the default never overwrites an explicit input.
+		// Only the unsearched page gets the settings-derived value. A search
+		// that leaves out an optional input reads with no condition, so the
+		// form must not show one. A submitted value is kept, also when empty.
 		b.WriteString("\t\tif given, ok := values[parameter]; ok {\n")
 		b.WriteString("\t\t\tvalue = fmt.Sprint(given)\n")
-		b.WriteString("\t\t} else if initial, ok := readerInitialValues[parameter]; ok {\n")
+		b.WriteString("\t\t} else if initial, ok := readerInitialValues[parameter]; ok && len(r.URL.Query()) == 0 {\n")
 		b.WriteString("\t\t\tvalue = initial\n")
 		b.WriteString("\t\t}\n")
 	} else {
