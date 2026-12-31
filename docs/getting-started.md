@@ -246,7 +246,7 @@ go run ./cmd/tei model locate -workspace reference/workspace -subject-kind seman
 go run ./cmd/tei model overview -workspace reference/workspace
 ```
 
-`sectionScope.notCoveredKinds` にある種類は、この一覧に区画がありません。`sectionScope.readableWithoutSection` にも載る種類は、区画がなくても `inspect` で個別に読めます。参照Workspaceのマイグレーションには宣言のIDを、DBリリースにはDBのIDを、ソリューションリリースにはソリューションのIDを渡します。リリースの応答にはそのIDの各版が含まれます。IDに版番号やDB名を連結して指定しません。
+`sectionScope.notCoveredKinds` にある種類は、この一覧に区画がありません。`sectionScope.readableWithoutSection` にも載る種類は、区画がなくても `inspect` で個別に読めます。参照Workspaceのマイグレーションには宣言のIDを、DBリリースにはDBのIDを、ソリューションリリースにはソリューションのIDを渡します。リリースの応答にはそのIDの各版が含まれます。IDに版番号を連結して指定しません。マイグレーションは `DBのID/マイグレーションのID` でも指定でき、同じIDが複数のDBにある場合はこの形でないと読めません。
 
 ```bash
 go run ./cmd/tei inspect -workspace reference/workspace -subject-kind migration -subject-id 20260826_001
