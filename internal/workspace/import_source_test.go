@@ -65,6 +65,30 @@ func TestLocateImportedSourceUsesProviderScopeAndCurrentFingerprint(t *testing.T
 	}
 }
 
+func TestLocateImportedSourceFindsTheDefinitionOfARuleADecisionTableNames(t *testing.T) {
+	base := t.TempDir()
+	consumer := filepath.Join(base, "consumer")
+	example := os.DirFS(filepath.Join("..", "..", "examples", "regulation-governance"))
+	if err := os.CopyFS(filepath.Join(base, "provider"), example); err != nil {
+		t.Fatal(err)
+	}
+	writeExternalFixture(t, filepath.Join(consumer, "tei.workspace.yaml"),
+		"workspace: consumer\nformatVersion: 1\nsources:\n  - semantic\nimports:\n  - alias: governance\n    path: ../provider\n    namespace: governance\n")
+	writeExternalFixture(t, filepath.Join(consumer, "semantic", "watch.tei"), "namespace monitoring\n")
+	loaded, err := workspace.Load(consumer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := sourceindex.Subject{Kind: "semantic-validation", ID: "governance.exception.approved_on_is_stated"}
+	got, err := workspace.LocateImportedSource(consumer, loaded, "governance", rule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Reference.Role != sourceindex.RoleDefinition || got.Artifact.Path != "semantic/governance/governance-rules.tei.md" {
+		t.Fatalf("origin %+v, want the definition", got)
+	}
+}
+
 func TestLocateImportedSourceRejectsStaleOrForeignTargets(t *testing.T) {
 	t.Run("semantic-change", func(t *testing.T) {
 		consumer, provider := externalPair(t)

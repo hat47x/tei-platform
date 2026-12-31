@@ -206,6 +206,9 @@ func (s exampleSource) readCellDate(row int, attribute core.CanonicalID) (valida
 	if cell.Text == "" {
 		return validationeval.DateReading{State: validationeval.ValueNull}, nil
 	}
+	if semantic.IsOperatorCaseNotFetchedWord(cell.Text) {
+		return validationeval.DateReading{State: validationeval.ValueNotFetched}, nil
+	}
 	date, err := semantic.ParseCalendarDate(cell.Text)
 	if err != nil {
 		return validationeval.DateReading{}, err
@@ -273,6 +276,8 @@ func (s exampleSource) ReadRelationPeriods(relation, start, end, group core.Cano
 				period.Group = validationeval.KeyReading{State: validationeval.ValueNotFetched}
 			case row[groupColumn].Text == "":
 				period.Group = validationeval.KeyReading{State: validationeval.ValueNull}
+			case semantic.IsOperatorCaseNotFetchedWord(row[groupColumn].Text):
+				period.Group = validationeval.KeyReading{State: validationeval.ValueNotFetched}
 			default:
 				key, err := exampleKey(s.example.Items[groupColumn], row[groupColumn].Text)
 				if err != nil {
@@ -413,6 +418,8 @@ func (s exampleSource) ReadRelationKeys(relation, attribute core.CanonicalID) (v
 			reading.Keys = append(reading.Keys, validationeval.KeyReading{State: validationeval.ValueNotFetched})
 		case row[column].Text == "":
 			reading.Keys = append(reading.Keys, validationeval.KeyReading{State: validationeval.ValueNull})
+		case semantic.IsOperatorCaseNotFetchedWord(row[column].Text):
+			reading.Keys = append(reading.Keys, validationeval.KeyReading{State: validationeval.ValueNotFetched})
 		default:
 			key, err := exampleKey(s.example.Items[column], row[column].Text)
 			if err != nil {
