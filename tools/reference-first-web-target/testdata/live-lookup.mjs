@@ -58,7 +58,7 @@ try {
   // The answer for N-1 is held back until the test lets it go.
   // So is the answer of the page's second, independent reference (weight -> due).
   await run(`(()=>{const real=window.fetch; const hold=(u,o,name)=>new Promise(r=>{window[name]=()=>r(real(u,o))}); window.fetch=(u,o)=>String(u).includes('note_code=N-1') ? hold(u,o,'release') : String(u).includes('weight_template') ? hold(u,o,'releaseWeight') : real(u,o);})()`);
-  const due = "document.querySelector('[name=\\"sales.shelf_note.due\\"]')";
+  const due = "document.querySelector('[name=\"sales.shelf_note.due\"]')";
   const state = "document.querySelector('#create-answer')?.dataset.state";
   await pick("N-1"); await click(); await until("document.querySelector('#create-answer')?.dataset.state === 'not-saved'", "the current question holds the save back");
   await pick("N-2"); await until(`${memo}.value === 'second'`, "proposal on a fresh page");
