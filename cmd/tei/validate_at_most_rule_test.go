@@ -104,3 +104,38 @@ func TestValidateAcceptsTheDeclarationWithoutExamples(t *testing.T) {
 		t.Fatalf("code=%d report=%+v", code, report)
 	}
 }
+
+// Among the attributes of its record, a rule may name one of the input's type.
+// The model has no unit or currency, so money and a plain decimal are both
+// numbers, while a day is not. An authoring form that offered fewer
+// attributes than this would be guessing a unit (#5847).
+func TestValidateNarrowsARuleInputByTypeAndNotByUnit(t *testing.T) {
+	for _, c := range []struct {
+		amount string
+		code   string
+	}{
+		{amount: "std.money"},
+		{amount: "std.date", code: "SEMANTIC_VALIDATION_OPERATOR_REQUIRES_NUMERIC_ATTRIBUTE"},
+	} {
+		t.Run(c.amount, func(t *testing.T) {
+			root := atMostWorkspace(t, "")
+			data := strings.Replace(atMostData, "amount type std.decimal", "amount type "+c.amount, 1)
+			if data == atMostData {
+				t.Fatal("the fixture no longer declares the amount this test changes")
+			}
+			if err := os.WriteFile(filepath.Join(root, "semantic/organization/organization.tei"), []byte(data), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			code, report := runRuleExampleValidate(t, root)
+			if c.code == "" {
+				if code != 0 || !report.OK || len(report.Diagnostics) != 0 {
+					t.Fatalf("code=%d report=%+v", code, report)
+				}
+				return
+			}
+			if code != 1 || len(report.Diagnostics) != 1 || string(report.Diagnostics[0].Diagnostic.Code) != c.code {
+				t.Fatalf("code=%d report=%+v", code, report)
+			}
+		})
+	}
+}
