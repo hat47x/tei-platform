@@ -312,6 +312,33 @@ func TestLookupOutputs(t *testing.T) {
 				}
 			}, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_DUPLICATE"},
 		"the key itself": {outputs: []application.InteractionLookupOutput{{SourceAttribute: "customer.customer.customer_id", Item: "sales.order.customer_id"}}, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_IS_SELECTION"},
+		"another lookup's key": {outputs: []application.InteractionLookupOutput{name},
+			change: func(w *ir.World) {
+				// A second lookup selects through (customer_code, ship_name); only customer_code is its item.
+				relations := &w.Semantics[0].Data[0].Relations
+				second := (*relations)[0]
+				second.ID = "sales.order.second"
+				second.Keys = []semantic.RelationKey{
+					{SourceAttribute: "sales.order.customer_code", TargetAttribute: "customer.customer.customer_code"},
+					{SourceAttribute: name.Item, TargetAttribute: "customer.customer.name"},
+				}
+				*relations = append(*relations, second)
+				for i := range w.Applications[0].Patterns {
+					if p := w.Applications[0].Patterns[i]; p.Kind == application.PatternReference && p.Relation == (*relations)[0].ID {
+						p.ID, p.Relation = "order_entry.second_reference", second.ID
+						w.Applications[0].Patterns = append(w.Applications[0].Patterns, p)
+						break
+					}
+				}
+				for i := range w.Applications[0].Patterns {
+					if p := &w.Applications[0].Patterns[i]; p.ID == "order_entry.order_record" {
+						p.Interaction.Items = append(p.Interaction.Items, application.InteractionItem{
+							Attribute: "sales.order.customer_code",
+							Lookup:    &application.InteractionLookup{Pattern: "order_entry.second_reference", TargetAttribute: "customer.customer.customer_code"},
+						})
+					}
+				}
+			}, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_IS_SELECTION"},
 		"keyless relation": {outputs: []application.InteractionLookupOutput{name},
 			change: func(w *ir.World) { w.Semantics[0].Data[0].Relations[0].Keys = nil }, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_KEYLESS"},
 	} {
