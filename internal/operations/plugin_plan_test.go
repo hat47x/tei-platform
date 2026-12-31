@@ -3,6 +3,7 @@ package operations
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"tei/internal/core"
@@ -586,9 +587,12 @@ func TestPluginPlanTargetLockIsIgnoredOutsideUpdate(t *testing.T) {
 func TestPluginPlanMultipleProvidersConflict(t *testing.T) {
 	one := plugin.Definition{ID: pcid(t, "one"), Version: "1.0.0", Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin}, Provides: []plugin.Capability{pdbProvider(t, "database.x", environment.ProviderPostgres)}}
 	two := plugin.Definition{ID: pcid(t, "two"), Version: "1.0.0", Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin}, Provides: []plugin.Capability{pdbProvider(t, "database.x", environment.ProviderPostgres)}}
-	env := penv(t, "development", "one", "two")
+	// A plugin that requires the capability makes the resolver refuse this
+	// selection. The plan still has to name the two providers.
+	user := plugin.Definition{ID: pcid(t, "user"), Version: "1.0.0", Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin}, RequiresCapabilities: []plugin.CapabilityRequirement{{Kind: plugin.CapabilityDatabaseProvider, ID: pcid(t, "database.x")}}}
+	env := penv(t, "development", "one", "two", "user")
 	plan, err := PluginPlan(PluginPlanInput{
-		Plugins:      []plugin.Definition{one, two},
+		Plugins:      []plugin.Definition{one, two, user},
 		Environments: []environment.Environment{env},
 		Environment:  pcid(t, "development"),
 		Action:       PlanActionDisable,
@@ -605,6 +609,49 @@ func TestPluginPlanMultipleProvidersConflict(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("want a multiple-providers conflict, got %+v", plan.Conflicts)
+	}
+}
+
+// The provider of a required capability cannot be stopped alone, and enabling it
+// is the way out of a selection that lacks it.
+func TestPluginPlanFollowsRequiredCapabilities(t *testing.T) {
+	provider := plugin.Definition{ID: pcid(t, "provider"), Version: "1.0.0", Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin}, Provides: []plugin.Capability{pdbProvider(t, "database.x", environment.ProviderPostgres)}}
+	user := plugin.Definition{ID: pcid(t, "user"), Version: "1.0.0", Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin}, RequiresCapabilities: []plugin.CapabilityRequirement{{Kind: plugin.CapabilityDatabaseProvider, ID: pcid(t, "database.x")}}}
+	other := plugin.Definition{ID: pcid(t, "other"), Version: "1.0.0", Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin}}
+	plan := func(action string, target plugin.Definition, selected ...string) Plan {
+		t.Helper()
+		got, err := PluginPlan(PluginPlanInput{
+			Plugins:      []plugin.Definition{provider, user, other},
+			Environments: []environment.Environment{penv(t, "development", selected...)},
+			Environment:  pcid(t, "development"), Action: action, Plugin: target.ID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	stop := plan(PlanActionDisable, provider, "user", "provider")
+	if strings.Join(stop.Candidates, ",") != "provider,user" || !stop.ConfirmationRequired {
+		t.Fatalf("stopping the only provider: %+v", stop)
+	}
+	// Another unmet need refuses the selection, not this relation.
+	user.RequiresCapabilities = append(user.RequiresCapabilities, plugin.CapabilityRequirement{Kind: plugin.CapabilityDatabaseProvider, ID: pcid(t, "database.y")})
+	stop = plan(PlanActionDisable, provider, "user", "provider")
+	if strings.Join(stop.Candidates, ",") != "provider,user" {
+		t.Fatalf("stopping a provider in a refused selection: %+v", stop)
+	}
+	user.RequiresCapabilities = user.RequiresCapabilities[:1]
+	add := plan(PlanActionEnable, provider, "user")
+	if len(add.Reasons) != 0 || strings.Join(add.Candidates, ",") != "provider" || strings.Join(add.Unchanged, ",") != "user" ||
+		len(add.OptionalFeaturesGained) != 1 {
+		t.Fatalf("enabling the missing provider: %+v", add)
+	}
+	if got := plan(PlanActionEnable, other, "user"); len(got.Reasons) == 0 || len(got.Candidates) != 0 {
+		t.Fatalf("enabling a plugin that does not meet the need: %+v", got)
+	}
+	if got := plan(PlanActionEnable, user, "user"); len(got.Reasons) == 0 || len(got.Unchanged) != 0 {
+		t.Fatalf("a refused selection must not look like a no-op: %+v", got)
 	}
 }
 

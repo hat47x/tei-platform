@@ -983,5 +983,6 @@ func assertDestinationChromeDOMFromPostgres(
 			t.Fatalf("order %s: Chrome lost undecided reason for %s", orderID, rule)
 		}
 	}
-	t.Logf("actual Chrome DOM verified for order %s", orderID)
+	// The workflow counts each stage and order once, so the receipt names both.
+	t.Logf("actual Chrome DOM verified for order %s (%s)", orderID, t.Name())
 }

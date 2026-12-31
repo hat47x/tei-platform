@@ -378,7 +378,8 @@ func SearchInSources(catalog ModelCatalog, index sourceindex.Index, sources map[
 	}
 	byArtifact := map[string][]sourceindex.Reference{}
 	for _, ref := range index.References {
-		if !subjects[ref.Subject] {
+		// A usage names a subject declared elsewhere, so it owns no line.
+		if ref.Role == sourceindex.RoleUsage || !subjects[ref.Subject] {
 			continue
 		}
 		byArtifact[ref.ArtifactPath] = append(byArtifact[ref.ArtifactPath], ref)
