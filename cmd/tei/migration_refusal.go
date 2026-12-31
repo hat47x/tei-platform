@@ -10,14 +10,18 @@ import (
 	"tei/internal/workspace"
 )
 
-// declaredMigrationIDs returns the migration version IDs the Workspace declares,
-// sorted. A caller that mistyped `-version` cannot recover from "declares no
-// migration" alone: the ID is not derivable from what it typed.
+// declaredMigrationIDs returns the names -version accepts, sorted: the
+// migration ID, or "database/ID" for an ID more than one database declares. A
+// caller that mistyped `-version` cannot recover from "declares no migration"
+// alone: the ID is not derivable from what it typed.
 func declaredMigrationIDs(loaded workspace.Result) []string {
 	ids := make([]string, 0, len(loaded.World.Migrations))
 	seen := map[string]bool{}
 	for _, definition := range loaded.World.Migrations {
 		id := definition.ID
+		if len(declaredMigrations(loaded, id)) > 1 {
+			id = string(definition.Database) + "/" + id
+		}
 		if id == "" || seen[id] {
 			continue
 		}

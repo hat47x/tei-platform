@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/validation"
 	"tei/internal/workspace"
 )
 
@@ -43,5 +44,17 @@ func TestMigrationVersionDeclaredByTwoDatabasesIsNotPicked(t *testing.T) {
 	}
 	if _, ok := declaredMigration(loaded, "unknown/20260826_001"); ok {
 		t.Fatal("unknown database resolved")
+	}
+	suggested := noDeclaredMigrationMessage(loaded, "20990101_001")
+	if !strings.HasSuffix(suggested, "declared migrations: master_data/20260826_001, sales_core/20260826_001") {
+		t.Fatal(suggested)
+	}
+	loaded.World.Migrations[0].ID = "sales_core/20260826_001"
+	refused := false
+	for _, diagnostic := range validation.Validate(loaded.World) {
+		refused = refused || diagnostic.Code == "MIGRATION_ID_HAS_SLASH"
+	}
+	if !refused {
+		t.Fatal("an ID with a slash was accepted")
 	}
 }
