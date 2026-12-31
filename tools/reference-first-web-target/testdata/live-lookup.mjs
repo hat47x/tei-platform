@@ -35,15 +35,18 @@ try {
   const code = "document.querySelector('[name=\"sales.shelf_note.note_code\"]')";
   const memo = "document.querySelector('[name=\"sales.shelf_note.memo\"]')";
   const pick = v => run(`(()=>{const e=${code}; e.value=${JSON.stringify(v)}; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  const note = "document.querySelector('span.lookup[data-for=\"sales.shelf_note.memo\"]')";
   const click = () => run("document.querySelector('button[data-capability]').click()");
   const saved = "document.querySelector('#create-answer')?.dataset.state === 'saved'";
 
   await open();
   await pick("N-1"); await until(`${memo}.value === 'from template'`, "proposal from the database");
+  await until(`!!${note}`, "the proposal is noted");
   await pick("N-2"); await until(`${memo}.value === 'second'`, "re-picked key replaces the proposal");
   await pick("Z-9"); await until(`${memo}.value === 'as usual'`, "no row returns the initial value");
   await run(`(()=>{const e=${memo}; e.value='typed'; e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await pick("N-1"); await sleep(1500); await until(`${memo}.value === 'typed'`, "typed value is kept");
+  await until(`!${note}`, "no proposal note on a typed value");
   await click(); await until(saved, "saved");
   await until(`${memo}.disabled && ${code}.disabled`, "inputs locked after save");
 

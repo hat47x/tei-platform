@@ -200,7 +200,11 @@ func (reads referenceReads) serve(w http.ResponseWriter, r *http.Request, princi
 // only the answer to the last question is used.
 const declaredLookupScript = `
 const touched = new Set();
-form.addEventListener("input", event => touched.add(event.target.name));
+form.addEventListener("input", event => {
+  touched.add(event.target.name);
+  // The note says where a proposal came from, not where a typed value did.
+  event.target.parentNode.querySelector("span.lookup[data-for='" + event.target.name + "']")?.remove();
+});
 function fillLookup(lookup, keys, read, missing) {
   const items = new Map((read ? read.items : []).map(item => [item.item, item]));
   for (const target of form.elements) {
