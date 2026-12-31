@@ -85,7 +85,7 @@ func SuggestPublicationRemediation(comparison PublicationComparison, current Wor
 			DriftKind: drift.Kind,
 			Subject:   drift.Subject,
 			Kind:      PublicationRepublishSet,
-			Why:       "the published set and the current derivation differ; publishing the current set replaces the published directory with the declared artifacts",
+			Why:       "the published set and the current derivation differ; publishing the current set writes the declared artifacts and replaces or removes only unchanged files an earlier publication wrote; it is refused if a file under a name to be published was changed or was not written by a publication",
 			Caveats: []string{
 				"republishing replaces or removes files in the published directory; it does not update files a consumer already copied",
 				"a successful publish does not establish that a consumer serves the new set, that the new set is accepted meaning, or that the difference was an incident",

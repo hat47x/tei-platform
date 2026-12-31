@@ -47,7 +47,8 @@ const (
 	// present but its bytes differ from the current artifact content.
 	PublicationFileMoved PublicationDriftKind = "published-file-moved"
 	// PublicationFileUnexpected means the published directory contains a file
-	// the current derivation does not name. Republishing removes it, so it is a
+	// the current derivation does not name. Republishing removes it only if the last
+	// publication wrote it and it has not changed since; either way it is a
 	// difference in the published directory, not a declaration defect.
 	PublicationFileUnexpected PublicationDriftKind = "unexpected-published-file"
 )
@@ -400,7 +401,7 @@ func comparePublicationFiles(publishedDir string, artifacts []Artifact) ([]Publi
 		summary.Unexpected++
 		drifts = append(drifts, PublicationDrift{
 			Kind: PublicationFileUnexpected, Subject: name,
-			Reason: "the published directory contains this file and the current declaration does not name it; republishing removes it",
+			Reason: "the published directory contains this file and the current declaration does not name it; republishing removes it only if the last publication wrote it and it has not changed since",
 		})
 	}
 	return drifts, summary, nil

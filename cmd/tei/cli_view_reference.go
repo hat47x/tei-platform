@@ -70,6 +70,20 @@ type referenceRead struct {
 
 const referenceReadNote = "this answers the declared Contract Query for the given selection values; it is not a call made from a screen selection and does not establish the one-row guarantee of a generated program; application rules are not evaluated by this read"
 
+// viewReadFailureCode names a failed -environment read. A lookup that found no
+// row, or more than its declared one, is a negative answer about the subject
+// (exit 1); every other failure is a read that gave no answer (exit 2, #6961).
+func viewReadFailureCode(err error) string {
+	var violation driver.ContractQueryCardinalityError
+	if !errors.As(err, &violation) {
+		return "VIEW_EXECUTION_FAILED"
+	}
+	if violation.Rows == 0 {
+		return "SUBJECT_NOT_FOUND"
+	}
+	return "SUBJECT_AMBIGUOUS"
+}
+
 // readReferenceRows runs one reference Pattern's Contract Query through the
 // Environment binding, inside a server-enforced read-only transaction, with the
 // key correspondence the Pattern's Relation declares.
@@ -85,20 +99,6 @@ const referenceReadNote = "this answers the declared Contract Query for the give
 // declared cardinality; a violation is returned as an error, never narrowed to
 // the first row. The count does not show that the SQL used the key, so a key
 // the row carries is compared with the given one and a difference is refused.
-// viewReadFailureCode names a failed -environment read. A lookup that found no
-// row, or more than its declared one, is a negative answer about the subject
-// (exit 1); every other failure is a read that gave no answer (exit 2, #6961).
-func viewReadFailureCode(err error) string {
-	var violation driver.ContractQueryCardinalityError
-	if !errors.As(err, &violation) {
-		return "VIEW_EXECUTION_FAILED"
-	}
-	if violation.Rows == 0 {
-		return "SUBJECT_NOT_FOUND"
-	}
-	return "SUBJECT_AMBIGUOUS"
-}
-
 func readReferenceRows(world ir.World, appID, patternID, envID core.CanonicalID, inputs map[string]string) (referenceRead, error) {
 	resolver := driver.NewResolver(world)
 	resolution, err := resolver.ResolvePattern(appID, patternID)
