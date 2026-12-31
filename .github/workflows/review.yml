@@ -2,29 +2,20 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  state:
+  composed:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "998c50ca0e4611abbaf92b03ed0f3a489de13d44", fetch-depth: 0}
+        with: {ref: "e2726760f9cbefab2c6748c3cb1294379a90fba1", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          git show origin/review/02-7154-20261224:outcome/state.sh > /tmp/state.sh
-          bash /tmp/state.sh
-  inspect:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "2037898b3ce5471ab84edef6c089b53363351496", fetch-depth: 0}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
-      - shell: bash
-        run: |
+          git -c user.name=r -c user.email=r@invalid merge -q --no-edit 2037898b3ce5471ab84edef6c089b53363351496 5310c57d35b3aab2c00ab22a79ea3eb6e8448203 || { echo "count merge failed"; exit 1; }
+          go test -count=1 ./internal/operations ./internal/workspace >/tmp/t 2>&1; echo "count test exit=$?"; grep -E -- '--- FAIL|_test.go:[0-9]+:|^FAIL' /tmp/t | sed 's/^ */count f /' | head
+          echo "count gofmt [$(gofmt -l internal/operations)]"
           go build -o /tmp/tei ./cmd/tei || exit 1
-          git show origin/review/02-7154-20261224:outcome/ctl.py > /tmp/ctl.py
+          git show origin/review/02-7154-20261224:outcome/ctl2.py > /tmp/ctl.py
           python3 -I /tmp/ctl.py /tmp/tei "$PWD/reference/workspace"
