@@ -24,8 +24,8 @@ type pluginDependencyCouplingReport struct {
 // plugin id binds them to.
 //
 // It is read-only and proposes no declaration change: the declaration language
-// has one requirement form today, and this report only makes its consequence
-// visible.
+// has two requirement forms (by id and by capability), and this report only
+// makes the consequence of what the closure chose visible.
 func pluginDependencyCouplingJSON(out io.Writer, packagePath, workspacePath, worldPath string, extraArgs int) (int, error) {
 	if packagePath == "" {
 		return resultInvalidArgument(out, "plugin-dependency-coupling", "plugin-dependency-coupling requires -package")

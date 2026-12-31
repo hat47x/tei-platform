@@ -784,7 +784,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		// The medium renderers work from the neutral document the adapters
 		// derive from these same views, so a workbook or a PDF cannot hold a
 		// value the HTML/print surfaces do not. The refusal below names the
-		// medium, not the view: today the PDF writer carries only the standard
+		// medium, not the view: without -report-font the PDF writer carries only the standard
 		// faces, so Japanese text is refused rather than replaced.
 		//
 		// The render runs before report.OK is set. A successful envelope that

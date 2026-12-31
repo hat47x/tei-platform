@@ -50,9 +50,10 @@ type OperationContract struct {
 	Outputs              []ContractField            `json:"outputs,omitempty"`
 	BusinessKey          []ContractField            `json:"businessKey,omitempty"`
 	Rules                []ContractRule             `json:"rules,omitempty"`
-	// UpdateScope is what an update may change. The surface derives none today,
-	// so the field is present with derived=false instead of absent (an absent
-	// field would read like "everything may change"). A transition's fixed
+	// UpdateScope is what an update may change. It is derived from the
+	// required Contract's writes; when it cannot be derived, the field is present
+	// with derived=false instead of absent (an absent field would read like
+	// "everything may change"). A transition's fixed
 	// state remains in this scope because the operation writes it, and is also
 	// named in FixedInputs so the caller's request does not offer it.
 	// For an operation whose command Pattern declares input bindings, the
@@ -112,10 +113,9 @@ type DetailSetContract struct {
 	// A guard a caller cannot satisfy is not a guard, so the contract names the
 	// required input instead of leaving the reader to invent one.
 	DigestInput core.LocalName `json:"digestInput,omitempty"`
-	// Receipt says whether the operation carries an operation identity and a
-	// confirmed-result record. The surface derives neither, so it is false with a
-	// reason. The handwritten route measured both (cases 6 and 7); the derived
-	// operation is not yet wired to them.
+	// Receipt says whether the bound capability declares receipt required (an
+	// operation identity and a confirmed-result record). It is a requirement, not
+	// evidence that the binding records one; otherwise it is false with a reason.
 	Receipt       bool   `json:"receipt"`
 	ReceiptReason string `json:"receiptReason,omitempty"`
 }

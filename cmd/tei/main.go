@@ -3072,9 +3072,9 @@ func upsertState(states []release.StateSnapshot, state release.StateSnapshot) []
 // the printed SQL and the applied migration disagree (#2586).
 //
 // The types come from the physical realization policy, so they are spelled the
-// way introspection reports them (pg_catalog.int8). Precision and scale are not
-// part of a persistence mapping today, so the statements carry no numeric(p,s);
-// the definitions do not declare it and this must not guess it.
+// way introspection reports them (pg_catalog.int8). A decimal column carries a
+// precision and scale (numeric(p,s) on PostgreSQL) only when the persistence
+// mapping declares a width; this must not guess one.
 func desiredSchemaSQL(snap physical.SchemaSnapshot, provider environment.DatabaseProvider) ([]string, error) {
 	diff, err := migration.CompareApplicationSchema(snap, physical.SchemaSnapshot{Database: snap.Database}, provider)
 	if err != nil {
