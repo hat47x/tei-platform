@@ -901,21 +901,21 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestARefusedTakeoverStaysUnknown$|^TestOnlyTheAdapterItselfProvesARefusal$",
-      "tests": [
-        "TestARefusedTakeoverStaysUnknown",
-        "TestOnlyTheAdapterItselfProvesARefusal"
-      ],
-      "package": "internal/security/effectcommit/commandadapter"
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgres$|^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$",
       "tests": [
         "TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgres",
         "TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres"
       ],
       "package": "internal/studiohost"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestARefusedTakeoverStaysUnknown$|^TestOnlyTheAdapterItselfProvesARefusal$",
+      "tests": [
+        "TestARefusedTakeoverStaysUnknown",
+        "TestOnlyTheAdapterItselfProvesARefusal"
+      ],
+      "package": "internal/security/effectcommit/commandadapter"
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
