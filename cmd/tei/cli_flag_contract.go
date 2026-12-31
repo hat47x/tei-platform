@@ -148,8 +148,8 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 // a second occurrence would silently replace the first, so it is refused
 // (#3675).
 var repeatableFlags = map[string]map[string]bool{
-	"plugin-trust-directory": {"entry": true},
-	"plugin-revocation-list": {"revoked-key": true},
+	"plugin-trust-directory":                 {"entry": true},
+	"plugin-revocation-list":                 {"revoked-key": true},
 	"view":                                   {"input": true, "allow-capability": true},
 	"operation-dialogue-session":             {"dialogue-answer": true},
 	"validate":                               {},
