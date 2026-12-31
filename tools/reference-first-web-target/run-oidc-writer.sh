@@ -36,13 +36,13 @@ export TEI_OIDC_EDITOR_PASSWORD TEI_OIDC_VIEWER_PASSWORD TEI_OIDC_REDIRECT_URI
 image=$(docker build --quiet ./keycloak)
 unset TEI_OIDC_ADMIN_PORT TEI_WRITER_NODE TEI_PARTITION_NODE TEI_PARTITION_PEER TEI_PARTITION_TC TEI_LIVE_MERGE TEI_AUTHORITY_PORT TEI_PERSISTENT TEI_IDENTITY_FIXTURE
 unset TEI_STANDBY TEI_DIRECTORY TEI_WRITER_IDENTITY_DSN TEI_WRITER_DIRECTORY_DSN TEI_REPLAY_DSN
-unset TEI_ANCHOR_DB_VM TEI_ANCHOR_ARCHIVE TEI_RECEIPT_VM TEI_RECEIPT_DIR TEI_RECEIPT_FIXTURE TEI_ANCHOR_FIXTURE_DB TEI_NOTARY_VM TEI_NOTARY_ARCHIVE TEI_HISTORY_VM TEI_HISTORY_DIR TEI_HISTORY_FIXTURE TEI_NOTARY_FIXTURE TEI_VOLUME_VM TEI_VOLUME_FIXTURE TEI_VOLUME_DIR TEI_ISSUER_VM TEI_ISSUER_DIR TEI_ISSUER_FIXTURE TEI_CHANNEL_VM TEI_INDEPENDENT_VM TEI_GUARD_VM TEI_GUARD_ARCHIVE TEI_SURVIVOR_VM TEI_FENCE_DIR TEI_SURVIVOR_FIXTURE TEI_OUTBOARD_VM TEI_VAULT_FIXTURE TEI_FENCE_VM TEI_FENCE_FIXTURE TEI_ANCHOR_VM TEI_OUTSIDE_VM TEI_STANDBY_DIR TEI_WRITER_PROOF_DSN TEI_PROOF_FIXTURE TEI_TOTAL_VM TEI_MEMORY_DIR TEI_MEMORY_VM TEI_JOINT_VM TEI_PHYSICAL_VM TEI_DUAL_VM TEI_SILENT_VM TEI_VM TEI_PROMOTION TEI_ROLLBACK TEI_RESTORE TEI_EPOCH TEI_WRITER_WITNESS_DSN TEI_WRITER_PEER_DSN
+unset TEI_WATCHER_VM TEI_WATCHER_DIR TEI_WATCHER_FIXTURE TEI_LEDGER_FIXTURE TEI_ANCHOR_DB_VM TEI_ANCHOR_ARCHIVE TEI_RECEIPT_VM TEI_RECEIPT_DIR TEI_RECEIPT_FIXTURE TEI_ANCHOR_FIXTURE_DB TEI_NOTARY_VM TEI_NOTARY_ARCHIVE TEI_HISTORY_VM TEI_HISTORY_DIR TEI_HISTORY_FIXTURE TEI_NOTARY_FIXTURE TEI_VOLUME_VM TEI_VOLUME_FIXTURE TEI_VOLUME_DIR TEI_ISSUER_VM TEI_ISSUER_DIR TEI_ISSUER_FIXTURE TEI_CHANNEL_VM TEI_INDEPENDENT_VM TEI_GUARD_VM TEI_GUARD_ARCHIVE TEI_SURVIVOR_VM TEI_FENCE_DIR TEI_SURVIVOR_FIXTURE TEI_OUTBOARD_VM TEI_VAULT_FIXTURE TEI_FENCE_VM TEI_FENCE_FIXTURE TEI_ANCHOR_VM TEI_OUTSIDE_VM TEI_STANDBY_DIR TEI_WRITER_PROOF_DSN TEI_PROOF_FIXTURE TEI_TOTAL_VM TEI_MEMORY_DIR TEI_MEMORY_VM TEI_JOINT_VM TEI_PHYSICAL_VM TEI_DUAL_VM TEI_SILENT_VM TEI_VM TEI_PROMOTION TEI_ROLLBACK TEI_RESTORE TEI_EPOCH TEI_WRITER_WITNESS_DSN TEI_WRITER_PEER_DSN
 jdbc=jdbc:postgresql://identity-db:5432/identity
-receipt_vm= receipt_dir= anchor_db= anchor_archive= notary_archive= notary= history_vm= history_dir= volume_vm= volume_dir= issuer_vm= issuer_dir= archive= business= fence_dir= vault= fence= sink_dir= standby_dir= proof= memory_dir= witness= standby= directory= publish=()
+watcher_vm= watcher_dir= ledger_db= receipt_vm= receipt_dir= anchor_db= anchor_archive= notary_archive= notary= history_vm= history_dir= volume_vm= volume_dir= issuer_vm= issuer_dir= archive= business= fence_dir= vault= fence= sink_dir= standby_dir= proof= memory_dir= witness= standby= directory= publish=()
 network= db= cid= peer= authority=
 cleanup() {
     if [[ -n "${TEI_WRITER_NODE:-}${TEI_PARTITION_NODE:-}" ]]; then docker unpause "$cid" >/dev/null 2>&1 || true; fi
-    for id in "$receipt_vm" "$anchor_db" "$anchor_archive" "$history_vm" "$notary" "$notary_archive" "$volume_vm" "$issuer_vm" "$proof" "$business" "$archive" "$fence" "$vault" "$directory" "$witness" "$standby" "$authority" "$peer" "$cid" "$db"; do
+    for id in "$watcher_vm" "$ledger_db" "$receipt_vm" "$anchor_db" "$anchor_archive" "$history_vm" "$notary" "$notary_archive" "$volume_vm" "$issuer_vm" "$proof" "$business" "$archive" "$fence" "$vault" "$directory" "$witness" "$standby" "$authority" "$peer" "$cid" "$db"; do
         if [[ -n "$id" ]]; then docker rm -fv "$id" >/dev/null 2>&1 || true; fi
     done
     if [[ -n "$memory_dir" && -d "$memory_dir" && "$memory_dir" == /tmp/tei-witness.???????? ]]; then
@@ -50,6 +50,9 @@ cleanup() {
     fi
     if [[ -n "$standby_dir" && -d "$standby_dir" && "$standby_dir" == /tmp/tei-witness.???????? ]]; then
         rm -rf -- "$standby_dir"
+    fi
+    if [[ $watcher_dir == /tmp/tei-witness.???????? && -d $watcher_dir ]]; then
+        rm -rf -- "$watcher_dir"
     fi
     if [[ $receipt_dir == /tmp/tei-witness.???????? && -d $receipt_dir ]]; then
         rm -rf -- "$receipt_dir"
@@ -73,11 +76,15 @@ cleanup() {
     if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null; fi
 }
 trap cleanup EXIT
-if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm|--independent-vm|--channel-vm|--seal-vm|--issuer-vm|--volume-vm|--live-vm|--archive-vm|--history-vm|--notary-vm|--receipt-vm|--anchor-db-vm]" >&2; exit 2; fi
+if (( $# > 1 )); then echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm|--independent-vm|--channel-vm|--seal-vm|--issuer-vm|--volume-vm|--live-vm|--archive-vm|--history-vm|--notary-vm|--receipt-vm|--anchor-db-vm|--watcher-vm]" >&2; exit 2; fi
 case "${1:-}" in
     "") cid=$(docker create --rm -p 127.0.0.1::8080 "$image" \
             start-dev --cache=local --import-realm) ;;
-    --two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm|--independent-vm|--channel-vm|--seal-vm|--issuer-vm|--volume-vm|--live-vm|--archive-vm|--history-vm|--notary-vm|--receipt-vm|--anchor-db-vm)
+    --two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm|--independent-vm|--channel-vm|--seal-vm|--issuer-vm|--volume-vm|--live-vm|--archive-vm|--history-vm|--notary-vm|--receipt-vm|--anchor-db-vm|--watcher-vm)
+        if [[ "$1" == --watcher-vm ]]; then
+            export TEI_WATCHER_VM=1
+            set -- --anchor-db-vm
+        fi
         if [[ "$1" == --anchor-db-vm ]]; then
             export TEI_ANCHOR_DB_VM=1
             set -- --receipt-vm
@@ -295,7 +302,7 @@ PY
             authority=$(create_node management-fixture)
         fi
         unset POSTGRES_PASSWORD ;;
-    *) echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm|--independent-vm|--channel-vm|--seal-vm|--issuer-vm|--volume-vm|--live-vm|--archive-vm|--history-vm|--notary-vm|--receipt-vm|--anchor-db-vm]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--two-nodes|--in-flight|--partition|--live-merge|--persistent|--authority|--promotion|--rollback|--restore|--epoch|--vm|--silent-vm|--dual-vm|--physical-vm|--joint-vm|--memory-vm|--total-vm|--outside-vm|--anchor-vm|--fence-vm|--outboard-vm|--survivor-vm|--guard-vm|--independent-vm|--channel-vm|--seal-vm|--issuer-vm|--volume-vm|--live-vm|--archive-vm|--history-vm|--notary-vm|--receipt-vm|--anchor-db-vm|--watcher-vm]" >&2; exit 2 ;;
 esac
 # Stream a per-run realm into the disposable container. Never write credentials
 # to the checkout or pass them on the Docker command line.

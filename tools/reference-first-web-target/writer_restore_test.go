@@ -34,7 +34,7 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 	if db == "identity" {
 		key = "TEI_IDENTITY_FIXTURE"
 	}
-	if (db == "receipt" && os.Getenv("TEI_RECEIPT_VM") == "1") || (db == "history" && os.Getenv("TEI_HISTORY_VM") == "1") || (db == "volume" && os.Getenv("TEI_VOLUME_VM") == "1") || (db == "issuer" && os.Getenv("TEI_ISSUER_VM") == "1") || (db == "witness" && os.Getenv("TEI_MEMORY_VM") == "1") || (db == "fence" && os.Getenv("TEI_SURVIVOR_VM") == "1") {
+	if (db == "watcher" && os.Getenv("TEI_WATCHER_VM") == "1") || (db == "receipt" && os.Getenv("TEI_RECEIPT_VM") == "1") || (db == "history" && os.Getenv("TEI_HISTORY_VM") == "1") || (db == "volume" && os.Getenv("TEI_VOLUME_VM") == "1") || (db == "issuer" && os.Getenv("TEI_ISSUER_VM") == "1") || (db == "witness" && os.Getenv("TEI_MEMORY_VM") == "1") || (db == "fence" && os.Getenv("TEI_SURVIVOR_VM") == "1") {
 		dir := os.Getenv("TEI_MEMORY_DIR")
 		if db == "fence" {
 			dir = os.Getenv("TEI_FENCE_DIR")
@@ -44,6 +44,9 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 		}
 		if db == "volume" {
 			dir = os.Getenv("TEI_VOLUME_DIR")
+		}
+		if db == "watcher" {
+			dir = os.Getenv("TEI_WATCHER_DIR")
 		}
 		if db == "receipt" {
 			dir = os.Getenv("TEI_RECEIPT_DIR")
@@ -188,6 +191,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	guardSQL := func(q string) string { return fixtureSQL(t, "TEI_SURVIVOR_FIXTURE", "guard", q) }
 	channel := os.Getenv("TEI_CHANNEL_VM") == "1"
 	historyVM := os.Getenv("TEI_HISTORY_VM") == "1"
+	watcherVM := os.Getenv("TEI_WATCHER_VM") == "1"
+	watcherSQL := func(q string) string { return fixtureSQL(t, "TEI_WATCHER_FIXTURE", "issuer", q) }
+	var watcherBoot string
 	anchorDBVM := os.Getenv("TEI_ANCHOR_DB_VM") == "1"
 	anchorSQL := func(q string) string { return fixtureSQL(t, "TEI_ANCHOR_FIXTURE_DB", "issuer", q) }
 	receiptVM := os.Getenv("TEI_RECEIPT_VM") == "1"
@@ -211,6 +217,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 			archiveID = os.Getenv("TEI_ANCHOR_FIXTURE_DB")
 			if anchorDBVM {
 				archiveID = os.Getenv("TEI_ANCHOR_ARCHIVE")
+				if watcherVM {
+					archiveID = os.Getenv("TEI_LEDGER_FIXTURE")
+				}
 			}
 		}
 	}
@@ -222,9 +231,13 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		return string(b)
 	}
 	matches := func(cut, sum string) bool {
-		if receiptVM && !anchorDBVM {
+		if watcherVM || (receiptVM && !anchorDBVM) {
+			key := "TEI_ANCHOR_FIXTURE_DB"
+			if watcherVM {
+				key = "TEI_LEDGER_FIXTURE"
+			}
 			return latestRow != "" && latestDigest == sum &&
-				fixtureSQL(t, "TEI_ANCHOR_FIXTURE_DB", "issuer", "select cut_number,incarnation,row_to_json(c) from writer_checkpoint c") == cut+"|"+latestRow
+				fixtureSQL(t, key, "issuer", "select cut_number,incarnation,row_to_json(c) from writer_checkpoint c") == cut+"|"+latestRow
 		}
 		scope := guardSQL("select cut_scope(issuer) from writer_checkpoint")
 		cmd := exec.CommandContext(t.Context(), "docker", "exec", "-i", "-u", "postgres", archiveID, "/usr/local/bin/tei-retain", checkMode)
@@ -332,6 +345,20 @@ esac`, "sh", action, scope)
 						}
 					}
 					if anchorDBVM {
+						if watcherVM {
+							stamp := sampleLauncher(t, cut, true, "watcher")
+							if watcherBoot == "" {
+								watcherBoot = stamp
+							}
+							for _, other := range []string{receiptBoot, historyBoot, volumeBoot, issuerBoot, channelBoot} {
+								if strings.Split(stamp, "/")[0] == strings.Split(other, "/")[0] {
+									t.Fatal("anchor watcher guest is not distinct")
+								}
+							}
+							if stamp != watcherBoot || watcherSQL("select cut_number,incarnation from live_application_cut") != cut || watcherSQL(rawRow) != anchorSQL(rawRow) {
+								t.Fatal("anchor watcher process, socket or history did not follow image")
+							}
+						}
 						if anchorSQL(rawRow) != guardSQL(rawRow) || anchorSQL("select has_table_privilege('writer_reader','public.writer_checkpoint','SELECT')") != "f" {
 							t.Fatal("independent PGDATA or reader grants do not match restore phase")
 						}
@@ -474,6 +501,9 @@ esac`, "sh", action, scope)
 							restoreFixtureImage(t, false, "notary", "prior")
 							if anchorDBVM {
 								restoreFixtureImage(t, false, "anchor", "prior")
+								if watcherVM {
+									restoreFixtureImage(t, false, "watcher", "prior")
+								}
 							}
 						}
 					}
@@ -539,6 +569,9 @@ esac`, "sh", action, scope)
 							restoreFixtureImage(t, false, "notary", "latest")
 							if anchorDBVM {
 								restoreFixtureImage(t, false, "anchor", "latest")
+								if watcherVM {
+									restoreFixtureImage(t, false, "watcher", "latest")
+								}
 							}
 						}
 					}
@@ -617,6 +650,9 @@ esac`, "sh", action, scope)
 								restoreFixtureImage(t, true, "notary", "prior")
 								if anchorDBVM {
 									restoreFixtureImage(t, true, "anchor", "prior")
+									if watcherVM {
+										restoreFixtureImage(t, true, "watcher", "prior")
+									}
 								}
 							}
 						}
@@ -693,7 +729,16 @@ esac`, "sh", action, scope)
 																		receiptSQL("select cut_digest(c) from writer_checkpoint c") != old || old == digest {
 																		t.Fatal("expected agreement inside restore and independent successor outside")
 																	}
-																	if anchorDBVM {
+																	if watcherVM {
+																		if watcherSQL("select cut_digest(c) from writer_checkpoint c") != old ||
+																			anchorSQL("select count(*) from receipt_frontier r join writer_checkpoint c on row(r.*) is not distinct from row(c.*)") != "1" ||
+																			anchorSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||
+																			anchorSQL("select count(*) from live_application_cut") != "0" ||
+																			notarySQL("select count(*) from anchor_frontier") != "0" {
+																			t.Fatal("restored watcher and both checkpoints must agree locally, external successor must prevent publication")
+																		}
+																		t.Log("watcher: restored socket, memory and receipts accept old history, independent ledger alone differs")
+																	} else if anchorDBVM {
 																		if matches(beforeCheckpoint, old) || anchorSQL("select cut_digest(c) from writer_checkpoint c") != old ||
 																			anchorSQL("select count(*) from live_application_cut") != "0" ||
 																			notarySQL("select count(*) from anchor_frontier") != "0" ||
@@ -893,6 +938,14 @@ esac`, "sh", action, scope)
 				if notaryVM {
 					if anchorDBVM {
 						restoreFixtureImage(t, true, "anchor", "latest")
+						if watcherVM {
+							if anchorSQL(rawRow) != latestRow || anchorSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||
+								anchorSQL("select count(*) from live_application_cut") != "0" || guardSQL("select count(*) from live_application_cut") != "0" {
+								t.Fatal("published while anchor watcher stale")
+							}
+							t.Log("watcher: latest anchor and ledger agree, stale watcher refused")
+							restoreFixtureImage(t, true, "watcher", "latest")
+						}
 						if identity() != liveWriter || !matches(retained, digest) || anchorSQL(rawRow) != latestRow ||
 							anchorSQL("select cut_number,incarnation from live_application_cut") != retained ||
 							notarySQL("select count(*) from live_application_cut") != "0" || guardSQL("select count(*) from live_application_cut") != "0" {
@@ -1095,6 +1148,9 @@ func sampleLauncher(t *testing.T, cut string, appendVM bool, watch string) strin
 	}
 	if watch == "volume" {
 		dir = os.Getenv("TEI_VOLUME_DIR")
+	}
+	if watch == "watcher" {
+		dir = os.Getenv("TEI_WATCHER_DIR")
 	}
 	if watch == "receipt" {
 		dir = os.Getenv("TEI_RECEIPT_DIR")

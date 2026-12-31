@@ -178,7 +178,13 @@ SQL
             archive_mode=serve
             if [[ ${TEI_RECEIPT_VM:-} == 1 ]]; then
                 start_memory_witness receipt
-                if [[ ${TEI_ANCHOR_DB_VM:-} == 1 ]]; then
+                if [[ ${TEI_WATCHER_VM:-} == 1 ]]; then
+                    start_memory_witness watcher
+                    ledger_db=$(docker run --rm -d --network "$network" --network-alias writer-ledger \
+                        -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
+                    export TEI_LEDGER_FIXTURE="$ledger_db"
+                    start_checkpoint_relay anchor anchor_db
+                elif [[ ${TEI_ANCHOR_DB_VM:-} == 1 ]]; then
                     start_attested_checkpoint anchor anchor_db anchor_archive
                     export TEI_ANCHOR_ARCHIVE="$anchor_archive"
                 else
@@ -186,11 +192,7 @@ SQL
                         -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
                 fi
                 export TEI_ANCHOR_FIXTURE_DB="$anchor_db"
-                notary=$(docker run --rm -d --network "$network" --network-alias writer-notary \
-                    --label tei.physical=notary -e PGDATA=/var/lib/postgresql/data/live \
-                    -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine sh -ec '
-                        docker-entrypoint.sh postgres "$@" & wait $! || :
-                        exec tail -f /dev/null' sh -c "cluster_name=$(openssl rand -hex 16)")
+                start_checkpoint_relay notary notary
             elif [[ ${TEI_NOTARY_VM:-} == 1 ]]; then
                 start_attested_checkpoint notary notary notary_archive
                 export TEI_NOTARY_ARCHIVE="$notary_archive"
@@ -258,8 +260,9 @@ SQL
         fi
         if [[ ${TEI_ISSUER_VM:-} == 1 ]]; then
             local issue_role observe_role schema member role
-            local target target_db checkpoint_only
-            for role in issuer volume history notary receipt anchor; do
+            local target target_db checkpoint_only link
+            for role in issuer volume history notary receipt anchor watcher ledger; do
+                link=$role
                 checkpoint_only=0
                 target=$business
                 target_db=guard
@@ -283,6 +286,19 @@ SQL
                     docker exec "$notary" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer -c 'CREATE EXTENSION postgres_fdw'
                 fi
                 if [[ $role == anchor ]]; then member=$anchor_db; fi
+                if [[ $role == watcher || $role == ledger ]]; then
+                    [[ ${TEI_WATCHER_VM:-} == 1 ]] || continue
+                    target=$anchor_db
+                    target_db=issuer
+                    if [[ $role == watcher ]]; then
+                        member=$watcher_vm
+                        link=receipt
+                        docker exec "$target" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer -c 'CREATE EXTENSION postgres_fdw'
+                    else
+                        member=$ledger_db
+                        link=anchor
+                    fi
+                fi
                 issue_role=$(openssl rand -hex 24)
                 observe_role=$(openssl rand -hex 24)
                 for _ in {1..60}; do
@@ -293,7 +309,7 @@ SQL
 CREATE ROLE writer_reader LOGIN PASSWORD '$observe_role';
 CREATE ROLE cut_append LOGIN PASSWORD '$issue_role';
 SQL
-                if [[ $role == anchor && ${TEI_ANCHOR_DB_VM:-} != 1 ]] ||
+                if [[ $role == ledger || ( $role == anchor && ( ${TEI_ANCHOR_DB_VM:-} != 1 || ${TEI_WATCHER_VM:-} == 1 ) ) ]] ||
                    [[ $role == notary && ( ${TEI_NOTARY_VM:-} != 1 || ${TEI_RECEIPT_VM:-} == 1 ) ]]; then
                     checkpoint_only=1
                 fi
@@ -302,21 +318,24 @@ SQL
                     docker exec -i "$member" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <"testdata/writer-$schema.sql"
                 done
                 docker exec -i "$target" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d "$target_db" <<SQL
-CREATE SERVER ${role}_write FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'writer-$role', dbname 'issuer', connect_timeout '3');
-CREATE SERVER ${role}_read FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'writer-$role', dbname 'issuer', connect_timeout '3', keep_connections 'false');
-CREATE USER MAPPING FOR CURRENT_USER SERVER ${role}_write OPTIONS (user 'cut_append', password '$issue_role');
-CREATE USER MAPPING FOR CURRENT_USER SERVER ${role}_read OPTIONS (user 'writer_reader', password '$observe_role');
+CREATE SERVER ${link}_write FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'writer-$role', dbname 'issuer', connect_timeout '3');
+CREATE SERVER ${link}_read FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'writer-$role', dbname 'issuer', connect_timeout '3', keep_connections 'false');
+CREATE USER MAPPING FOR CURRENT_USER SERVER ${link}_write OPTIONS (user 'cut_append', password '$issue_role');
+CREATE USER MAPPING FOR CURRENT_USER SERVER ${link}_read OPTIONS (user 'writer_reader', password '$observe_role');
 SQL
                 case "$role" in
                     issuer|volume) docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <"testdata/writer-$role-link.sql" ;;
                     notary|anchor) [[ $checkpoint_only == 0 ]] || continue ;&
-                    history|receipt) docker exec -i "$member" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-history.sql ;;
+                    history|receipt|watcher) docker exec -i "$member" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-history.sql ;;
                 esac
             done
             if [[ ${TEI_HISTORY_VM:-} == 1 ]]; then
                 docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <testdata/writer-history-link.sql
                 if [[ ${TEI_NOTARY_VM:-} == 1 ]]; then
                     if [[ ${TEI_RECEIPT_VM:-} == 1 ]]; then
+                        if [[ ${TEI_WATCHER_VM:-} == 1 ]]; then
+                            docker exec -i "$anchor_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-receipt-link.sql
+                        fi
                         docker exec -i "$notary" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-receipt-link.sql
                         if [[ ${TEI_ANCHOR_DB_VM:-} == 1 ]]; then
                             docker exec "$notary" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer \
@@ -484,6 +503,18 @@ start_attested_checkpoint() {
         -e TEI_LIVE_RECEIPT=1 -e TEI_REMOTE_RECEIPT=1 \
         -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine sh -ec '
             test -S /channel/live.sock
+            docker-entrypoint.sh postgres "$@" & wait $! || :
+            exec tail -f /dev/null' sh -c "cluster_name=$(openssl rand -hex 16)")
+}
+
+
+# Local relay with restartable PGDATA. Its authorized read is the
+# intersection of a receipt VM, the next checkpoint and its own row.
+start_checkpoint_relay() {
+    local -n out_db=$2
+    out_db=$(docker run --rm -d --network "$network" --network-alias "writer-$1" \
+        --label "tei.physical=$1" -e PGDATA=/var/lib/postgresql/data/live \
+        -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine sh -ec '
             docker-entrypoint.sh postgres "$@" & wait $! || :
             exec tail -f /dev/null' sh -c "cluster_name=$(openssl rand -hex 16)")
 }
