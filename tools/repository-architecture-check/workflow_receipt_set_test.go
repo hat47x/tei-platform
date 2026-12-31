@@ -69,6 +69,11 @@ func TestWorkflowReceiptsAreMatchedAsExactSets(t *testing.T) {
 		{name: "other order", old: "order 1003 (TestDestinationOrderChangeReadViaCLIFromPostgres/after/1003)", new: "order 1004 (TestDestinationOrderChangeReadViaCLIFromPostgres/after/1004)"},
 		{name: "single receipt for a longer order number", old: "first Web HTTP Chrome DOM verified for order 1001", new: "first Web HTTP Chrome DOM verified for order 10010"},
 		{name: "a second single receipt", old: "    x_test.go:1: actual first Web HTTP", new: "    x_test.go:1: actual first Web HTTP Chrome DOM verified for order 1002\n    x_test.go:1: actual first Web HTTP"},
+		// A line is one t.Log line, whole: not two receipts, not a longer sentence.
+		{name: "receipt twice on one line", old: "(stage before)", new: "(stage before) actual rule-change Chrome DOM verified for order 1001 (stage before)"},
+		{name: "another receipt ahead on the line", old: "    x_test.go:1: actual first Web HTTP", new: "    x_test.go:1: actual first Web HTTP Chrome DOM verified for order 9999 actual first Web HTTP"},
+		{name: "receipt without a test log prefix", old: "    x_test.go:1: actual first Web HTTP", new: "actual first Web HTTP"},
+		{name: "receipt behind other text", old: "    x_test.go:1: actual first Web HTTP", new: "    x_test.go:1: skipped: actual first Web HTTP"},
 		{name: "single receipt missing", old: "actual first Web HTTP", new: "no first Web HTTP"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
