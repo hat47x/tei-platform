@@ -79,8 +79,13 @@ func TestLiveLookupCreateInChrome(t *testing.T) {
 	case <-time.After(8 * time.Second):
 	}
 
+	// Chrome may still be writing when the test ends, so this is not t.TempDir.
+	profile, err := os.MkdirTemp("", "live-chrome-")
+	if err != nil {
+		t.Fatal(err)
+	}
 	command := exec.Command("node", "testdata/live-lookup.mjs", "http://"+address+noteRoute, normalStartHostHeader,
-		normalStartToken(t, sessionKey, "editor"), os.Getenv("TEI_CHROME"), t.TempDir())
+		normalStartToken(t, sessionKey, "editor"), os.Getenv("TEI_CHROME"), profile)
 	output, err := command.CombinedOutput()
 	t.Logf("%s", output)
 	if err != nil {
@@ -90,6 +95,7 @@ func TestLiveLookupCreateInChrome(t *testing.T) {
 	if err := db.QueryRow(`select string_agg(concat_ws('|', note_code, '['||memo||']'), ' ' order by note_code) from public.shelf_notes`).Scan(&rows); err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("stored rows: %s", rows)
 	if rows != "N-1|[typed] N-2|[second]" {
 		t.Fatalf("stored: %s", rows)
 	}
