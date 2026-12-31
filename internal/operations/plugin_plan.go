@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -72,7 +73,7 @@ const (
 )
 
 // planResolverCodeByReason is the single table mapping a plan reason code to
-// the PLUGIN_RESOLVE_* resolver code (one of the nine in
+// the PLUGIN_RESOLVE_* resolver code (one of those in
 // internal/plugin/diagnostics.go) it corresponds to. It mirrors the management
 // mapping and lives here, once, so the two vocabularies cannot both claim to be
 // the reason. A plan reason with no resolver counterpart (a data change, a
@@ -317,6 +318,23 @@ func buildGraph(plugins []plugin.Definition) declaredGraph {
 	return g
 }
 
+// addCapabilityDependents makes a plugin that requires a capability a dependent
+// of the plugin providing it in this selection, when there is exactly one. The
+// resolver adds no other provider when that one is stopped.
+func (g declaredGraph) addCapabilityDependents(plugins []plugin.Definition, selection plugin.ResolvedSet) {
+	for _, p := range plugins {
+		if !slices.Contains(selection.Plugins, plugin.Identity{ID: p.ID, Version: p.Version}) {
+			continue
+		}
+		for _, need := range p.RequiresCapabilities {
+			if provider, ok := selection.Capability(need.Kind, need.ID); ok && !need.Optional && provider.Plugin.ID != p.ID {
+				id := string(provider.Plugin.ID)
+				g.dependents[id] = appendUnique(g.dependents[id], string(p.ID))
+			}
+		}
+	}
+}
+
 func appendUnique(values []string, v string) []string {
 	for _, existing := range values {
 		if existing == v {
@@ -451,6 +469,10 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 	if selectionErr == nil {
 		resolvedIdentities = resolvedSelection.Plugins
 	}
+	// A selection refused for one capability still has the dependents of others.
+	if selection, err := resolveWithoutCapabilityNeeds(catalog, env); err == nil {
+		g.addCapabilityDependents(plugins, selection)
+	}
 	runtimeKind := runtimeKindByResolvedIdentities(plugins, resolvedIdentities)
 	if selectionErr != nil {
 		// The literal-row fallback can still yield stop/data candidates, but a
@@ -532,8 +554,21 @@ func planEnable(plan *Plan, active map[string]bool, currentResolution plugin.Res
 		// The resolver refused the current selection (possibly while expanding an
 		// unrelated Bundle); the error-path fallback IDs are not a successful
 		// resolution and cannot make any enable request an apparent no-op.
-		appendResolveFailureReasons(plan, selectionErr, target)
-		return
+		// If only a capability need is unmet, the target may be the provider that
+		// meets it, so the selection with the target is still tried below.
+		current, err := resolveWithoutCapabilityNeeds(catalog, env)
+		if err != nil {
+			appendResolveFailureReasons(plan, selectionErr, target)
+			return
+		}
+		currentResolution, active = current, map[string]bool{}
+		for _, ident := range current.Plugins {
+			active[string(ident.ID)] = true
+		}
+		if active[tid] {
+			appendResolveFailureReasons(plan, selectionErr, target)
+			return
+		}
 	}
 	if active[tid] {
 		// The resolver has already confirmed a direct row, Bundle expansion or
@@ -928,10 +963,23 @@ func activePluginIDs(catalog plugin.Catalog, env environment.Environment, plugin
 	return active, plugin.ResolvedSet{}, resolveErr
 }
 
+// resolveWithoutCapabilityNeeds resolves the ids the environment selects and
+// leaves the capability requirements unchecked, to describe a selection the
+// resolver refuses for them.
+func resolveWithoutCapabilityNeeds(catalog plugin.Catalog, env environment.Environment) (plugin.ResolvedSet, error) {
+	catalog.Plugins = slices.Clone(catalog.Plugins)
+	for i := range catalog.Plugins {
+		catalog.Plugins[i].RequiresCapabilities = nil
+	}
+	return catalog.ResolveEnvironment(env)
+}
+
 // multipleProviderConflicts reports provider overlap in the current selected
 // environment. It does not include any prospective enable target.
 func multipleProviderConflicts(catalog plugin.Catalog, env environment.Environment, plugins []plugin.Definition) []PlanConflict {
-	resolved, err := catalog.ResolveEnvironmentScoped(env)
+	// The resolver refuses two providers of a required capability, and that
+	// overlap is what this reports.
+	resolved, err := resolveWithoutCapabilityNeeds(catalog, env)
 	if err != nil {
 		return nil
 	}
