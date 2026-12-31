@@ -179,7 +179,7 @@ func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operation
 		// The service could not complete the invocation. Whether anything was
 		// applied is not decidable from here, so the failure says the effect is
 		// unknown instead of claiming nothing ran.
-		return DerivedOperationRunResponse{Failure: executionFailureFor(err)}
+		return DerivedOperationRunResponse{Failure: executionFailureFor(err, standardWriteProven(service))}
 	}
 	// The outcome word is the contract's, checked by capabilityinvoke. Passing
 	// it through unchanged is what lets a screen show the declared result
@@ -337,10 +337,16 @@ func quoteOrigin(origin string) string {
 }
 
 // executionFailureFor exists so the classification of this entrance's failures
-// is written once. The code is technical: the service started the work and
-// could not say how it ended.
-func executionFailureFor(err error) *Failure {
-	failure := &Failure{
+// is written once. When the Host has proven that the service is the standard
+// write composition with nothing wrapped around it, the error's existing
+// failure contract is read by the same helper the Command boundary uses. With
+// no proof (including a wrapper that embeds a standard service), the fixed
+// unknown answer is kept: a wrapper may already have written rows.
+func executionFailureFor(err error, proven bool) *Failure {
+	if proven {
+		return commandFailure(derivedOperationExecutionFailureCode, "derived-operation", err.Error(), err)
+	}
+	return &Failure{
 		Code:          derivedOperationExecutionFailureCode,
 		Stage:         "derived-operation",
 		Message:       err.Error(),
@@ -348,7 +354,6 @@ func executionFailureFor(err error) *Failure {
 		Retryable:     "lookup_first",
 		EffectUnknown: true,
 	}
-	return failure
 }
 
 // executionFor resolves the write service for one trusted root.
@@ -408,6 +413,33 @@ type DriverExecutionService struct {
 	// compares it with the World it loaded for this request; empty means the
 	// host did not state one, and no comparison is possible.
 	WorldFingerprint string
+	// StandardWriteProvenance is non-empty only when writeentry composed this
+	// service directly from the standard adapters, with no wrapper between the
+	// adapters and this entrance. The builder sets the value; empty means the
+	// Host did not say so. The Studio entrance reads an error's failure contract
+	// only when the concrete service is this type and names this proof.
+	StandardWriteProvenance string
+}
+
+// StandardWriteProof is the value writeentry puts in
+// DriverExecutionService.StandardWriteProvenance when it composed the standard
+// adapters without a wrapper. It is not a security token; it is the statement
+// that the entrance is allowed to read the failure contract carried by errors.
+const StandardWriteProof = "writeentry/standardadapter/unwrapped"
+
+// standardWriteProven reports that the service is the concrete standard
+// composition that names the proof. A wrapper type that embeds
+// DriverExecutionService is not this type, so it cannot make its own errors
+// look like a standard adapter's by inheriting a method or a field.
+func standardWriteProven(service ExecutionService) bool {
+	switch s := service.(type) {
+	case DriverExecutionService:
+		return s.StandardWriteProvenance == StandardWriteProof
+	case *DriverExecutionService:
+		return s != nil && s.StandardWriteProvenance == StandardWriteProof
+	default:
+		return false
+	}
 }
 
 // Invoke runs the capability through driver.Resolver.InvokeCapability.
