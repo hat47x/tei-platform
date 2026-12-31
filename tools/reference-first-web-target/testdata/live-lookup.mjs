@@ -1,0 +1,58 @@
+// Drives the served create page in headless Chrome over the DevTools protocol.
+import {spawn} from "node:child_process";
+import {readFileSync, existsSync} from "node:fs";
+const [url, header, token, chrome, profile] = process.argv.slice(2);
+const browser = spawn(chrome, ["--headless=new", "--no-sandbox", "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank"], {stdio: "ignore"});
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let failed = false;
+try {
+  const portFile = profile + "/DevToolsActivePort";
+  for (let i = 0; i < 200 && !existsSync(portFile); i++) await sleep(100);
+  await sleep(300);
+  const port = readFileSync(portFile, "utf8").split("\n")[0];
+  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  const socket = new WebSocket(targets.find(t => t.type === "page").webSocketDebuggerUrl);
+  await new Promise((r, j) => { socket.onopen = r; socket.onerror = j; });
+  let id = 0; const waiting = new Map();
+  socket.onmessage = m => { const data = JSON.parse(m.data); waiting.get(data.id)?.(data); };
+  const send = (method, params = {}) => new Promise(r => { waiting.set(++id, r); socket.send(JSON.stringify({id, method, params})); });
+  const run = async expression => {
+    const reply = await send("Runtime.evaluate", {expression, returnByValue: true, awaitPromise: true});
+    if (reply.result.exceptionDetails) throw new Error(JSON.stringify(reply.result.exceptionDetails));
+    return reply.result.result.value;
+  };
+  const until = async (expression, what) => {
+    for (let i = 0; i < 100; i++) { if (await run(expression)) { console.log("ok", what); return; } await sleep(100); }
+    throw new Error(what + ": " + await run("document.body.innerText + ' | ' + Array.from(document.querySelectorAll('input')).map(e => e.name + '=' + e.value).join(' ')"));
+  };
+  await send("Network.enable");
+  await send("Network.setExtraHTTPHeaders", {headers: {[header]: token}});
+  const open = async () => {
+    await send("Page.navigate", {url});
+    await sleep(500);
+    await until("!!document.querySelector('button[data-capability]')", "page served");
+  };
+  const code = "document.querySelector('[name=\"sales.shelf_note.note_code\"]')";
+  const memo = "document.querySelector('[name=\"sales.shelf_note.memo\"]')";
+  const pick = v => run(`(()=>{const e=${code}; e.value=${JSON.stringify(v)}; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  const click = () => run("document.querySelector('button[data-capability]').click()");
+  const saved = "document.querySelector('#create-answer')?.dataset.state === 'saved'";
+
+  await open();
+  await pick("N-1"); await until(`${memo}.value === 'from template'`, "proposal from the database");
+  await pick("N-2"); await until(`${memo}.value === 'second'`, "re-picked key replaces the proposal");
+  await pick("Z-9"); await until(`${memo}.value === 'as usual'`, "no row returns the initial value");
+  await run(`(()=>{const e=${memo}; e.value='typed'; e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await pick("N-1"); await sleep(1500); await until(`${memo}.value === 'typed'`, "typed value is kept");
+  await click(); await until(saved, "saved");
+  await until(`${memo}.disabled && ${code}.disabled`, "inputs locked after save");
+
+  await open();
+  await pick("N-2"); await until(`${memo}.value === 'second'`, "proposal on a fresh page");
+  await click(); await until(saved, "saved the proposal");
+} catch (error) {
+  console.log("NG", error.message);
+  failed = true;
+}
+browser.kill();
+process.exit(failed ? 1 : 0);
