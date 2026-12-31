@@ -1,9 +1,11 @@
 package operations
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -51,6 +53,37 @@ func TestInspectSameMigrationIDInTwoDatabases(t *testing.T) {
 		}
 		if len(got.Sources.References) != 1 || got.Sources.References[0].Subject.ID != id {
 			t.Fatalf("%s: %+v", id, got.Sources.References)
+		}
+	}
+}
+
+// The two forms name one declaration: only the answered id differs. An unknown
+// database or migration is not found.
+func TestInspectQualifiedMigrationIsTheSameDeclaration(t *testing.T) {
+	read := func(id string) map[string]any {
+		t.Helper()
+		got, err := InspectSubject("../../reference/workspace", sourceindex.Subject{Kind: "migration", ID: id})
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		var canonical map[string]any
+		if err := json.Unmarshal(got.Canonical, &canonical); err != nil {
+			t.Fatal(err)
+		}
+		if canonical["id"] != id || canonical["database"] != "sales_core" {
+			t.Fatalf("%s: %v", id, canonical)
+		}
+		delete(canonical, "id")
+		return canonical
+	}
+	if bare, qualified := read("20260826_001"), read("sales_core/20260826_001"); !reflect.DeepEqual(bare, qualified) {
+		t.Fatalf("different declarations: %v / %v", bare, qualified)
+	}
+	for _, id := range []string{"unknown/20260826_001", "sales_core/unknown", "master_data/20260826_001"} {
+		var refused *InspectionError
+		_, err := InspectSubject("../../reference/workspace", sourceindex.Subject{Kind: "migration", ID: id})
+		if !errors.As(err, &refused) || refused.Code != InspectionNotFound {
+			t.Fatalf("%s: %v", id, err)
 		}
 	}
 }
