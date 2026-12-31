@@ -170,7 +170,7 @@ func ResolveDependencyClosure(root Definition, catalog Catalog) DependencyClosur
 				RequiredBy: string(current.requiredBy),
 				Depth:      current.depth,
 			}
-			chosen, err := catalog.resolveCapabilityRequirement(current.requirement, nil)
+			chosen, err := catalog.resolveCapabilityRequirement(current.requirement)
 			if err != nil {
 				if current.requirement.Optional {
 					node.State = ClosureSatisfied
