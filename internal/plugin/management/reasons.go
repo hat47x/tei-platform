@@ -49,7 +49,8 @@ func managementCodeFor(resolverCode string) string {
 	case plugin.DiagnosticDependencyCycle:
 		return ReasonDependencyCycle
 	case plugin.DiagnosticDuplicateRequirement, plugin.DiagnosticInvalidRequirement,
-		plugin.DiagnosticDuplicatePluginVersion, plugin.DiagnosticDuplicateBundleVersion:
+		plugin.DiagnosticDuplicatePluginVersion, plugin.DiagnosticDuplicateBundleVersion,
+		plugin.DiagnosticDuplicateCapabilityProvider:
 		return ReasonDependencyUnresolved
 	case plugin.DiagnosticIncompatibleTransitive:
 		return ReasonContractIncompatible

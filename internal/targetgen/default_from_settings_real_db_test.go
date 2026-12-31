@@ -471,6 +471,127 @@ func TestTheListScreenShowsItsSettingsDerivedDefaultAndKeepsExplicitFrom(t *test
 	}
 
 	t.Run("a range binds each input to its own placeholder", defaultFromRange)
+	t.Run("a blank optional bound is no condition", defaultFromOptionalBound)
+	t.Run("a search without the optional from does not show its initial", defaultFromOmittedInitial)
+}
+
+// defaultFromOmittedInitial declares `from`, which has an initial date, optional
+// and leaves it out of a search. The rows are read with no lower bound, so the
+// form must not show the initial date as if it had limited them.
+func defaultFromOmittedInitial(t *testing.T) {
+	root := defaultFromSettingsWorkspace(t)
+	database := filepath.Join(root, "databases", "sales-core")
+	replaceOnce(t, filepath.Join(database, "contracts", "order.tei"),
+		"input from type std.date", "input from type std.date optional\n        input to type std.date")
+	replaceOnce(t, filepath.Join(database, "query-realizations", "order-find-open.tei"),
+		"input from -> from", "input from -> from\n    input to -> to")
+	replaceOnce(t, filepath.Join(database, "query-realizations", "order-find-open.sql"),
+		"o.ordered_on >= :from", "o.ordered_on < :to AND (:from::date IS NULL OR o.ordered_on >= :from::date)")
+	app, err := targetgen.Generate(targetgen.Options{
+		Root:                 root,
+		ReaderID:             "sales_core/sales_core.order/find_open/sql/postgres",
+		InitialFilterPattern: "order_entry.find_open",
+	})
+	if err != nil {
+		t.Fatalf("generate the omitted initial screen: %v", err)
+	}
+	addr := freeAddress(t)
+	command := exec.Command(defaultFromBinary(t, app), "-serve")
+	command.Env = append(os.Environ(), "BUSINESSDATE="+defaultFromBusinessDate, "FROMOFFSETDAYS=365",
+		"TEI_TARGET_ADDR="+addr, "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	if err := command.Start(); err != nil {
+		t.Fatalf("start the omitted initial screen: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = command.Process.Kill()
+		_, _ = command.Process.Wait()
+	})
+	if err := waitForServer(addr, 20*time.Second); err != nil {
+		t.Fatalf("the omitted initial screen did not answer: %v", err)
+	}
+	shown := `<input name="from" value="` + defaultFromBoundaryDay + `"`
+	if form, status := getScreen(t, "http://"+addr+"/"); status != http.StatusOK || !strings.Contains(form, shown) {
+		t.Fatalf("the unsearched page must show the initial from, got %d: %s", status, form)
+	}
+	page, status := getScreen(t, "http://"+addr+"/?to="+defaultFromBoundaryDay)
+	if status != http.StatusOK || !strings.Contains(page, `<td class="key">R-702</td>`) || strings.Contains(page, shown) {
+		t.Fatalf("a search without from must return R-702 and show no from, got %d: %s", status, page)
+	}
+}
+
+// defaultFromOptionalBound declares the upper bound optional in the Contract
+// Query. The typed cast is PostgreSQL's requirement and lives in its SQL only.
+func defaultFromOptionalBound(t *testing.T) {
+	root := defaultFromSettingsWorkspace(t)
+	database := filepath.Join(root, "databases", "sales-core")
+	replaceOnce(t, filepath.Join(database, "contracts", "order.tei"),
+		"input from type std.date", "input from type std.date\n        input to type std.date optional")
+	replaceOnce(t, filepath.Join(database, "query-realizations", "order-find-open.tei"),
+		"input from -> from", "input from -> from\n    input to -> to")
+	replaceOnce(t, filepath.Join(database, "query-realizations", "order-find-open.sql"),
+		"o.ordered_on >= :from", "o.ordered_on >= :from AND (:to::date IS NULL OR o.ordered_on < :to::date)")
+	app, err := targetgen.Generate(targetgen.Options{Root: root, ReaderID: "sales_core/sales_core.order/find_open/sql/postgres"})
+	if err != nil {
+		t.Fatalf("generate the optional bound screen: %v", err)
+	}
+	addr := freeAddress(t)
+	command := exec.Command(defaultFromBinary(t, app), "-serve")
+	command.Env = append(os.Environ(), "TEI_TARGET_ADDR="+addr, "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	if err := command.Start(); err != nil {
+		t.Fatalf("start the optional bound screen: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = command.Process.Kill()
+		_, _ = command.Process.Wait()
+	})
+	if err := waitForServer(addr, 20*time.Second); err != nil {
+		t.Fatalf("the optional bound screen did not answer: %v", err)
+	}
+	from := "/?from=" + defaultFromBeforeDay
+	for _, tc := range []struct {
+		path      string
+		upperRows bool
+	}{
+		{from, true},
+		{from + "&to=", true},
+		{from + "&to=" + defaultFromBoundaryDay, false},
+	} {
+		page, status := getScreen(t, "http://"+addr+tc.path)
+		if status != http.StatusOK || !strings.Contains(page, `<td class="key">R-702</td>`) ||
+			strings.Contains(page, `<td class="key">R-701</td>`) != tc.upperRows {
+			t.Fatalf("%s: R-701 expected %t, got %d: %s", tc.path, tc.upperRows, status, page)
+		}
+	}
+	read := func(query string) (string, int) { return getScreen(t, "http://"+addr+"/read?"+query) }
+	lower := "from=" + defaultFromBeforeDay
+	omitted, omittedStatus := read(lower)
+	blank, blankStatus := read(lower + "&to=")
+	bounded, boundedStatus := read(lower + "&to=" + defaultFromBoundaryDay)
+	if omittedStatus != http.StatusOK || blankStatus != http.StatusOK || boundedStatus != http.StatusOK ||
+		omitted != blank || omitted == bounded {
+		t.Fatalf("/read: omitted %d %q, blank %d %q, stated %d %q", omittedStatus, omitted, blankStatus, blank, boundedStatus, bounded)
+	}
+	if body, status := read("to=" + defaultFromBoundaryDay); status == http.StatusOK {
+		t.Fatalf("/read accepted a missing required input: %s", body)
+	}
+
+	// The command line goes through the same reading function.
+	binary := defaultFromBinary(t, app)
+	cli := func(pairs ...string) (string, error) {
+		run := exec.Command(binary, append([]string{"-read"}, pairs...)...)
+		run.Env = append(os.Environ(), "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+		output, err := run.Output()
+		return string(output), err
+	}
+	cliOmitted, errOmitted := cli(lower)
+	cliBlank, errBlank := cli(lower, "to=")
+	cliBounded, errBounded := cli(lower, "to="+defaultFromBoundaryDay)
+	if errOmitted != nil || errBlank != nil || errBounded != nil || cliOmitted != cliBlank || cliOmitted == cliBounded {
+		t.Fatalf("-read: omitted %q %v, blank %q %v, stated %q %v", cliOmitted, errOmitted, cliBlank, errBlank, cliBounded, errBounded)
+	}
+	if output, err := cli("to=" + defaultFromBoundaryDay); err == nil {
+		t.Fatalf("-read accepted a missing required input: %s", output)
+	}
 }
 
 // defaultFromRange reads the half-open range [from, to). The SQL names :to

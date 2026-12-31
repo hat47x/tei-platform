@@ -103,7 +103,7 @@ func TestCapabilityRequirementYieldsToTheEnvironmentSelection(t *testing.T) {
 	env.Plugins = []environment.ExtensionRequirement{
 		{ID: chosen.ID, CompatibleMajor: 1},
 	}
-	resolved, err := catalog.ResolveEnvironmentWithCapabilities(env, nil)
+	resolved, err := catalog.ResolveEnvironment(env)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -121,52 +121,6 @@ func TestCapabilityRequirementYieldsToTheEnvironmentSelection(t *testing.T) {
 	_ = requirement
 }
 
-// Without an environment selection, the newest version wins, the same rule the
-// id requirement uses.
-func TestCapabilityRequirementWithoutEnvironmentSelectionTakesTheNewest(t *testing.T) {
-	older := plugin.Definition{
-		ID: core.MustCanonicalID("tei.database.old"), Version: "1.0.0",
-		Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin},
-		Provides: []plugin.Capability{{
-			Kind: plugin.CapabilityDatabaseProvider,
-			ID:   core.MustCanonicalID("database.any"),
-		}},
-	}
-	newer := plugin.Definition{
-		ID: core.MustCanonicalID("tei.database.new"), Version: "2.0.0",
-		Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin},
-		Provides: []plugin.Capability{{
-			Kind: plugin.CapabilityDatabaseProvider,
-			ID:   core.MustCanonicalID("database.any"),
-		}},
-	}
-	catalog := plugin.Catalog{Plugins: []plugin.Definition{older, newer}}
-	needy := plugin.Definition{
-		ID: core.MustCanonicalID("tei.runtime.needy"), Version: "1.0.0",
-		Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin},
-		RequiresCapabilities: []plugin.CapabilityRequirement{{
-			Kind: plugin.CapabilityDatabaseProvider,
-			ID:   core.MustCanonicalID("database.any"),
-		}},
-	}
-	catalog.Plugins = append(catalog.Plugins, needy)
-	env := environment.Environment{ID: core.MustCanonicalID("development")}
-	env.Plugins = []environment.ExtensionRequirement{{ID: needy.ID, CompatibleMajor: 1}}
-	resolved, err := catalog.ResolveEnvironmentWithCapabilities(env, []plugin.Definition{needy})
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
-	found := false
-	for _, identity := range resolved.Plugins {
-		if identity.ID == newer.ID {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("the newest provider is missing: %+v", resolved.Plugins)
-	}
-}
-
 // A capability nobody provides stops the resolution: a package that needs a
 // need nobody fills cannot run.
 func TestCapabilityRequirementStopsWhenNobodyProvides(t *testing.T) {
@@ -181,7 +135,7 @@ func TestCapabilityRequirementStopsWhenNobodyProvides(t *testing.T) {
 	catalog := plugin.Catalog{}
 	env := environment.Environment{ID: core.MustCanonicalID("development")}
 	env.Plugins = []environment.ExtensionRequirement{{ID: needy.ID, CompatibleMajor: 1}}
-	if _, err := catalog.ResolveEnvironmentWithCapabilities(env, []plugin.Definition{needy}); err == nil {
+	if _, err := catalog.ResolveEnvironment(env); err == nil {
 		t.Fatal("a capability nobody provides must stop the resolution")
 	}
 }

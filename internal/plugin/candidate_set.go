@@ -239,11 +239,8 @@ func candidatesForCapabilityRequirement(catalog Catalog, requirement CapabilityR
 		})
 	}
 	out.Missing = len(matches) == 0
-	// Several candidates remain. Unlike an id requirement, there is no newest
-	// version rule here: two vendors may offer the same capability at different
-	// versions, and "newest" would be an arbitrary preference between vendors.
-	// The choice needs a rule that names WHICH candidate wins, and that rule is
-	// not decided yet.
+	// Several candidates remain. "Newest" would be an arbitrary preference
+	// between vendors, so the environment chooses by naming one.
 	out.Ambiguous = len(matches) > 1
 	return out
 }
