@@ -2,18 +2,9 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  history:
+  cli:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:16
-        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
-        ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 5s --health-retries 10
-    env:
-      TEI_TEST_POSTGRES_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable
-      TEI_TEST_POSTGRES_CONFIRM_ISOLATED: tei_fixture
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {ref: "f93dea431ba731cbb9aec30b0081277f19d93dc4", fetch-depth: 0}
@@ -22,9 +13,6 @@ jobs:
       - shell: bash
         run: |
           set +e
-          git -c user.name=r -c user.email=r@invalid merge --no-edit 1327f08cc14f7dbe1806426c291ca26d1d6aa06e; echo "count merge=$? main=$(git rev-parse --short HEAD^1)"
-          D=internal/database/migration
-          go test -p 1 -count=1 -v ./$D ./cmd/tei >/tmp/all 2>&1; echo "count HIST exit=$?"
-          echo "count HIST pass=$(grep -c -- '--- PASS' /tmp/all) fail=$(grep -c -- '--- FAIL' /tmp/all) skip=$(grep -c -- '--- SKIP' /tmp/all)"
-          grep -E -- '--- FAIL|history_unknown_real_db_test.go:[0-9]+|--- PASS: TestHistoryRowSecurity' /tmp/all | sed 's/^ */count hist /' | head -10 | cut -c1-400
-          gofmt -l $D | sed 's/^/count gofmt hist /'; go vet ./$D; echo "count vet=$?"
+          git -c user.name=r -c user.email=r@invalid merge --no-edit e54043d0246e651d8cf314906afdea34c5b64529; echo "count merge=$? main=$(git rev-parse --short HEAD^1)"
+          go test -count=1 ./cmd/tei >/tmp/all 2>&1; echo "count CLI exit=$?"; grep -E -- '--- FAIL|^ok|^FAIL' /tmp/all | head -8 | sed 's/^/count cli /'
+          go vet ./cmd/tei; echo "count vet=$?"
