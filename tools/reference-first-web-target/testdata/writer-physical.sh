@@ -47,7 +47,10 @@ archive_image() {
     ' sh "$1" "$mode"
 }
 
-if [[ ${2:-identity} == anchor ]]; then
+if [[ ${2:-identity} == ledger ]]; then
+    db=${TEI_LEDGER_FIXTURE:?}
+    label=ledger
+elif [[ ${2:-identity} == anchor ]]; then
     db=${TEI_ANCHOR_FIXTURE_DB:?}
     label=anchor
 elif [[ ${2:-identity} == notary ]]; then
@@ -186,6 +189,10 @@ elif [[ $label == isolated && "$1" == rewind ]]; then
         docker pause "$standby" >/dev/null
     fi
 fi
+# Allow for physical recovery after restoring all ten guest images.
+# Never restart twice or proceed without a ready postmaster.
+restart_timeout=60
+if [[ ${TEI_LEDGER_VM:-} == 1 ]]; then restart_timeout=180; fi
 docker exec -u postgres "$db" sh -ec '
     cd /var/lib/postgresql/data
     umask 077
@@ -206,8 +213,8 @@ docker exec -u postgres "$db" sh -ec '
             mv latest live
             ;;
     esac
-    pg_ctl -D "$PGDATA" -o "-c cluster_name=$2" -l /tmp/fixture-restart.log -w start >/dev/null
-' sh "$1" "$node"
+    pg_ctl -D "$PGDATA" -o "-c cluster_name=$2" -l /tmp/fixture-restart.log -t "$3" -w start >/dev/null
+' sh "$1" "$node" "$restart_timeout"
 if [[ $label == isolated && ${TEI_OUTSIDE_VM:-} == 1 ]]; then
     exit 0
 elif [[ $label == isolated && ${TEI_TOTAL_VM:-} == 1 ]]; then

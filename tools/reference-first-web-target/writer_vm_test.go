@@ -197,7 +197,13 @@ func (v *vmProbe) read(method string) (vmState, bool) {
 	if method == "PUT" {
 		r.Header.Set("Fixture-Time", strconv.FormatInt(time.Now().UnixNano(), 10))
 	}
-	client := http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	timeout := 5 * time.Second
+	// A control GET is a single observation. Do not replay it on timeout:
+	// sampling advances the guest counter used to prove memory rollback.
+	if method == "GET" && os.Getenv("TEI_LEDGER_VM") == "1" {
+		timeout = 30 * time.Second
+	}
+	client := http.Client{Timeout: timeout, Transport: &http.Transport{DisableKeepAlives: true}}
 	res, e := client.Do(r)
 	if e != nil {
 		return s, false

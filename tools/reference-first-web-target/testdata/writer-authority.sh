@@ -180,8 +180,13 @@ SQL
                 start_memory_witness receipt
                 if [[ ${TEI_WATCHER_VM:-} == 1 ]]; then
                     start_memory_witness watcher
-                    ledger_db=$(docker run --rm -d --network "$network" --network-alias writer-ledger \
-                        -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
+                    if [[ ${TEI_LEDGER_VM:-} == 1 ]]; then
+                        start_attested_checkpoint ledger ledger_db ledger_archive
+                        export TEI_LEDGER_ARCHIVE="$ledger_archive"
+                    else
+                        ledger_db=$(docker run --rm -d --network "$network" --network-alias writer-ledger \
+                            -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
+                    fi
                     export TEI_LEDGER_FIXTURE="$ledger_db"
                     start_checkpoint_relay anchor anchor_db
                 elif [[ ${TEI_ANCHOR_DB_VM:-} == 1 ]]; then
@@ -301,15 +306,28 @@ SQL
                 fi
                 issue_role=$(openssl rand -hex 24)
                 observe_role=$(openssl rand -hex 24)
-                for _ in {1..60}; do
-                    docker exec "$member" psql -XAtq -U postgres -d issuer -c 'SELECT 1' >/dev/null 2>&1 && break
+                # The image first starts a socket-only postmaster to create
+                # the database. Require the final listener and the named DB
+                # in the same probe before issuing any provisioning DDL.
+                local ready=0
+                for _ in {1..120}; do
+                    if docker exec "$member" psql -XAtq -U postgres -d issuer \
+                        -c "SELECT current_setting('listen_addresses') <> ''" 2>/dev/null | grep -qx t; then
+                        ready=1
+                        break
+                    fi
                     sleep 1
                 done
+                if [[ $ready != 1 ]]; then
+                    echo "Issuer database did not become ready for $role" >&2
+                    return 1
+                fi
                 docker exec -i "$member" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <<SQL
 CREATE ROLE writer_reader LOGIN PASSWORD '$observe_role';
 CREATE ROLE cut_append LOGIN PASSWORD '$issue_role';
 SQL
-                if [[ $role == ledger || ( $role == anchor && ( ${TEI_ANCHOR_DB_VM:-} != 1 || ${TEI_WATCHER_VM:-} == 1 ) ) ]] ||
+                if [[ $role == ledger && ${TEI_LEDGER_VM:-} != 1 ]] ||
+                   [[ $role == anchor && ( ${TEI_ANCHOR_DB_VM:-} != 1 || ${TEI_WATCHER_VM:-} == 1 ) ]] ||
                    [[ $role == notary && ( ${TEI_NOTARY_VM:-} != 1 || ${TEI_RECEIPT_VM:-} == 1 ) ]]; then
                     checkpoint_only=1
                 fi
@@ -325,7 +343,7 @@ CREATE USER MAPPING FOR CURRENT_USER SERVER ${link}_read OPTIONS (user 'writer_r
 SQL
                 case "$role" in
                     issuer|volume) docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <"testdata/writer-$role-link.sql" ;;
-                    notary|anchor) [[ $checkpoint_only == 0 ]] || continue ;&
+                    notary|anchor|ledger) [[ $checkpoint_only == 0 ]] || continue ;&
                     history|receipt|watcher) docker exec -i "$member" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-history.sql ;;
                 esac
             done
@@ -335,6 +353,10 @@ SQL
                     if [[ ${TEI_RECEIPT_VM:-} == 1 ]]; then
                         if [[ ${TEI_WATCHER_VM:-} == 1 ]]; then
                             docker exec -i "$anchor_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-receipt-link.sql
+                            if [[ ${TEI_LEDGER_VM:-} == 1 ]]; then
+                                docker exec "$anchor_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer \
+                                    -c "ALTER FOREIGN TABLE public.anchor_frontier OPTIONS (SET table_name 'live_application_cut')"
+                            fi
                         fi
                         docker exec -i "$notary" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-receipt-link.sql
                         if [[ ${TEI_ANCHOR_DB_VM:-} == 1 ]]; then

@@ -182,12 +182,16 @@ BOOT
             while read -r lib; do cp -L "$lib" runtime/; done
         cp -L /lib64/ld-linux-x86-64.so.2 runtime/
     )
+    # The ten-guest fixture runs eight database VMs alongside both HTTP guests.
+    # Keep their aggregate vCPU count within a 12-thread reference host.
+    local cpus=2
+    if [[ ${TEI_LEDGER_VM:-} == 1 ]]; then cpus=1; fi
     member=$(PGPASSWORD="$POSTGRES_PASSWORD" docker run --rm -d --network "$network" \
         --network-alias "$alias" --label "tei.writer-db=$role" -p 127.0.0.1::5432 -e PGHOST=127.0.0.1 -e PGPASSWORD \
         --device /dev/kvm --group-add "$(stat -c %g /dev/kvm)" --user "$(id -u):$(id -g)" \
         --cap-drop ALL --security-opt no-new-privileges -v "$guest_dir:/vm" -w /vm \
         --entrypoint /vm/runtime/ld-linux-x86-64.so.2 postgres:17.12-alpine \
-        --library-path /vm/runtime /vm/runtime/qemu -L firmware -bios bios -accel kvm -cpu host -m 1024 -smp 2 \
+        --library-path /vm/runtime /vm/runtime/qemu -L firmware -bios bios -accel kvm -cpu host -m 1024 -smp "$cpus" \
         -nodefaults -display none -no-reboot -monitor none -qmp unix:qmp,server=on,wait=off \
         -serial file:console -kernel kernel -initrd initrd -append 'console=ttyS0 quiet panic=-1 nokaslr' \
         -drive file=disk,format=qcow2,if=ide -netdev user,id=net,restrict="$restrict",hostfwd=tcp::5432-:5432 \

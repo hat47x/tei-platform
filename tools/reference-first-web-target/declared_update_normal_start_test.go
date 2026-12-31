@@ -2502,7 +2502,10 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	}
 	if p.vm != nil {
 		timeout = 10 * time.Minute
-		if os.Getenv("TEI_VOLUME_VM") == "1" {
+		if os.Getenv("TEI_LEDGER_VM") == "1" {
+			// Ten guest images and three physical checkpoint restores.
+			timeout = 30 * time.Minute
+		} else if os.Getenv("TEI_VOLUME_VM") == "1" {
 			// Seven guests, full archive checks and isolated device teardown.
 			timeout = 20 * time.Minute
 		} else if os.Getenv("TEI_ISSUER_VM") == "1" {

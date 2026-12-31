@@ -79,7 +79,11 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 		key = "TEI_ANCHOR_FIXTURE_DB"
 		database = "issuer"
 	}
-	joint := db == "anchor" || db == "notary" || db == "guard" || db == "fence" || db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
+	if db == "ledger" {
+		key = "TEI_LEDGER_FIXTURE"
+		database = "issuer"
+	}
+	joint := db == "ledger" || db == "anchor" || db == "notary" || db == "guard" || db == "fence" || db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
 	if joint || (db == "identity" && os.Getenv("TEI_PHYSICAL_VM") == "1") {
 		if joint {
 			switch name {
@@ -191,6 +195,8 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	guardSQL := func(q string) string { return fixtureSQL(t, "TEI_SURVIVOR_FIXTURE", "guard", q) }
 	channel := os.Getenv("TEI_CHANNEL_VM") == "1"
 	historyVM := os.Getenv("TEI_HISTORY_VM") == "1"
+	ledgerVM := os.Getenv("TEI_LEDGER_VM") == "1"
+	ledgerSQL := func(q string) string { return fixtureSQL(t, "TEI_LEDGER_FIXTURE", "issuer", q) }
 	watcherVM := os.Getenv("TEI_WATCHER_VM") == "1"
 	watcherSQL := func(q string) string { return fixtureSQL(t, "TEI_WATCHER_FIXTURE", "issuer", q) }
 	var watcherBoot string
@@ -211,17 +217,19 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	archiveID := os.Getenv("TEI_GUARD_ARCHIVE")
 	checkMode := "--check"
 	if notaryVM {
-		archiveID = os.Getenv("TEI_NOTARY_ARCHIVE")
 		checkMode = "--verify"
-		if receiptVM {
-			archiveID = os.Getenv("TEI_ANCHOR_FIXTURE_DB")
-			if anchorDBVM {
-				archiveID = os.Getenv("TEI_ANCHOR_ARCHIVE")
-				if watcherVM {
-					archiveID = os.Getenv("TEI_LEDGER_FIXTURE")
-				}
-			}
-		}
+	}
+	switch {
+	case ledgerVM:
+		archiveID = os.Getenv("TEI_LEDGER_ARCHIVE")
+	case watcherVM:
+		archiveID = os.Getenv("TEI_LEDGER_FIXTURE")
+	case anchorDBVM:
+		archiveID = os.Getenv("TEI_ANCHOR_ARCHIVE")
+	case receiptVM:
+		archiveID = os.Getenv("TEI_ANCHOR_FIXTURE_DB")
+	case notaryVM:
+		archiveID = os.Getenv("TEI_NOTARY_ARCHIVE")
 	}
 	identity := func() string {
 		b, err := exec.CommandContext(t.Context(), "docker", "inspect", "-f", "{{.State.Pid}} {{.State.StartedAt}} {{.RestartCount}}", archiveID).Output()
@@ -231,7 +239,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		return string(b)
 	}
 	matches := func(cut, sum string) bool {
-		if watcherVM || (receiptVM && !anchorDBVM) {
+		if (watcherVM && !ledgerVM) || (receiptVM && !anchorDBVM) {
 			key := "TEI_ANCHOR_FIXTURE_DB"
 			if watcherVM {
 				key = "TEI_LEDGER_FIXTURE"
@@ -353,6 +361,14 @@ esac`, "sh", action, scope)
 							for _, other := range []string{receiptBoot, historyBoot, volumeBoot, issuerBoot, channelBoot} {
 								if strings.Split(stamp, "/")[0] == strings.Split(other, "/")[0] {
 									t.Fatal("anchor watcher guest is not distinct")
+								}
+							}
+							if ledgerVM {
+								if ledgerSQL(rawRow) != watcherSQL(rawRow) || ledgerSQL("select has_table_privilege('writer_reader','public.writer_checkpoint','SELECT')") != "f" {
+									t.Fatal("ledger PGDATA or reader grants do not match restore phase")
+								}
+								if admitted && ledgerSQL("select cut_number,incarnation from live_application_cut") != cut {
+									t.Fatal("latest external evidence not reflected by ledger")
 								}
 							}
 							if stamp != watcherBoot || watcherSQL("select cut_number,incarnation from live_application_cut") != cut || watcherSQL(rawRow) != anchorSQL(rawRow) {
@@ -503,6 +519,9 @@ esac`, "sh", action, scope)
 								restoreFixtureImage(t, false, "anchor", "prior")
 								if watcherVM {
 									restoreFixtureImage(t, false, "watcher", "prior")
+									if ledgerVM {
+										restoreFixtureImage(t, false, "ledger", "prior")
+									}
 								}
 							}
 						}
@@ -571,6 +590,9 @@ esac`, "sh", action, scope)
 								restoreFixtureImage(t, false, "anchor", "latest")
 								if watcherVM {
 									restoreFixtureImage(t, false, "watcher", "latest")
+									if ledgerVM {
+										restoreFixtureImage(t, false, "ledger", "latest")
+									}
 								}
 							}
 						}
@@ -652,6 +674,9 @@ esac`, "sh", action, scope)
 									restoreFixtureImage(t, true, "anchor", "prior")
 									if watcherVM {
 										restoreFixtureImage(t, true, "watcher", "prior")
+										if ledgerVM {
+											restoreFixtureImage(t, true, "ledger", "prior")
+										}
 									}
 								}
 							}
@@ -732,12 +757,25 @@ esac`, "sh", action, scope)
 																	if watcherVM {
 																		if watcherSQL("select cut_digest(c) from writer_checkpoint c") != old ||
 																			anchorSQL("select count(*) from receipt_frontier r join writer_checkpoint c on row(r.*) is not distinct from row(c.*)") != "1" ||
-																			anchorSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||
 																			anchorSQL("select count(*) from live_application_cut") != "0" ||
 																			notarySQL("select count(*) from anchor_frontier") != "0" {
 																			t.Fatal("restored watcher and both checkpoints must agree locally, external successor must prevent publication")
 																		}
-																		t.Log("watcher: restored socket, memory and receipts accept old history, independent ledger alone differs")
+																		if ledgerVM {
+																			if matches(beforeCheckpoint, old) || ledgerSQL("select cut_digest(c) from writer_checkpoint c") != old ||
+																				ledgerSQL("select count(*) from live_application_cut") != "0" ||
+																				anchorSQL("select count(*) from anchor_frontier") != "0" ||
+																				archiveReceipt(t, "TEI_LEDGER_ARCHIVE", ledgerSQL, "cut_number") != old ||
+																				archiveReceipt(t, "TEI_LEDGER_ARCHIVE", ledgerSQL, "cut_number+1") != digest {
+																				t.Fatal("restored ledger must expose no row while the outside watcher verifies only the successor")
+																			}
+																			t.Log("ledger: restored watcher and ledger agree on old history, external successor verified, frontier empty")
+																		} else {
+																			if anchorSQL("select row_to_json(c) from anchor_frontier c") != latestRow {
+																				t.Fatal("outside ledger disagrees with latest cut")
+																			}
+																			t.Log("watcher: restored socket, memory and receipts accept old history, independent ledger alone differs")
+																		}
 																	} else if anchorDBVM {
 																		if matches(beforeCheckpoint, old) || anchorSQL("select cut_digest(c) from writer_checkpoint c") != old ||
 																			anchorSQL("select count(*) from live_application_cut") != "0" ||
@@ -937,6 +975,15 @@ esac`, "sh", action, scope)
 			if restoreGuard {
 				if notaryVM {
 					if anchorDBVM {
+						if ledgerVM {
+							restoreFixtureImage(t, true, "ledger", "latest")
+							if identity() != liveWriter || !matches(retained, digest) || ledgerSQL(rawRow) != latestRow ||
+								ledgerSQL("select cut_number,incarnation from live_application_cut") != retained ||
+								anchorSQL("select count(*) from live_application_cut") != "0" || guardSQL("select count(*) from live_application_cut") != "0" {
+								t.Fatal("ledger recovery alone must not publish")
+							}
+							t.Log("ledger: latest external and ledger agree, stale anchor refused")
+						}
 						restoreFixtureImage(t, true, "anchor", "latest")
 						if watcherVM {
 							if anchorSQL(rawRow) != latestRow || anchorSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||
