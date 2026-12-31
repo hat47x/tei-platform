@@ -19705,6 +19705,7 @@ async function lookupRequired() {
   const pending = unknownAccept;
   if (!pending || !saveClient) return;
   const reply = await saveClient.lookup(pending.workspaceID, pending.candidateFingerprint);
+  if (unknownAccept !== pending) return;
   if (!reply.ok || !reply.value) {
     const next = reply.failure?.code === "REQUIRED_CELL_ACCEPT_OUTCOME_UNKNOWN" ? " \u53D7\u7406\u304C\u5B9F\u884C\u4E2D\u3067\u306A\u3051\u308C\u3070\u3001\u5B9A\u7FA9\u30D5\u30A1\u30A4\u30EB\u3092\u78BA\u304B\u3081\u3066\u304B\u3089\u3001Studio\u3092\u8D77\u52D5\u3057\u76F4\u3057\u3066\u304F\u3060\u3055\u3044\u3002" : "";
     showSaveStatus("\u7167\u4F1A\u3067\u304D\u307E\u305B\u3093\uFF1A" + describeFailure(reply.failure) + next, "unknown");

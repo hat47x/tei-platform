@@ -206,6 +206,8 @@ async function lookupRequired() {
   const pending = unknownAccept;
   if (!pending || !saveClient) return;
   const reply = await saveClient.lookup(pending.workspaceID, pending.candidateFingerprint);
+  // A duplicate lookup may answer after this one was settled and a newer save became unknown.
+  if (unknownAccept !== pending) return;
   if (!reply.ok || !reply.value) {
     const next = reply.failure?.code === "REQUIRED_CELL_ACCEPT_OUTCOME_UNKNOWN"
       ? " 受理が実行中でなければ、定義ファイルを確かめてから、Studioを起動し直してください。" : "";
