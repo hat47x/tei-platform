@@ -71,9 +71,14 @@ type dbRealizationComparisonKey struct {
 	InputFingerprint  string
 }
 
+// The declared digests are free text, so their "/" is escaped; a sha256 digest
+// reads unchanged.
+var dbComparisonIdentityPart = strings.NewReplacer("%", "%25", "/", "%2F")
+
 func (k dbRealizationComparisonKey) identity() string {
+	escape := dbComparisonIdentityPart.Replace
 	return string(k.Database) + "/" + string(k.Contract) + "/" + string(k.Query) +
-		"/" + string(k.Provider) + "/" + k.DatasetDigest + "/" + k.WorkloadDigest + "/" + k.ExpectedDigest +
+		"/" + string(k.Provider) + "/" + escape(k.DatasetDigest) + "/" + escape(k.WorkloadDigest) + "/" + escape(k.ExpectedDigest) +
 		"/" + k.ContractSignature + "/" + k.InputFingerprint
 }
 

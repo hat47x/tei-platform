@@ -172,7 +172,7 @@ func ReadDBRealizationMeasurementsFromBytes(blobs [][]byte) ([]DBRealizationMeas
 
 func readDBRealizationMeasurements(blobs [][]byte, sources []string) ([]DBRealizationMeasurement, error) {
 	var out []DBRealizationMeasurement
-	seen := map[string]string{}
+	seen := map[[4]string]string{}
 	for i, encoded := range blobs {
 		source := sources[i]
 		decoder := json.NewDecoder(bytes.NewReader(encoded))
@@ -201,7 +201,8 @@ func readDBRealizationMeasurements(blobs [][]byte, sources []string) ([]DBRealiz
 			return nil, fmt.Errorf("measurement %s: %w", source, err)
 		}
 		identity := measurement.Binding().Identity()
-		condition := identity + "|" + measurement.DatasetDigest + "|" + measurement.WorkloadDigest + "|" + measurement.ExpectedDigest
+		// An array, not a joined string: a digest may contain any separator.
+		condition := [4]string{identity, measurement.DatasetDigest, measurement.WorkloadDigest, measurement.ExpectedDigest}
 		if previous, exists := seen[condition]; exists {
 			return nil, fmt.Errorf(
 				"measurement %s and %s declare the same identity and the same dataset/workload/Expected for %s; two identical conditions are ambiguous",
