@@ -6,23 +6,29 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/database/migration"
 	"tei/internal/environment"
 	"tei/internal/workspace"
 )
 
-// declaredMigrationIDs returns the names -version accepts, sorted: the
-// migration ID, or "database/ID" for an ID more than one database declares. A
-// caller that mistyped `-version` cannot recover from "declares no migration"
-// alone: the ID is not derivable from what it typed.
-func declaredMigrationIDs(loaded workspace.Result) []string {
-	ids := make([]string, 0, len(loaded.World.Migrations))
+// acceptedVersion is the -version value that names this declaration alone: its
+// ID, or "database/ID" when the ID also names another one.
+func acceptedVersion(loaded workspace.Result, definition migration.Definition) string {
+	if len(declaredMigrations(loaded, definition.ID)) == 1 {
+		return definition.ID
+	}
+	return string(definition.Database) + "/" + definition.ID
+}
+
+// declaredMigrationIDs returns the values -version accepts for these
+// declarations, sorted. A caller that mistyped `-version` cannot recover from
+// "declares no migration" alone: the ID is not derivable from what it typed.
+func declaredMigrationIDs(loaded workspace.Result, declarations []migration.Definition) []string {
+	ids := make([]string, 0, len(declarations))
 	seen := map[string]bool{}
-	for _, definition := range loaded.World.Migrations {
-		id := definition.ID
-		if len(declaredMigrations(loaded, id)) > 1 {
-			id = string(definition.Database) + "/" + id
-		}
-		if id == "" || seen[id] {
+	for _, definition := range declarations {
+		id := acceptedVersion(loaded, definition)
+		if definition.ID == "" || seen[id] {
 			continue
 		}
 		seen[id] = true
@@ -35,14 +41,9 @@ func declaredMigrationIDs(loaded workspace.Result) []string {
 // noDeclaredMigrationMessage names the migrations that would have worked.
 func noDeclaredMigrationMessage(loaded workspace.Result, version string) string {
 	if matches := declaredMigrations(loaded, version); len(matches) > 1 {
-		names := make([]string, 0, len(matches))
-		for _, definition := range matches {
-			names = append(names, string(definition.Database)+"/"+definition.ID)
-		}
-		sort.Strings(names)
-		return fmt.Sprintf("migration %s is declared for more than one database; name one: %s", version, strings.Join(names, ", "))
+		return fmt.Sprintf("-version %s names more than one declared migration; name one: %s", version, strings.Join(declaredMigrationIDs(loaded, matches), ", "))
 	}
-	ids := declaredMigrationIDs(loaded)
+	ids := declaredMigrationIDs(loaded, loaded.World.Migrations)
 	if len(ids) == 0 {
 		return fmt.Sprintf("the Workspace declares no migration %s; it declares no migration at all", version)
 	}

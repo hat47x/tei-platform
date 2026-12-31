@@ -743,11 +743,6 @@ func Validate(w ir.World) []Diagnostic {
 		if strings.TrimSpace(m.ID) == "" {
 			out = append(out, errd("MIGRATION_ID_REQUIRED", "database %s has a migration with empty id", m.Database))
 		}
-		// "database/ID" names a migration across databases, so an ID that
-		// contains "/" could name another database's migration (#4128).
-		if strings.Contains(m.ID, "/") {
-			out = append(out, errd("MIGRATION_ID_HAS_SLASH", "database %s declares migration %s; a migration id cannot contain \"/\", which separates database from id", m.Database, m.ID))
-		}
 		if _, ok := migrationIDs[m.Database]; !ok {
 			migrationIDs[m.Database] = map[string]struct{}{}
 		}

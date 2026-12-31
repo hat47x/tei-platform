@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"tei/internal/validation"
 	"tei/internal/workspace"
 )
 
@@ -49,12 +48,21 @@ func TestMigrationVersionDeclaredByTwoDatabasesIsNotPicked(t *testing.T) {
 	if !strings.HasSuffix(suggested, "declared migrations: master_data/20260826_001, sales_core/20260826_001") {
 		t.Fatal(suggested)
 	}
-	loaded.World.Migrations[0].ID = "sales_core/20260826_001"
-	refused := false
-	for _, diagnostic := range validation.Validate(loaded.World) {
-		refused = refused || diagnostic.Code == "MIGRATION_ID_HAS_SLASH"
+	// A declared ID containing "/" can spell another database/ID. It stays
+	// valid; a request both answer is refused, and every name offered works.
+	for i := range loaded.World.Migrations {
+		if loaded.World.Migrations[i].Database == "sales_core" {
+			loaded.World.Migrations[i].ID = "master_data/20260826_001"
+		}
 	}
-	if !refused {
-		t.Fatal("an ID with a slash was accepted")
+	if def, ok := declaredMigration(loaded, "master_data/20260826_001"); ok {
+		t.Fatalf("a crossing name picked %s", def.Database)
+	}
+	message = noDeclaredMigrationMessage(loaded, "master_data/20260826_001")
+	_, offered, _ := strings.Cut(message, "name one: ")
+	for _, name := range strings.Split(offered, ", ") {
+		if _, ok := declaredMigration(loaded, name); !ok {
+			t.Fatalf("offered name %q does not work: %s", name, message)
+		}
 	}
 }
