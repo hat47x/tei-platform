@@ -4,21 +4,31 @@ permissions: {contents: read}
 jobs:
   apply:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "13ffeeb935119ef8a126c9a5f25a29c683c692b6", fetch-depth: 0}
+        with: {ref: "33c9b817bb95d32c9c3b370747c0ceada2c7527f", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          g="git -c user.name=r -c user.email=r@invalid merge -q --no-edit"
+          git -c user.name=r -c user.email=r@invalid merge -q --no-edit a84aadb61aa390562d9efe0276efef9b9cf37331 || { echo "count apply merge failed"; exit 1; }
+          go build -o /tmp/tei ./cmd/tei || exit 1
           git show origin/review/02-7154-20261224:outcome/cross.py > /tmp/cross.py
-          $g 7261e70c89c6655bdb6ba5181c3a3a61929313f2 c6355c5b80b128757690e776fe68700836b0e11d || { echo "count merge failed"; exit 1; }
-          go build -o /tmp/before ./cmd/tei; echo "count == before"; python3 -I /tmp/cross.py /tmp/before "$PWD/reference/workspace"; rm -rf /tmp/both /tmp/literal-only
-          $g e9e85fd04e067edbd3028a769330c0c0b8b68200 || { echo "count merge failed"; exit 1; }
-          go build -o /tmp/after ./cmd/tei; echo "count == after"; python3 -I /tmp/cross.py /tmp/after "$PWD/reference/workspace"
-          go test -count=1 ./internal/... >/tmp/t 2>&1; echo "count internal exit=$?"; grep -E -- '--- FAIL|_test.go:[0-9]+:|^FAIL' /tmp/t | sed 's/^ */count f /' | head
-          go test -count=1 -run 'Migration|Diagnostic' ./cmd/tei >/tmp/c 2>&1; echo "count cli exit=$?"; grep -E -- '--- FAIL|_test.go:[0-9]+:|^FAIL' /tmp/c | sed 's/^ */count f /' | head
-          echo "count gofmt [$(gofmt -l cmd/tei internal/validation)]"; go vet ./cmd/tei ./internal/validation; echo "count vet=$?"
+          python3 -I /tmp/cross.py /tmp/tei "$PWD/reference/workspace" | grep 'apply-plan\|validate' | sed 's/^count/count apply/'
+          go test -count=1 -run 'Migration|Diagnostic' ./cmd/tei ./internal/validation >/tmp/c 2>&1; echo "count apply test exit=$?"; grep -E -- '--- FAIL|_test.go:[0-9]+:|^FAIL' /tmp/c | sed 's/^ */count apply f /' | head
+          echo "count apply gofmt [$(gofmt -l cmd/tei internal/validation)]"; go vet ./cmd/tei; echo "count apply vet=$?"
+  merged:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: "44b1b1516a7033e25cef078f326dfb821cf018e4", fetch-depth: 0}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
+      - shell: bash
+        run: |
+          set +e
+          go test -count=1 -timeout 30m ./cmd/tei >/tmp/c 2>&1; echo "count merged test exit=$?"; grep -E -- '--- FAIL|_test.go:[0-9]+:|\.go:[0-9]+:[0-9]+|^FAIL|^ok' /tmp/c | sed 's/^ */count merged f /' | head -20
+          echo "count merged gofmt [$(gofmt -l cmd/tei)]"; go vet ./cmd/tei; echo "count merged vet=$?"
