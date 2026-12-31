@@ -230,14 +230,16 @@ function fillLookup(lookup, keys, read, missing) {
 for (const lookup of lookups || []) {
   let asked = 0;
   const keys = lookup.keys.map(name => form.elements.namedItem(name));
+  // As the save sends it: a checkbox's .value is "on" whether it is checked or not.
+  const valueOf = k => k.type === "checkbox" ? String(k.checked) : k.value;
   for (const key of keys) {
     key.readOnly = false;
     key.addEventListener("change", async () => {
       const mine = ++asked;
       const query = new URLSearchParams({lookup: lookup.pattern});
-      for (const k of keys) query.set(k.name, k.value);
+      for (const k of keys) query.set(k.name, valueOf(k));
       // The previous key's proposals must not be sent with this key.
-      const complete = keys.every(k => k.value !== "");
+      const complete = keys.every(k => valueOf(k) !== "");
       fillLookup(lookup, keys, null, complete ? "照会中" : "未取得");
       if (!complete) return;
       lookupsPending++;

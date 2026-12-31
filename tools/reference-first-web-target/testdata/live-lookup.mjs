@@ -42,6 +42,10 @@ try {
   await open();
   await pick("N-1"); await until(`${memo}.value === 'from template'`, "proposal from the database");
   await until(`!!${note}`, "the proposal is noted");
+  // The same code with the boolean half of the key: false, true, false.
+  const urgent = v => run(`(()=>{const e=document.querySelector('[name="sales.shelf_note.urgent"]'); e.checked=${v}; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await urgent(true); await until(`${memo}.value === 'hurry'`, "checked key reads the true row");
+  await urgent(false); await until(`${memo}.value === 'from template'`, "unchecked key reads the false row");
   await pick("N-2"); await until(`${memo}.value === 'second'`, "re-picked key replaces the proposal");
   await pick("Z-9"); await until(`${memo}.value === 'as usual'`, "no row returns the initial value");
   await run(`(()=>{const e=${memo}; e.value='typed'; e.dispatchEvent(new Event('input',{bubbles:true}));})()`);

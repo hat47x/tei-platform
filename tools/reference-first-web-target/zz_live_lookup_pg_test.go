@@ -26,9 +26,9 @@ func TestLiveLookupCreateInChrome(t *testing.T) {
 	run(`drop table if exists public.shelf_notes, public.note_permission, public.note_templates`)
 	run(`create table public.shelf_notes (note_code varchar(6) primary key, urgent boolean not null, due date, weight numeric(6,2), memo varchar, seen timestamptz, written_by varchar default 'db')`)
 	run(`create table public.note_permission (subject varchar primary key, enabled boolean not null)`)
-	run(`create table public.note_templates (note_code varchar(6) primary key, memo varchar)`)
+	run(`create table public.note_templates (note_code varchar(6), urgent boolean, memo varchar, primary key (note_code, urgent))`)
 	run(`insert into public.note_permission values ('subject-order-editor', true)`)
-	run(`insert into public.note_templates values ('N-1','from template'), ('N-2','second')`)
+	run(`insert into public.note_templates values ('N-1',false,'from template'), ('N-2',false,'second'), ('N-1',true,'hurry')`)
 
 	root := liveLookupWorkspace(t)
 	write := func(path, content string) {
@@ -128,13 +128,16 @@ func liveLookupWorkspace(t *testing.T) string {
 	edit("semantic/sales/shelf-note.tei", "    attribute writtenBy type std.text\n}", `    attribute writtenBy type std.text
     relation template to sales.note_template one
         key sales.shelf_note.note_code -> sales.note_template.note_code
+        key sales.shelf_note.urgent -> sales.note_template.urgent
 }
 
 data NoteTemplate {
     candidate-key NoteTemplateKey {
         field sales.note_template.note_code
+        field sales.note_template.urgent
     }
     attribute noteCode type sales.note_code required
+    attribute urgent type std.boolean required
     attribute memo type std.text
 }`)
 	edit("applications/order-entry/patterns/shelf-note-record.tei", "        item sales.shelf_note.note_code\n",
@@ -146,6 +149,7 @@ data NoteTemplate {
         contract sales_core.note_template
         query find_by_key
         input sales.note_template.note_code -> note_code
+        input sales.note_template.urgent -> urgent
     }
 }
 `)
@@ -155,15 +159,18 @@ data NoteTemplate {
     table public.note_templates
 
     column sales.note_template.note_code -> note_code storage varchar required
+    column sales.note_template.urgent -> urgent storage boolean required
     column sales.note_template.memo -> memo storage varchar optional
 
     primary-key sales.note_template.note_code
+    primary-key sales.note_template.urgent
 }
 `)
 	write("databases/sales-core/contracts/note-template.tei", `contract sales_core.note_template v1.0 {
     read sales.note_template
     query find_by_key {
         input note_code type sales.note_code
+        input urgent type std.boolean
         result sales.note_template zero-or-one
     }
 }
@@ -173,11 +180,13 @@ data NoteTemplate {
     contract sales_core.note_template
     query find_by_key
     sql postgres {
-        SELECT note_code, memo FROM public.note_templates WHERE note_code = :note_code
+        SELECT note_code, urgent, memo FROM public.note_templates WHERE note_code = :note_code AND urgent = :urgent
     }
     input note_code -> note_code
+    input urgent -> urgent
     result {
         column note_code -> sales.note_template.note_code
+        column urgent -> sales.note_template.urgent
         column memo -> sales.note_template.memo
     }
 }
