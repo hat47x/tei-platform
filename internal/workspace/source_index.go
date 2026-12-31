@@ -480,6 +480,23 @@ func declarationIdentifierRange(content []byte, subject sourceindex.Subject) (so
 		return rng, true, err
 	}
 
+	switch subject.Kind {
+	case "migration", "application-release", "database-release", "solution-release":
+		// The key is "database/migration" or "owner/version"; the declaration
+		// writes the migration or the owner right after the keyword.
+		word, name, _ := strings.Cut(subject.ID, "/")
+		if subject.Kind == "migration" {
+			word = name
+		}
+		anchor, err := syntax.DeclarationIdentifierAnchor(string(content), subject.Kind, word)
+		if err != nil {
+			// Not worth failing the whole index: the file is still recorded.
+			return sourceindex.Range{}, false, nil
+		}
+		rng, err := sourceindex.RangeFromOffsets(content, anchor.Start.Offset, anchor.End.Offset)
+		return rng, true, err
+	}
+
 	var keyword string
 	switch subject.Kind {
 	case "application":
