@@ -1,14 +1,14 @@
 package main
 
 import (
-	"strings"
-	"flag"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"flag"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
