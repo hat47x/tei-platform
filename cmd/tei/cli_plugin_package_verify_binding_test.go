@@ -1,6 +1,8 @@
 package main
 
 import (
+	"strings"
+	"flag"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
@@ -175,5 +177,25 @@ func TestVerifyCLIWithoutTrustedKeysAnswersNoBinding(t *testing.T) {
 	signature := result["signature"].(map[string]any)
 	if _, present := signature["keyBinding"]; present {
 		t.Fatalf("no keyBinding field without -trusted-key: %s", raw)
+	}
+}
+
+// An empty value for trust material must stop the command, not drop the
+// question; and -trusted-key repeats on every command that declares it so.
+func TestPluginTrustMaterialFlagsAreNotDroppedSilently(t *testing.T) {
+	for _, command := range []string{"plugin-package-verify", "plugin-package-adoption", "plugin-package-switch", "plugin-package-conformance"} {
+		for _, name := range []string{"signature", "trusted-keys", "revocations"} {
+			fs := flag.NewFlagSet(command, flag.ContinueOnError)
+			fs.String(name, "", "")
+			if err := fs.Parse([]string{"-" + name, ""}); err != nil {
+				t.Fatal(err)
+			}
+			if err := validateSelectedReadOnlyFlags(fs, command); err == nil || !strings.Contains(err.Error(), name) {
+				t.Fatalf("%s must refuse an empty -%s, got %v", command, name, err)
+			}
+		}
+		if err := validateRepeatableArguments(command, []string{"-trusted-key", "a=1", "-trusted-key", "b=2"}); err != nil {
+			t.Fatalf("%s declares -trusted-key repeatable: %v", command, err)
+		}
 	}
 }
