@@ -43,3 +43,9 @@ open(d + "/migration.tei", "w").write("migration 20260826_001 {\n    database ma
 print("count == same local migration id in two databases")
 for cmd in ("inspect", "source-index"):
     show(W, cmd, "migration", "20260826_001")
+for w in (SRC, W):
+    p = subprocess.run([TEI, "validate", "-workspace", w], capture_output=True, text=True)
+    print(f"count validate {'reference' if w == SRC else 'dup'} rc={p.returncode} {(p.stdout+p.stderr).strip()[:300]!r}")
+for i in ("sales_core/20260826_001", "master_data/20260826_001"):
+    for cmd in ("inspect", "source-index"):
+        show(W, cmd, "migration", i)
