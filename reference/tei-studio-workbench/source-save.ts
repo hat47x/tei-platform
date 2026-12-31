@@ -79,6 +79,13 @@ function savedIn(saved: SavedSource | undefined, workspaceID: string, cell: Requ
     SAVED_TEXT.every((key) => typeof saved[key] === "string" && saved[key] !== "");
 }
 
+// The screen reads these after it has stopped tracking the save, so a wrong
+// type must be refused here, not thrown there.
+function recordReadable(value: RequiredCellAcceptance): boolean {
+  return (value.warnings === undefined || (Array.isArray(value.warnings) && value.warnings.every((w) => typeof w === "string"))) &&
+    (value.decisionRecord === undefined || typeof value.decisionRecord === "string");
+}
+
 type CallByName = (name: string, ...args: unknown[]) => Promise<unknown>;
 
 function envelope<T>(result: unknown): HostReply<T> {
@@ -107,7 +114,7 @@ export function createSourceSaveClient(callByName: CallByName) {
     const reply = await call<RequiredCellAcceptance>(name, workspaceID, candidate, ...rest);
     const value = reply.value;
     const answered = reply.ok
-      ? value?.candidateFingerprint === candidate &&
+      ? value?.candidateFingerprint === candidate && recordReadable(value) &&
         ((value.state === "accepted" && savedIn(value.saved, workspaceID, cell) &&
           // A lookup reads the Source as it is now, which later edits may have changed.
           (recorded || (value.saved!.sourcePath === (cell as ReviewedCell).sourcePath &&

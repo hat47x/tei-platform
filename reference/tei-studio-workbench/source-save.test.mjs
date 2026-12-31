@@ -144,3 +144,21 @@ test("a Review of another change than the one asked for is refused (#4583)", asy
   value = asked;
   assert.equal((await plan()).value, asked);
 });
+
+test("a reply whose record fields have the wrong type leaves the save unknown", async () => {
+  const cell = { dataId: "d", attributeId: "d.a", required: true, sourcePath: "p", afterFingerprint: "f" };
+  const saved = { workspaceId: "w", dataId: "d", attributeId: "d.a", required: true, sourcePath: "p",
+    sourceFingerprint: "f", modelRevision: "m", snapshotFingerprint: "s" };
+  const answer = async (extra) => {
+    const client = createSourceSaveClient(async () => ({ ok: true, value: { state: "accepted", candidateFingerprint: "c", saved, ...extra } }));
+    return [await client.accept("w", "c", "r", cell), await client.lookup("w", "c", cell)];
+  };
+  for (const extra of [{}, { warnings: ["DECISION_RECORD_FAILED"] }, { warnings: [], decisionRecord: "x" }])
+    for (const reply of await answer(extra)) assert.equal(reply.ok, true, JSON.stringify(extra));
+  for (const extra of [{ warnings: { code: "DECISION_RECORD_FAILED" } }, { warnings: 42 }, { warnings: "DECISION_RECORD_FAILED" },
+    { warnings: [1] }, { warnings: null }, { decisionRecord: 7 }])
+    for (const reply of await answer(extra)) {
+      assert.equal(reply.failure?.code, "INVALID_HOST_RESPONSE", JSON.stringify(extra));
+      assert.equal(reply.failure.effectUnknown, true);
+    }
+});
