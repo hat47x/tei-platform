@@ -70,6 +70,9 @@ const SAVED_TEXT = ["dataId", "attributeId", "sourcePath", "sourceFingerprint", 
 /** The cell a Review was asked for or shown for: an answer about any other is not an answer. */
 export type RequiredCell = Pick<RequiredCellChange, "dataId" | "attributeId" | "required">;
 
+/** What an Accept must have written: the Host checks the same two before it answers. */
+export type ReviewedCell = RequiredCell & Pick<RequiredCellChange, "sourcePath" | "afterFingerprint">;
+
 function savedIn(saved: SavedSource | undefined, workspaceID: string, cell: RequiredCell): boolean {
   return !!saved && saved.workspaceId === workspaceID &&
     saved.dataId === cell.dataId && saved.attributeId === cell.attributeId && saved.required === cell.required &&
@@ -100,12 +103,15 @@ export function createSourceSaveClient(callByName: CallByName) {
   }
   // Only a complete answer about this candidate, or a Host failure that says
   // how to retry, settles anything. Everything else may follow a write.
-  async function outcome(recorded: boolean, name: string, cell: RequiredCell, workspaceID: string, candidate: string, ...rest: unknown[]): Promise<HostReply<RequiredCellAcceptance>> {
+  async function outcome(recorded: boolean, name: string, cell: RequiredCell | ReviewedCell, workspaceID: string, candidate: string, ...rest: unknown[]): Promise<HostReply<RequiredCellAcceptance>> {
     const reply = await call<RequiredCellAcceptance>(name, workspaceID, candidate, ...rest);
     const value = reply.value;
     const answered = reply.ok
       ? value?.candidateFingerprint === candidate &&
-        ((value.state === "accepted" && savedIn(value.saved, workspaceID, cell)) || (recorded && value.state === "not-recorded"))
+        ((value.state === "accepted" && savedIn(value.saved, workspaceID, cell) &&
+          // A lookup reads the Source as it is now, which later edits may have changed.
+          (recorded || (value.saved!.sourcePath === (cell as ReviewedCell).sourcePath &&
+            value.saved!.sourceFingerprint === (cell as ReviewedCell).afterFingerprint))) || (recorded && value.state === "not-recorded"))
       : reply.failure?.effectUnknown === true || RETRY_POLICIES.includes(reply.failure?.retryable ?? "");
     return answered ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host answered neither saved nor refused", effectUnknown: true } };
   }
@@ -117,7 +123,7 @@ export function createSourceSaveClient(callByName: CallByName) {
           change.attributeId === attributeID && change.snapshotFingerprint === snapshot && change.required === required)
         ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host reviewed another change than the one asked for" } };
     },
-    accept: (workspaceID: string, candidateFingerprint: string, reviewFingerprint: string, cell: RequiredCell) =>
+    accept: (workspaceID: string, candidateFingerprint: string, reviewFingerprint: string, cell: ReviewedCell) =>
       outcome(false, SOURCE_SAVE_CALLS.accept, cell, workspaceID, candidateFingerprint, reviewFingerprint),
     lookup: (workspaceID: string, candidateFingerprint: string, cell: RequiredCell) =>
       outcome(true, SOURCE_SAVE_CALLS.lookup, cell, workspaceID, candidateFingerprint),

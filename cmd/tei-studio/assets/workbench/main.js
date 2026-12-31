@@ -19543,7 +19543,8 @@ function createSourceSaveClient(callByName) {
   async function outcome(recorded, name2, cell, workspaceID, candidate, ...rest) {
     const reply = await call(name2, workspaceID, candidate, ...rest);
     const value = reply.value;
-    const answered = reply.ok ? value?.candidateFingerprint === candidate && (value.state === "accepted" && savedIn(value.saved, workspaceID, cell) || recorded && value.state === "not-recorded") : reply.failure?.effectUnknown === true || RETRY_POLICIES.includes(reply.failure?.retryable ?? "");
+    const answered = reply.ok ? value?.candidateFingerprint === candidate && (value.state === "accepted" && savedIn(value.saved, workspaceID, cell) && // A lookup reads the Source as it is now, which later edits may have changed.
+    (recorded || value.saved.sourcePath === cell.sourcePath && value.saved.sourceFingerprint === cell.afterFingerprint) || recorded && value.state === "not-recorded") : reply.failure?.effectUnknown === true || RETRY_POLICIES.includes(reply.failure?.retryable ?? "");
     return answered ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host answered neither saved nor refused", effectUnknown: true } };
   }
   return Object.freeze({
@@ -19606,6 +19607,7 @@ var requiredPreviewContext = null;
 var saveClient = null;
 var reviewedChange = null;
 var acceptInFlight = false;
+var reviewSerial = 0;
 var unknownAccept = null;
 function currentRequiredContext() {
   const current = requiredPreviewContext;
@@ -19627,8 +19629,13 @@ function showSaveStatus(text, state) {
   const status = element("required-save-status");
   status.textContent = text;
   status.dataset.state = state;
+  delete status.dataset.savedSourcePath;
+  delete status.dataset.savedSourceFingerprint;
+  delete status.dataset.savedSnapshotFingerprint;
+  delete status.dataset.decisionRecord;
 }
 async function reviewRequired() {
+  const serial = ++reviewSerial;
   const current = currentRequiredContext();
   clearRequiredReview();
   if (!current || !saveClient) {
@@ -19645,7 +19652,7 @@ async function reviewRequired() {
   }
   showSaveStatus("Shared Acceptance\u306EReview\u3092\u53D6\u5F97\u3057\u3066\u3044\u307E\u3059\u3002", "pending");
   const reply = await saveClient.plan(current.workspaceID, target.dataID, target.attributeID, snapshot, true);
-  if (currentRequiredContext() !== current) return;
+  if (serial !== reviewSerial || currentRequiredContext() !== current) return;
   if (!reply.ok || !reply.value) {
     showSaveStatus("Review\u3092\u53D6\u5F97\u3067\u304D\u307E\u305B\u3093\uFF1A" + describeFailure(reply.failure), "refused");
     return;
@@ -19666,18 +19673,19 @@ ${change.reviewText}`;
   const ready = change.acceptable && change.writerGrant === "granted" && !unknownAccept;
   showSaveStatus(ready ? "Review\u3092\u8868\u793A\u3057\u3066\u3044\u307E\u3059\u3002\u5185\u5BB9\u3092\u78BA\u8A8D\u3057\u3066\u300C\u53D7\u7406\u3057\u3066\u4FDD\u5B58\u300D\u3092\u62BC\u3059\u3068\u3001\u5143\u306E\u5B9A\u7FA9\u8CC7\u7523\u3078\u4FDD\u5B58\u3057\u307E\u3059\u3002" : "\u3053\u306EReview\u306F\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\uFF08\u53D7\u7406\u4E0D\u53EF\u3001\u66F8\u8FBC\u8A31\u53EF\u306A\u3057\u3001\u307E\u305F\u306F\u7D50\u679C\u4E0D\u660E\u306E\u4FDD\u5B58\u304C\u3042\u308A\u307E\u3059\uFF09\u3002", ready ? "reviewed" : "refused");
 }
-function showAccepted(result) {
+function showAccepted(result, reviewed) {
   const saved = result.saved;
+  const unrecorded = result.warnings?.includes("DECISION_RECORD_FAILED") ? "\u305F\u3060\u3057\u53D7\u7406\u306E\u8A18\u9332\u3092\u6B8B\u305B\u307E\u305B\u3093\u3067\u3057\u305F\u3002" : "";
+  const moved = reviewed && (saved.sourcePath !== reviewed.sourcePath || saved.sourceFingerprint !== reviewed.afterFingerprint) ? "\u53D7\u7406\u306F\u8A18\u9332\u3055\u308C\u3066\u3044\u307E\u3059\u304C\u3001\u73FE\u5728\u306ESource\u306FReview\u3057\u305F\u7248\u3068\u7570\u306A\u308A\u307E\u3059\u3002" : "";
+  showSaveStatus(
+    `\u4FDD\u5B58\u3057\u307E\u3057\u305F\uFF1A${saved.sourcePath}\uFF08${saved.attributeId} required=${saved.required}\uFF09\u3002\u518D\u8AAD\u8FBC\u3057\u305FSource\u306E\u6307\u7D0B ${saved.sourceFingerprint}\u3001Snapshot ${saved.snapshotFingerprint}\u3002${moved}${unrecorded}`,
+    "saved"
+  );
   const status = element("required-save-status");
   status.dataset.savedSourcePath = saved.sourcePath;
   status.dataset.savedSourceFingerprint = saved.sourceFingerprint;
   status.dataset.savedSnapshotFingerprint = saved.snapshotFingerprint;
   status.dataset.decisionRecord = result.decisionRecord ?? "";
-  const unrecorded = result.warnings?.includes("DECISION_RECORD_FAILED") ? "\u305F\u3060\u3057\u53D7\u7406\u306E\u8A18\u9332\u3092\u6B8B\u305B\u307E\u305B\u3093\u3067\u3057\u305F\u3002" : "";
-  showSaveStatus(
-    `\u4FDD\u5B58\u3057\u307E\u3057\u305F\uFF1A${saved.sourcePath}\uFF08${saved.attributeId} required=${saved.required}\uFF09\u3002\u518D\u8AAD\u8FBC\u3057\u305FSource\u306E\u6307\u7D0B ${saved.sourceFingerprint}\u3001Snapshot ${saved.snapshotFingerprint}\u3002${unrecorded}`,
-    "saved"
-  );
 }
 async function reloadAfterSave(workspaceID) {
   if (workspace.value === workspaceID) await loadWorkspace();
@@ -19718,7 +19726,7 @@ async function lookupRequired() {
   if (reply.value.state === "accepted" && reply.value.saved) {
     unknownAccept = null;
     element("lookup-required").hidden = true;
-    showAccepted(reply.value);
+    showAccepted(reply.value, pending.change);
     await reloadAfterSave(pending.workspaceID);
     return;
   }

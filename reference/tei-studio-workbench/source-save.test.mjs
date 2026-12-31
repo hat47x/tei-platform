@@ -90,6 +90,7 @@ test("only a complete answer about this candidate settles it", async () => {
   const client = createSourceSaveClient(async () => answer);
   const saved = { workspaceId: "w", dataId: "d", attributeId: "d.a", required: true,
     sourcePath: "p", sourceFingerprint: "f", modelRevision: "m", snapshotFingerprint: "s" };
+  const cell = { ...saved, afterFingerprint: "f" };
   const value = (more) => ({ ok: true, value: { state: "accepted", candidateFingerprint: "c", saved, ...more } });
   const notRecorded = { ok: true, value: { state: "not-recorded", candidateFingerprint: "c" } };
   const unsettled = [null, "", { ok: true }, { ok: false }, { ok: true, value: null },
@@ -104,7 +105,7 @@ test("only a complete answer about this candidate settles it", async () => {
     { ok: false, failure: { code: "SOMETHING_NEW", retryable: "soon" } }];
   for (const bad of [...unsettled, notRecorded]) {
     answer = bad;
-    assert.equal((await client.accept("w", "c", "r", saved)).failure.effectUnknown, true, JSON.stringify(bad));
+    assert.equal((await client.accept("w", "c", "r", cell)).failure.effectUnknown, true, JSON.stringify(bad));
   }
   for (const bad of unsettled) {
     answer = bad;
@@ -113,11 +114,17 @@ test("only a complete answer about this candidate settles it", async () => {
   for (const good of [value({}), { ok: false, failure: { code: "REQUIRED_CELL_ACCEPT_REFUSED", retryable: "not_retryable" } },
     { ok: false, failure: { code: "REQUIRED_CELL_OUTCOME_UNKNOWN", retryable: "lookup_first", effectUnknown: true } }]) {
     answer = good;
-    assert.deepEqual(await client.accept("w", "c", "r", saved), good);
+    assert.deepEqual(await client.accept("w", "c", "r", cell), good);
     assert.deepEqual(await client.lookup("w", "c", saved), good);
   }
   answer = notRecorded;
   assert.deepEqual(await client.lookup("w", "c", saved), notRecorded);
+  // An Accept must have written the reviewed Source; a later lookup may see a newer one.
+  for (const later of [{ sourcePath: "q" }, { sourceFingerprint: "g" }]) {
+    answer = value({ saved: { ...saved, ...later } });
+    assert.equal((await client.accept("w", "c", "r", cell)).failure.effectUnknown, true);
+    assert.deepEqual(await client.lookup("w", "c", cell), answer);
+  }
 });
 
 test("a Review of another change than the one asked for is refused (#4583)", async () => {

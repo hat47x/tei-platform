@@ -90,6 +90,8 @@ let requiredPreviewContext: RequiredPreviewContext | null = null;
 let saveClient: ReturnType<typeof createSourceSaveClient> | null = null;
 let reviewedChange: { context: RequiredPreviewContext; change: RequiredCellChange } | null = null;
 let acceptInFlight = false;
+// Only the latest Review request may answer.
+let reviewSerial = 0;
 // An Accept whose outcome is unknown survives a workspace switch: the only
 // allowed next step is to look it up, never to send it again.
 let unknownAccept: { workspaceID: string; candidateFingerprint: string; change: RequiredCellChange } | null = null;
@@ -119,8 +121,14 @@ function showSaveStatus(text: string, state: string) {
   const status = element("required-save-status");
   status.textContent = text;
   status.dataset.state = state;
+  // A receipt belongs to the "saved" message it came with, not to what follows.
+  delete status.dataset.savedSourcePath;
+  delete status.dataset.savedSourceFingerprint;
+  delete status.dataset.savedSnapshotFingerprint;
+  delete status.dataset.decisionRecord;
 }
 async function reviewRequired() {
+  const serial = ++reviewSerial;
   const current = currentRequiredContext();
   clearRequiredReview();
   if (!current || !saveClient) {
@@ -137,7 +145,7 @@ async function reviewRequired() {
   }
   showSaveStatus("Shared AcceptanceのReviewを取得しています。", "pending");
   const reply = await saveClient.plan(current.workspaceID, target.dataID, target.attributeID, snapshot, true);
-  if (currentRequiredContext() !== current) return; // a later selection owns the screen
+  if (serial !== reviewSerial || currentRequiredContext() !== current) return; // a later request or selection owns the screen
   if (!reply.ok || !reply.value) {
     showSaveStatus("Reviewを取得できません：" + describeFailure(reply.failure), "refused");
     return;
@@ -159,19 +167,22 @@ async function reviewRequired() {
     ? "Reviewを表示しています。内容を確認して「受理して保存」を押すと、元の定義資産へ保存します。"
     : "このReviewは保存できません（受理不可、書込許可なし、または結果不明の保存があります）。", ready ? "reviewed" : "refused");
 }
-function showAccepted(result: RequiredCellAcceptance) {
+function showAccepted(result: RequiredCellAcceptance, reviewed?: RequiredCellChange) {
   const saved = result.saved!;
-  const status = element("required-save-status");
+  const unrecorded = result.warnings?.includes("DECISION_RECORD_FAILED")
+    ? "ただし受理の記録を残せませんでした。" : "";
+  // Only a lookup passes the reviewed change: it reads the Source as it is now.
+  const moved = reviewed && (saved.sourcePath !== reviewed.sourcePath || saved.sourceFingerprint !== reviewed.afterFingerprint)
+    ? "受理は記録されていますが、現在のSourceはReviewした版と異なります。" : "";
+  showSaveStatus(
+    `保存しました：${saved.sourcePath}（${saved.attributeId} required=${saved.required}）。` +
+    `再読込したSourceの指紋 ${saved.sourceFingerprint}、Snapshot ${saved.snapshotFingerprint}。${moved}${unrecorded}`, "saved");
   // The driver of the Windows check reads these, not the prose.
+  const status = element("required-save-status");
   status.dataset.savedSourcePath = saved.sourcePath;
   status.dataset.savedSourceFingerprint = saved.sourceFingerprint;
   status.dataset.savedSnapshotFingerprint = saved.snapshotFingerprint;
   status.dataset.decisionRecord = result.decisionRecord ?? "";
-  const unrecorded = result.warnings?.includes("DECISION_RECORD_FAILED")
-    ? "ただし受理の記録を残せませんでした。" : "";
-  showSaveStatus(
-    `保存しました：${saved.sourcePath}（${saved.attributeId} required=${saved.required}）。` +
-    `再読込したSourceの指紋 ${saved.sourceFingerprint}、Snapshot ${saved.snapshotFingerprint}。${unrecorded}`, "saved");
 }
 // The saved World changed; every projection of the old one is stale. Another
 // Workspace chosen meanwhile is left as it is.
@@ -217,7 +228,7 @@ async function lookupRequired() {
   if (reply.value.state === "accepted" && reply.value.saved) {
     unknownAccept = null;
     element("lookup-required").hidden = true;
-    showAccepted(reply.value);
+    showAccepted(reply.value, pending.change);
     await reloadAfterSave(pending.workspaceID);
     return;
   }
