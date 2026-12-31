@@ -150,6 +150,7 @@ func TestTheResolutionVocabularyIsClosedAndCounted(t *testing.T) {
 		plugin.DiagnosticIncompatibleTransitive,
 		plugin.DiagnosticDependencyCycle,
 		plugin.DiagnosticEnvironmentSelection,
+		plugin.DiagnosticDuplicateCapabilityProvider,
 	}
 	seen := map[string]bool{}
 	for _, code := range declared {
@@ -164,7 +165,7 @@ func TestTheResolutionVocabularyIsClosedAndCounted(t *testing.T) {
 		}
 		seen[code] = true
 	}
-	if len(declared) != 9 {
+	if len(declared) != 10 {
 		t.Fatalf("the vocabulary has %d codes; update this list and the tests that cover a new one", len(declared))
 	}
 }

@@ -472,6 +472,51 @@ func TestTheListScreenShowsItsSettingsDerivedDefaultAndKeepsExplicitFrom(t *test
 
 	t.Run("a range binds each input to its own placeholder", defaultFromRange)
 	t.Run("a blank optional bound is no condition", defaultFromOptionalBound)
+	t.Run("a search without the optional from does not show its initial", defaultFromOmittedInitial)
+}
+
+// defaultFromOmittedInitial declares `from`, which has an initial date, optional
+// and leaves it out of a search. The rows are read with no lower bound, so the
+// form must not show the initial date as if it had limited them.
+func defaultFromOmittedInitial(t *testing.T) {
+	root := defaultFromSettingsWorkspace(t)
+	database := filepath.Join(root, "databases", "sales-core")
+	replaceOnce(t, filepath.Join(database, "contracts", "order.tei"),
+		"input from type std.date", "input from type std.date optional\n        input to type std.date")
+	replaceOnce(t, filepath.Join(database, "query-realizations", "order-find-open.tei"),
+		"input from -> from", "input from -> from\n    input to -> to")
+	replaceOnce(t, filepath.Join(database, "query-realizations", "order-find-open.sql"),
+		"o.ordered_on >= :from", "o.ordered_on < :to AND (:from::date IS NULL OR o.ordered_on >= :from::date)")
+	app, err := targetgen.Generate(targetgen.Options{
+		Root:                 root,
+		ReaderID:             "sales_core/sales_core.order/find_open/sql/postgres",
+		InitialFilterPattern: "order_entry.find_open",
+	})
+	if err != nil {
+		t.Fatalf("generate the omitted initial screen: %v", err)
+	}
+	addr := freeAddress(t)
+	command := exec.Command(defaultFromBinary(t, app), "-serve")
+	command.Env = append(os.Environ(), "BUSINESSDATE="+defaultFromBusinessDate, "FROMOFFSETDAYS=365",
+		"TEI_TARGET_ADDR="+addr, "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	if err := command.Start(); err != nil {
+		t.Fatalf("start the omitted initial screen: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = command.Process.Kill()
+		_, _ = command.Process.Wait()
+	})
+	if err := waitForServer(addr, 20*time.Second); err != nil {
+		t.Fatalf("the omitted initial screen did not answer: %v", err)
+	}
+	shown := `<input name="from" value="` + defaultFromBoundaryDay + `"`
+	if form, status := getScreen(t, "http://"+addr+"/"); status != http.StatusOK || !strings.Contains(form, shown) {
+		t.Fatalf("the unsearched page must show the initial from, got %d: %s", status, form)
+	}
+	page, status := getScreen(t, "http://"+addr+"/?to="+defaultFromBoundaryDay)
+	if status != http.StatusOK || !strings.Contains(page, `<td class="key">R-702</td>`) || strings.Contains(page, shown) {
+		t.Fatalf("a search without from must return R-702 and show no from, got %d: %s", status, page)
+	}
 }
 
 // defaultFromOptionalBound declares the upper bound optional in the Contract

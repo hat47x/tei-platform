@@ -57,65 +57,30 @@ func boundaryEnv(t *testing.T, selected ...core.CanonicalID) environment.Environ
 	return env
 }
 
-// The boundary is unique: WITHOUT an environment selection, the newest version
-// wins even if an earlier id would sort first. WITH an environment selection,
-// the named vendor wins even if its version is older. Both rules are visible in
-// the resolved set, so a reader does not have to guess which one applied.
-func TestCapabilityBoundaryIsUniquePerRule(t *testing.T) {
+// Choosing between vendors is the environment's decision. Naming none is
+// refused with the vendors to choose from, naming one is the answer, and naming
+// both is refused as a duplicate.
+func TestTheEnvironmentChoosesTheCapabilityProvider(t *testing.T) {
 	vendorA, vendorB, catalog, _ := boundaryFixture(t)
+	root := core.MustCanonicalID("tei.runtime.root")
 
-	// Rule 2 (no environment selection of a provider): the newest version wins.
-	envWithout := boundaryEnv(t, core.MustCanonicalID("tei.runtime.root"))
-	resolvedWithout, err := catalog.ResolveEnvironmentScoped(envWithout)
-	if err != nil {
-		t.Fatalf("resolve without selection: %v", err)
-	}
-	foundNewer := false
-	for _, identity := range resolvedWithout.Plugins {
-		if identity.ID == vendorB.ID {
-			foundNewer = true
-		}
-	}
-	if !foundNewer {
-		t.Fatalf("without a selection, the newest version must win: %+v", resolvedWithout.Plugins)
+	_, err := catalog.ResolveEnvironment(boundaryEnv(t, root))
+	if plugin.ResolveCode(err) != plugin.DiagnosticNoCompatiblePlugin ||
+		!strings.Contains(err.Error(), "tei.database.vendor.a, tei.database.vendor.b") {
+		t.Fatalf("no vendor named: %v", err)
 	}
 
-	// Rule 1 (with an environment selection): the named vendor wins even though
-	// its version is older.
-	envWith := boundaryEnv(t, core.MustCanonicalID("tei.runtime.root"), vendorA.ID)
-	resolvedWith, err := catalog.ResolveEnvironmentScoped(envWith)
-	if err != nil {
-		t.Fatalf("resolve with selection: %v", err)
+	resolved, err := catalog.ResolveEnvironment(boundaryEnv(t, root, vendorA.ID))
+	if err != nil || len(resolved.Plugins) != 2 {
+		t.Fatalf("vendor a named: %v %+v", err, resolved.Plugins)
 	}
-	foundNamed := false
-	for _, identity := range resolvedWith.Plugins {
-		if identity.ID == vendorA.ID {
-			foundNamed = true
-		}
-	}
-	if !foundNamed {
-		t.Fatalf("with a selection, the named vendor must win: %+v", resolvedWith.Plugins)
-	}
-}
 
-// Two vendors offering the SAME capability at the SAME version cannot be told
-// apart, so the resolution stops rather than picking one.
-func TestCapabilityBoundaryStopsOnIdenticalVersions(t *testing.T) {
-	_, _, catalog, _ := boundaryFixture(t)
-	twin := plugin.Definition{
-		ID:      core.MustCanonicalID("tei.database.vendor.c"),
-		Version: "3.0.0",
-		Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin},
-		Provides: []plugin.Capability{{
-			Kind:              plugin.CapabilityDatabaseProvider,
-			ID:                core.MustCanonicalID("database.boundary"),
-			DatabaseProviders: []environment.DatabaseProvider{environment.ProviderPostgres},
-		}},
-	}
-	catalog.Plugins = append(catalog.Plugins, twin)
-	env := boundaryEnv(t, core.MustCanonicalID("tei.runtime.root"))
-	if _, err := catalog.ResolveEnvironmentScoped(env); err == nil {
-		t.Fatal("two candidates at the same version must stop the resolution")
+	both := boundaryEnv(t, root, vendorA.ID)
+	both.Plugins = append(both.Plugins, environment.ExtensionRequirement{ID: vendorB.ID, CompatibleMajor: 3})
+	_, err = catalog.ResolveEnvironment(both)
+	if plugin.ResolveCode(err) != plugin.DiagnosticDuplicateCapabilityProvider ||
+		!strings.Contains(err.Error(), "tei.database.vendor.a, tei.database.vendor.b") {
+		t.Fatalf("both vendors named: %v", err)
 	}
 }
 
