@@ -34,7 +34,7 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 	if db == "identity" {
 		key = "TEI_IDENTITY_FIXTURE"
 	}
-	if (db == "sentinel" && os.Getenv("TEI_SENTINEL_VM") == "1") || (db == "keeper" && os.Getenv("TEI_KEEPER_VM") == "1") || (db == "watcher" && os.Getenv("TEI_WATCHER_VM") == "1") || (db == "receipt" && os.Getenv("TEI_RECEIPT_VM") == "1") || (db == "history" && os.Getenv("TEI_HISTORY_VM") == "1") || (db == "volume" && os.Getenv("TEI_VOLUME_VM") == "1") || (db == "issuer" && os.Getenv("TEI_ISSUER_VM") == "1") || (db == "witness" && os.Getenv("TEI_MEMORY_VM") == "1") || (db == "fence" && os.Getenv("TEI_SURVIVOR_VM") == "1") {
+	if (db == "attestor" && os.Getenv("TEI_ATTESTOR_VM") == "1") || (db == "sentinel" && os.Getenv("TEI_SENTINEL_VM") == "1") || (db == "keeper" && os.Getenv("TEI_KEEPER_VM") == "1") || (db == "watcher" && os.Getenv("TEI_WATCHER_VM") == "1") || (db == "receipt" && os.Getenv("TEI_RECEIPT_VM") == "1") || (db == "history" && os.Getenv("TEI_HISTORY_VM") == "1") || (db == "volume" && os.Getenv("TEI_VOLUME_VM") == "1") || (db == "issuer" && os.Getenv("TEI_ISSUER_VM") == "1") || (db == "witness" && os.Getenv("TEI_MEMORY_VM") == "1") || (db == "fence" && os.Getenv("TEI_SURVIVOR_VM") == "1") {
 		dir := os.Getenv("TEI_MEMORY_DIR")
 		if db == "fence" {
 			dir = os.Getenv("TEI_FENCE_DIR")
@@ -44,6 +44,9 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 		}
 		if db == "volume" {
 			dir = os.Getenv("TEI_VOLUME_DIR")
+		}
+		if db == "attestor" {
+			dir = os.Getenv("TEI_ATTESTOR_DIR")
 		}
 		if db == "sentinel" {
 			dir = os.Getenv("TEI_SENTINEL_DIR")
@@ -209,6 +212,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	guardSQL := func(q string) string { return fixtureSQL(t, "TEI_SURVIVOR_FIXTURE", "guard", q) }
 	channel := os.Getenv("TEI_CHANNEL_VM") == "1"
 	historyVM := os.Getenv("TEI_HISTORY_VM") == "1"
+	attestorVM := os.Getenv("TEI_ATTESTOR_VM") == "1"
+	attestorSQL := func(q string) string { return fixtureSQL(t, "TEI_ATTESTOR_FIXTURE", "issuer", q) }
+	var attestorBoot string
 	frontierVM := os.Getenv("TEI_FRONTIER_VM") == "1"
 	frontierSQL := func(q string) string { return fixtureSQL(t, "TEI_FRONTIER_FIXTURE", "issuer", q) }
 	sentinelVM := os.Getenv("TEI_SENTINEL_VM") == "1"
@@ -244,6 +250,8 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		checkMode = "--verify"
 	}
 	switch {
+	case attestorVM:
+		archiveID = os.Getenv("TEI_WATERMARK_FIXTURE")
 	case frontierVM:
 		archiveID = os.Getenv("TEI_FRONTIER_ARCHIVE")
 	case sentinelVM:
@@ -271,9 +279,11 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		return string(b)
 	}
 	matches := func(cut, sum string) bool {
-		if (sentinelVM && !frontierVM) || (keeperVM && !registerVM) || (watcherVM && !ledgerVM) || (receiptVM && !anchorDBVM) {
+		if attestorVM || (sentinelVM && !frontierVM) || (keeperVM && !registerVM) || (watcherVM && !ledgerVM) || (receiptVM && !anchorDBVM) {
 			key := "TEI_ANCHOR_FIXTURE_DB"
-			if sentinelVM {
+			if attestorVM {
+				key = "TEI_WATERMARK_FIXTURE"
+			} else if sentinelVM {
 				key = "TEI_FRONTIER_FIXTURE"
 			} else if keeperVM {
 				key = "TEI_REGISTER_FIXTURE"
@@ -422,6 +432,20 @@ esac`, "sh", action, scope)
 												}
 											}
 											if frontierVM {
+												if attestorVM {
+													sample := sampleLauncher(t, cut, true, "attestor")
+													if attestorBoot == "" {
+														attestorBoot = sample
+													}
+													for _, other := range []string{sentinelBoot, keeperBoot, watcherBoot, receiptBoot, historyBoot, volumeBoot, issuerBoot, channelBoot} {
+														if strings.Split(sample, "/")[0] == strings.Split(other, "/")[0] {
+															t.Fatal("frontier watcher guest is not distinct")
+														}
+													}
+													if sample != attestorBoot || attestorSQL("select cut_number,incarnation from live_application_cut") != cut || attestorSQL(rawRow) != frontierSQL(rawRow) {
+														t.Fatal("frontier watcher memory, socket or receipts did not follow image")
+													}
+												}
 												if frontierSQL(rawRow) != sentinelSQL(rawRow) || frontierSQL("select has_table_privilege('writer_reader','public.writer_checkpoint','SELECT')") != "f" {
 													t.Fatal("frontier PGDATA or reader grants do not match restore phase")
 												}
@@ -609,6 +633,9 @@ esac`, "sh", action, scope)
 													restoreFixtureImage(t, false, "sentinel", "prior")
 													if frontierVM {
 														restoreFixtureImage(t, false, "frontier", "prior")
+														if attestorVM {
+															restoreFixtureImage(t, false, "attestor", "prior")
+														}
 													}
 												}
 											}
@@ -692,6 +719,9 @@ esac`, "sh", action, scope)
 													restoreFixtureImage(t, false, "sentinel", "latest")
 													if frontierVM {
 														restoreFixtureImage(t, false, "frontier", "latest")
+														if attestorVM {
+															restoreFixtureImage(t, false, "attestor", "latest")
+														}
 													}
 												}
 											}
@@ -788,6 +818,9 @@ esac`, "sh", action, scope)
 														restoreFixtureImage(t, true, "sentinel", "prior")
 														if frontierVM {
 															restoreFixtureImage(t, true, "frontier", "prior")
+															if attestorVM {
+																restoreFixtureImage(t, true, "attestor", "prior")
+															}
 														}
 													}
 												}
@@ -892,7 +925,16 @@ esac`, "sh", action, scope)
 																					ledgerSQL("select count(*) from anchor_frontier") != "0" {
 																					t.Fatal("restored register and its watcher must agree locally, external successor must prevent publication")
 																				}
-																				if frontierVM {
+																				if attestorVM {
+																					if attestorSQL("select cut_digest(c) from writer_checkpoint c") != old ||
+																						frontierSQL("select count(*) from receipt_frontier r join writer_checkpoint c on row(r.*) is not distinct from row(c.*)") != "1" ||
+																						frontierSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||
+																						frontierSQL("select count(*) from live_application_cut") != "0" ||
+																						registerSQL("select count(*) from anchor_frontier") != "0" {
+																						t.Fatal("restored frontier and its watcher must agree locally, external successor must prevent publication")
+																					}
+																					t.Log("attestor: old receipt history verified locally, external watermark alone differs, frontier view empty")
+																				} else if frontierVM {
 																					if matches(beforeCheckpoint, old) || frontierSQL("select cut_digest(c) from writer_checkpoint c") != old ||
 																						frontierSQL("select count(*) from live_application_cut") != "0" ||
 																						registerSQL("select count(*) from anchor_frontier") != "0" ||
@@ -1140,6 +1182,14 @@ esac`, "sh", action, scope)
 							if registerVM {
 								if frontierVM {
 									restoreFixtureImage(t, true, "frontier", "latest")
+									if attestorVM {
+										if frontierSQL(rawRow) != latestRow || frontierSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||
+											frontierSQL("select count(*) from live_application_cut") != "0" || guardSQL("select count(*) from live_application_cut") != "0" {
+											t.Fatal("published while frontier watcher stale")
+										}
+										t.Log("attestor: latest frontier and watermark agree, stale watcher refused")
+										restoreFixtureImage(t, true, "attestor", "latest")
+									}
 									if identity() != liveWriter || !matches(retained, digest) || frontierSQL(rawRow) != latestRow ||
 										frontierSQL("select cut_number,incarnation from live_application_cut") != retained ||
 										registerSQL("select count(*) from live_application_cut") != "0" || guardSQL("select count(*) from live_application_cut") != "0" {
@@ -1390,6 +1440,9 @@ func sampleLauncher(t *testing.T, cut string, appendVM bool, watch string) strin
 	}
 	if watch == "volume" {
 		dir = os.Getenv("TEI_VOLUME_DIR")
+	}
+	if watch == "attestor" {
+		dir = os.Getenv("TEI_ATTESTOR_DIR")
 	}
 	if watch == "sentinel" {
 		dir = os.Getenv("TEI_SENTINEL_DIR")

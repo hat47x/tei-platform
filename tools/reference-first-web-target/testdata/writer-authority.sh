@@ -184,7 +184,13 @@ SQL
                         start_memory_witness keeper
                         if [[ ${TEI_SENTINEL_VM:-} == 1 ]]; then
                             start_memory_witness sentinel
-                            if [[ ${TEI_FRONTIER_VM:-} == 1 ]]; then
+                            if [[ ${TEI_ATTESTOR_VM:-} == 1 ]]; then
+                                start_memory_witness attestor
+                                watermark_db=$(docker run --rm -d --network "$network" --network-alias writer-watermark \
+                                    -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
+                                export TEI_WATERMARK_FIXTURE="$watermark_db"
+                                start_checkpoint_relay frontier frontier_db
+                            elif [[ ${TEI_FRONTIER_VM:-} == 1 ]]; then
                                 start_attested_checkpoint frontier frontier_db frontier_archive
                                 export TEI_FRONTIER_ARCHIVE="$frontier_archive"
                             else
@@ -288,7 +294,7 @@ SQL
         if [[ ${TEI_ISSUER_VM:-} == 1 ]]; then
             local issue_role observe_role schema member role
             local target target_db checkpoint_only link
-            for role in issuer volume history notary receipt anchor watcher ledger keeper register sentinel frontier; do
+            for role in issuer volume history notary receipt anchor watcher ledger keeper register sentinel frontier attestor watermark; do
                 link=$role
                 checkpoint_only=0
                 target=$business
@@ -328,13 +334,17 @@ SQL
                         [[ ${TEI_SENTINEL_VM:-} == 1 ]] || continue
                         target=$register_db
                         if [[ $role == sentinel ]]; then member=$sentinel_vm; else member=$frontier_db; fi ;;
+                    attestor|watermark)
+                        [[ ${TEI_ATTESTOR_VM:-} == 1 ]] || continue
+                        target=$frontier_db
+                        if [[ $role == attestor ]]; then member=$attestor_vm; else member=$watermark_db; fi ;;
                 esac
                 case "$role" in
-                    watcher|keeper|sentinel)
+                    watcher|keeper|sentinel|attestor)
                         target_db=issuer
                         link=receipt
                         docker exec "$target" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer -c 'CREATE EXTENSION postgres_fdw' ;;
-                    ledger|register|frontier) target_db=issuer; link=anchor ;;
+                    ledger|register|frontier|watermark) target_db=issuer; link=anchor ;;
                 esac
                 issue_role=$(openssl rand -hex 24)
                 observe_role=$(openssl rand -hex 24)
@@ -358,7 +368,8 @@ SQL
 CREATE ROLE writer_reader LOGIN PASSWORD '$observe_role';
 CREATE ROLE cut_append LOGIN PASSWORD '$issue_role';
 SQL
-                if [[ $role == frontier && ${TEI_FRONTIER_VM:-} != 1 ]] ||
+                if [[ $role == watermark ]] ||
+                   [[ $role == frontier && ( ${TEI_FRONTIER_VM:-} != 1 || ${TEI_ATTESTOR_VM:-} == 1 ) ]] ||
                    [[ $role == register && ( ${TEI_REGISTER_VM:-} != 1 || ${TEI_SENTINEL_VM:-} == 1 ) ]] ||
                    [[ $role == ledger && ( ${TEI_LEDGER_VM:-} != 1 || ${TEI_KEEPER_VM:-} == 1 ) ]] ||
                    [[ $role == anchor && ( ${TEI_ANCHOR_DB_VM:-} != 1 || ${TEI_WATCHER_VM:-} == 1 ) ]] ||
@@ -378,7 +389,7 @@ SQL
                 case "$role" in
                     issuer|volume) docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <"testdata/writer-$role-link.sql" ;;
                     notary|anchor|ledger|register|frontier) [[ $checkpoint_only == 0 ]] || continue ;&
-                    history|receipt|watcher|keeper|sentinel) docker exec -i "$member" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-history.sql ;;
+                    history|receipt|watcher|keeper|sentinel|attestor) docker exec -i "$member" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-history.sql ;;
                 esac
             done
             if [[ ${TEI_HISTORY_VM:-} == 1 ]]; then
@@ -388,6 +399,9 @@ SQL
                         if [[ ${TEI_WATCHER_VM:-} == 1 ]]; then
                             if [[ ${TEI_KEEPER_VM:-} == 1 ]]; then
                                 if [[ ${TEI_SENTINEL_VM:-} == 1 ]]; then
+                                    if [[ ${TEI_ATTESTOR_VM:-} == 1 ]]; then
+                                        docker exec -i "$frontier_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-receipt-link.sql
+                                    fi
                                     docker exec -i "$register_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-receipt-link.sql
                                     if [[ ${TEI_FRONTIER_VM:-} == 1 ]]; then
                                         docker exec "$register_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer \
