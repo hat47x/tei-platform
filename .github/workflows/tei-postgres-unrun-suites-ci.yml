@@ -1830,11 +1830,12 @@ jobs:
             "$form 1002 ($form_test/documented-step-5-go-run/published-go-run-order-1002)"
           rule='actual rule-change Chrome DOM verified for order'
           receipts "$rule" "$rule 1001 (stage before)" "$rule 1001 (stage after)"
-          # A single expected receipt: a count already tells missing from repeated.
-          for single in 'first-change guide steps 0-5 verified end to end' \
-            'actual first Web HTTP Chrome DOM verified for order 1001'; do
-            test "$(grep -Fc -- "$single" "$log" || true)" -eq 1 || { echo "expected exactly one receipt: ${single}" >&2; exit 1; }
-          done
+          # The single receipts are sets of one: a count over a substring would
+          # also accept "order 10010", or a second case beside this one.
+          receipts 'first-change guide steps 0-5 verified end to end' \
+            "first-change guide steps 0-5 verified end to end against real PostgreSQL and Chrome: steps 0-4 literal shell; step 5 documented go run and shipped Web binary (both selected orders through the shipped form's visible inputs and Submit button)"
+          web='actual first Web HTTP Chrome DOM verified for order'
+          receipts "$web" "$web 1001"
 
       - name: 検証後の変更を検出
         if: always()

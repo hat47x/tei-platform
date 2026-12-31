@@ -52,7 +52,7 @@ func TestWorkflowReceiptsAreMatchedAsExactSets(t *testing.T) {
 			form+order+" (TestFirstChangeGuideRunsEndToEnd/documented-step-5-go-run/published-go-run-order-"+order+")")
 	}
 	lines = append(lines,
-		"    x_test.go:1: first-change guide steps 0-5 verified end to end against real PostgreSQL",
+		"    x_test.go:1: first-change guide steps 0-5 verified end to end against real PostgreSQL and Chrome: steps 0-4 literal shell; step 5 documented go run and shipped Web binary (both selected orders through the shipped form's visible inputs and Submit button)",
 		"    x_test.go:1: actual first Web HTTP Chrome DOM verified for order 1001")
 	good := strings.Join(lines, "\n") + "\n"
 
@@ -67,6 +67,8 @@ func TestWorkflowReceiptsAreMatchedAsExactSets(t *testing.T) {
 		{name: "entrance repeated", old: "/documented-step-5-go-run/published-go-run-order-1002", new: "/selected-order-1002"},
 		{name: "rule stage repeated", old: "(stage after)", new: "(stage before)"},
 		{name: "other order", old: "order 1003 (TestDestinationOrderChangeReadViaCLIFromPostgres/after/1003)", new: "order 1004 (TestDestinationOrderChangeReadViaCLIFromPostgres/after/1004)"},
+		{name: "single receipt for a longer order number", old: "first Web HTTP Chrome DOM verified for order 1001", new: "first Web HTTP Chrome DOM verified for order 10010"},
+		{name: "a second single receipt", old: "    x_test.go:1: actual first Web HTTP", new: "    x_test.go:1: actual first Web HTTP Chrome DOM verified for order 1002\n    x_test.go:1: actual first Web HTTP"},
 		{name: "single receipt missing", old: "actual first Web HTTP", new: "no first Web HTTP"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
