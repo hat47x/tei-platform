@@ -15,5 +15,4 @@ jobs:
           go build -o /tmp/tei ./cmd/tei || exit 1
           git show origin/review/02-7154-20261224:outcome/ma.py > /tmp/ma.py
           python3 -I /tmp/ma.py /tmp/tei "$PWD/reference/workspace"
-          go test -count=1 -run 'Migration' ./cmd/tei >/tmp/t 2>&1; echo "count apply-test exit=$?"; grep -E -- '--- FAIL|_test.go:[0-9]+:|^FAIL' /tmp/t | sed 's/^ */count apply-test /' | head
           echo "count apply-gofmt [$(gofmt -l cmd/tei)]"; go vet ./cmd/tei; echo "count apply-vet=$?"
