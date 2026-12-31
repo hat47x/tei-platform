@@ -18,10 +18,11 @@ import (
 type writerAuthority struct {
 	continuity                                *writerContinuity
 	identity, directory, peer, witness, proof string
+	proofTimeout                              time.Duration
 }
 
 func configuredAuthority(live bool) (*writerAuthority, error) {
-	a := &writerAuthority{new(writerContinuity), os.Getenv("TEI_WRITER_IDENTITY_DSN"), os.Getenv("TEI_WRITER_DIRECTORY_DSN"), os.Getenv("TEI_WRITER_PEER_DSN"), os.Getenv("TEI_WRITER_WITNESS_DSN"), os.Getenv("TEI_WRITER_PROOF_DSN")}
+	a := &writerAuthority{new(writerContinuity), os.Getenv("TEI_WRITER_IDENTITY_DSN"), os.Getenv("TEI_WRITER_DIRECTORY_DSN"), os.Getenv("TEI_WRITER_PEER_DSN"), os.Getenv("TEI_WRITER_WITNESS_DSN"), os.Getenv("TEI_WRITER_PROOF_DSN"), 0}
 	seen := map[string]bool{}
 	for _, dsn := range []string{a.identity, a.peer, a.directory, a.witness} {
 		if !live || strings.TrimSpace(dsn) == "" || seen[dsn] {
@@ -39,7 +40,14 @@ func authorityRead(ctx context.Context, dsn, sql string, dest any, args ...any) 
 	return readAuthorityRow(ctx, dsn, sql, []any{dest}, args...)
 }
 func readAuthorityRow(ctx context.Context, dsn, sql string, dest []any, args ...any) bool {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	return readAuthorityRowWithin(ctx, 0, dsn, sql, dest, args...)
+}
+
+func readAuthorityRowWithin(ctx context.Context, timeout time.Duration, dsn, sql string, dest []any, args ...any) bool {
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {

@@ -25,6 +25,7 @@ import (
 var syncGuestClock func(int64) error
 
 type vmConfig struct {
+	ExtendedProof                                bool
 	Upstream, PrivateChannel                     string
 	OnlyEdge                                     bool
 	Silent                                       bool
@@ -91,7 +92,12 @@ func TestWriterVMGuest(t *testing.T) {
 			}
 		}()
 	}
-	a := &writerAuthority{new(writerContinuity), c.Identity, c.Directory, c.Standby, c.Witness, c.Proof}
+	a := &writerAuthority{new(writerContinuity), c.Identity, c.Directory, c.Standby, c.Witness, c.Proof, 0}
+	// Twelve guests share the CPU during a single nested FDW read.
+	// Keep the parent deadline and never retry a failed observation.
+	if c.ExtendedProof {
+		a.proofTimeout = 12 * time.Second
+	}
 	w := a.continuity
 	boot, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	state := vmState{Boot: strings.TrimSpace(string(boot))}
@@ -319,6 +325,7 @@ func startWriterGuest(t *testing.T, c vmConfig) *vmProbe {
 	v.port = edge
 	v.silent = os.Getenv("TEI_SILENT_VM") == "1"
 	c.Silent = v.silent
+	c.ExtendedProof = os.Getenv("TEI_SENTINEL_VM") == "1"
 	c.Channel = browserRandom()
 	v.channel = c.Channel
 	raw, e := json.Marshal(c)

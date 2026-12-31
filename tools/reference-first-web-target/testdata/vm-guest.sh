@@ -20,8 +20,11 @@ ip link set lo up
 ip link set eth0 up
 ip addr add 10.0.2.15/24 dev eth0
 export TEI_GUEST=1
-exec /test -test.run '^TestWriterVMGuest$' -test.v -test.timeout=15m
 BOOT
+# The two auth guests must survive the same full restore cycle as the host.
+guest_timeout=15m
+if [[ ${TEI_SENTINEL_VM:-} == 1 ]]; then guest_timeout=35m; fi
+printf "exec /test -test.run '^TestWriterVMGuest$' -test.v -test.timeout=%s\n" "$guest_timeout" >>root/init
 chmod +x root/init
 (cd root && find . | cpio -o -H newc --quiet)>initrd
 qemu-img create -q -f qcow2 disk 8M

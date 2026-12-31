@@ -7,6 +7,10 @@ start_memory_witness() {
         fence_dir=$guest_dir
         export TEI_FENCE_DIR="$guest_dir"
         alias=writer-fence
+    elif [[ $role == sentinel ]]; then
+        sentinel_dir=$guest_dir
+        export TEI_SENTINEL_DIR="$sentinel_dir"
+        alias=writer-sentinel
     elif [[ $role == keeper ]]; then
         keeper_dir=$guest_dir
         export TEI_KEEPER_DIR="$keeper_dir"
@@ -56,8 +60,8 @@ start_memory_witness() {
         openssl rand -hex 16 >root/boot-id
         docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$network" >root/subnet
         if [[ $role == standby ]]; then cp primary root/primary; fi
-        if [[ $role == issuer || $role == volume || $role == history || $role == receipt || $role == watcher || $role == keeper ]]; then echo "$role" >root/issuer; fi
-        if [[ $role == fence || $role == issuer || $role == volume || $role == history || $role == receipt || $role == watcher || $role == keeper ]]; then cp "$sink_dir/tei-retain" root/usr/local/bin/; fi
+        if [[ $role == issuer || $role == volume || $role == history || $role == receipt || $role == watcher || $role == keeper || $role == sentinel ]]; then echo "$role" >root/issuer; fi
+        if [[ $role == fence || $role == issuer || $role == volume || $role == history || $role == receipt || $role == watcher || $role == keeper || $role == sentinel ]]; then cp "$sink_dir/tei-retain" root/usr/local/bin/; fi
         if [[ $role == fence && ${TEI_CHANNEL_VM:-} == 1 ]]; then touch root/guest-channel; fi
         cat >root/init <<'BOOT'
 #!/bin/busybox sh
@@ -202,6 +206,7 @@ BOOT
     case $role in
         standby) standby=$member ;;
         fence) fence=$member ;;
+        sentinel) sentinel_vm=$member; export TEI_SENTINEL_FIXTURE="$member" ;;
         keeper) keeper_vm=$member; export TEI_KEEPER_FIXTURE="$member" ;;
         watcher) watcher_vm=$member; export TEI_WATCHER_FIXTURE="$member" ;;
         receipt) receipt_vm=$member; export TEI_RECEIPT_FIXTURE="$member" ;;
