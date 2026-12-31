@@ -16,8 +16,9 @@ import (
 // to apply a save whose stated digest no longer matches the stored detail set.
 // A caller cannot state a digest it has no way to compute, so the guard needs
 // this read entrance to be usable at all: the screen asks this entrance for the
-// digest of the set the caller is looking at, and states that same digest back
-// when it saves.
+// digest of the set as it is stored now, and states that same digest back when
+// it saves. The rows are not returned with it, so a change made between the read
+// of the rows and this read is not detected (internal/saveunit/README.md).
 //
 // Like every Studio entrance here, it answers what the implementation measured;
 // it does not grant authority and it does not claim Meaning acceptance.

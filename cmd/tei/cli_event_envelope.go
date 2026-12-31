@@ -12,9 +12,9 @@ import (
 // through their hooks, and states plainly what they do not declare.
 //
 // It is the read-only counterpart of the API documents: `operation-api` says what
-// an operation takes and answers over a route that is not derived, and this says
-// what a pattern's hook produces and which capability runs it, over a channel
-// that is likewise not derived.
+// an operation takes and answers, and its route when the command declares one;
+// this says what a pattern's hook produces and which capability runs it, over a
+// channel that is not derived.
 //
 // Declaring an event is not delivering it. This command sends nothing, reads no
 // broker and grants no permission to publish.

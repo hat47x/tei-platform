@@ -94,8 +94,8 @@ var candidateNotEstablished = []string{
 // make.
 //
 // It is the read-only half of what a capability dependency would need. The
-// decision half — which candidate a resolver picks — stays with the resolver,
-// so there is still one place that chooses.
+// decision half — which candidate an environment uses — belongs to the
+// environment's selection; the resolver only checks it.
 func ResolveCandidates(definition Definition, catalog Catalog, capabilityRequirement *CapabilityRequirement) CandidateSet {
 	out := CandidateSet{
 		SchemaVersion:         CandidateSetSchemaVersion,

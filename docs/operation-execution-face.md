@@ -67,7 +67,7 @@ README の例（[README駆動BDD](readme-driven-bdd.md)）は、期待を宣言�
 
 ### 実DBを更新・削除するときは、読んだ値も渡す
 
-版を宣言していないデータの更新は、変える項目ごとに、読んだときの値を必要とします。欠けていれば `INVALID_COMMAND_INPUT` で断り、その更新は何も書きません。版を宣言したデータの更新と削除は、読んだ版を必要とします。`<属性>` は、複数の段を持つ計画では完全なID（`sales.order.status` など）で書きます。
+版を宣言していないデータの更新は、変える項目ごとに、読んだときの値を必要とします。欠けていれば `INVALID_COMMAND_INPUT` で断り、その更新は何も書きません。`tei view` はこのコードで失敗しますが、`tei run-plan` はコマンド自体は `ok: true`・終了コード0で終わり、その段の `run.steps[].status` が `rejected` になり、`detail` がこのコードで始まります。事前確認は、読んだ値が足りないことを知らせません。版を宣言したデータの更新と削除は、読んだ版を必要とします。`<属性>` は、複数の段を持つ計画では完全なID（`sales.order.status` など）で書きます。
 
 | 状況 | `tei view … -execute -postgres-store` | `tei run-plan … -execute -store-dsn` |
 | --- | --- | --- |

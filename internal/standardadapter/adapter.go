@@ -250,7 +250,7 @@ func (a *Adapter) effectOf(capability core.CanonicalID) (semantic.DataEffect, er
 // wrong binding for it:
 //
 //   - `detailGuard digest` requires the caller to state the digest of the detail
-//     set it read, and the save applies only while that set is unchanged. This
+//     set it read, and the save applies only if the stored set still has it. This
 //     adapter writes one row and never reads a detail set, so it cannot compare
 //     a digest and would silently overwrite a concurrent change.
 //   - `receipt required` requires the binding to carry an operation identity and

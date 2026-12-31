@@ -137,7 +137,7 @@
 
 ### 2.4 「書いていない」と言えるのは、取引の全体を知る層だけ
 
-- 状態: **設計候補**。`command.Invoker`での実装は[#9390](https://github.com/hat47x/tei-platform/pull/9390)と[#9391](https://github.com/hat47x/tei-platform/pull/9391)である。この二つは`main`に入っている。効果不明の扱いと引継ぎの制限は、[#9485](https://github.com/hat47x/tei-platform/pull/9485)で入れる。分類の課題は[#8350](https://github.com/hat47x/tei-platform/issues/8350)。
+- 状態: **設計候補**。`command.Invoker`での実装は[#9390](https://github.com/hat47x/tei-platform/pull/9390)と[#9391](https://github.com/hat47x/tei-platform/pull/9391)、効果不明の扱いと引継ぎの制限は[#9485](https://github.com/hat47x/tei-platform/pull/9485)である。三つとも`main`に入っている。分類の課題は[#8350](https://github.com/hat47x/tei-platform/issues/8350)。
 
 保存が失敗したとき、エラーの内容だけでは、書込みが残っていないとは言えない。同じ「版の競合」でも、保存の前に自分の行を書いてから標準の保存を呼ぶ実行部品なら、その行は残っている。それを業務の拒否と報告すると、呼出し側は「何も起きていない」と読んでしまう。
 
@@ -207,7 +207,7 @@ flowchart TD
 
 | 穴 | 起きること |
 | --- | --- |
-| `LifecycleInvoker`は、効果不明の印がない失敗をすべて`rejected`と記録し、同じCommand IDの再送を断る | 「再送可」と答えた技術障害を、同じCommand IDでは送り直せない。証明できない部品の失敗は`unknown`と記録されるので、これには当たらない |
+| `LifecycleInvoker`は、効果不明の印も「照会が先」の答えもない失敗をすべて`rejected`と記録し、同じCommand IDの再送を断る | 「再送可」と答えた技術障害を、同じCommand IDでは送り直せない。証明できない部品の失敗は`unknown`と記録されるので、これには当たらない |
 | `tei run-plan`の手順の実行は、「照会が先」でない失敗を、理由によらず`rejected`と表示する | 書く前の技術障害（取引を始められないなど）も、業務の拒否と同じに読める。書いていない点は正しいが、要求を直せば通ると読み違える |
 | 照会の結果を段階の記録へ反映する入口が、CLIとStudioにない | CLIの`-lifecycle-takeover`は、いまの実行部品ではいつも断る。結果を確かめた後も、記録は`unknown`のまま残る |
 | Studioから導出した書込みを動かす入口は、実行部品が返したエラーを、理由によらず「効果不明・照会が先」と答える | 二重の書込みは促さないので安全である。しかし、制約違反、列に入らない値、デッドロック、版の書き忘れも、利用者には「結果が分からない」としか伝わらない（[確認の記録](https://github.com/hat47x/tei-platform/pull/9512#issuecomment-8135334964)）。標準の`standardadapter`は、一回の書込みを一つの取引で行い、COMMITより前の失敗では巻き戻すので、証明できる側に入れる。**直すのは、入口の読み取り方だけではない。**部品が分類の付いたエラーを返し、Hostが標準の部品を包まずに組み込んだことも、入口に伝える。エラーの型だけを見て拒否と答えると、下の一つ目の反例になる。どちらも伝わらない間は、効果不明のままにする |

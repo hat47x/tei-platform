@@ -12,16 +12,11 @@ package standardadapter
 //
 // What it deliberately does NOT do:
 //
-//   - It does not answer `receipt required`. A receipt needs an operation
-//     identity and a confirmed-result record a later retry can consult, and no
-//     persistence mapping declares where that record lives. A capability that
-//     declares receipt is refused here with that reason; implementing receipt
-//     needs a storage decision that is the Owner's.
-//   - It does not decide what a digest MEANS. The digest here is the SHA-256
-//     over the stored detail rows' canonical JSON, which is one possible
-//     definition. Whether that definition is the business meaning the Owner
-//     wants guarded is not something the adapter can decide; it is recorded as
-//     an Owner question in the design record.
+//   - It does not choose where a receipt is recorded. The deployment names the
+//     table at startup (Receipts); without one, a capability that declares
+//     `receipt required` is refused before any write.
+//   - It does not define the digest. internal/detaildigest holds the one
+//     definition, which the generic save unit uses too.
 //   - It does not delete rows whose replacement the caller did not state. The
 //     caller states the complete replacement set; nothing is inferred.
 

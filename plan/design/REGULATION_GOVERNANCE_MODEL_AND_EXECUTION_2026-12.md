@@ -39,8 +39,8 @@ Dataと属性は [`examples/regulation-governance/semantic/governance/regulation
 
 | 事実 | true になる条件 | 不明になる条件 |
 | --- | --- | --- |
-| 承認済み | 承認日・承認者・承認roleがあり、失効日が `asOf` より後で、職務分掌が成立 | 承認roleが無い |
-| 期間内 | `validFrom <= asOf <= validTo`（終了日を含む） | 開始日または終了日が無い |
+| 承認済み | 申請者・承認日・承認者・承認roleがあり、承認roleが統制の要求roleと一致し、承認日が開始日と `asOf` のどちらよりも後でなく、失効日が無いか `asOf` より後で、職務分掌が成立 | モデルの規則では、既知の不成立が無く、開始日または統制の要求roleが無い（承認roleが無い記録は不成立）。参照実装では、申請者・承認日・承認者がそろっていて開始日が無いとき（失効済みなど、ほかの不成立があっても不明にする）と、ほかの不成立が無く承認roleが無いとき。統制の要求roleが無いときは不明にせず、一致を確かめずに進む |
+| 期間内 | `validFrom <= asOf <= validTo`（終了日を含む） | 開始日または終了日が無く、もう片方の日付だけでは期間外と決まらない |
 | 範囲一致 | 例外の `scopeRef` と記録の `scopeRef` が等しい | どちらかが空 |
 
 決定表 `governance.exception_coverage` は、三つがすべてtrueのときだけ
@@ -167,7 +167,7 @@ SKIPなし）を観測しました。
 | 層 | 検査 | 拒否の例 |
 | --- | --- | --- |
 | モデル | 製品の `operations.ValidateWorkspace` | 構文・参照・規則例の不整合 |
-| モデルの契約 | 三つの決定表と8つの規則が宣言されているか | 決定表が無い |
+| モデルの契約 | 三つの決定表と9つの規則が宣言されているか | 決定表が無い |
 | 変更の形 | 版が進む・日付が読める・期間が順序を持つ | 版が同じ、期間の逆転 |
 | 時点 | 適用日が `asOf` より前か（遡及変更） | 遡及する変更はOwner判断へ戻す |
 | 記録の形 | 例外の終了日・承認日時・期間の順序・職務分掌・規程期間内か | 終了日の無い例外 |
@@ -330,7 +330,7 @@ command境界のAuthorizerで観測しています。
 | --- | --- |
 | 実DBの記録に対する適用範囲・例外被覆 | **このブランチで実装**。Workspaceのdatabase/persistence/relation-storage/contract/query-realization/application/environmentと、`cmd/tei` の実DB試験・CI workflowを足した。PR #8054 のCIで実DB試験・`repository-health`・`regulation-governance` のPASSを観測（#8017） |
 | 承認roleの実在 | 組織・所属・時点の契約（#2386）と承認のOwnerへ、roleの解決を返す。参照実装はroleを推測しない |
-| Effect境界の認可・失効管理 | **S1・S3・S5・S4を実装**。付与・失効のcommand宣言と2つの効果規則、`command.Invoker`＋effect-commit境界を通る実DB受入（9サブテスト）、after-effectの監査・通知（PR #8001統合後）。残りはS6（実承認role・現在Grant、#2386統合後）と、製品`Invoker`の拒否分類（`COMMAND_EXECUTION_FAILED`へ包む既存契約）とeffect-commitの`StatusDenied`の区別（#8018） |
+| Effect境界の認可・失効管理 | **S1・S3・S5・S4を実装**。付与・失効のcommand宣言と2つの効果規則、`command.Invoker`＋effect-commit境界を通る実DB受入（9サブテスト）、after-effectの監査・通知（PR #8001統合後）。残りはS6（実承認role・現在Grant、#2386統合後）と、製品全体の拒否分類と、effect-commitの`StatusDenied`が権限の失効と業務の拒否を区別しないこと（#8018） |
 | 変更影響の既存基盤との接続 | [`reference-change-assurance`](../../tools/reference-change-assurance/README.md) の変更packetと、ここのbinding宣言を同じ変更IDで照合する（#8019） |
 | 製品CLIの入口 | 適用範囲・例外被覆・変更影響・事前検証を、既存の封筒・失敗コード・help・`authorityLimits` で問える入口を決める（#8020） |
 | 参照実装自身の規則実行 | 実DBの受入は製品の `tei view -environment` が行別規則を評価する。参照実装も同じ分離で `internal/semantic/validationeval` の経路へ接続するかをOwnerと決める |

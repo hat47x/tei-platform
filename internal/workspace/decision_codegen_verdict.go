@@ -33,7 +33,9 @@ type DecisionCodegenVerdict struct {
 // and why not when it cannot.
 //
 // The verdict follows the generator's own refusals: a hit policy it does not
-// lower, no rows, an input kind it does not lower, and an order (§80). It is
+// lower, no rows, an input kind it does not lower, and an order (§80). The names
+// that cannot be Go fields are checked only here, and the generator asks
+// this verdict. It is
 // stated here rather than by calling the generator, because the page is built
 // from a table and the generator also needs a package name; asking the
 // generator would couple the page to the generator's signature.

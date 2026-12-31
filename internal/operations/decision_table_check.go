@@ -125,9 +125,8 @@ func decisionFindingCode(kind workspace.DecisionFindingKind) (string, validation
 	return workspace.DecisionUnprovedCode, validation.Warning
 }
 
-// decisionFindingMessage writes the finding in the words of the table: the
-// operator, the rows by number, the record the finding is about, and what the
-// author can do about it.
+// decisionFindingMessage writes the finding's own message and, when it has one,
+// the record it is about. The operator is the diagnostic's Subject.
 func decisionFindingMessage(table workspace.DecisionTable, finding workspace.DecisionFinding) string {
 	var builder strings.Builder
 	builder.WriteString(finding.Message)
@@ -138,8 +137,8 @@ func decisionFindingMessage(table workspace.DecisionTable, finding workspace.Dec
 	return builder.String()
 }
 
-// renderDecisionWitness writes the witness record the way the table writes its
-// cells.
+// renderDecisionWitness writes the witness record as `input = value` pairs. A
+// range is written [0, 50), not 0 ..< 50 as in a table cell.
 func renderDecisionWitness(witness []workspace.DecisionWitnessValue) string {
 	parts := make([]string, 0, len(witness))
 	for _, value := range witness {

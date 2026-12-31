@@ -80,7 +80,8 @@ type Result struct {
 // LifecycleInvokerはunknownとして記録する（rejectedとしては記録しない）。
 // 適用の有無を確定させるには、Executor側が同じ取引へ参加するか、実行後に
 // 独立した観測で確かめる必要がある。参照実装の`ReferenceExecutor`は
-// プロセス内のStoreを書き換えるだけで、外部の永続化を持たない。
+// 何も書かず、`ReferenceDataExecutor`はプロセス内のStoreを書き換えるだけで、
+// どちらも外部の永続化を持たない。
 type Executor interface {
 	Execute(ctx context.Context, request Request) (Result, error)
 }
@@ -561,8 +562,8 @@ func (i Invoker) mayRepeat() bool {
 
 // provesNothingWritten reports whether a failed Execute left nothing written. It
 // asks which Executor failed, not what the error says: PostgresDataExecutor with
-// its own Saver writes one transaction, which has not reached COMMIT unless the
-// error says the effect is unknown. An Executor that wraps it may have written
+// its own Saver writes one transaction, which either has not reached COMMIT or
+// was refused there by the database, unless the error says the effect is unknown. An Executor that wraps it may have written
 // first, and a replaced Saver may run hooks with outside effects.
 func (i Invoker) provesNothingWritten(err error) bool {
 	if EffectMayBeUnknown(err) {

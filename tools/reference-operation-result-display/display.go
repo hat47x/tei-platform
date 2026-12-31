@@ -357,11 +357,10 @@ func fromError(err error) View {
 	if rejected {
 		return knownRejectionWithCode()
 	}
-	// The Invoker's catch-all wraps an executor error that does not satisfy the
-	// failure contract as COMMAND_EXECUTION_FAILED, and its Retryable() derives
-	// "retryable" from that code alone. A plain cause does not establish that a
-	// retry is safe (a deterministic pre-write refusal and an effect that may
-	// have landed look the same here), so the display does not offer a blind
+	// The Invoker marks a failure unknown when it cannot show that nothing was
+	// written, and that was answered above. A COMMAND_EXECUTION_FAILED that is
+	// left here with a plain cause may still be a deterministic failure, or an
+	// error built by another caller, so the display does not offer a blind
 	// retry. A typed cause keeps its own axes, handled below.
 	if unclassifiedCommandExecutionFailure(nodes) {
 		return failedUnclassified()

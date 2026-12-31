@@ -82,8 +82,8 @@ type RelationChange struct {
 	Children []EntityChange
 	// ExpectedDetailDigest is the detail-set digest the caller read before this
 	// change. A store that can compare it inside the same transaction refuses the
-	// change when the stored set differs, so a concurrent change to the detail
-	// set is a business conflict rather than a silent replacement.
+	// change when the stored set differs at that point. A concurrent change the
+	// store does not wait for is not detected (see DetailDigestReader).
 	// An empty string means the caller stated no expectation; a declared
 	// detailGuard digest must then be refused by the caller side, not satisfied
 	// by assuming the empty digest matches anything.

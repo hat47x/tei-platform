@@ -9,11 +9,12 @@ import (
 	"tei/internal/saveunit"
 )
 
-// candidateExecutorWrapper is the wrapper the Invoker currently puts around
-// every executor failure other than expectedInputError. The wrapper keeps the
-// cause visible to fromError; the outer ExecutionError's code and retry policy
-// are the part that hides a business rejection from callers that read only the
-// outer Failure.
+// candidateExecutorWrapper is a catch-all wrapper that keeps the cause visible
+// to fromError but names no refusal. The Invoker no longer wraps every executor
+// failure this way: it gives a refusal it recognizes its own code when nothing
+// was written, and marks a failure unknown when it cannot show that. The tests
+// keep this shape to check that the display does not read a wrapped refusal as
+// proof that nothing was written.
 func candidateExecutorWrapper(err error) error {
 	return &command.ExecutionError{
 		Code:          "COMMAND_EXECUTION_FAILED",
@@ -24,9 +25,8 @@ func candidateExecutorWrapper(err error) error {
 }
 
 // candidateBusinessCode shows the display contract once a proven no-write
-// refusal is normalised by the Invoker. It is deliberately test-local: this
-// candidate does not change Invoker or SaveUnit classification or claim that
-// the producer emits this code today.
+// refusal is normalised by the Invoker. It is deliberately test-local and
+// does not show for which failures the Invoker answers with this code.
 func candidateBusinessCode(err error) error {
 	return &command.ExecutionError{
 		Code:    "COMMAND_BUSINESS_DENIED",
@@ -95,10 +95,8 @@ func TestCandidateWrappedRefusalsAreNotProvenWhileSpecificCodesAre(t *testing.T)
 				t.Fatal("the test fixture must not be effect-unknown")
 			}
 
-			// The producer still wraps these as technical retryable failures.
-			// Do not pin that as the desired end state; only ensure that the
-			// current display cannot silently turn them into unknown or offer
-			// a blind retry while the producer classification is being fixed.
+			// Without a refusal code, the display must neither turn these into
+			// unknown nor offer a blind retry.
 			before := mustClassify(t, Evidence{Error: candidateExecutorWrapper(tc.err)})
 			if before.Category == CategoryOutcomeUnknown || before.ResendAllowed {
 				t.Fatalf("pre-normalisation display = %+v, must not claim unknown or allow resend", before)

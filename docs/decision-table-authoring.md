@@ -268,7 +268,7 @@ so this decision was not applied to them)
 | 理由 | 意味 | 次にすること |
 | --- | --- | --- |
 | `do not carry the input` | その入力は**その行に無い**。別の Data を読めば来るかもしれない | その入力を読む Data を読む |
-| `is fed by the earlier decision ... reading the rows cannot supply it` | その入力は**先の決定の答え**なのに、前段と一緒に当てられなかった（行に同じ型の項目が無い等） | 表の `takes` と、行が持つ項目の型を見る |
+| `is fed by the earlier decision ... carry no item to build the record with` | その入力は**先の決定の答え**なのに、前段と一緒に当てられなかった（行に同じ型の項目が無い等） | 表の `takes` と、行が持つ項目の型を見る |
 
 `-format json` では `decisionNotApplied` に、`-format html` では「当てなかった決定」の節に出ます。**三つの形は同じことを告げます。**
 
@@ -576,7 +576,7 @@ the decisions wait for each other: sales.a -> sales.b; a decision in a cycle can
   JSONの `decisionPerRow` の `derived` と、HTMLの各行の理由に、導いた値か、決まらなかった理由が出ます。
 - **規則が読む項目と、入力と同じ名前の項目の両方をSQLが返すときは、二つの値が一致する行だけ決まります。**
   食い違う行と、SQLの値がNULLの行は決まりません。SQLの側だけが見ている条件を、黙って外さないためです。
-- **同じ名前の項目の値は、規則の代わりにしません。** 規則が読む項目をSQLが返さなければ、その入力は未決です。
+- **同じ名前の項目の値は、規則の代わりにしません。** 規則が読む項目をSQLが返さなければ、ほかの規則で不成立と決まる場合を除いて、その入力は未決です。
 - 規則が別のDataの項目か、関係の全行を読むときは、`view` では導けません。同じ名前の項目がある入力は未決にし、
   どちらなのかと規則の名前を理由に出します。同じ名前の項目も無ければ、その決定は当てません（§8.6）。
 - 前段の決定がその入力に答えを渡す（`after … takes`）ときは、前段の答えを使います。導かなかった理由は、JSONの

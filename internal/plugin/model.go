@@ -155,7 +155,7 @@ type Definition struct {
 	// RequiresCapabilities are dependencies expressed by the capability a
 	// plugin must provide rather than by a plugin id. A plugin id requirement
 	// names one implementation; a capability requirement names a need, and the
-	// resolver decides which implementation fills it.
+	// environment's selection decides which implementation fills it.
 	//
 	// The two forms are kept apart in the model so a caller can always tell
 	// which kind of dependency it is looking at. `Requires` is unchanged, so

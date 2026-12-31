@@ -38,7 +38,8 @@ import (
 //     in it today.
 //   - It does not decide whether an answer is the business's answer, and it
 //     does not accept the decision on the owner's behalf.
-//   - It says nothing below the lowest bound the rows write. Whether a record
+//   - It says nothing below the lowest bound the rows write, unless the
+//     decision states its domain with `within`. Without one, whether a record
 //     below that bound (a negative amount, say) is out of scope is the
 //     business's statement about the input's domain, not a hole in the table.
 //   - It decides coverage only for one number input, and only for the
@@ -70,7 +71,7 @@ const (
 	// DecisionFindingOverlap: two rows accept one record under unique.
 	DecisionFindingOverlap DecisionFindingKind = "overlap"
 	// DecisionFindingGap: a record no row accepts, inside a region the rows
-	// state or above it.
+	// state, above it, or below it within the declared domain.
 	DecisionFindingGap DecisionFindingKind = "gap"
 	// DecisionFindingUnproved: this analysis cannot decide this part of the
 	// question.

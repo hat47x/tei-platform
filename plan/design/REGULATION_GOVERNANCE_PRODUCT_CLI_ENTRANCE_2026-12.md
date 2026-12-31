@@ -15,7 +15,7 @@
 理由:
 
 - `tei decide` は既存の決定表推論（`internal/decisiontable`）と封筒
-  `tei.cli.decision/v1`、失敗コード（`DECISION_*`）、help grammar、`-format text|json`、
+  `tei.cli.decide/v1`、失敗コード（`DECISION_*`）、help grammar、`-format text|json`、
   読み取り専用の契約試験をすでに持つ。入口を足しても意味の正本が増えない。
 - 適用範囲・例外被覆は「記録から事実を導き、宣言済みの決定表へ渡す」形であり、
   `-values`（事実を呼出し側が与える）と `-record`（記録から推論境界が導く）は

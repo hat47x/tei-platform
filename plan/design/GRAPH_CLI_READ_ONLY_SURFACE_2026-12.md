@@ -64,7 +64,7 @@ Workspace では `-scope` を省略すると `reference-observation` を使う�
 
 開始点は `trace` と同じ `-subject-kind` と `-subject-id` で指定する。`paths` の終点も `-to-subject-kind` と `-to-subject-id` の組で指定できるため、始点と終点で異なる kind を選べる。scope・kind・ID がそろうと、型付きグラフ上の qualified key が決まる。`result.from` と `result.to` は指定した subject ID を返す。
 
-Workspace の kind は `operations.TraceSubjectKinds`、図面の kind は `diagrambridge.DiagramSubjectKinds` に従う。未知の kind や必須セレクターの欠落はソースを読む前に `INVALID_ARGUMENT`（終了コード 2）を返す。指定したキーに該当する subject がなければ `SUBJECT_NOT_FOUND`、同じキーが複数あれば `SUBJECT_AMBIGUOUS` を返す。どちらも終了コードは 1。旧フラグ `-from`／`-to` は受け付けない。
+Workspace の kind は `operations.TraceSubjectKinds` から `semantic-operator` を除いたもの、図面の kind は `diagrambridge.DiagramSubjectKinds` に従う。演算子と、決定表の `derives` から作る `derives-from` の辺は `trace` で調べる（`graph` は返さない）。未知の kind や必須セレクターの欠落はソースを読む前に `INVALID_ARGUMENT`（終了コード 2）を返す。指定したキーに該当する subject がなければ `SUBJECT_NOT_FOUND`、同じキーが複数あれば `SUBJECT_AMBIGUOUS` を返す。どちらも終了コードは 1。旧フラグ `-from`／`-to` は受け付けない。
 
 ### 2.6 編集は二種類のまま、CLI の結果でも読める形にする
 

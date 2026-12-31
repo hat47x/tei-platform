@@ -358,8 +358,8 @@ func DecisionGraphFindings(graph DecisionGraph) []DecisionFinding {
 	var findings []DecisionFinding
 	// A cycle is a statement about the tables, not a failure to read them: the
 	// tables are readable, and what they say is that the chain has no first
-	// decision. It is reported as unproved, in the same place as the other
-	// questions this analysis cannot answer.
+	// decision. It is reported as a cycle, not as unproved: the tables
+	// themselves say so.
 	for _, cycle := range graph.Cycles {
 		names := make([]string, 0, len(cycle))
 		decisions := make([]core.CanonicalID, 0, len(cycle))

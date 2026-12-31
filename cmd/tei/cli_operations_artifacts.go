@@ -40,7 +40,8 @@ func runOperationsCommand(workspacePath, applicationID, outPath string) error {
 // from the consistency check are part of the output; an incomplete set is
 // reported as such. With -out, one file per artifact, a manifest file, and an
 // evidence bundle are written to an isolated staging area and published only
-// when the full set is consistent. With -verification-output, a JSON envelope
+// after the staged files match the set; consistency findings stop publication
+// only with -check. With -verification-output, a JSON envelope
 // carrying the workspace and source-index fingerprints is written there, so the
 // reference cache verification toolchain can compare a full run against an
 // incremental one on the same observations.

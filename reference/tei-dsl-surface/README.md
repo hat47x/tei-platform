@@ -497,7 +497,7 @@ RoleBindingは「宣言が同じCarrierをどの用途で使ったか」の投�
   `:rows-absent`に現れ、判定では`value-not-read-at-row-N`のundecidedになる（一件形の
   operator/positive/not-afterも同じ。`TestLoadRowsCSVFileReadsUnreadCell`・
   `TestOneConceptUnreadCSVIsUndecided`）。既知の反例は未読行に隠されず、行順にも依存しない
-（`TestOneRecordUnreadDoesNotHideCounterexample`）。欠落は未読と違い、最初の欠落行でundecidedに止まる
+（`TestOneRecordUnreadDoesNotHideCounterexample`）。欠落は未読と違い、値を読む一件形の規則（一意の規則を除く）では、`absent as`の写像が無ければ最初の欠落行でundecidedに止まる
 （`fixtures/expected.period.json`の`value-absent-at-row-2`・`TestAbsentStopsAtTheFirstAbsentRow`）。
 `if present`は欠落をその行の成立として読み、後の反例でnot-satisfiedになる
 （`TestIfPresentTreatsAbsentAsSatisfied`）。

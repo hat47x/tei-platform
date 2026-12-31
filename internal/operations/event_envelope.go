@@ -26,9 +26,9 @@ const EventEnvelopeTransportNotDerived = "not-derived"
 // events its patterns produce.
 //
 // It is the read-only counterpart of the API documents: `operation-api` says what
-// an operation takes and answers over a route that is not derived, and this says
-// what a pattern's hook produces and which capability runs it, over a channel
-// that is likewise not derived.
+// an operation takes and answers, and its route when the command declares one;
+// this says what a pattern's hook produces and which capability runs it, over a
+// channel that is not derived.
 //
 // The value it carries is deliberately narrow. A hook's `produces` names the
 // Data or attribute the event carries; the hook's `uses` names the capability

@@ -62,9 +62,9 @@ const multiNumberTable = `<!-- tei: decision of sales.discount unique -->
 `
 
 // The quantity column's records are proved: in the group whose rows write
-// "0 ..< 100" for unit_price, the quantity stops at 10 and nothing covers
+// "100 .." for unit_price, the quantity stops at 10 and nothing covers
 // what is above. The unit_price column is proved too, in the group whose rows
-// write "0 ..< 10" for quantity.
+// write "10 .." for quantity.
 func TestDecisionProvesEachNumberInputOfATableWithTwo(t *testing.T) {
 	loaded, err := Load(multiNumberWorkspace(t, multiNumberTable))
 	if err != nil {
@@ -99,10 +99,10 @@ func TestDecisionProvesEachNumberInputOfATableWithTwo(t *testing.T) {
 		}
 	}
 	if !sawQuantityGap {
-		t.Fatalf("no gap was proved on the quantity column above 10 in the group unit_price 0 ..< 100: %+v", findings)
+		t.Fatalf("no gap was proved on the quantity column above 10 in the group unit_price 100 ..: %+v", findings)
 	}
 	if !sawPriceGap {
-		t.Fatalf("no gap was proved on the unit_price column above 100 in the group quantity 0 ..< 10: %+v", findings)
+		t.Fatalf("no gap was proved on the unit_price column above 100 in the group quantity 10 ..: %+v", findings)
 	}
 }
 

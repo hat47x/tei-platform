@@ -166,7 +166,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	var allowedCapabilities inputFlag
 	fs.Var(&allowedCapabilities, "allow-capability", "capability allowed by the reference authorizer; repeatable")
 	var inputPairs inputFlag
-	fs.Var(&inputPairs, "input", "command input as name=value; an update or a delete in a real database also states what was read as expected:<attribute>=<value>, expected_null:<attribute>= or expected_version=<version>; repeatable")
+	fs.Var(&inputPairs, "input", "command input as name=value; in a real database, an update of a Data that declares no version also needs the value read for each attribute it writes, as expected:<attribute>=<value> or expected_null:<attribute>= (a delete may state them), and an update or a delete of a Data that declares a version needs expected_version=<version>; repeatable")
 	format := fs.String("format", "text", "text, json, html, print, xlsx or pdf")
 	// The inquiry is a print-out, not a render: it reads the delivery records a
 	// caller keeps and answers what is known. It needs no -workspace and no
@@ -485,10 +485,10 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 					CommandID:  *lifecycleCommand,
 					Owner:      *lifecycleOwner,
 					Generation: *lifecycleGeneration,
-					// Recovering from an unknown outcome is an operator decision: it
-					// needs a new owner and a larger generation, and the boundary
-					// refuses a command that is not unknown. The invoker performs the
-					// takeover instead of a dispatch, so the attempt is recorded once.
+					// A takeover runs the command again, so the boundary allows it only
+					// for an executor whose receipt can answer the repeat. None of the
+					// executors above keeps one: the boundary refuses the takeover and
+					// leaves the recorded stage unchanged.
 					Takeover: *lifecycleTakeover,
 				})
 			} else {
@@ -784,7 +784,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		// The medium renderers work from the neutral document the adapters
 		// derive from these same views, so a workbook or a PDF cannot hold a
 		// value the HTML/print surfaces do not. The refusal below names the
-		// medium, not the view: today the PDF writer carries only the standard
+		// medium, not the view: without -report-font the PDF writer carries only the standard
 		// faces, so Japanese text is refused rather than replaced.
 		//
 		// The render runs before report.OK is set. A successful envelope that

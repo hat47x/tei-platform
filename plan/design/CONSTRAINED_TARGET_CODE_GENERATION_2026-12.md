@@ -175,8 +175,8 @@ Cの生成では、コメントの文面を根拠にしない。次の三つを�
 - リアルタイム性、消費電力、実機でのメモリ使用量の測定。固定メモリで書け、静的なコード量とスタック量が上限内であることを示したに留まる。
 - ROS 2ノードやArduinoスケッチとの結合。APIの形が呼び出せることを示したが、`rclc` や `Arduino.h` との統合試験は行っていない。
 - Go経路との完全な同値。比較したのは手書きの11ケース（within）、正値規則10ケース、日付13ケースであり、任意の規則・値に対する同値は証明していない。
-- すべての規則種別のC生成。現時点は正値規則、組込み`tei.number.within`、`not-after`、`required-if`だけである。`no-overlap`・`relation-unique`は未対応。
-- `std.decimal` 以外の型、行集合入力、関係全体の規則、外部Provider呼び出し。
+- すべての規則種別のC生成。C生成があるのは、正値規則、組込み`tei.number.within`、`not-after`、`required-if`、`relation-unique`、`no-overlap`、`non-negative`の七種別である。
+- 数値（`std.integer`・`std.decimal`・`std.money`）と`std.date`以外の型の値の判定（`relation-unique`の鍵と`required-if`の有無の判定は型を問わない）、外部Provider呼び出し。
 - Go経路との完全な同値。比較したのは手書きの11ケースと正値規則10ケースであり、任意の規則・値に対する同値は証明していない。
 
 ## 9. ホストとの結合（アダプタ）

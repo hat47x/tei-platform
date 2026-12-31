@@ -117,8 +117,8 @@ func (r Resolver) ExecuteBrowseQuery(
 // int64, and std.decimal is its decimal text, supplied by the caller. The
 // decimal and integer bindings were checked against real PostgreSQL rows (the
 // stock ledger's low-stock list, compared with a numeric column). NULL,
-// absent values and undeclared names are not silently interpreted as defaults.
-// The current Query/Input model does not declare optional or nullable inputs.
+// absent values and undeclared names are not silently interpreted as defaults:
+// only an input declared `optional` may be left out or NULL.
 // Other semantic types stay unsupported until their own type-specific contract
 // has an independently verified runtime binding. No parameter value is logged.
 func validateBrowseQueryParameters(world ir.World, q query.EmbeddedSQL, parameters map[string]any) error {

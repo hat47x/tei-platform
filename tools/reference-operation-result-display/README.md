@@ -81,12 +81,12 @@ other lookup answer leaves the outcome unknown).
 | `status=unknown`, including `COMMAND_EFFECT_UNKNOWN` and `HOST_OUTCOME_UNKNOWN` | `Uncertain` | `outcome-unknown`; no operation ID or usable lookup entry exists in this answer, so `lookup-unavailable` and no resend |
 | unrecognized status, or `applied` with a rejection field | `Uncertain` | stays unknown; never guessed successful |
 
-`COMMAND_BUSINESS_DENIED` and `UNDECLARED_COMMAND_EFFECT` are existing codes
-in the command failure vocabulary. The adapter recognises them for the review
-of #8350; that recognition does not make the Invoker emit either one. Raw
-storage codes such as `RECORD_MISSING` and `SAVE_PG_KEY_NOT_UNIQUE` stay
-unknown at this boundary until the producer normalises a proven refusal under
-the agreed command contract.
+The Invoker answers `COMMAND_BUSINESS_DENIED` for a save refused for the stored
+state, other than a conflict (`COMMAND_RESOURCE_CONFLICT`), when it can prove
+that nothing was written, and `UNDECLARED_COMMAND_EFFECT`
+when the executor cannot do what the capability declares. A raw storage code
+such as `RECORD_MISSING` or `SAVE_PG_KEY_NOT_UNIQUE` that still reaches this
+boundary stays unknown.
 
 For an unknown or failed result without a usable lookup entry, the next action
 also says that a re-read showing the expected value is not evidence that this
@@ -209,29 +209,17 @@ go test ./tools/reference-operation-result-display -count=1 -v
 These are current-code observations from this display work. This change does
 not modify the entry or save boundaries.
 
-1. **The command wrapper drops a save-unit effect-unknown.** `Invoker.execute`
-   ([`internal/command/invoke.go`](../../internal/command/invoke.go)) wraps an
-   executor error as `ExecutionError{Code: "COMMAND_EXECUTION_FAILED",
-   EffectUnknown: EffectMayBeUnknown(err)}`. `command.EffectMayBeUnknown`
-   only checks `*ExecutionError`, so a `saveunit.SaveError{EffectUnknown: true}`
-   underneath is not seen. The outer axes currently read
-   `code=COMMAND_EXECUTION_FAILED retryable=retryable effectUnknown=false`
-   (the test logs this). `command.ReportedFailure` and
-   `execution.CapabilityStepRunner.StepFunc` read these axes, so a lost commit
-   or a post-commit receipt failure can be shown as an ordinary retryable /
-   rejected result outside this display layer. The display here walks the
-   unwrap chain and still shows unknown, but the upstream loss should be fixed
-   by the save/command owner.
-   *Follow-up:* PR #9281 adds cause-chain preservation to
-   `EffectMayBeUnknown` and `ReportedFailure`, so the effect-unknown loss above
-   is being fixed by the save/command owner. The display still walks the chain
-   and works with either version. A separate case remains at the boundary: a
-   plain executor error (not satisfying `failure.Failure`) under
-   `COMMAND_EXECUTION_FAILED` gets the wrapper's derived `retryable` policy, so
-   the display treats that unclassified wrapper as needing a lookup and does
-   not offer a blind retry; lookup is guided only with a supplied operation ID
-   and usable authorized entry, otherwise it says `照会不可`. The boundary
-   should classify its pre-write refusals.
+1. **The command wrapper keeps a save-unit effect-unknown.**
+   `command.EffectMayBeUnknown` walks the cause chain, so `Invoker.execute`
+   ([`internal/command/invoke.go`](../../internal/command/invoke.go)) reports a
+   `saveunit.SaveError{EffectUnknown: true}` as unknown and `lookup_first`. An
+   executor failure that cannot be shown to have left nothing written is also
+   `lookup_first`. When nothing was written, a refusal the Invoker recognizes
+   gets its own code, such as `COMMAND_RESOURCE_CONFLICT` or
+   `COMMAND_BUSINESS_DENIED`. The display still walks the chain itself, and does
+   not offer a blind retry for an unclassified cause under
+   `COMMAND_EXECUTION_FAILED`; lookup is guided only with a supplied operation ID
+   and usable authorized entry, otherwise it says `照会不可`.
 2. **`submit.Outcome` does not carry the cause of `Uncertain`.** A commit
    failure, a lost commit acknowledgement, and a post-commit record failure
    all become `Uncertain` at that layer. The display therefore never names a

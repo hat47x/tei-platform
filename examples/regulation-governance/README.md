@@ -250,8 +250,10 @@ go test ./cmd/tei -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProd
 - 期待はSeedとモデルの表から独立に書いている。行ごとの規則の答え（形の不成立・
   `undecided`）と、`governance.regulation_applies`・
   `governance.exception_coverage` の行・答えを照合する。
-- **評価に使う6つの真偽値は、Contract Query のSQLが現在の日付・対象・組織の入力から
-  導く。** 保存列ではなく、決定表はその結果だけを読む。読めない事実はNULLとして
+- **承認と期間の事実（`exception_granted`・`exception_in_period`）は、決定表の `derives` が
+  名指す規則が、読んだ行の値から導く。** 残る4つの真偽値（`exception_scope_matches`・
+  `subject_kind_matches`・`org_unit_matches`・`regulation_in_period`）は、Contract Query のSQLが
+  評価時点・対象・組織の入力から導く。どれも保存列ではない。読めない事実はNULLとして
   返り、決定表は `undecided` を返す（falseに丸めない）。
 - 実測は2系統あり、**使用したPostgreSQLの版が違う**ことを区別して記録します:
   - ローカル受入: 2026-12-09、ハーネスのローカル使い捨てPostgreSQL（**17.12**）で **PASS**。
@@ -277,7 +279,7 @@ go test ./tools/reference-regulation-governance \
   -run '^TestRegulationGovernanceEffectAgainstRealPostgres$' -count=1 -v
 ```
 
-- 期待は、モデルの7つの例外規則と2つの効果規則、そしてfixtureのOwner契約から
+- 期待は、モデルの例外規則のうち付与・失効で確かめるものと2つの効果規則、そしてfixtureのOwner契約から
   独立に書いている。認可拒否（行0・版0）、期限の順序・職務分掌・範囲の
   不一致の業務拒否、付与の成功（例外1行と承認1行）、再送（同じOperationIDは
   1記録1行）、失効（両方に同じ取消日）、失効済みの再失効の拒否、失効後の

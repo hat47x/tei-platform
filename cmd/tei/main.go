@@ -612,7 +612,7 @@ func main() {
 	var runPlanInputPairs pathList
 	fs.Var(&runPlanInputPairs, "input", "run-plan: name=value for one declared key; repeatable")
 	var runPlanOperationPairs pathList
-	fs.Var(&runPlanOperationPairs, "operation-input", "run-plan: with -execute, name=value for one operation input (the capability's input names); an update or a delete in a real database also states what was read as expected:<attribute>=<value>, expected_null:<attribute>= or expected_version=<version>; repeatable")
+	fs.Var(&runPlanOperationPairs, "operation-input", "run-plan: with -execute, name=value for one operation input (the capability's input names); in a real database, an update of a Data that declares no version also needs the value read for each attribute it writes, as expected:<attribute>=<value> or expected_null:<attribute>= (a delete may state them), and an update or a delete of a Data that declares a version needs expected_version=<version>; repeatable")
 	runPlanID := fs.String("run-plan", "", "run-plan: the declared plan ID, or its short name")
 	runPlanBusinessDate := fs.String("business-date", "", "run-plan: derive the key values from this business date (YYYY-MM-DD) instead of -input")
 	runPlanTimeZone := fs.String("time-zone", "", "run-plan: IANA zone the business date is read in; required with -business-date")
@@ -3072,9 +3072,9 @@ func upsertState(states []release.StateSnapshot, state release.StateSnapshot) []
 // the printed SQL and the applied migration disagree (#2586).
 //
 // The types come from the physical realization policy, so they are spelled the
-// way introspection reports them (pg_catalog.int8). Precision and scale are not
-// part of a persistence mapping today, so the statements carry no numeric(p,s);
-// the definitions do not declare it and this must not guess it.
+// way introspection reports them (pg_catalog.int8). A decimal column carries a
+// precision and scale (numeric(p,s) on PostgreSQL) only when the persistence
+// mapping declares a width; this must not guess one.
 func desiredSchemaSQL(snap physical.SchemaSnapshot, provider environment.DatabaseProvider) ([]string, error) {
 	diff, err := migration.CompareApplicationSchema(snap, physical.SchemaSnapshot{Database: snap.Database}, provider)
 	if err != nil {

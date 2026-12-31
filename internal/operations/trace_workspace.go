@@ -74,8 +74,9 @@ func supportedTraceKind(kind string) bool {
 }
 
 // TraceWorkspace joins the established Derived Index modelref projection and
-// Source Index navigation. The only edge semantics are those provided by
-// derivedbridge, which itself consumes existing declared dependencies.
+// Source Index navigation. The edge semantics are those provided by
+// derivedbridge, which itself consumes existing declared dependencies, plus the
+// derives-from edges addDecisionDerivations takes from the decision tables.
 func TraceWorkspace(root string, key modelref.Key, options modelref.TraceOptions) (WorkspaceTrace, error) {
 	if strings.TrimSpace(key.Scope) == "" || key.Scope != strings.TrimSpace(key.Scope) ||
 		strings.TrimSpace(key.Subject.Kind) == "" || key.Subject.Kind != strings.TrimSpace(key.Subject.Kind) ||

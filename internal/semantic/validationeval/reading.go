@@ -324,8 +324,9 @@ func readAnySubject(rule semantic.Validation, source StatefulSource) (semantic.O
 
 // readAssignedInput reads one input value that was assigned by name in the rule.
 // For an attribute reference it reads from the source; for a constant it parses
-// the decimal text. The input's absent-as mapping is not yet carried in the
-// validation, so absent values are treated as undecided.
+// the decimal text. If the record holds no
+// value and the assignment states `absent as <name>` that the implementation can
+// read, the mapped value is used; otherwise the input stays undecided.
 //
 // It returns (*Undecided, error). A reader error is returned as the error
 // (with rule context), not turned into an Undecided, so the caller can

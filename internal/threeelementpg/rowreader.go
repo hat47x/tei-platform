@@ -38,7 +38,7 @@ var ErrTableReadFailed = errors.New("table read failed")
 // ReadOptions bounds the read.
 type ReadOptions struct {
 	// RowsPerElement is the most rows read from each mapped table. Zero means no LIMIT, so
-	// the whole table is read; the answer states which of the two applied, because a bound
+	// every row the database shows this session is read; the answer states which of the two applied, because a bound
 	// the caller cannot see is a bound they cannot account for.
 	//
 	// A negative value is refused: it has no meaning, and treating it as "unbounded" would
