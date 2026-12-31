@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"slices"
 
+	"tei/internal/applicationview"
 	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/hook"
@@ -227,6 +229,39 @@ func attributeValues(inputs map[string]string) map[core.CanonicalID]string {
 		values[core.CanonicalID(name)] = value
 	}
 	return values
+}
+
+// unknownViewInputs returns the -input names nothing in a view command reads.
+// Dropping one would let a mistyped name, or a row id the save never compares,
+// look as if it had been applied.
+func unknownViewInputs(world ir.World, applicationID, patternID core.CanonicalID, plan applicationview.CommandPlan, values map[string]string) []string {
+	known := map[string]bool{}
+	for _, input := range plan.Inputs {
+		known[input.Name] = true
+	}
+	for _, app := range world.Applications {
+		if app.ID != applicationID {
+			continue
+		}
+		for _, pattern := range app.Patterns {
+			if pattern.ID != patternID || pattern.Interaction == nil {
+				continue
+			}
+			for _, declared := range pattern.Interaction.Hooks {
+				for _, read := range declared.Reads {
+					known[string(read)] = true
+				}
+			}
+		}
+	}
+	var unknown []string
+	for name := range values {
+		if !known[name] && !command.IsCheckInputName(name) {
+			unknown = append(unknown, name)
+		}
+	}
+	slices.Sort(unknown)
+	return unknown
 }
 
 // hookReportHolds reports whether a list of phases holds a phase.
