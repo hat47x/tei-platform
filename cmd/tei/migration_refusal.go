@@ -30,6 +30,14 @@ func declaredMigrationIDs(loaded workspace.Result) []string {
 
 // noDeclaredMigrationMessage names the migrations that would have worked.
 func noDeclaredMigrationMessage(loaded workspace.Result, version string) string {
+	if matches := declaredMigrations(loaded, version); len(matches) > 1 {
+		names := make([]string, 0, len(matches))
+		for _, definition := range matches {
+			names = append(names, string(definition.Database)+"/"+definition.ID)
+		}
+		sort.Strings(names)
+		return fmt.Sprintf("migration %s is declared for more than one database; name one: %s", version, strings.Join(names, ", "))
+	}
 	ids := declaredMigrationIDs(loaded)
 	if len(ids) == 0 {
 		return fmt.Sprintf("the Workspace declares no migration %s; it declares no migration at all", version)

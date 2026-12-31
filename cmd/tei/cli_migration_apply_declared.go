@@ -160,15 +160,28 @@ func validationErrorsOfWorkspace(loaded workspace.Result) []string {
 	return out
 }
 
-// declaredMigration returns the migration with this ID, and whether the
-// Workspace declares it.
+// declaredMigration returns the one migration -version names, and whether it
+// names exactly one.
 func declaredMigration(loaded workspace.Result, version string) (migration.Definition, bool) {
+	matches := declaredMigrations(loaded, version)
+	if len(matches) != 1 {
+		return migration.Definition{}, false
+	}
+	return matches[0], true
+}
+
+// declaredMigrations returns the migrations version names, by ID or by
+// "database/ID". IDs are unique per database only, so a bare ID may name more
+// than one, and picking the first would run one database's SQL for another's
+// request (#4128).
+func declaredMigrations(loaded workspace.Result, version string) []migration.Definition {
+	var out []migration.Definition
 	for _, candidate := range loaded.World.Migrations {
-		if candidate.ID == version {
-			return candidate, true
+		if candidate.ID == version || string(candidate.Database)+"/"+candidate.ID == version {
+			out = append(out, candidate)
 		}
 	}
-	return migration.Definition{}, false
+	return out
 }
 
 // declaredStatementsOf returns the SQL the declaration carries, for a report.
