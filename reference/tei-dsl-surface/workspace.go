@@ -239,6 +239,10 @@ func exampleTableFromRuleExample(ex workspace.RuleExample) (ExampleTable, []Diag
 				out[string(item.Attribute)] = TypedValue{Kind: ValueAbsent}
 				continue
 			}
+			if semantic.IsOperatorCaseNotFetchedWord(cell.Text) {
+				out[string(item.Attribute)] = TypedValue{Kind: ValueUnread}
+				continue
+			}
 			v, dg := exampleCell(item, cell.Text)
 			if dg != nil {
 				bad := *dg

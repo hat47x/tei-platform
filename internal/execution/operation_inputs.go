@@ -19,6 +19,8 @@ import (
 // This function is what lets a caller refuse that before running, instead of
 // reporting a step as ready and then ignoring what it was given.
 //
+// A precondition name counts when some step's effect compares it.
+//
 // An empty answer means every supplied name is declared by some step, not that
 // every step declares each name.
 func UndeclaredOperationInputs(world ir.World, plan semantic.RunPlan, values map[string]string) []string {
@@ -34,15 +36,34 @@ func UndeclaredOperationInputs(world ir.World, plan semantic.RunPlan, values map
 		for _, input := range capability.Inputs {
 			declared[string(input.Name)] = true
 		}
+		for name := range values {
+			if command.EffectReadsCheckInput(world, capability.Effect, name) {
+				declared[name] = true
+			}
+		}
 	}
 	var undeclared []string
 	for name := range values {
-		if !declared[name] && !command.IsCheckInputName(name) {
+		if !declared[name] {
 			undeclared = append(undeclared, name)
 		}
 	}
 	sort.Strings(undeclared)
 	return undeclared
+}
+
+// ConflictingReadValues refuses read values that some step of the plan would
+// refuse whatever the database holds. The step would refuse them itself, but
+// only after the steps before it have saved.
+func ConflictingReadValues(world ir.World, plan semantic.RunPlan, values map[string]string) error {
+	for _, operation := range plan.Operations {
+		if capability, ok := declaredCapability(world, operation); ok {
+			if err := command.CheckInputConflict(world, &capability, values); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // DeclaredInputNames lists the input names the plan's capabilities declare, in

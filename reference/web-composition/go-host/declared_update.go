@@ -257,7 +257,7 @@ func validateDeclaredUpdateRequest(
 		}
 		if _, err := strconv.ParseInt(version, 10, 64); err != nil {
 			return refuse(http.StatusBadRequest, DeclaredUpdateAnswer{
-				Code: "INVALID_COMMAND_INPUT", Message: "business version " + strconv.Quote(version) + " is not an int64 counter",
+				Code: "INVALID_COMMAND_INPUT", Message: "the business version is not an int64 counter",
 			})
 		}
 		expectedVersion = version
@@ -354,7 +354,7 @@ func invocationAnswer(err error) (int, DeclaredUpdateAnswer) {
 	switch {
 	case err == nil:
 		return http.StatusOK, DeclaredUpdateAnswer{Status: "applied"}
-	case command.EffectMayBeUnknown(err):
+	case command.EffectMayBeUnknown(err), code == "COMMAND_EFFECT_UNKNOWN":
 		log.Printf("declared update effect unknown: %q", LogReason(err))
 		return http.StatusBadGateway, DeclaredUpdateAnswer{Status: "unknown", Code: "COMMAND_EFFECT_UNKNOWN", Message: "the change may have been applied; read the row before deciding, do not resend"}
 	// An Executor that wraps the save may have written before the conflict, and

@@ -389,6 +389,10 @@ func (s *studioSourceSave) accept(p *pendingChange) (*RequiredCellAcceptance, *s
 		return nil, g, true
 	}
 	decision, err := acceptCandidate(p.root, p.candidate, c.ReviewFingerprint)
+	// These two are returned before anything is read or written.
+	if errors.Is(err, sharedacceptance.ErrReferenceBaseline) || errors.Is(err, sharedacceptance.ErrReviewFingerprintRequired) {
+		return nil, rejection(codeAcceptRefused, "Shared Acceptance refused the candidate: "+err.Error()), true
+	}
 	if err != nil {
 		return nil, lookupFirst(codeOutcomeUnknown,
 			"Shared Acceptance could not establish the outcome; look this candidate up instead of resending it"), false
@@ -398,7 +402,11 @@ func (s *studioSourceSave) accept(p *pendingChange) (*RequiredCellAcceptance, *s
 		for _, r := range decision.Refusals {
 			codes = append(codes, r.Code)
 		}
-		return nil, rejection(codeAcceptRefused, "Shared Acceptance refused the candidate: "+strings.Join(codes, ", ")), !decision.SourceChanged
+		if decision.SourceChanged {
+			return nil, lookupFirst(codeOutcomeUnknown,
+				"Shared Acceptance could not restore the Source ("+strings.Join(codes, ", ")+"); check the Source itself before observing the Workspace again"), false
+		}
+		return nil, rejection(codeAcceptRefused, "Shared Acceptance refused the candidate: "+strings.Join(codes, ", ")), true
 	}
 	saved, f := reloadSaved(c.WorkspaceID, p.root, c.DataID, c.AttributeID, c.Required)
 	if f != nil {
@@ -423,6 +431,15 @@ func (s *studioSourceSave) accept(p *pendingChange) (*RequiredCellAcceptance, *s
 func (s *studioSourceSave) Lookup(workspaceID, candidateFingerprint string) RequiredCellAcceptanceResponse {
 	s.mu.Lock()
 	p, ok := s.pending[pendingKey{workspaceID, candidateFingerprint}]
+	// Read before the ledger: an Accept still running may record it afterwards.
+	var state pendingState
+	var accepted RequiredCellAcceptance
+	if ok {
+		state = p.state
+		if state == pendingAccepted {
+			accepted = *p.result
+		}
+	}
 	s.mu.Unlock()
 	if !ok {
 		return acceptFailure(rejection(codeCandidateUnknown,
@@ -432,7 +449,19 @@ func (s *studioSourceSave) Lookup(workspaceID, candidateFingerprint string) Requ
 	if err != nil {
 		return acceptFailure(technical("REQUIRED_CELL_LOOKUP_FAILED", "the Decision ledger could not be read"))
 	}
+	// No record is not proof that nothing was written: it answers only for a
+	// candidate no Accept was ever started for.
 	if !found {
+		switch state {
+		case pendingAccepted:
+			return RequiredCellAcceptanceResponse{OK: true, Value: &accepted}
+		case pendingAccepting:
+			return acceptFailure(lookupFirst(codeOutcomeUnknown,
+				"the Accept of this candidate is still running; look it up again"))
+		case pendingOutcomeUnknown:
+			return acceptFailure(lookupFirst(codeOutcomeUnknown,
+				"no Decision record exists, which does not prove the Source is unchanged; check the Source itself before observing the Workspace again"))
+		}
 		return RequiredCellAcceptanceResponse{OK: true, Value: &RequiredCellAcceptance{
 			State: "not-recorded", CandidateFingerprint: candidateFingerprint,
 		}}
@@ -461,7 +490,9 @@ func reloadSaved(workspaceID, root, dataID, attributeID string, required bool) (
 	if err != nil {
 		return SavedSource{}, lookupFirst(codeReloadDisagrees, "the saved Workspace cannot be indexed")
 	}
-	refs := idx.ReferencesFor(sourceindex.Subject{Kind: "semantic-data", ID: dataID})
+	refs := slices.DeleteFunc(idx.ReferencesFor(sourceindex.Subject{Kind: "semantic-data", ID: dataID}), func(ref sourceindex.Reference) bool {
+		return ref.Role == sourceindex.RoleUsage
+	})
 	if len(refs) != 1 || refs[0].Role != sourceindex.RoleDefinition {
 		return SavedSource{}, lookupFirst(codeReloadDisagrees, "the saved Data has no unique definition")
 	}

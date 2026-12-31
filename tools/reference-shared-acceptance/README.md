@@ -38,7 +38,7 @@ decode → normalize → base-revision → resolve → apply(overlay)
 | decode | 未知fieldを許さず厳密に読む |
 | normalize | 正規形へ揃え、意味を持つ部分（base revisionとdelta）だけの`candidateFingerprint`を作る。Origin / Intent / Evidenceは含めない。qualification付きEvidenceはrequirementsとrequired dependency Evidenceの対応を検証し、Evidence集合をdedup・sortして入口差を除く。正規化済みEvidenceには別の`evidenceFingerprint`を付け、意味identityと根拠identityを混ぜない |
 | base-revision | candidateの`baseModelRevision`が現在のsourceと一致する。staleなら黙って適用せず、reject / 再読込して再生成 / 明示rebase / 手動conflict解消へ分岐する |
-| resolve | 対象namespace・Attribute・Relationが存在し、追加するidが未使用で、Evidenceがcurrent Source Indexへ解決できることを確認する。qualification付きEvidenceはsubject kind・source・fingerprintを照合し、同じrequirementsで再qualificationする。明示required dependencyがある場合は、そのauthoritative sourceとfingerprintもcurrent qualificationと一致する必要がある。placementは意味を所有する層に限る |
+| resolve | 対象namespace・Attribute・Relationが存在し、追加するidが未使用で、Evidenceがcurrent Source Indexへ解決できることを確認する。新しい候補で`subject`と`source`をともに挙げて根拠とする場合（Artifact Evidenceを除く）、その`source`は対象の定義（definition）か作成（authoring）の参照があるfileに限る（`subjectKind`がなければIDで照合する）。`subject`と`source`の片方だけの場合、Artifact Evidence、記録済みDecisionの再照合には、従来の検査だけを適用する。qualification付きEvidenceはsubject kind・source・fingerprintを照合し、同じrequirementsで再qualificationする。明示required dependencyがある場合は、そのauthoritative sourceとfingerprintもcurrent qualificationと一致する必要がある。placementは意味を所有する層に限る |
 | apply | 変更を**overlay（複製）**へ適用する。元のsourceはまだ変えない |
 | reload | overlayを共有loaderで読み直す |
 | validate | 共有Validationにerrorが一件も無い |

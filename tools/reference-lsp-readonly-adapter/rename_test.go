@@ -3,7 +3,10 @@ package main
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"tei/internal/sourceindex"
 )
 
 // renameTarget finds where the reference Workspace writes an attribute that
@@ -39,6 +42,43 @@ func TestPrepareRenameAnswersTheIdentifierRange(t *testing.T) {
 	if shaped["placeholder"] != renameTargetText {
 		t.Fatalf("the placeholder is %v, want %q", shaped["placeholder"], renameTargetText)
 	}
+}
+
+// The cursor may sit on a use that follows the declaration in the same file.
+// An editor renames at the range it is given, so that range must hold the cursor.
+func TestPrepareRenameAnswersTheOccurrenceUnderTheCursor(t *testing.T) {
+	s := &server{workspace: workspaceRoot(t), docs: map[string]*document{}}
+	index, _, err := s.loadIndexFor("semantic/sales/order.tei")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, use := range index.References {
+		if use.Role != sourceindex.RoleUsage || !slices.ContainsFunc(index.References, func(ref sourceindex.Reference) bool {
+			return ref.Role == sourceindex.RoleDefinition && ref.Subject == use.Subject && ref.ArtifactPath == use.ArtifactPath
+		}) {
+			continue
+		}
+		cursor := map[string]any{"line": use.Range.Start.Line - 1, "character": use.Range.Start.Column - 1}
+		result, err := s.prepareRename(mustJSON(t, map[string]any{
+			"textDocument": map[string]any{"uri": fileURI(filepath.Join(workspaceRoot(t), filepath.FromSlash(use.ArtifactPath)))},
+			"position":     cursor,
+		}))
+		if err != nil || result == nil {
+			t.Fatalf("prepareRename at %s %v = %v, %v", use.ArtifactPath, cursor, result, err)
+		}
+		raw, _ := json.Marshal(result)
+		var got struct {
+			Range struct{ Start lspPosition }
+		}
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Range.Start.Line != use.Range.Start.Line-1 || got.Range.Start.Character != use.Range.Start.Column-1 {
+			t.Fatalf("%s: the cursor is at %v, the answered range is %s", use.Subject.ID, cursor, raw)
+		}
+		return
+	}
+	t.Fatal("the reference Workspace has no file that declares and uses one subject")
 }
 
 // TestPrepareRenameAnswersNullOutsideARecognisedSubject checks the protocol's

@@ -12,6 +12,7 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -242,6 +243,122 @@ func TestTheNormalReferenceHostCommandRunsTheDeclaredTransitionFromACLIGenerated
 	}
 	if got := normalStartSnapshot(t, db); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("generated transition old source changed the database: %v", got)
+	}
+	t.Run("an approval that also changes the day", func(t *testing.T) { theApprovalThatAlsoChangesTheDay(t, db, cli) })
+}
+
+// theApprovalThatAlsoChangesTheDay: a transition may take other changeable items.
+// Its published request, its Host and its row are held to DERIVED_CRUD_OPERATION_DESIGN
+// section 2.1; the state itself is never sent.
+func theApprovalThatAlsoChangesTheDay(t *testing.T, db *sql.DB, cli string) {
+	root := detailGuardWorkspace(t, false, false)
+	status, day := "            input status sales.order.status\n", "            input ordered_on sales.order.ordered_on\n"
+	for path, edits := range map[string][]string{
+		"semantic/sales/order-approval-actions.tei":                     {"    input status sales.order_status\n", "    input ordered_on std.date\n"},
+		"applications/order-entry/patterns/order-transition-record.tei": {status, day},
+		"applications/order-entry/patterns/approve-order-reference.tei": {status, day},
+		"databases/sales-core/contracts/order.tei":                      {"    write sales.order.status\n", "    write sales.order.ordered_on\n"},
+	} {
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), edits[0]) != 1 {
+			t.Fatalf("%s does not hold %q exactly once", path, edits[0])
+		}
+		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), edits[0], edits[0]+edits[1], 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	required, admits, _ := publishedRequest(t, root, "public.orders", normalStartTransitionOperation)
+	if got := strings.Join(required, " "); got != "expected expectedVersion order_id ordered_on" || admits("status", "approved") {
+		t.Fatalf("the document requires %q and admits a status: %v", got, admits("status", "approved"))
+	}
+	host := buildGuardWiring(t, root, normalStartTransitionOperation, normalStartTransitionAction, db, nil)
+	server := httptest.NewServer(host.wiring.Handler)
+	t.Cleanup(server.Close)
+	app := detailGuardBuild{cli: cli}.generate(t, root)
+	inFrontOf := func(url string) string {
+		return startDetailGuardApp(t, app, detailGuardHost{address: strings.TrimPrefix(url, "http://")}).appURL
+	}
+	appURL := inFrontOf(server.URL)
+
+	draft := func() {
+		detailGuardExec(t, db, `update public.orders set status = 'draft', row_version = 1, ordered_on = '2026-11-05' where order_id = 1001`)
+	}
+	draft()
+	row := func() (state string) {
+		t.Helper()
+		if err := db.QueryRow(`select status || ' ' || to_char(ordered_on, 'YYYY-MM-DD') || ' v' || row_version from public.orders where order_id = 1001`).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	type object = map[string]any
+	stated := publishedAnswer(t, root, detailGuardRoute, normalStartTransitionOperation)
+	for _, c := range []struct {
+		name           string
+		change         object
+		status         int
+		code, conflict string
+		row            string
+	}{
+		{"the day left out with its value", object{"ordered_on": nil, "expected": nil}, http.StatusBadRequest, "INVALID_COMMAND_INPUT", "", "draft 2026-11-05 v1"},
+		{"the value that was read left out", object{"expected": nil}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", "", "draft 2026-11-05 v1"},
+		{"the state sent as well", object{"status": "approved"}, http.StatusBadRequest, "INVALID_REQUEST", "", "draft 2026-11-05 v1"},
+		{"an old version", object{"expectedVersion": "0"}, http.StatusConflict, "SAVE_EXPECTED_STATE_CONFLICT", "row-version", "draft 2026-11-05 v1"},
+		{"a false day", object{"expected": object{"ordered_on": "2026-11-04"}}, http.StatusConflict, "SAVE_EXPECTED_STATE_CONFLICT", "expected-state", "draft 2026-11-05 v1"},
+		{"as published", nil, http.StatusOK, "", "", "approved 2026-11-06 v2"},
+		{"approved already", object{"expectedVersion": "2", "expected": object{"ordered_on": "2026-11-06"}}, http.StatusConflict, "SAVE_EXPECTED_STATE_CONFLICT", "expected-state", "approved 2026-11-06 v2"},
+	} {
+		body := object{"order_id": "1001", "expectedVersion": "1", "ordered_on": "2026-11-06", "expected": object{"ordered_on": "2026-11-05"}}
+		for name, value := range c.change {
+			if body[name] = value; value == nil {
+				delete(body, name)
+			}
+		}
+		code, answer := host.send(t, appURL, body)
+		raw, _ := json.Marshal(answer)
+		stated(string(raw))
+		if code != c.status || answer.Code != c.code || answer.Conflict != c.conflict || row() != c.row {
+			t.Errorf("%s: %d %+v, the row holds %q; want %d %s %s, %q", c.name, code, answer, row(), c.status, c.code, c.conflict, c.row)
+		}
+	}
+
+	// The answer cannot say what happened when no Host answers and when the Host
+	// stored the change but its answer was lost; the row differs.
+	lost := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		host.wiring.Handler.ServeHTTP(httptest.NewRecorder(), r)
+		panic(http.ErrAbortHandler)
+	}))
+	t.Cleanup(lost.Close)
+	// A Host of another Workspace revision than the application was generated from.
+	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "another-revision.tei"), []byte("namespace sales\n\ntype AnotherRevision from std.text\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	other := buildGuardWiring(t, root, normalStartTransitionOperation, normalStartTransitionAction, db, nil)
+	changed := httptest.NewServer(other.wiring.Handler)
+	t.Cleanup(changed.Close)
+	for _, c := range []struct {
+		name   string
+		sender guardWiringFixture
+		url    string
+		status int
+		answer string
+		row    string
+	}{
+		{"no Host answers", host, freeLoopbackAddress(t), http.StatusBadGateway, "unknown HOST_OUTCOME_UNKNOWN ", "draft 2026-11-05 v1"},
+		{"another revision", other, changed.URL, http.StatusConflict, "rejected STALE_WORKSPACE_REVISION workspace-revision", "draft 2026-11-05 v1"},
+		{"the answer is lost after the save", host, lost.URL, http.StatusBadGateway, "unknown HOST_OUTCOME_UNKNOWN ", "approved 2026-11-06 v2"},
+	} {
+		draft()
+		code, answer := c.sender.send(t, inFrontOf(c.url), object{"order_id": "1001", "expectedVersion": "1", "ordered_on": "2026-11-06", "expected": object{"ordered_on": "2026-11-05"}})
+		raw, _ := json.Marshal(answer)
+		stated(string(raw))
+		if got := answer.Status + " " + answer.Code + " " + answer.Conflict; code != c.status || got != c.answer || row() != c.row {
+			t.Errorf("%s: %d %s, the row holds %q; want %d %s, %q", c.name, code, got, row(), c.status, c.answer, c.row)
+		}
 	}
 }
 
@@ -1149,6 +1266,60 @@ func TestTheDeclaredDetailGuardComparesDaysAndMoments(t *testing.T) {
 				return
 			}
 			detailGuardApplied(t, independent, before, code, answer)
+		})
+	}
+}
+
+// A declared update of one line meets a session that holds the line's header.
+// It waits only where an operation compares the lines of that header (#9368).
+func TestADeclaredLineUpdateWaitsForAHeaderWhoseLinesAreCompared(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	for _, guarded := range []bool{true, false} {
+		t.Run(fmt.Sprintf("compared=%t", guarded), func(t *testing.T) {
+			detailGuardReset(t, db)
+			host := buildGuardWiring(t, detailGuardWorkspace(t, guarded, false), normalStartOperationID, normalStartHostAction, db, nil)
+			server := httptest.NewServer(host.wiring.Handler)
+			defer server.Close()
+			var order, price string
+			if err := db.QueryRow(`select order_id::text, unit_price::text from public.order_lines where order_line_id=3`).Scan(&order, &price); err != nil {
+				t.Fatal(err)
+			}
+			holder, err := db.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = holder.Rollback() }()
+			var pid int
+			if err := holder.QueryRow(`select pg_backend_pid() from public.orders where order_id=` + order + ` for update`).Scan(&pid); err != nil {
+				t.Fatal(err)
+			}
+			code, done := 0, make(chan struct{})
+			go func() {
+				defer close(done)
+				code, _ = host.send(t, server.URL, map[string]any{
+					"order_line_id": "3", "unit_price": "777", "expected": map[string]string{"unit_price": price},
+					"expectedVersion": "1", "workspaceRevision": host.revision,
+				})
+			}()
+			if guarded {
+				waitBlockedBy(t, db, pid, done)
+				if err := holder.Rollback(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case <-done:
+			case <-time.After(20 * time.Second):
+				t.Fatal("the update did not finish")
+			}
+			var stored string
+			if err := db.QueryRow(`select unit_price::numeric(12,0)::text from public.order_lines where order_line_id=3`).Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			if code != http.StatusOK || stored != "777" {
+				t.Errorf("status=%d stored=%s, want 200 and 777", code, stored)
+			}
 		})
 	}
 }

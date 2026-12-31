@@ -80,6 +80,153 @@ var generatedMigrations = []generatedMigration{
 // targetDialect is the dialect this binary's migrate can apply.
 const targetDialect = "sqlite"
 
+// modelCompared says that modelShape holds the shape the versions make, which
+// the generator found to agree with the model. modelNames are the tables and
+// columns the model names.
+const modelCompared = {{if .ModelShape}}true{{else}}false{{end}}
+
+// modelNotCompared says why the generator could not compare the versions with
+// the model, when it could not.
+const modelNotCompared = {{printf "%q" .ModelNotCompared}}
+
+const modelShapeQuery = {{printf "%q" .ModelShapeQuery}}
+
+type shapeRow struct{ table, stated, unstated, columns string }
+
+var modelShape = []shapeRow{ {{- with .ModelShape }}{{ range .Rows }}
+	{ {{- printf "%q" .Table}}, {{printf "%q" .Stated}}, {{printf "%q" .Unstated}}, {{printf "%q" .Columns -}} },{{ end }}{{ end }}
+}
+
+var modelNames = []string{ {{- with .ModelShape }}{{ range .Names }}{{printf "%q" .}}, {{ end }}{{ end -}} }
+
+// compareWithModel reads the database migrate leaves and compares it with the
+// model. It writes nothing: the versions stay applied whatever it finds. told
+// holds what differs where the model states nothing, or why no comparison was
+// made; a comparison that was not made is never reported as a match.
+func compareWithModel(ctx context.Context, db *sql.DB) (told []string, err error) {
+	if modelNotCompared != "" {
+		return []string{"the database was not compared with the model: " + modelNotCompared}, nil
+	}
+	if !modelCompared {
+		return nil, nil
+	}
+	// One read transaction: a newer binary may add a version at any moment.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("read the database to compare it with the model: %w", err)
+	}
+	defer tx.Rollback()
+	other, err := historyDiffers(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if len(other) != 0 {
+		return []string{"the database was not compared with the model: its migration history does not match this binary: " + strings.Join(other, ", ")}, nil
+	}
+	actual, err := readShape(ctx, tx)
+	if err != nil {
+		return nil, fmt.Errorf("read the database to compare it with the model: %w", err)
+	}
+
+	named := map[string]bool{}
+	for _, name := range modelNames {
+		named[name] = true
+	}
+	unnamed := func(r shapeRow) bool {
+		if !named[r.table] {
+			return true
+		}
+		return r.columns != "" && slices.ContainsFunc(strings.Split(r.columns, ","), func(c string) bool { return !named[r.table+"."+c] })
+	}
+	var differs []string
+	// Rows are matched as a set: the same foreign key declared twice constrains
+	// nothing more. A second declaration that says something else is told.
+	compare := func(from, in []shapeRow, word string) {
+		for _, r := range from {
+			i := slices.IndexFunc(in, func(o shapeRow) bool { return o.table == r.table && o.stated == r.stated })
+			line := word + " in table " + r.table + ": " + r.stated
+			switch {
+			case i < 0 && unnamed(r):
+				told = append(told, line)
+			case i < 0:
+				differs = append(differs, line)
+			case slices.Contains(in, r):
+			case word == "missing":
+				told = append(told, "differs in table "+r.table+": "+r.stated+": "+r.unstated+" is now "+in[i].unstated)
+			case slices.Contains(from, in[i]):
+				told = append(told, "also in table "+r.table+": "+r.stated+": "+r.unstated)
+			}
+		}
+	}
+	compare(modelShape, actual, "missing")
+	compare(actual, modelShape, "not in the versions")
+	if len(differs) != 0 {
+		return told, fmt.Errorf("the database does not have the tables the model states. The versions stay applied; correct the database and run migrate again:\n%s", strings.Join(differs, "\n"))
+	}
+	return told, nil
+}
+
+// historyDiffers lists where the history is not exactly the versions this
+// binary carries. The comparison follows applying them, so all must be there.
+func historyDiffers(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	var present int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, migrationHistoryTable).Scan(&present); err != nil {
+		return nil, fmt.Errorf("read migration history: %w", err)
+	}
+	applied := map[string]string{}
+	if present != 0 {
+		rows, err := tx.QueryContext(ctx, `SELECT version, checksum FROM `+migrationHistoryTable)
+		if err != nil {
+			return nil, fmt.Errorf("read migration history: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var version, checksum string
+			if err := rows.Scan(&version, &checksum); err != nil {
+				return nil, fmt.Errorf("read migration history: %w", err)
+			}
+			applied[version] = checksum
+		}
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("read migration history: %w", err)
+		}
+	}
+	var differs []string
+	for _, m := range generatedMigrations {
+		checksum, ok := applied[m.ID]
+		delete(applied, m.ID)
+		switch {
+		case !ok:
+			differs = append(differs, m.ID+" is missing")
+		case checksum != m.Checksum:
+			differs = append(differs, m.ID+" has another definition")
+		}
+	}
+	for _, version := range slices.Sorted(maps.Keys(applied)) {
+		differs = append(differs, version+" is not carried")
+	}
+	return differs, nil
+}
+
+func readShape(ctx context.Context, tx *sql.Tx) ([]shapeRow, error) {
+	rows, err := tx.QueryContext(ctx, modelShapeQuery)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []shapeRow
+	for rows.Next() {
+		var r shapeRow
+		var columns sql.NullString
+		if err := rows.Scan(&r.table, &r.stated, &r.unstated, &columns); err != nil {
+			return nil, err
+		}
+		r.columns = columns.String
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // migrationHistoryDeclarations are the columns that say how a version was
 // allowed. They came later than the table, so they take NULL, which means
 // unknown: in the rows an earlier binary wrote.

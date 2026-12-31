@@ -2,9 +2,13 @@ package command
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"tei/internal/applicationview"
+	"tei/internal/ir"
+	"tei/internal/semantic"
 )
 
 // Check-input names are the existing input map's spelling for the two
@@ -23,13 +27,86 @@ const (
 	// ExpectedStateInputPrefix prefixes one attribute whose read value is a
 	// precondition, for example "expected:sales.order_line.unit_price".
 	ExpectedStateInputPrefix = "expected:"
+	// ExpectedNullInputPrefix states that the attribute had no value when the
+	// caller read it, for example "expected_null:sales.order_line.unit_price".
+	// An input map holds text only, so NULL needs its own name; its value is empty.
+	ExpectedNullInputPrefix = "expected_null:"
 )
 
 // IsCheckInputName reports whether an input name belongs to the precondition
 // namespace rather than to the capability's write parameters.
 func IsCheckInputName(name string) bool {
 	return name == ExpectedVersionInput || name == ExpectedVersionAlias ||
-		(strings.HasPrefix(name, ExpectedStateInputPrefix) && len(name) > len(ExpectedStateInputPrefix))
+		(strings.HasPrefix(name, ExpectedStateInputPrefix) && len(name) > len(ExpectedStateInputPrefix)) ||
+		(strings.HasPrefix(name, ExpectedNullInputPrefix) && len(name) > len(ExpectedNullInputPrefix))
+}
+
+// EffectReadsCheckInput reports whether a save of this effect compares the
+// precondition a check input states: the version of a Data that declares a
+// version column, or a value of an attribute that Data stores. A run plan has
+// one value map for every step, so this is what keeps the value read for one
+// step's Data away from a step that would refuse it.
+func EffectReadsCheckInput(world ir.World, effect *semantic.DataEffect, name string) bool {
+	if effect == nil || !IsCheckInputName(name) ||
+		(effect.Kind != semantic.DataEffectUpdate && effect.Kind != semantic.DataEffectDelete) {
+		return false
+	}
+	mapping, ok := persistenceMappingFor(world, effect.Data)
+	if !ok {
+		return false
+	}
+	if name == ExpectedVersionInput || name == ExpectedVersionAlias {
+		return mapping.VersionAttribute != ""
+	}
+	attributeName, null := strings.CutPrefix(name, ExpectedNullInputPrefix)
+	if !null {
+		attributeName = strings.TrimPrefix(name, ExpectedStateInputPrefix)
+	}
+	attribute, ok := expectedAttribute(dataAttributes(world, effect.Data), attributeName)
+	if !ok {
+		return false
+	}
+	_, stored := mappedColumnForAttribute(mapping, attribute)
+	return stored
+}
+
+// CheckInputConflict refuses the preconditions that a save of this capability
+// would refuse from the declarations and the input alone: one attribute stated
+// both as a value and as NULL (under one name or two), two different versions, a
+// NULL that carries a value, a prefix that names no attribute, or a reserved
+// name that the capability declares as its own input. A run plan asks
+// it for every step before the first one saves. A missing precondition is not
+// judged here: a step that an earlier attempt finished needs none.
+func CheckInputConflict(world ir.World, capability *semantic.Capability, values map[string]string) error {
+	if capability == nil {
+		return nil
+	}
+	stated := map[string]string{}
+	for name, value := range values {
+		if name == ExpectedStateInputPrefix || name == ExpectedNullInputPrefix || EffectReadsCheckInput(world, capability.Effect, name) {
+			stated[name] = value
+		}
+	}
+	var plan applicationview.CommandPlan
+	for _, input := range capability.Inputs {
+		name := string(input.Name)
+		plan.Inputs = append(plan.Inputs, applicationview.CommandPlanInput{Name: name})
+		if value, given := values[name]; given && IsCheckInputName(name) {
+			stated[name] = value // a declared input under a reserved name is always refused
+		}
+	}
+	if len(stated) == 0 {
+		return nil
+	}
+	_, state, version, err := extractCheckInputs(plan, stated)
+	if err == nil {
+		mapping, _ := persistenceMappingFor(world, capability.Effect.Data)
+		_, _, _, err = resolveExpectations(world, capability.Effect, mapping, Request{ExpectedState: state, ExpectedVersion: version}, nil)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w (its read values: %s)", capability.ID, err, strings.Join(slices.Sorted(maps.Keys(stated)), ", "))
+	}
+	return nil
 }
 
 // extractCheckInputs removes the reserved precondition names from the write
@@ -55,16 +132,29 @@ func extractCheckInputs(plan applicationview.CommandPlan, inputs map[string]stri
 			}
 			versionValue := value
 			version = &versionValue
-		case strings.HasPrefix(name, ExpectedStateInputPrefix):
+		case strings.HasPrefix(name, ExpectedStateInputPrefix), strings.HasPrefix(name, ExpectedNullInputPrefix):
 			if declared[name] {
 				return nil, nil, nil, fmt.Errorf("input %s is both a capability input and an expected-state value; the name collision is refused", name)
 			}
-			attribute := strings.TrimPrefix(name, ExpectedStateInputPrefix)
+			attribute, null := strings.CutPrefix(name, ExpectedNullInputPrefix)
+			if !null {
+				attribute = strings.TrimPrefix(name, ExpectedStateInputPrefix)
+			}
 			if attribute == "" {
 				return nil, nil, nil, fmt.Errorf("check input %s names no attribute", name)
 			}
 			if state == nil {
 				state = map[string]*string{}
+			}
+			if _, stated := state[attribute]; stated {
+				return nil, nil, nil, fmt.Errorf("the value read for %s is stated both as a value and as NULL", attribute)
+			}
+			if null {
+				if value != "" {
+					return nil, nil, nil, fmt.Errorf("check input %s carries a value; NULL has none", name)
+				}
+				state[attribute] = nil
+				continue
 			}
 			stateValue := value
 			state[attribute] = &stateValue

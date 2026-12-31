@@ -455,6 +455,7 @@ func TestBuildPerformance(t *testing.T) {
 	if os.Getenv("GOOS") != "" || os.Getenv("GOARCH") != "" {
 		t.Skip("performance test must run with native GOOS/GOARCH")
 	}
+	t.Setenv(appgen.SharedBuildCacheEnv, "")
 
 	repo := repoRoot(t)
 	workspace := filepath.Join(repo, "reference", "workspace")

@@ -589,6 +589,27 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 					diags = append(diags, Diagnostic{Code: "COMPOSITE_KEY_MISSING_ATTRIBUTE", Severity: SeverityError, Message: fmt.Sprintf("composite key %q on data %q does not match any attribute", k, e.ID), SubjectIDs: []string{e.ID}})
 				}
 			}
+			// compositeKey and the attribute key flags are two spellings of one
+			// logical key (#5844). Order is not compared: only compositeKey can state it.
+			member := map[string]bool{}
+			for _, k := range e.CompositeKey {
+				if member[k] {
+					diags = append(diags, Diagnostic{Code: "COMPOSITE_KEY_DUPLICATE_ATTRIBUTE", Severity: SeverityError, Message: fmt.Sprintf("composite key on data %q names %q twice", e.ID, k), SubjectIDs: []string{e.ID}})
+				}
+				member[k] = true
+			}
+			flagged, differs := 0, false
+			for _, attr := range e.Attributes {
+				if attr.Key {
+					flagged++
+					differs = differs || !member[attr.ID]
+				} else if member[attr.ID] && attr.Nullable {
+					diags = append(diags, Diagnostic{Code: "NULLABLE_KEY_ATTRIBUTE", Severity: SeverityWarning, Message: fmt.Sprintf("data %q attribute %q is declared both a key and nullable", e.ID, attr.ID), SubjectIDs: []string{e.ID, attr.ID}})
+				}
+			}
+			if flagged > 0 && (differs || flagged != len(member)) {
+				diags = append(diags, Diagnostic{Code: "KEY_DECLARATION_MISMATCH", Severity: SeverityWarning, Message: fmt.Sprintf("data %q: compositeKey and the attribute key flags name different attributes", e.ID), SubjectIDs: []string{e.ID}})
+			}
 		}
 	}
 

@@ -119,13 +119,13 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 	if err != nil {
 		return OperationForm{}, err
 	}
-	return formForContract(world, contract), nil
+	return formForContract(world, applicationID, contract), nil
 }
 
 // formForContract is the body BuildOperationForm runs once the contract is
 // derived. It is shared with the dialogue channel so both projections read the
 // same contract value instead of deriving the surface twice.
-func formForContract(world ir.World, contract OperationContract) OperationForm {
+func formForContract(world ir.World, applicationID core.CanonicalID, contract OperationContract) OperationForm {
 	labels, values, types := attributeLabelsAndValues(world)
 	// The declared type of each field resolves to the primitive it denotes, so
 	// an alias gets the same control as the primitive it names. This is the
@@ -153,7 +153,7 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 		Binding:              contract.Binding,
 		UpdateScope:          contract.UpdateScope,
 		FixedInputs:          append([]FixedInput(nil), contract.FixedInputs...),
-		ReadPreconditions:    readPreconditionsFor(world, contract),
+		ReadPreconditions:    readPreconditionsFor(world, applicationID, contract),
 		DetailSet:            contract.DetailSet,
 		RelatedUpdateEffects: relatedEffects,
 		AuthorityLimits: []string{
@@ -284,6 +284,15 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 			Kind:    rule.Kind,
 			Message: fmt.Sprintf("%s [%s]", rule.ID, rule.Kind),
 		})
+	}
+	if routeRunsOnHost(world, applicationID, contract) {
+		for _, gap := range rowInputGaps(world, contract) {
+			out.Messages = append(out.Messages, FormMessage{
+				Rule:    core.CanonicalID(contract.Binding),
+				Kind:    gap.Reason,
+				Message: gap.Subject + ": " + gap.Detail,
+			})
+		}
 	}
 	sort.Slice(out.Fields, func(i, j int) bool { return out.Fields[i].Name < out.Fields[j].Name })
 	sort.Slice(out.Actions, func(i, j int) bool { return out.Actions[i].Outcome < out.Actions[j].Outcome })

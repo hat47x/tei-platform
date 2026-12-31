@@ -43,6 +43,7 @@ import (
 	"tei/internal/detaildigest"
 	"tei/internal/ir"
 	"tei/internal/receiptjournal"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 )
@@ -186,8 +187,19 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
+	if err := refuseUncomparedVersion(parentMapping, values); err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
 	if _, err := versionColumnOf(detailMapping); err != nil {
 		return capabilityinvoke.BusinessResult{}, err
+	}
+	var readVersion *int64
+	if parentVersion != "" {
+		read, err := statedVersion(parentMapping, values)
+		if err != nil {
+			return capabilityinvoke.BusinessResult{}, err
+		}
+		readVersion = &read
 	}
 
 	parentKey, err := parentKeyValue(parentMapping, values)
@@ -229,6 +241,7 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 			Relation:     detailRelation,
 			ParentKey:    collectionParentKey{Attribute: parentMapping.PrimaryKey[0], Value: parentKey},
 			StatedDigest: statedDigest,
+			ReadVersion:  readVersion,
 			Rows:         rows,
 		})
 		if err != nil {
@@ -288,6 +301,21 @@ func (c *CollectionAdapter) Invoke(ctx context.Context, capability core.Canonica
 					"operation_id": operationID,
 					"replayed":     true,
 				},
+			}, nil
+		}
+	}
+
+	// The digest covers the detail set only. The version also tells the caller
+	// that the header itself changed, or that the set moved and came back.
+	if readVersion != nil {
+		stored, err := c.storedParentVersion(ctx, tx, parentMapping, parentVersion, parentKey)
+		if err != nil {
+			return capabilityinvoke.BusinessResult{}, err
+		}
+		if stored != *readVersion {
+			return capabilityinvoke.BusinessResult{
+				Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
+				Outcome: conflictWord, Payload: map[string]any{"version": stored},
 			}, nil
 		}
 	}
@@ -956,10 +984,15 @@ func (c *CollectionAdapter) replaceDetailSet(ctx context.Context, tx *sql.Tx, de
 						actual = &trimmed
 					}
 				}
-				if !equalCanonical(expected, actual) {
-					changed = true
-					break
+				if equalCanonical(expected, actual) {
+					continue
 				}
+				// The rule of PostgresStore.CheckImmutableChange: a stored NULL is
+				// not yet a declared value, so it may be set once.
+				if expected != nil && declaredImmutable(c.World, detail.SemanticData, column.Attribute) {
+					return &saveunit.UnchangedField{Data: detail.SemanticData, Field: column.Attribute, Key: keyColumn.Column + "=" + *keyCanonical}
+				}
+				changed = true
 			}
 			if !changed {
 				continue
@@ -1234,6 +1267,7 @@ type collectionRequest struct {
 	Relation     core.CanonicalID    `json:"relation"`
 	ParentKey    collectionParentKey `json:"parentKey"`
 	StatedDigest string              `json:"statedDigest"`
+	ReadVersion  *int64              `json:"readVersion,omitempty"`
 	Rows         []any               `json:"rows"`
 }
 
