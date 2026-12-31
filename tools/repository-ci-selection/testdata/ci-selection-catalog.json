@@ -903,6 +903,15 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
+      "pattern": "^TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgres$|^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$",
+      "tests": [
+        "TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgres",
+        "TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres"
+      ],
+      "package": "internal/studiohost"
+    },
+    {
+      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestARefusedTakeoverStaysUnknown$|^TestOnlyTheAdapterItselfProvesARefusal$",
       "tests": [
         "TestARefusedTakeoverStaysUnknown",
@@ -1450,14 +1459,6 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres$",
-      "tests": [
-        "TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres"
-      ],
-      "package": "internal/studiohost"
-    },
-    {
-      "workflow": "tei-postgres-unrun-suites-ci.yml",
       "pattern": "^TestWithinCodegenMatchesAuthoredExpectations$",
       "tests": [
         "TestWithinCodegenMatchesAuthoredExpectations"
@@ -1971,6 +1972,7 @@
       "TestAPresenceRuleIsAnsweredPerRowFromPostgres",
       "TestAPresenceRuleIsAnsweredPerRowFromPostgres/row_1",
       "TestAPresenceRuleIsAnsweredPerRowFromPostgres/row_2",
+      "TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgres",
       "TestAQueryReadingAnotherTableIsAPartialRead",
       "TestAQueryReadingAnotherTableIsAPartialRead/an_overlap_is_read",
       "TestAQueryReadingAnotherTableIsAPartialRead/no_rows_are_read",
