@@ -12,8 +12,8 @@ import (
 //
 // It answers "which plugins could satisfy these requirements, and where is the
 // choice still open". It is the read-only half of what a capability dependency
-// would need: the choice itself stays with the resolver, so there is still one
-// place that chooses.
+// would need: the choice itself belongs to the environment's selection, and the
+// resolver only checks it.
 func pluginCandidateSetJSON(
 	out io.Writer,
 	packagePath, capabilityKind, capabilityID, workspacePath, worldPath string,

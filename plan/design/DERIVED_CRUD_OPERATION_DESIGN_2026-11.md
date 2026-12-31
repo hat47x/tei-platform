@@ -122,6 +122,7 @@ sequenceDiagram
   | 行がない | 409 | `SAVE_EXPECTED_STATE_CONFLICT` | `missing` | 一覧から選び直す |
   | 版が違う | 409 | 同上 | `row-version` | 読み直してから、改めて決める |
   | 版は同じで、変える項目の読んだ値が違う | 409 | 同上 | `expected-state` | 同上 |
+  | 同時に動いたほかの処理との衝突で、DBが保存を取り消した（`40001`・`40P01`） | 409 | `COMMAND_RESOURCE_CONFLICT` | — | 読み直してから、改めて決める |
 
   変える項目を1つも送っていない更新は、生成したアプリが422 `NOTHING_TO_SET` で断る。
 

@@ -562,8 +562,8 @@ func (i Invoker) mayRepeat() bool {
 
 // provesNothingWritten reports whether a failed Execute left nothing written. It
 // asks which Executor failed, not what the error says: PostgresDataExecutor with
-// its own Saver writes one transaction, which has not reached COMMIT unless the
-// error says the effect is unknown. An Executor that wraps it may have written
+// its own Saver writes one transaction, which either has not reached COMMIT or
+// was refused there by the database, unless the error says the effect is unknown. An Executor that wraps it may have written
 // first, and a replaced Saver may run hooks with outside effects.
 func (i Invoker) provesNothingWritten(err error) bool {
 	if EffectMayBeUnknown(err) {
