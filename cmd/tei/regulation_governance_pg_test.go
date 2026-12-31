@@ -578,7 +578,7 @@ func TestRegulationGovernanceReadsRealPostgresThroughTheProductCLI(t *testing.T)
 			if err := json.Unmarshal([]byte(view.stdout), &refused); err != nil {
 				t.Fatalf("duplicate-control refusal is not JSON: %v (%s)", err, view.stdout)
 			}
-			if view.code != 1 || refused.OK ||
+			if view.code != 2 || refused.OK ||
 				!strings.Contains(view.stdout, "VIEW_EXECUTION_FAILED") ||
 				!strings.Contains(view.stdout, "two rows with the key EXC-ACTIVE") ||
 				strings.Contains(view.stdout, "decisionPerRow") {

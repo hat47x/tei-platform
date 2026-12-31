@@ -79,24 +79,36 @@ Verification (CheckSet + Manifest.Verify + Artifact.Verify)
 | Artifact digest が一致 | 同一入力・rule・generator で同一 digest | 不一致時は `FindingArtifactTampered` | `render.artifacts[].digest` |
 | Manifest が一致 | Manifest digest が再実行でも同一 | 不一致時は `FindingManifestTampered` | `render.manifestDigest` |
 | CheckSet がパス | Findings が空 | 非空の場合は `findings` に出力 | `verify.findingsCount` |
-| 公開が原子的 | Stage で検証後に Publish | 途中失敗時は outDir を変更しない | `output.directory` + `files[]` |
+| 公開の失敗で版が混ざらない | Stage で検証後に Publish | 移動の失敗は前の一式を戻す（§5.1。原子的な切替ではない） | `output.directory` |
 
 ## 5. 隔離された出力領域と比較検証
 
 ### 5.1 Stage-Publish パターン
 
 ```
-StageArtifacts(outDir, set)
-    ↓  tmp/.tei-artifacts-* 内で検証
-PublishStage(stage, outDir)
-    ↓  検証済みファイルだけを outDir に移動
-WriteEvidenceBundle(outDir, bundle)
-    ↓  evidence.json の on-disk digest を記録
+StageArtifacts(outDir, set)        tmp/.tei-artifacts-* に成果物と manifest.json を書いて照合
+    ↓
+WriteEvidenceBundle(stage, bundle)  evidence.json を完成させる（directory は公開先の outDir）
+    ↓
+VerifyStagedSet(stage, set)         公開の直前にもう一度照合
+    ↓
+PublishStage(stage, outDir)         前の一式を脇へ移し、stage を outDir へ移す
 ```
 
-- 検証前に `outDir` を変更しない。
+- 検証前に `outDir` を変更しない。公開の後に `outDir` の中を書き直さない。
 - 重複ファイル名は Stage 時点で拒否する。
-- 旧ファイルは Publish 時に削除する。
+- 移動が失敗したら前の一式を戻す。
+- 置き換えと削除の対象は、以前の公開が書き、その後変わっていないファイルだけ（仮決め、#2604）。
+  - 成果物: 前の `evidence.json` の `output.files[]` にあり、digest が一致する。
+  - `evidence.json`: schema が本書のもの。`manifest.json`: 読めて digest の検証が通る。
+- 公開する名前の位置に、上のどれでもないファイルがあるときは、内容が新しいものと同じでも、何も動かさずに公開を断る（同じ内容を引き取ると、次の公開で不要になったときに削除してしまう）。ディレクトリがあるときも断る。明示して引き取る手段は、まだ無い。
+- 不要になったファイルは、上の条件を満たすときだけ削除する。利用者が編集したファイルは残る。
+- `output.files[]` を書かない版が公開した出力先へは、内容が同じでも公開を断る。別の出力先へ公開するか、古いファイルを退ける。
+- 読み手が一世代だけを読む（または拒否する）ための実装は、まだ無い。下の拒否の条件は後続の作業。
+- 公開の後の失敗（前の版の削除、`-verification-output`）は、公開済みであることをエラーに書く。
+- 切替は原子的でない。`manifest.json` は最初に外し、最後に置く。読み手は `manifest.json` が無い状態と、成果物の digest が合わない状態を、拒否する。
+- 切替の途中でプロセスが終わると、前の一式は `outDir/.tei-artifacts-previous-*` に残る。自動では戻さない。
+- 同じ `outDir` への同時の公開は想定していない。
 
 ### 5.2 誤再利用の防止
 
