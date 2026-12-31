@@ -72,7 +72,11 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 		key = "TEI_NOTARY_FIXTURE"
 		database = "issuer"
 	}
-	joint := db == "notary" || db == "guard" || db == "fence" || db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
+	if db == "anchor" {
+		key = "TEI_ANCHOR_FIXTURE_DB"
+		database = "issuer"
+	}
+	joint := db == "anchor" || db == "notary" || db == "guard" || db == "fence" || db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
 	if joint || (db == "identity" && os.Getenv("TEI_PHYSICAL_VM") == "1") {
 		if joint {
 			switch name {
@@ -184,6 +188,8 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	guardSQL := func(q string) string { return fixtureSQL(t, "TEI_SURVIVOR_FIXTURE", "guard", q) }
 	channel := os.Getenv("TEI_CHANNEL_VM") == "1"
 	historyVM := os.Getenv("TEI_HISTORY_VM") == "1"
+	anchorDBVM := os.Getenv("TEI_ANCHOR_DB_VM") == "1"
+	anchorSQL := func(q string) string { return fixtureSQL(t, "TEI_ANCHOR_FIXTURE_DB", "issuer", q) }
 	receiptVM := os.Getenv("TEI_RECEIPT_VM") == "1"
 	receiptSQL := func(q string) string { return fixtureSQL(t, "TEI_RECEIPT_FIXTURE", "issuer", q) }
 	const rawRow = "select row_to_json(c) from writer_checkpoint c"
@@ -203,6 +209,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		checkMode = "--verify"
 		if receiptVM {
 			archiveID = os.Getenv("TEI_ANCHOR_FIXTURE_DB")
+			if anchorDBVM {
+				archiveID = os.Getenv("TEI_ANCHOR_ARCHIVE")
+			}
 		}
 	}
 	identity := func() string {
@@ -213,7 +222,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		return string(b)
 	}
 	matches := func(cut, sum string) bool {
-		if receiptVM {
+		if receiptVM && !anchorDBVM {
 			return latestRow != "" && latestDigest == sum &&
 				fixtureSQL(t, "TEI_ANCHOR_FIXTURE_DB", "issuer", "select cut_number,incarnation,row_to_json(c) from writer_checkpoint c") == cut+"|"+latestRow
 		}
@@ -320,6 +329,14 @@ esac`, "sh", action, scope)
 					for _, other := range []string{historyBoot, volumeBoot, issuerBoot, channelBoot} {
 						if strings.Split(id, "/")[0] == strings.Split(other, "/")[0] {
 							t.Fatal("receipt guest is not distinct")
+						}
+					}
+					if anchorDBVM {
+						if anchorSQL(rawRow) != guardSQL(rawRow) || anchorSQL("select has_table_privilege('writer_reader','public.writer_checkpoint','SELECT')") != "f" {
+							t.Fatal("independent PGDATA or reader grants do not match restore phase")
+						}
+						if admitted && anchorSQL("select cut_number,incarnation from live_application_cut") != cut {
+							t.Fatal("latest external evidence not reflected by restored checkpoint")
 						}
 					}
 					if id != receiptBoot || receiptSQL("select cut_number,incarnation from live_application_cut") != cut ||
@@ -455,6 +472,9 @@ esac`, "sh", action, scope)
 								restoreFixtureImage(t, false, "receipt", "prior")
 							}
 							restoreFixtureImage(t, false, "notary", "prior")
+							if anchorDBVM {
+								restoreFixtureImage(t, false, "anchor", "prior")
+							}
 						}
 					}
 				}
@@ -517,6 +537,9 @@ esac`, "sh", action, scope)
 								restoreFixtureImage(t, false, "receipt", "latest")
 							}
 							restoreFixtureImage(t, false, "notary", "latest")
+							if anchorDBVM {
+								restoreFixtureImage(t, false, "anchor", "latest")
+							}
 						}
 					}
 				}
@@ -592,6 +615,9 @@ esac`, "sh", action, scope)
 									restoreFixtureImage(t, true, "receipt", "prior")
 								}
 								restoreFixtureImage(t, true, "notary", "prior")
+								if anchorDBVM {
+									restoreFixtureImage(t, true, "anchor", "prior")
+								}
 							}
 						}
 					}
@@ -667,7 +693,18 @@ esac`, "sh", action, scope)
 																		receiptSQL("select cut_digest(c) from writer_checkpoint c") != old || old == digest {
 																		t.Fatal("expected agreement inside restore and independent successor outside")
 																	}
-																	t.Log("receipt: restored watcher verifies old history, independent checkpoint alone differs")
+																	if anchorDBVM {
+																		if matches(beforeCheckpoint, old) || anchorSQL("select cut_digest(c) from writer_checkpoint c") != old ||
+																			anchorSQL("select count(*) from live_application_cut") != "0" ||
+																			notarySQL("select count(*) from anchor_frontier") != "0" ||
+																			archiveReceipt(t, "TEI_ANCHOR_ARCHIVE", anchorSQL, "cut_number") != old ||
+																			archiveReceipt(t, "TEI_ANCHOR_ARCHIVE", anchorSQL, "cut_number+1") != digest {
+																			t.Fatal("restored anchor must expose no row while the outside watcher verifies only the successor")
+																		}
+																		t.Log("anchor DB: receipt VM, notary and anchor agree on old history, raw reader denied, live frontier empty, external successor verified")
+																	} else {
+																		t.Log("receipt: restored watcher verifies old history, independent checkpoint alone differs")
+																	}
 																} else if identity() != liveWriter || !matches(retained, digest) || matches(beforeCheckpoint, old) ||
 																	notarySQL("select cut_digest(c) from writer_checkpoint c") != old ||
 																	notarySQL("select count(*) from live_application_cut") != "0" ||
@@ -854,6 +891,15 @@ esac`, "sh", action, scope)
 		if restoreFence {
 			if restoreGuard {
 				if notaryVM {
+					if anchorDBVM {
+						restoreFixtureImage(t, true, "anchor", "latest")
+						if identity() != liveWriter || !matches(retained, digest) || anchorSQL(rawRow) != latestRow ||
+							anchorSQL("select cut_number,incarnation from live_application_cut") != retained ||
+							notarySQL("select count(*) from live_application_cut") != "0" || guardSQL("select count(*) from live_application_cut") != "0" {
+							t.Fatal("anchor recovery alone must not publish")
+						}
+						t.Log("anchor DB: latest external and anchor agree, stale notary refused")
+					}
 					restoreFixtureImage(t, true, "notary", "latest")
 					if receiptVM {
 						if notarySQL(rawRow) != latestRow || notarySQL("select count(*) from live_application_cut") != "0" || guardSQL("select count(*) from live_application_cut") != "0" {

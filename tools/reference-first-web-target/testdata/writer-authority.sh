@@ -178,8 +178,13 @@ SQL
             archive_mode=serve
             if [[ ${TEI_RECEIPT_VM:-} == 1 ]]; then
                 start_memory_witness receipt
-                anchor_db=$(docker run --rm -d --network "$network" --network-alias writer-anchor \
-                    -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
+                if [[ ${TEI_ANCHOR_DB_VM:-} == 1 ]]; then
+                    start_attested_checkpoint anchor anchor_db anchor_archive
+                    export TEI_ANCHOR_ARCHIVE="$anchor_archive"
+                else
+                    anchor_db=$(docker run --rm -d --network "$network" --network-alias writer-anchor \
+                        -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
+                fi
                 export TEI_ANCHOR_FIXTURE_DB="$anchor_db"
                 notary=$(docker run --rm -d --network "$network" --network-alias writer-notary \
                     --label tei.physical=notary -e PGDATA=/var/lib/postgresql/data/live \
@@ -187,20 +192,8 @@ SQL
                         docker-entrypoint.sh postgres "$@" & wait $! || :
                         exec tail -f /dev/null' sh -c "cluster_name=$(openssl rand -hex 16)")
             elif [[ ${TEI_NOTARY_VM:-} == 1 ]]; then
-                local notary_volume notary_channel
-                start_receipt_archive notary_archive notary_volume watch
-                notary_channel=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/channel"}}{{.Name}}{{end}}{{end}}' "$notary_archive")
-                [[ $notary_channel =~ ^[a-f0-9]{64}$ ]]
+                start_attested_checkpoint notary notary notary_archive
                 export TEI_NOTARY_ARCHIVE="$notary_archive"
-                notary=$(docker run --rm -d --network "$network" --network-alias writer-notary \
-                    --label tei.physical=notary -e PGDATA=/var/lib/postgresql/data/live \
-                    -v "$notary_volume:/retention:ro" -v "$notary_channel:/channel:ro" \
-                    -v "$sink_dir/tei-retain:/usr/local/bin/tei-retain:ro" \
-                    -e TEI_LIVE_RECEIPT=1 -e TEI_REMOTE_RECEIPT=1 \
-                    -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine sh -ec '
-                        test -S /channel/live.sock
-                        docker-entrypoint.sh postgres "$@" & wait $! || :
-                        exec tail -f /dev/null' sh -c "cluster_name=$(openssl rand -hex 16)")
             else
                 notary=$(docker run --rm -d --network "$network" --network-alias writer-notary \
                     -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
@@ -265,8 +258,9 @@ SQL
         fi
         if [[ ${TEI_ISSUER_VM:-} == 1 ]]; then
             local issue_role observe_role schema member role
-            local target target_db
+            local target target_db checkpoint_only
             for role in issuer volume history notary receipt anchor; do
+                checkpoint_only=0
                 target=$business
                 target_db=guard
                 if [[ $role == receipt || $role == anchor ]]; then
@@ -299,10 +293,12 @@ SQL
 CREATE ROLE writer_reader LOGIN PASSWORD '$observe_role';
 CREATE ROLE cut_append LOGIN PASSWORD '$issue_role';
 SQL
+                if [[ $role == anchor && ${TEI_ANCHOR_DB_VM:-} != 1 ]] ||
+                   [[ $role == notary && ( ${TEI_NOTARY_VM:-} != 1 || ${TEI_RECEIPT_VM:-} == 1 ) ]]; then
+                    checkpoint_only=1
+                fi
                 for schema in checkpoint retention fence guard; do
-                    if [[ $schema != checkpoint ]]; then
-                        if [[ $role == anchor || ( $role == notary && ( ${TEI_NOTARY_VM:-} != 1 || ${TEI_RECEIPT_VM:-} == 1 ) ) ]]; then continue; fi
-                    fi
+                    if [[ $schema != checkpoint && $checkpoint_only == 1 ]]; then continue; fi
                     docker exec -i "$member" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <"testdata/writer-$schema.sql"
                 done
                 docker exec -i "$target" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d "$target_db" <<SQL
@@ -313,7 +309,7 @@ CREATE USER MAPPING FOR CURRENT_USER SERVER ${role}_read OPTIONS (user 'writer_r
 SQL
                 case "$role" in
                     issuer|volume) docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <"testdata/writer-$role-link.sql" ;;
-                    notary) [[ ${TEI_NOTARY_VM:-} == 1 && ${TEI_RECEIPT_VM:-} != 1 ]] || continue ;&
+                    notary|anchor) [[ $checkpoint_only == 0 ]] || continue ;&
                     history|receipt) docker exec -i "$member" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-history.sql ;;
                 esac
             done
@@ -322,6 +318,10 @@ SQL
                 if [[ ${TEI_NOTARY_VM:-} == 1 ]]; then
                     if [[ ${TEI_RECEIPT_VM:-} == 1 ]]; then
                         docker exec -i "$notary" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-receipt-link.sql
+                        if [[ ${TEI_ANCHOR_DB_VM:-} == 1 ]]; then
+                            docker exec "$notary" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer \
+                                -c "ALTER FOREIGN TABLE public.anchor_frontier OPTIONS (SET table_name 'live_application_cut')"
+                        fi
                     fi
                     # The reader cannot access the raw checkpoint even after PGDATA restore.
                     docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <<SQL
@@ -466,4 +466,24 @@ start_receipt_archive() {
         sleep 1
     done
     return 1
+}
+
+
+# Keep the verified receipts and their live owner outside the PGDATA swap.
+start_attested_checkpoint() {
+    local role=$1 archive_name=$3
+    local -n db_out=$2
+    local evidence_volume evidence_channel
+    start_receipt_archive "$archive_name" evidence_volume watch
+    evidence_channel=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/channel"}}{{.Name}}{{end}}{{end}}' "${!archive_name}")
+    [[ $evidence_channel =~ ^[a-f0-9]{64}$ ]]
+    db_out=$(docker run --rm -d --network "$network" --network-alias "writer-$role" \
+        --label "tei.physical=$role" -e PGDATA=/var/lib/postgresql/data/live \
+        -v "$evidence_volume:/retention:ro" -v "$evidence_channel:/channel:ro" \
+        -v "$sink_dir/tei-retain:/usr/local/bin/tei-retain:ro" \
+        -e TEI_LIVE_RECEIPT=1 -e TEI_REMOTE_RECEIPT=1 \
+        -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine sh -ec '
+            test -S /channel/live.sock
+            docker-entrypoint.sh postgres "$@" & wait $! || :
+            exec tail -f /dev/null' sh -c "cluster_name=$(openssl rand -hex 16)")
 }

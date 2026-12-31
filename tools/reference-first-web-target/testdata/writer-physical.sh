@@ -47,7 +47,10 @@ archive_image() {
     ' sh "$1" "$mode"
 }
 
-if [[ ${2:-identity} == notary ]]; then
+if [[ ${2:-identity} == anchor ]]; then
+    db=${TEI_ANCHOR_FIXTURE_DB:?}
+    label=anchor
+elif [[ ${2:-identity} == notary ]]; then
     db=${TEI_NOTARY_FIXTURE:?}
     label=notary
 elif [[ ${2:-identity} == guard ]]; then
