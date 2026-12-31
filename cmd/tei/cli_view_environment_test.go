@@ -139,7 +139,7 @@ func TestFailedReferenceAndLookupReadsEstablishNoCoverage(t *testing.T) {
 				Code string `json:"code"`
 			} `json:"error"`
 		}
-		if decode := json.Unmarshal(out.Bytes(), &result); decode != nil || err != nil || exit != 1 ||
+		if decode := json.Unmarshal(out.Bytes(), &result); decode != nil || err != nil || exit != 2 ||
 			result.Error.Code != "VIEW_EXECUTION_FAILED" || result.Coverage != "unestablished" {
 			t.Errorf("%s: exit=%d err=%v decode=%v out=%s", pattern, exit, err, decode, out.String())
 		}
