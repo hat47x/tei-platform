@@ -80,7 +80,7 @@ func LocateImportedSource(consumerRoot string, loaded Result, alias string, targ
 	}
 	var ref *sourceindex.Reference
 	for i := range idx.References {
-		if idx.References[i].Subject != target {
+		if idx.References[i].Subject != target || idx.References[i].Role == sourceindex.RoleUsage {
 			continue
 		}
 		if ref != nil {
