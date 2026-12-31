@@ -214,10 +214,10 @@ flowchart TD
 | `LifecycleInvoker`は、効果不明の印がない失敗をすべて`rejected`と記録し、同じCommand IDの再送を断る | 「再送可」と答えた技術障害を、同じCommand IDでは送り直せない。証明できない部品の失敗は`unknown`と記録されるので、これには当たらない |
 | `tei run-plan`の手順の実行は、「照会が先」でない失敗を、理由によらず`rejected`と表示する | 書く前の技術障害（取引を始められないなど）も、業務の拒否と同じに読める。書いていない点は正しいが、要求を直せば通ると読み違える |
 | 照会の結果を段階の記録へ反映する入口が、CLIとStudioにない | CLIの`-lifecycle-takeover`は、いまの実行部品ではいつも断る。結果を確かめた後も、記録は`unknown`のまま残る |
-| Studioから導出した書込みを動かす入口は、実行部品が返したエラーを、理由によらず「効果不明・照会が先」と答える | 二重の書込みは促さないので安全である。しかし、制約違反、列に入らない値、デッドロック、版の書き忘れも、利用者には「結果が分からない」としか伝わらない（[確認の記録](https://github.com/hat47x/tei-platform/pull/9512#issuecomment-8135334964)）。標準の`standardadapter`は、一回の書込みを一つの取引で行い、COMMITより前の失敗では巻き戻すので、証明できる側に入れる。**直すのは、入口の読み取り方だけではない。**部品が分類の付いたエラーを返し、Hostが標準の部品を包まずに組み込んだことも、入口に伝える。エラーの型だけを見て拒否と答えると、下の一つ目の反例になる。どちらも伝わらない間は、効果不明のままにする |
+| Studioから導出した書込みを動かす入口は、Hostが標準の部品を包まずに組み込んだと証明できないとき（`StandardWriteProof`がないとき）、実行部品が返したエラーを、理由によらず「効果不明・照会が先」と答える | 二重の書込みは促さないので安全である。しかし、この構成では、制約違反も版の競合も、利用者には「結果が分からない」としか伝わらない。部品を包んだHostも同じである。証明できる構成では、部品の分類をそのまま渡し、分類のない失敗と結果不明は照会が先のままにする（[#9635](https://github.com/hat47x/tei-platform/pull/9635)、`TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgres`）。以前はどの構成でも「効果不明」だった（[確認の記録](https://github.com/hat47x/tei-platform/pull/9512#issuecomment-8135334964)） |
 | 番号が`23505`でない失敗も、文面に一意制約の語（`duplicate key`など）があれば、保存は重複と答える。番号を知っている別の種類の失敗も含む。`sqlgen.DatabaseFailure`は、番号が一覧にあれば番号で分け、一覧にない番号と番号のない失敗は文面で分ける | 別のエラーを、重複や業務の拒否と答え得る |
 | CLIの`tei collection-save`は、保存の失敗を理由によらず終了コード1の`COLLECTION_SAVE_FAILED`で答え、競合の結末は終了コード0で返す | 結果が分からない保存を、呼び出したスクリプトは「断られた」と読み、競合を「保存した」と読む。直した後の表は[保証の境界の3.1](https://github.com/hat47x/tei-platform/pull/9479)（暫定）にあり、試作の9場面は[実PostgreSQLで確かめられている](https://github.com/hat47x/tei-platform/pull/8917#issuecomment-8146958357) |
-| CLIの`tei run-plan -execute`と`tei view -execute`は、終了コードで結果不明を区別しない | `run-plan`は手順が拒否・失敗・結果不明で止まっても終了コード0と`ok: true`、`view`は実行の失敗がすべて1で返す。終了コードだけを見るスクリプトは、実行できた、または何も変わっていないと読む。コードの読み取りで、実行しては確かめていない。記録は[保証の境界の3.1](https://github.com/hat47x/tei-platform/pull/9479)にあり、直す担当は未定 |
+| CLIの`tei run-plan -execute`と`tei view -execute`は、終了コードで結果不明を区別しない | `run-plan`は手順が拒否・失敗・結果不明で止まっても終了コード0と`ok: true`、`view`は実行の失敗を、結果不明かどうかによらず2で返す（[#6961](https://github.com/hat47x/tei-platform/issues/6961)）。終了コードだけを見るスクリプトは、実行できた、または何も変わっていないと読む。コードの読み取りで、実行しては確かめていない。記録は[保証の境界の3.1](https://github.com/hat47x/tei-platform/pull/9479)にあり、直す担当は未定 |
 
 #### この規則を覆す反例
 
