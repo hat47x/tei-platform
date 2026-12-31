@@ -148,6 +148,8 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 // a second occurrence would silently replace the first, so it is refused
 // (#3675).
 var repeatableFlags = map[string]map[string]bool{
+	"plugin-trust-directory": {"entry": true},
+	"plugin-revocation-list": {"revoked-key": true},
 	"view":                                   {"input": true, "allow-capability": true},
 	"operation-dialogue-session":             {"dialogue-answer": true},
 	"validate":                               {},
@@ -302,6 +304,9 @@ func validateNoEmptyStringArguments(fs *flag.FlagSet, command string) error {
 // stays out of this list, because "" there already means "not given" and the
 // command reports its own required-argument error.
 var emptyStringGuardedFlags = map[string]map[string]bool{
+	// An empty -from would drop the existing list from the new document (#7155).
+	"plugin-trust-directory": {"from": true},
+	"plugin-revocation-list": {"from": true},
 	// Trust material given as "" would be dropped, and the check it asks for
 	// silently not made (#7155).
 	"plugin-package-verify":      {"signature": true, "trusted-keys": true, "revocations": true},

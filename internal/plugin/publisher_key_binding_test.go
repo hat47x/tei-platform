@@ -177,3 +177,13 @@ func TestKeyBindingRequiresThePublisherTheKeyIsTrustedFor(t *testing.T) {
 		t.Fatalf("the entry for the sidecar's own publisher must bind: %+v", report)
 	}
 }
+
+// An unnamed publisher is not a publisher: two empty names do not bind (#7155).
+func TestKeyBindingDoesNotBindAnUnnamedPublisher(t *testing.T) {
+	evidence, pub := bindingFixture(t)
+	evidence.Publisher = ""
+	report := plugin.ProjectPublisherKeyBinding(evidence, []plugin.TrustedPublisherKey{{PublicKey: hexKey(t, pub)}})
+	if report.Status != plugin.KeyBindingUnbound || report.BoundTo != nil {
+		t.Fatalf("an unnamed publisher must not bind: %+v", report)
+	}
+}

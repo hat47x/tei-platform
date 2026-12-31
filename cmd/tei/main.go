@@ -755,7 +755,8 @@ func main() {
 		// -revocations would silently drop the first list (#7155).
 		if parseErr == nil {
 			switch command {
-			case "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch", "plugin-package-conformance":
+			case "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch", "plugin-package-conformance",
+				"plugin-trust-directory", "plugin-revocation-list":
 				parseErr = validateRepeatableArguments(command, os.Args[2:])
 			}
 		}

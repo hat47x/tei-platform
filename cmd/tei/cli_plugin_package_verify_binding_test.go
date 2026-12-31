@@ -205,3 +205,37 @@ func TestPluginTrustMaterialFlagsAreNotDroppedSilently(t *testing.T) {
 		}
 	}
 }
+
+// The commands that write trust material take one -from: a second or an empty
+// one would leave the existing entries out of the new document (#7155).
+func TestPluginTrustAuthoringDoesNotDropTheExistingList(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	for command, repeated := range map[string]string{"plugin-trust-directory": "-entry", "plugin-revocation-list": "-revoked-key"} {
+		for _, args := range [][]string{{"-from", "a", "-from", "b"}, {"-from", "a", "-from", ""}, {"-from", ""}} {
+			out := t.TempDir() + "/out.json"
+			got := runCLIProcessWithStreams(t, binary, append([]string{command, "-out", out}, args...)...)
+			if got.code != 2 || !strings.Contains(declExecutionCombined(got), "-from") {
+				t.Fatalf("%s %q must be refused: exit=%d stdout=%q stderr=%q", command, args, got.code, got.stdout, got.stderr)
+			}
+			if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Fatalf("%s %q wrote a document: %v", command, args, err)
+			}
+		}
+		var args []string
+		for i := 0; i < 2; i++ {
+			pub, _, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			value := hex.EncodeToString(pub)
+			if repeated == "-entry" {
+				value = "publisher.example=" + value
+			}
+			args = append(args, repeated, value)
+		}
+		got := runCLIProcessWithStreams(t, binary, append([]string{command, "-out", t.TempDir() + "/out.json"}, args...)...)
+		if got.code != 0 {
+			t.Fatalf("%s must keep repeating %s: exit=%d stdout=%q stderr=%q", command, repeated, got.code, got.stdout, got.stderr)
+		}
+	}
+}

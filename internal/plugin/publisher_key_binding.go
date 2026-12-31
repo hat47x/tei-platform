@@ -105,7 +105,7 @@ func ProjectPublisherKeyBinding(evidence SignatureEvidence, trusted []TrustedPub
 		entry := trusted[i]
 		// The sidecar's publisher name is not covered by the signature, so a
 		// key trusted for one publisher must not bind under another's name.
-		if entry.Publisher == evidence.Publisher && samePublicKey(entry.PublicKey, evidence.PublicKey) {
+		if entry.Publisher != "" && entry.Publisher == evidence.Publisher && samePublicKey(entry.PublicKey, evidence.PublicKey) {
 			out.Status = KeyBindingBound
 			out.BoundTo = &entry
 			return out

@@ -519,6 +519,8 @@ tei plugin-package-adoption -package <パッケージ> -workspace <作業領域>
 - 公開鍵は16進の大文字小文字が違っても同じ鍵として照合します。失効一覧に32バイトの公開鍵でない項目、または同じ鍵の二重の項目があれば、一覧全体を`INVALID_ARGUMENT`で拒否します。信頼一覧（`-trusted-keys`）と`-trusted-key`も同じ規則で、同じ発行者と鍵を大文字小文字だけ変えて二度書くと拒否します。以前の版で作れた、そのような信頼一覧は作り直してください。
 - 鍵の束縛（`keyBinding`）が`bound`になるのは、署名ファイルの発行者名と鍵の両方が、信頼一覧か`-trusted-key`の同じ項目に一致するときだけです。署名はパッケージのバイトだけを覆うため、別の発行者として信頼した鍵では`unbound`になります。
 - `-signature`・`-trusted-keys`・`-revocations`に空の値を渡すと、または二回渡すと、確認を省いたり片方を捨てたりせずに`INVALID_ARGUMENT`で拒否します（繰り返せるのは`-trusted-key`だけです）。
+- 信頼一覧・失効一覧を作る2命令（`plugin-trust-directory`・`plugin-revocation-list`）も、`-from`の二回指定と空指定を拒否します。新しく作るときは`-from`を省きます。
+- 発行者名が空の項目は、署名ファイルの発行者名が空でも`bound`になりません。
 - 失効鍵の署名はverification内で`SIGNATURE_KEY_REVOKED`・`status:"refused"`として観測されます。adoptionは別のselection/dependency/grant条件を報告し、trust evidenceを許可に昇格させません。
 - 信頼の証拠は共有Lockに載りません。信頼材料は呼び手の供給であり共有解決pinの代替ではありません。
 
