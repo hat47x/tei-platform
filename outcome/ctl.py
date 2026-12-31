@@ -45,7 +45,7 @@ for cmd in ("inspect", "source-index"):
     show(W, cmd, "migration", "20260826_001")
 for w in (SRC, W):
     p = subprocess.run([TEI, "validate", "-workspace", w], capture_output=True, text=True)
-    print(f"count validate {'reference' if w == SRC else 'dup'} rc={p.returncode} {(p.stdout+p.stderr).strip()[:300]!r}")
+    print(f"count validate {'reference' if w == SRC else 'dup'} rc={p.returncode} {[l[:250] for l in (p.stdout+p.stderr).splitlines() if not l.startswith('warning')][:8]}")
 for i in ("sales_core/20260826_001", "master_data/20260826_001"):
     for cmd in ("inspect", "source-index"):
         show(W, cmd, "migration", i)
