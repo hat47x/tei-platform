@@ -19525,6 +19525,9 @@ var SAVED_TEXT = ["dataId", "attributeId", "sourcePath", "sourceFingerprint", "m
 function savedIn(saved, workspaceID, cell) {
   return !!saved && saved.workspaceId === workspaceID && saved.dataId === cell.dataId && saved.attributeId === cell.attributeId && saved.required === cell.required && SAVED_TEXT.every((key2) => typeof saved[key2] === "string" && saved[key2] !== "");
 }
+function recordReadable(value) {
+  return (value.warnings === void 0 || Array.isArray(value.warnings) && value.warnings.every((w) => typeof w === "string")) && (value.decisionRecord === void 0 || typeof value.decisionRecord === "string");
+}
 function envelope(result) {
   const r = result;
   if (r === null || typeof r !== "object" || typeof r.ok !== "boolean" || r.ok && !Object.hasOwn(r, "value") || !r.ok && (!r.failure || typeof r.failure.code !== "string"))
@@ -19543,7 +19546,7 @@ function createSourceSaveClient(callByName) {
   async function outcome(recorded, name2, cell, workspaceID, candidate, ...rest) {
     const reply = await call(name2, workspaceID, candidate, ...rest);
     const value = reply.value;
-    const answered = reply.ok ? value?.candidateFingerprint === candidate && (value.state === "accepted" && savedIn(value.saved, workspaceID, cell) && // A lookup reads the Source as it is now, which later edits may have changed.
+    const answered = reply.ok ? value?.candidateFingerprint === candidate && recordReadable(value) && (value.state === "accepted" && savedIn(value.saved, workspaceID, cell) && // A lookup reads the Source as it is now, which later edits may have changed.
     (recorded || value.saved.sourcePath === cell.sourcePath && value.saved.sourceFingerprint === cell.afterFingerprint) || recorded && value.state === "not-recorded") : reply.failure?.effectUnknown === true || RETRY_POLICIES.includes(reply.failure?.retryable ?? "");
     return answered ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host answered neither saved nor refused", effectUnknown: true } };
   }
