@@ -55,8 +55,12 @@ try {
   await until(`${memo}.disabled && ${code}.disabled`, "inputs locked after save");
 
   await open();
+  // The answer for N-1 is held back until the test lets it go.
+  await run(`(()=>{const real=window.fetch; window.fetch=(u,o)=>String(u).includes('note_code=N-1') ? new Promise(r=>{window.release=()=>r(real(u,o))}) : real(u,o);})()`);
+  await pick("N-1"); await click(); await until("document.querySelector('#create-answer')?.dataset.state === 'not-saved'", "the current question holds the save back");
   await pick("N-2"); await until(`${memo}.value === 'second'`, "proposal on a fresh page");
-  await click(); await until(saved, "saved the proposal");
+  await click(); await until(saved, "a superseded question does not hold the save back");
+  await run("window.release()"); await sleep(1500); await until(`${memo}.value === 'second'`, "the late answer changes nothing");
 } catch (error) {
   console.log("NG", error.message);
   failed = true;

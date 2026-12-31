@@ -228,7 +228,7 @@ function fillLookup(lookup, keys, read, missing) {
   }
 }
 for (const lookup of lookups || []) {
-  let asked = 0;
+  let asked = 0, waiting = false;
   const keys = lookup.keys.map(name => form.elements.namedItem(name));
   // As the save sends it: a checkbox's .value is "on" whether it is checked or not.
   const valueOf = k => k.type === "checkbox" ? String(k.checked) : k.value;
@@ -236,21 +236,25 @@ for (const lookup of lookups || []) {
     key.readOnly = false;
     key.addEventListener("change", async () => {
       const mine = ++asked;
+      // A superseded question no longer holds the save back.
+      if (waiting) { waiting = false; lookupsPending--; }
       const query = new URLSearchParams({lookup: lookup.pattern});
       for (const k of keys) query.set(k.name, valueOf(k));
       // The previous key's proposals must not be sent with this key.
       const complete = keys.every(k => valueOf(k) !== "");
       fillLookup(lookup, keys, null, complete ? "照会中" : "未取得");
       if (!complete) return;
+      waiting = true;
       lookupsPending++;
       let read = null;
       try {
         const response = await fetch(location.pathname + "?" + query, {credentials: "same-origin"});
         if (response.ok) read = await response.json();
-      } catch (error) {} finally {
-        lookupsPending--;
-      }
-      if (mine === asked) fillLookup(lookup, keys, read, "未取得");
+      } catch (error) {}
+      if (mine !== asked) return;
+      waiting = false;
+      lookupsPending--;
+      fillLookup(lookup, keys, read, "未取得");
     });
   }
 }
