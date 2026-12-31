@@ -118,7 +118,9 @@ export function createSourceSaveClient(callByName: CallByName) {
         ((value.state === "accepted" && savedIn(value.saved, workspaceID, cell) &&
           // A lookup reads the Source as it is now, which later edits may have changed.
           (recorded || (value.saved!.sourcePath === (cell as ReviewedCell).sourcePath &&
-            value.saved!.sourceFingerprint === (cell as ReviewedCell).afterFingerprint))) || (recorded && value.state === "not-recorded"))
+            value.saved!.sourceFingerprint === (cell as ReviewedCell).afterFingerprint))) || (recorded && value.state === "not-recorded" &&
+          // The Host sends the candidate alone: a receipt beside "not recorded" contradicts it.
+          value.saved === undefined && value.decisionRecord === undefined && value.warnings === undefined))
       : reply.failure?.effectUnknown === true || RETRY_POLICIES.includes(reply.failure?.retryable ?? "");
     return answered ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host answered neither saved nor refused", effectUnknown: true } };
   }

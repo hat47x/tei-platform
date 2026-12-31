@@ -162,3 +162,15 @@ test("a reply whose record fields have the wrong type leaves the save unknown", 
       assert.equal(reply.failure.effectUnknown, true);
     }
 });
+
+test("not-recorded beside a receipt is contradictory and leaves the save unknown", async () => {
+  const cell = { dataId: "d", attributeId: "d.a", required: true };
+  const lookup = (extra) => createSourceSaveClient(async () =>
+    ({ ok: true, value: { state: "not-recorded", candidateFingerprint: "c", ...extra } })).lookup("w", "c", cell);
+  assert.equal((await lookup({})).ok, true);
+  for (const extra of [{ saved: {} }, { saved: null }, { decisionRecord: "x" }, { warnings: ["DECISION_RECORD_FAILED"] }]) {
+    const reply = await lookup(extra);
+    assert.equal(reply.failure?.code, "INVALID_HOST_RESPONSE", JSON.stringify(extra));
+    assert.equal(reply.failure.effectUnknown, true);
+  }
+});
