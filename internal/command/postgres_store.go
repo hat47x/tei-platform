@@ -545,6 +545,10 @@ func applyPostgresExpectations(world ir.World, effect *semantic.DataEffect, chan
 			written = append(written, core.CanonicalID(attribute))
 		}
 		missing := operations.UnstatedReads(mapping, written, func(attribute core.CanonicalID) bool {
+			// The Invoker added the period date from the new input; nobody read it.
+			if attribute == request.periodDate {
+				return false
+			}
 			_, stated := expected[attribute]
 			return stated || expectedNull[attribute]
 		})
