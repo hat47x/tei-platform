@@ -51,7 +51,10 @@ func TestDBRealizationPlanCommandReportsComparableForms(t *testing.T) {
 `)
 	nativeMeasurement := filepath.Join(root, "native.json")
 	writeDBRealizationFixture(t, nativeMeasurement, `{
-  "schemaVersion": "tei.db-realization.measurement/v0",
+  "schemaVersion": "tei.db-realization.measurement/v1",
+  "contractSignature": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "declarationFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "inputFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "effect": "declared-observation",
   "database": "master_data",
   "contract": "master_data.customer",
@@ -69,7 +72,10 @@ func TestDBRealizationPlanCommandReportsComparableForms(t *testing.T) {
 }`)
 	functionMeasurement := filepath.Join(root, "function.json")
 	writeDBRealizationFixture(t, functionMeasurement, `{
-  "schemaVersion": "tei.db-realization.measurement/v0",
+  "schemaVersion": "tei.db-realization.measurement/v1",
+  "contractSignature": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "declarationFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "inputFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "effect": "declared-observation",
   "database": "master_data",
   "contract": "master_data.customer",
