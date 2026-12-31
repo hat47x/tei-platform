@@ -91,7 +91,7 @@ func runArtifactsCommand(workspacePath, applicationID, outDir string, check bool
 	}
 
 	cliIdentity := ReadBuildIdentity()
-	bundle, err := artifact.NewEvidenceBundle(workspacePath, applicationID, loaded, index, set, &cliIdentity, "tei-artifacts-cli/v0", "")
+	bundle, err := artifact.NewEvidenceBundle(workspacePath, applicationID, loaded, index, set, &cliIdentity, "tei-artifacts-cli/v0", outDir)
 	if err != nil {
 		return err
 	}
@@ -102,30 +102,28 @@ func runArtifactsCommand(workspacePath, applicationID, outDir string, check bool
 	}
 	defer os.RemoveAll(stage)
 
-	bundle, err = artifact.WriteEvidenceBundle(stage, bundle)
-	if err != nil {
+	// The evidence is completed in the staging area and published with the set;
+	// nothing inside outDir is written again after the switch.
+	if _, err := artifact.WriteEvidenceBundle(stage, bundle); err != nil {
 		return err
 	}
-
+	if err := artifact.VerifyStagedSet(stage, set); err != nil {
+		return err
+	}
 	if err := artifact.PublishStage(stage, outDir); err != nil {
 		return err
 	}
 
-	// Re-read the published evidence so the on-disk digests are exact. The
-	// bundle itself is written to `evidence.json` inside the output directory;
-	// it is NOT also printed on stdout.
-	//
-	// stdout is one JSON object, and with -out that object is the manifest. Two
-	// independent read-only verifiers depend on exactly that shape
+	// stdout is one JSON object, and with -out that object is the manifest; the
+	// evidence is not printed. Two independent read-only verifiers depend on
+	// exactly that shape
 	// (plan/fixtures/crosslane-cli/verify_operations_artifacts.py and
-	// plan/fixtures/capability-handoff/verify_real_cli_revision.py), and a
-	// consumer that parses one object cannot read a stream of two.
-	if _, err := artifact.WriteEvidenceBundle(outDir, bundle); err != nil {
-		return err
-	}
-
+	// plan/fixtures/capability-handoff/verify_real_cli_revision.py).
 	writeJSON(set.Manifest)
-	return writeVerification()
+	if err := writeVerification(); err != nil {
+		return fmt.Errorf("the artifact set is already published in %s, but: %w", outDir, err)
+	}
+	return nil
 }
 
 // writeArtifactFiles writes one file per artifact plus the manifest. Names come
