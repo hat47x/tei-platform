@@ -2,17 +2,20 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  cli:
+  all:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "f93dea431ba731cbb9aec30b0081277f19d93dc4", fetch-depth: 0}
+        with: {ref: "355e1dcfb5e5d344af3cc6c8ead2b1309e17c7af", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          git -c user.name=r -c user.email=r@invalid merge --no-edit e54043d0246e651d8cf314906afdea34c5b64529; echo "count merge=$? main=$(git rev-parse --short HEAD^1)"
-          go test -count=1 ./cmd/tei >/tmp/all 2>&1; echo "count CLI exit=$?"; grep -E -- '--- FAIL|^ok|^FAIL' /tmp/all | head -8 | sed 's/^/count cli /'
-          go vet ./cmd/tei; echo "count vet=$?"
+          R=origin/review/02-7154-20261224
+          git show $R:outcome/trace.go.txt > internal/operations/trace.go
+          git show $R:outcome/si.go.txt > internal/workspace/source_index.go
+          git show $R:outcome/delivery_sources_test.go > internal/operations/delivery_sources_test.go
+          go test -count=1 ./... >/tmp/all 2>&1; echo "count ALL exit=$?"; grep -E -- '--- FAIL|_test.go:[0-9]+:|\.go:[0-9]+:[0-9]+|^FAIL' /tmp/all | sed 's/^ */count f /' | head -30 | cut -c1-300
+          gofmt -l internal | sed 's/^/count gofmt /'; go vet ./internal/operations ./internal/workspace; echo "count vet=$?"
