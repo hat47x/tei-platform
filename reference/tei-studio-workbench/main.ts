@@ -92,7 +92,7 @@ let reviewedChange: { context: RequiredPreviewContext; change: RequiredCellChang
 let acceptInFlight = false;
 // An Accept whose outcome is unknown survives a workspace switch: the only
 // allowed next step is to look it up, never to send it again.
-let unknownAccept: { workspaceID: string; candidateFingerprint: string } | null = null;
+let unknownAccept: { workspaceID: string; candidateFingerprint: string; change: RequiredCellChange } | null = null;
 function currentRequiredContext(): RequiredPreviewContext | null {
   const current = requiredPreviewContext;
   if (!current || disposed || current.workspaceID !== workspace.value ||
@@ -186,7 +186,7 @@ async function acceptRequired() {
   showSaveStatus("Shared Acceptanceで受理しています。", "pending");
   const { workspaceId, candidateFingerprint, reviewFingerprint } = reviewed.change;
   acceptInFlight = true;
-  const reply = await saveClient.accept(workspaceId, candidateFingerprint, reviewFingerprint);
+  const reply = await saveClient.accept(workspaceId, candidateFingerprint, reviewFingerprint, reviewed.change);
   acceptInFlight = false;
   // The user may have asked for another Review while the save ran; keep that one.
   if (reviewedChange === reviewed) reviewedChange = null;
@@ -196,7 +196,7 @@ async function acceptRequired() {
     return;
   }
   if (reply.failure?.effectUnknown || reply.failure?.retryable === "lookup_first") {
-    unknownAccept = { workspaceID: workspaceId, candidateFingerprint };
+    unknownAccept = { workspaceID: workspaceId, candidateFingerprint, change: reviewed.change };
     element("lookup-required").hidden = false;
   }
   syncAcceptButton();
@@ -205,7 +205,7 @@ async function acceptRequired() {
 async function lookupRequired() {
   const pending = unknownAccept;
   if (!pending || !saveClient) return;
-  const reply = await saveClient.lookup(pending.workspaceID, pending.candidateFingerprint);
+  const reply = await saveClient.lookup(pending.workspaceID, pending.candidateFingerprint, pending.change);
   // A duplicate lookup may answer after this one was settled and a newer save became unknown.
   if (unknownAccept !== pending) return;
   if (!reply.ok || !reply.value) {

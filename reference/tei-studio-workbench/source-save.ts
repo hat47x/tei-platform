@@ -67,8 +67,12 @@ export type RequiredCellAcceptance = {
 const RETRY_POLICIES = ["retryable", "not_retryable", "lookup_first"];
 const SAVED_TEXT = ["dataId", "attributeId", "sourcePath", "sourceFingerprint", "modelRevision", "snapshotFingerprint"] as const;
 
-function savedIn(saved: SavedSource | undefined, workspaceID: string): boolean {
-  return !!saved && saved.workspaceId === workspaceID && typeof saved.required === "boolean" &&
+/** The cell a Review was asked for or shown for: an answer about any other is not an answer. */
+export type RequiredCell = Pick<RequiredCellChange, "dataId" | "attributeId" | "required">;
+
+function savedIn(saved: SavedSource | undefined, workspaceID: string, cell: RequiredCell): boolean {
+  return !!saved && saved.workspaceId === workspaceID &&
+    saved.dataId === cell.dataId && saved.attributeId === cell.attributeId && saved.required === cell.required &&
     SAVED_TEXT.every((key) => typeof saved[key] === "string" && saved[key] !== "");
 }
 
@@ -96,22 +100,27 @@ export function createSourceSaveClient(callByName: CallByName) {
   }
   // Only a complete answer about this candidate, or a Host failure that says
   // how to retry, settles anything. Everything else may follow a write.
-  async function outcome(recorded: boolean, name: string, workspaceID: string, candidate: string, ...rest: unknown[]): Promise<HostReply<RequiredCellAcceptance>> {
+  async function outcome(recorded: boolean, name: string, cell: RequiredCell, workspaceID: string, candidate: string, ...rest: unknown[]): Promise<HostReply<RequiredCellAcceptance>> {
     const reply = await call<RequiredCellAcceptance>(name, workspaceID, candidate, ...rest);
     const value = reply.value;
     const answered = reply.ok
       ? value?.candidateFingerprint === candidate &&
-        ((value.state === "accepted" && savedIn(value.saved, workspaceID)) || (recorded && value.state === "not-recorded"))
+        ((value.state === "accepted" && savedIn(value.saved, workspaceID, cell)) || (recorded && value.state === "not-recorded"))
       : reply.failure?.effectUnknown === true || RETRY_POLICIES.includes(reply.failure?.retryable ?? "");
     return answered ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host answered neither saved nor refused", effectUnknown: true } };
   }
   return Object.freeze({
-    plan: (workspaceID: string, dataID: string, attributeID: string, snapshot: string, required: boolean) =>
-      call<RequiredCellChange>(SOURCE_SAVE_CALLS.plan, workspaceID, dataID, attributeID, snapshot, required),
-    accept: (workspaceID: string, candidateFingerprint: string, reviewFingerprint: string) =>
-      outcome(false, SOURCE_SAVE_CALLS.accept, workspaceID, candidateFingerprint, reviewFingerprint),
-    lookup: (workspaceID: string, candidateFingerprint: string) =>
-      outcome(true, SOURCE_SAVE_CALLS.lookup, workspaceID, candidateFingerprint),
+    async plan(workspaceID: string, dataID: string, attributeID: string, snapshot: string, required: boolean): Promise<HostReply<RequiredCellChange>> {
+      const reply = await call<RequiredCellChange>(SOURCE_SAVE_CALLS.plan, workspaceID, dataID, attributeID, snapshot, required);
+      const change = reply.value;
+      return !reply.ok || (change?.workspaceId === workspaceID && change.dataId === dataID &&
+          change.attributeId === attributeID && change.snapshotFingerprint === snapshot && change.required === required)
+        ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host reviewed another change than the one asked for" } };
+    },
+    accept: (workspaceID: string, candidateFingerprint: string, reviewFingerprint: string, cell: RequiredCell) =>
+      outcome(false, SOURCE_SAVE_CALLS.accept, cell, workspaceID, candidateFingerprint, reviewFingerprint),
+    lookup: (workspaceID: string, candidateFingerprint: string, cell: RequiredCell) =>
+      outcome(true, SOURCE_SAVE_CALLS.lookup, cell, workspaceID, candidateFingerprint),
   });
 }
 
