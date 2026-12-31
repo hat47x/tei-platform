@@ -38,6 +38,7 @@ const historyTableDDL = `CREATE TABLE IF NOT EXISTS public.` + MigrationHistoryT
 type historyQueryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
 // ReadHistoryFromDatabase reads the applied-migration record TEI wrote for
@@ -48,7 +49,27 @@ type historyQueryer interface {
 // absence is tested with to_regclass so "no table" and "unreadable table" stay
 // different answers — a permission failure must not be mistaken for a fresh
 // database, because a fresh database is exactly what an apply proceeds on.
+// The same holds when row level security applies to the current role: the rows
+// it hides look like migrations that never ran. The rows are therefore read with
+// row_security off, which makes the server refuse the SELECT itself instead of
+// filtering it, however recently the policy was enabled.
 func ReadHistoryFromDatabase(ctx context.Context, db historyQueryer, database core.CanonicalID) (HistorySnapshot, error) {
+	// SET LOCAL lasts for one transaction, so the read needs one.
+	if pool, ok := db.(interface {
+		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+	}); ok {
+		tx, err := pool.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return HistorySnapshot{}, fmt.Errorf("read the migration history: %w", err)
+		}
+		defer tx.Rollback()
+		return ReadHistoryFromDatabase(ctx, tx, database)
+	}
+	// Outside a transaction SET LOCAL does nothing and the rows would be
+	// filtered silently, so anything else is refused.
+	if _, ok := db.(interface{ Commit() error }); !ok {
+		return HistorySnapshot{}, unestablished(fmt.Errorf("the history is read in a transaction, or through a connection that can begin one"))
+	}
 	var present *string
 	if err := db.QueryRowContext(ctx,
 		`SELECT to_regclass($1)::text`, "public."+MigrationHistoryTable).Scan(&present); err != nil {
@@ -57,11 +78,21 @@ func ReadHistoryFromDatabase(ctx context.Context, db historyQueryer, database co
 	if present == nil {
 		return HistorySnapshot{Database: database, Tool: ToolNative}, nil
 	}
+	// The caller's transaction may go on to run migration statements, so the
+	// setting is put back after the read. On an error it stays off and the
+	// server may or may not have aborted the transaction: the caller rolls back.
+	var previous string
+	if err := db.QueryRowContext(ctx, `SELECT pg_catalog.current_setting('row_security')`).Scan(&previous); err != nil {
+		return HistorySnapshot{}, fmt.Errorf("read the migration history: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, `SET LOCAL row_security = off`); err != nil {
+		return HistorySnapshot{}, fmt.Errorf("read the migration history: %w", err)
+	}
 	rows, err := db.QueryContext(ctx,
 		`SELECT "database", "id", "state", "checksum", "applied_at", "tool", "description", "server_identity"
 		 FROM public.`+MigrationHistoryTable+` WHERE "database" = $1 ORDER BY "id"`, string(database))
 	if err != nil {
-		return HistorySnapshot{}, fmt.Errorf("read the migration history: %w", err)
+		return HistorySnapshot{}, unestablished(err)
 	}
 	defer rows.Close()
 	snapshot := HistorySnapshot{Database: database, Tool: ToolNative}
@@ -70,16 +101,26 @@ func ReadHistoryFromDatabase(ctx context.Context, db historyQueryer, database co
 		var state, tool string
 		if err := rows.Scan(&entry.Database, &entry.ID, &state, &entry.Checksum,
 			&entry.AppliedAt, &tool, &entry.Description, &entry.ServerIdentity); err != nil {
-			return HistorySnapshot{}, fmt.Errorf("read a migration history row: %w", err)
+			return HistorySnapshot{}, unestablished(err)
 		}
 		entry.State = AppliedState(state)
 		entry.Tool = Tool(tool)
 		snapshot.Entries = append(snapshot.Entries, entry)
 	}
 	if err := rows.Err(); err != nil {
-		return HistorySnapshot{}, fmt.Errorf("read the migration history: %w", err)
+		return HistorySnapshot{}, unestablished(err)
+	}
+	if err := rows.Close(); err != nil {
+		return HistorySnapshot{}, unestablished(err)
+	}
+	if _, err := db.ExecContext(ctx, `SELECT pg_catalog.set_config('row_security', $1, true)`, previous); err != nil {
+		return HistorySnapshot{}, unestablished(err)
 	}
 	return snapshot, nil
+}
+
+func unestablished(err error) error {
+	return fmt.Errorf("the migration history is unestablished: it cannot be confirmed that every row is visible to the current role: %w", err)
 }
 
 // EnsureHistoryTable creates the record table when it is absent, inside the

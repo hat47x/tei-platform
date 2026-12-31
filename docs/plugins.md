@@ -469,7 +469,7 @@ TEIの外でプラグインを作る作者と、それを受け取る利用者�
 
 ### 作者側：渡す前に自分で確かめる
 
-1. **宣言を書く。** `plugin <id> v<major>.<minor>.<patch> { ... }` に`runtime`・`provides`・`requires plugin <id> ^<major>`を書きます。**`requires capability <kind> <id>`（と`requires capability optional <kind> <id>`）も書けます** — **ID を名指す代わりに「必要な能力」を名指し、どの実装が満たすかは Resolver が決めます**（下の「能力による依存」と「任意依存」）。IDは`tei.contrib.*`など、自分が所有すると宣言できる範囲にします。
+1. **宣言を書く。** `plugin <id> v<major>.<minor>.<patch> { ... }` に`runtime`・`provides`・`requires plugin <id> ^<major>`を書きます。**`requires capability <kind> <id>`（と`requires capability optional <kind> <id>`）も書けます** — **ID を名指す代わりに「必要な能力」を名指し、どの実装で満たすかは環境が選びます**（下の「能力による依存」と「任意依存」）。IDは`tei.contrib.*`など、自分が所有すると宣言できる範囲にします。
 2. **`tei validate -workspace <自分の作業領域>`を通す。** 宣言の誤りはここで出ます。
 3. **パッケージを作る。** SB-1の構築経路（`tei self-build`）で作った成果物、または同じ正規形で作ったシリアライズが対象です。
 4. **`tei plugin-package-verify -package <自分のパッケージ>`で読み直す。** `verified:true`でも、`notEstablished[]`に並ぶ「構築の実行」「Source対応」「公開・署名」「契約の意味適合」「実行権限」「導入」は**まだ確かめていません**。作者が保証できるのは、渡すバイト列が正規形であることだけです。
@@ -617,7 +617,7 @@ tei plugin-dependency-closure -package <パッケージのパス> -workspace <�
 
 | 入口 | 実測 |
 | --- | --- |
-| `plugin-resolve` | **同じ最新版の提供元が2つある場合は拒否します**: **`ok: false`・`PLUGIN_RESOLVE_FAILED`**、メッセージは `plugin <要求したプラグイン> requires capability ...: plugin <候補のID> version <版> is declared more than once`**（**`PLUGIN_RESOLVE_DUPLICATE_PLUGIN_VERSION`**）。**版が違えば新しい版が勝ち、`ok: true` で解決します**（**私は 1.0.0 と 2.0.0 の提供元で実測し、`plugin tei.cap.needy@1.0.0`・`plugin tei.editor.beta@2.0.0`・`plugin tei.memo.store@1.0.0` の3件を解決しました**）。 |
+| `plugin-resolve` | 環境がどちらも選んでいなければ 拒否し、メッセージに宣言済みの提供元を並べます。版が違っても、新しい方を自動では選びません。環境が片方を選べば解決し、両方を選べば拒否します。通常は先に検証で止まるので、コードは `WORKSPACE_VALIDATION_FAILED` です。`-diagnostic-candidates` を付けると、解決の理由が `PLUGIN_RESOLVE_NO_COMPATIBLE_PLUGIN`・`PLUGIN_RESOLVE_DUPLICATE_CAPABILITY_PROVIDER` で出ます |
 | `plugin-candidate-set` | **`ambiguous: true`、`ambiguousRequirements: ['editor-intelligence editor.sqlglot']`。** |
 | `plugin-dependency-closure` | **`complete: true`、`nodes` 0。** **私は `examples/first-plugin` のパッケージで実測し、これらが `closure` の下に在ることを確認しました**（**トップの鍵は `schemaVersion`・`package`・`closure` で、`closure.complete: true`・`closure.nodes: []`・`closure.direct: 0`・`closure.transitive: 0`・`closure.missing: []`**）。**`-package` に渡したパッケージが依存を宣言しないためです。** |
 
@@ -634,7 +634,7 @@ requirements = [{
 ambiguousRequirements = ["editor-intelligence editor.sqlglot"]
 ```
 
-**つまり `plugin-resolve` は「選ぶ」入口です。****選ぶ規則は「環境が名指した実装 → 新しい版」の順で、同じ最新版の候補が2つ残るときだけ拒否します**（**実装 `internal/plugin/capability_resolve.go:57-62`**）。**`plugin-candidate-set` は「選ぶ前」を見る入口であり、同じ版の候補が2つあることを `ambiguous: true` で見せます。** **同じ能力要求でも、どの入口に聞くかで答えが変わります。**
+**提供元を選ぶのは環境です。** `plugin-resolve` は、環境が選んだプラグインとそのID依存の中だけで、能力要求が満たされるかを確かめます。`plugin-candidate-set` は、選ぶ前の候補を一覧にします。
 
 **そして `database-provider` では別の検査が先に止めます。** **私は2つのプラグインが同じ `database-provider database.memo` を提供する Workspace で実測し、`DATABASE_PROVIDER_PLUGIN_AMBIGUOUS: environment development instance memo_core.dev provider postgres is provided by 2 resolved plugins` で止まることを確認しました。** **つまり能力の重複は、能力の解決より前に環境の束縛検査が捕まえる場合があります。**
 
@@ -762,7 +762,7 @@ tei plugin-dependency-coupling -package <パッケージのパス> -workspace <�
 | 場合 | `plugin-lock` |
 | --- | --- |
 | そのプラグインを**選択しない** | **`ok: true`（exit 0）。** **`BuildLockScoped` が選ばれていない要求を解決しないため。** |
-| そのプラグインを**選択する** | **`PLUGIN_LOCK_FAILED`（exit 1）。** `environment development: plugin tei.unselected requires capability editor-intelligence editor.absent: no plugin provides capability editor-intelligence editor.absent` |
+| そのプラグインを**選択する** | **`WORKSPACE_VALIDATION_FAILED`（exit 1）。** `PLUGIN_RESOLUTION_FAILED:` に続けて `environment development: plugin tei.unselected requires capability editor-intelligence editor.absent: no plugin provides capability editor-intelligence editor.absent` |
 
 **つまり同じプラグインの同じ宣言が、環境が選ぶかどうかだけで Lock の成否を変えます。** **`plugin-lock` の `conflicts` ではなく**解決そのもの**が、選ばれた範囲に閉じています。**
 
@@ -794,19 +794,19 @@ conflicts: 1
    message:  capability editor-intelligence editor.sqlglot is provided by more than one plugin
 ```
 
-**PluginPlanはすべてのactionの前に、現在のEnvironment選択をResolverで読みます。** 正常に解決した現在集合に複数Providerがある場合は`conflicts[]`に載せます。Enableで追加を仮定した集合はこの検査に含みません。`plugin-plan -action disable`とBundle version choiceにincoming packageを足す経路はPlan v1にありません。旧 install experiment・25-key response shapeは2026-12-09-era evidenceとして、現行contractではなく [PLUGIN_SIGNATURE_INSTALL archive](../plan/evidence/PLUGIN_SIGNATURE_INSTALL_2026-12-09/README.md) に記録された履歴です。
+**PluginPlanはすべてのactionの前に、現在のEnvironment選択をResolverで読みます。** 現在の選択に同じ能力の提供元が複数ある場合は、能力要求の検査で拒否される構成でも`conflicts[]`に載せます。Enableで追加を仮定した集合はこの検査に含みません。`plugin-plan -action disable`とBundle version choiceにincoming packageを足す経路はPlan v1にありません。旧 install experiment・25-key response shapeは2026-12-09-era evidenceとして、現行contractではなく [PLUGIN_SIGNATURE_INSTALL archive](../plan/evidence/PLUGIN_SIGNATURE_INSTALL_2026-12-09/README.md) に記録された履歴です。
 
 **同じ「2つが同じ能力を提供する」状態が、入口ごとに違う形で現れます:**
 
 | 入口 | 現れ方 |
 | --- | --- |
-| `plugin-resolve` | **拒否しない**（`ok: true` で解決が進む） |
+| `plugin-resolve` | その能力を要求するプラグインが解決に入っていれば拒否する。要求がなければ拒否しない |
 | `plugin-candidate-set` | **`ambiguous: true`**・`ambiguousRequirements[]` に要求のキー |
-| `plugin-plan` v1 | 現在のEnvironment選択がResolverで正常に解決できた場合、その選択集合内の複数Providerを`conflicts[]`で名指す。全actionで同じ現在集合を検査し、enableで追加を仮定した候補集合はこのconflict検査に含めない。
+| `plugin-plan` v1 | 現在のEnvironment選択に含まれる複数Providerを`conflicts[]`で名指す。全actionで同じ現在集合を検査し、enableで追加を仮定した候補集合はこのconflict検査に含めない。
 
 **現行のplugin-plan v1にはpackage install経路がありません。** 残るselection previewはWorkspace宣言とEnvironmentの選択を読みます。候補探索は`plugin-candidate-set`が要求キーと曖昧さを返します。
 
-**`multipleProviderConflicts`は現在のEnvironment選択全体をResolverで読んでから競合を数えます。** 解決自体が拒否された場合は`nil`を返すため、未解決集合に潜むprovider競合までは報告しません。
+**`multipleProviderConflicts`は現在のEnvironment選択全体をResolverで読んでから競合を数えます。** 能力要求が満たされない選択でも数えます。IDの解決自体が拒否された場合は`nil`を返すため、未解決集合に潜むprovider競合までは報告しません。
 
  **拒否そのものはグラフ分析が報告します。**
 
@@ -855,13 +855,13 @@ plugin tei.runtime.needs v1.0.0 {
 }
 ```
 
-**2つの形がモデルで別の欄に保たれます**（**`RequiresCapabilities` と `Requires`**）。**`requires plugin <id> ^<major>` は実装を1つ名指し、`requires capability <kind> <id>` は**必要**を名指し、どの実装が満たすかは Resolver が決めます。** **`optional` は「その必要性なしで動かせる」ことを示し、満たされない `optional` はエラーになりません。**
+**2つの形がモデルで別の欄に保たれます**（**`RequiresCapabilities` と `Requires`**）。**`requires plugin <id> ^<major>` は実装を1つ名指し、`requires capability <kind> <id>` は**必要**を名指し、どの実装で満たすかは環境が選びます。** **`optional` は「その必要性なしで動かせる」ことを示し、満たされない `optional` はエラーになりません。**
 **私は `optional` の意味を対照実験で確かめました。** **`examples/first-plugin` を複製し、誰も提供しない能力を要求するプラグインを足して、`optional` の有無だけを変えて走らせました。**
 
 | 宣言 | `plugin-resolve` の結果 |
 | --- | --- |
 | `requires capability optional editor-intelligence editor.absent` | **`ok: true`（exit 0）。** |
-| `requires capability editor-intelligence editor.absent` | **`PLUGIN_RESOLVE_FAILED`（exit 1）。** `plugin tei.runtime.optional_needs requires capability editor-intelligence editor.absent: no plugin provides capability editor-intelligence editor.absent` |
+| `requires capability editor-intelligence editor.absent` | **`WORKSPACE_VALIDATION_FAILED`（exit 1）。** `PLUGIN_RESOLUTION_FAILED:` に続けて `environment development: plugin tei.runtime.optional_needs requires capability editor-intelligence editor.absent: no plugin provides capability editor-intelligence editor.absent` |
 
 **つまり `optional` は、満たされない要求を**成功のまま通す**のではなく、**その要求を拒否の対象から外します。** **`optional` を外すと同じ宣言が解決を止めます。**
 **`validate` も `optional` ありで `ok` でした。**
@@ -963,8 +963,9 @@ requires capability database-provider database.any
 
 - `kind` は `plugin.CapabilityKinds` に挙げられた種類（`database-provider`・`observation-provider` など）でなければなりません
 - `id` は提供側の `provides` が名指す能力のIDです
-- **Resolverがどの実装を選ぶか**は、次の順で決まります。環境が明示的に選んだプラグインがその能力を提供していれば、それに従います。そうでなければ、新しい版を選びます。同じ版が二つ以上あれば停止します。**黙って選びません**
-- 誰もその能力を提供しなければ、解決全体が停止します。必要を満たせないパッケージは動かないためです
+- **どの実装を使うかは環境が選びます。** 提供元は、環境が `plugin`・`bundle` で選んだプラグインと、そのID依存の中からだけ探します。一つなら、それを使います。二つ以上なら `PLUGIN_RESOLVE_DUPLICATE_CAPABILITY_PROVIDER` で停止します。Workspaceに宣言があるだけのプラグインは、自動では加えません
+- 一つもなければ、解決全体が停止します。環境に足せる提供元が宣言されていれば、メッセージに並びます。その一つを環境の `plugin` に書いてください
+- 調べるのは、解決に入ったすべてのプラグインの要求です。環境が直接選んだものだけでなく、その依存先の要求も同じ規則で確かめます
 
 解決の結果は、直接名指しされた依存と同じく **プラグインIDとして** Lockに記録されます。Lockの形式と既存の意味は変わりません。
 
@@ -976,7 +977,7 @@ requires capability database-provider database.any
 requires capability optional observation-provider observation.extra
 ```
 
-- **満たされない任意依存はエラーになりません。** パッケージはそれなしで動き、呼び手は得るものが少ないだけです。解決は続行します
+- **満たされない任意依存はエラーになりません。** パッケージはそれなしで動き、呼び手は得るものが少ないだけです。解決は続行します。ただし、提供元が二つ以上あるときは、任意でも停止します
 - 満たされた任意依存は、通常の解決済みプラグインとして解決に参加します  **この「参加」を、2つのプラグイン間の要求と提供で実測しました**（**2026-12-09、main**）。
   **`requires capability editor-intelligence editor.sqlglot` を宣言するプラグイン A と、
   `provides editor-intelligence editor.sqlglot { feature editor.sql_analysis }` を宣言する
@@ -1046,7 +1047,8 @@ tei plugin-plan-recheck -workspace <作業領域> -plan plan.json
 
 能力依存と任意依存は、**入口ごとに別の規則ではなく、Resolverの規則一つを全入口が共有する**形で製品経路に入っています。
 
-- **`plugin-resolve`**: 環境が選んだプラグインの能力要求だけを解決します（選ばれていないプラグインの要求は、この環境の依存ではありません）。`-diagnostic-candidates` を付けると、選択された各プラグインの任意依存が `optionalDependencies` に出ます。満たされているか、満たされた場合に何が得られるかを呼び手が読めます  **旗を付けると応答は `mode: unvalidated-candidates` になり、`ok` は false で
+- **`validate`**: 能力要求が満たされない環境を `PLUGIN_RESOLUTION_FAILED` で拒否します。`plugin-lock`・`plugin-resolve` など、先に検証を行う入口は、`WORKSPACE_VALIDATION_FAILED` の中でこの診断を返します
+- **`plugin-resolve`**: 解決に入ったプラグインの能力要求だけを確かめます（解決に入らないプラグインの要求は、この環境の依存ではありません）。`-diagnostic-candidates` を付けると、選択された各プラグインの任意依存が `optionalDependencies` に出ます。満たされているか、満たされた場合に何が得られるかを呼び手が読めます  **旗を付けると応答は `mode: unvalidated-candidates` になり、`ok` は false で
   `error.code` は `UNVALIDATED_CANDIDATES` を返します**（**diagnostic であり、
   検証も実行の承認もされていないことを、封筒自体が名指すためです**）。
   **私は `optional` の任意依存を宣言するプラグインを環境が選ぶ Workspace で実測しました**（**2026-12-10、main**）:
@@ -1078,8 +1080,8 @@ tei plugin-plan-recheck -workspace <作業領域> -plan plan.json
 - **`plugin-lock`**: 作成も再発行も、Lockを作ったのと同じ解決で行われます。能力依存を含むLockは、解決が同じなら生き残ります。**生成pinの扱いは、経路によって2つに分かれます**（**私は main で両方を実測しました**）:**(A) CLI の `-out`（`<workspace>/.tei/plugin-lock.json` を書く唯一の入口）は、`formatVersion 4` の Lock なら生成pin（`generators`・`generationInputs`）と未知の最上位欄を保ったまま再発行します**（**実測: v4 に3つを注入して `-out` を再実行し、3つとも保持・`ok=true`**）。**`formatVersion 2`・`3` の Lock に生成pinが在る場合は `plugin lock format N cannot contain generation pins` で拒否され、既存ファイルは無変更で残ります**。**(B) ライブラリの再発行（`plugin.ReissueLock`・`ReissueLockScoped`）に `Sources` を渡さない場合、生成pinを持つ Lock は拒否されます**（**実測: `plugin lock has 1 generator and 0 generation input pins that cannot be verified without their Sources`。pin の無い Lock は同じ条件で成功**）。**ただしこの経路は CLI からは呼ばれません**——**`plugin-lock` に既存ロックを指定する `-plugin-lock` は引数の検査で拒否され**（**実測: `plugin-lock does not accept -plugin-lock`**）、**ADR-0050 も「再発行するライブラリ関数があっても、この入口からは呼ばれません」と述べています**。**さらに、`GenerationPinSource` を実装する型は本番コードにありません**（**テスト用の `internal/plugin/lock_reissue_test.go` の `pinSources` だけです**。**私は `GeneratorSource`・`GenerationInput` のメソッド定義を全数検索して確認しました**）。**つまり `Sources` を非 nil で渡す再発行は、テスト以外では一度も走りません。**
 - **`plugin-plan`**: 計画が見る環境構成も既存のResolverから来ます。v1のaction setは6語です。`enable`は既選択のdirect/Bundle targetなら理由なしで`unchanged[]`に対象を返し、selection previewを変更しません
 - **`plugin-package-adoption`**: 導入可否の判断も同じ解決で行われます。誰も満たせない要求は Resolverの診断を伴って拒否され、**満たされない任意要求は導入を妨げません**
-- **`plugin-dependency-closure`**: 能力要求も同じ幅優先 walk で辿ります。誰も満たせない要求は Resolver自身のコード付きで `missing` に現れ、任意要求は missing になりません
-- **`plugin-runtime-plan`**: **Lock を必須とするため再解決しません**（`BuildPlan` が `ResolveEnvironmentWithLock` を呼ぶ）。意味では同じ解決ですが、それは Lock に記録されたものです
+- **`plugin-dependency-closure`**: 能力要求も同じ幅優先 walk で辿ります。誰も満たせない要求は Resolver自身のコード付きで `missing` に現れ、任意要求は missing になりません。この入口は環境を受け取らないので、能力要求には、宣言された提供元のうち最も新しい版を仮に当てて辿ります。環境での解決結果ではありません
+- **`plugin-runtime-plan`**: **Lock を必須とするため再解決しません**（`BuildPlan` が `ResolveEnvironmentWithLock` を呼ぶ）。Lockが固定したプラグインだけを使い、同じ規則で確かめます。必須の能力の提供元が抜けたLockは拒否します
 - **`plugin-dependency-coupling`**: 解決された依存の結合の大きさを測る投影です。能力要求は `unresolvedRows[]` に現れ、`capability-requirement-declaration` と `alternative-provider-availability` が `notEstablished[]` に並びます
 - **`plugin-candidate-set`**: 能力要求の候補を返し、複数の実装が提供するときは `ambiguous: true` を名指します
 
