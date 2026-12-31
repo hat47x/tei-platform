@@ -21,12 +21,13 @@ def show(ws, cmd, kind, i):
     if rc or not refs:
         print("count    out", (p.stdout + p.stderr).strip().replace("\n", " ")[:300])
     for r in refs:
-        path = r.get("path") or r.get("file") or r.get("uri") or find(r.get("artifact", {}), "path")
+        path, o = r["artifactPath"], None
         rg = r.get("range")
-        if not path or not rg:
+        if not rg:
             print("count    keys", sorted(r), json.dumps(r)[:300]); continue
         line = open(os.path.join(ws, path), encoding="utf-8").read().split("\n")[rg["start"]["line"] - 1]
-        text = line[rg["start"]["column"] - 1 : rg["end"]["column"] - 1]
+        raw = open(os.path.join(ws, path), "rb").read()
+        text = (line[rg["start"]["column"] - 1 : rg["end"]["column"] - 1], raw[rg["start"]["offset"] : rg["end"]["offset"]].decode())
         print(f"count    {r.get('subject',{}).get('id')} @ {path}:{rg['start']['line']}:{rg['start']['column']}-{rg['end']['column']} text={text!r}")
 cases = [("migration", "20260826_001"), ("application-release", "order_entry"), ("database-release", "sales_core"),
          ("solution-release", "order_rollout"), ("solution-release", "order_rollout_fix"), ("solution-release", "order_roll"), ("application-release", "order")]
