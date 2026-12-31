@@ -886,9 +886,10 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestAKnownEffectIsNeitherUnknownNorRejected$|^TestAnUnknownEffectIsNeverProvenUnwritten$|^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve$|^TestLifecycleInvokerMarksAFailureItCannotProveUnknown$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestReferenceRefusalsAreBusinessRejections$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$",
+      "pattern": "^TestAKnownEffectIsNeitherUnknownNorRejected$|^TestASplitPeriodUpdateIsBoundToTheStoredDateInPostgres$|^TestAnUnknownEffectIsNeverProvenUnwritten$|^TestCommandVersionAndStatePreconditionsReachRealPostgres$|^TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve$|^TestLifecycleInvokerMarksAFailureItCannotProveUnknown$|^TestPostgresDataExecutorAgainstIsolatedPostgres$|^TestReferenceRefusalsAreBusinessRejections$|^TestSpellingsOfOneIntegerKeyNameOneRow$|^TestThePostgresExecutorAddressesACompositeKeyHoldingAnyText$|^TestThePostgresExecutorAddressesASingleKeyHoldingASlash$",
       "tests": [
         "TestAKnownEffectIsNeitherUnknownNorRejected",
+        "TestASplitPeriodUpdateIsBoundToTheStoredDateInPostgres",
         "TestAnUnknownEffectIsNeverProvenUnwritten",
         "TestCommandVersionAndStatePreconditionsReachRealPostgres",
         "TestInvokeNeverTakesARefusalFromAnExecutorItCannotProve",
@@ -2010,6 +2011,7 @@
       "TestASecondRelationStorageBlockIsRefusedAtLoad",
       "TestASingleRowUpdateRefusesAnImmutableAttribute",
       "TestASingleRowWriteOwnsTheDeclaredVersion",
+      "TestASplitPeriodUpdateIsBoundToTheStoredDateInPostgres",
       "TestAStatedStudioDigestAppliesAndAStaleOneConflictsThroughTheGenericSavePath",
       "TestAStorageEntryWithNoComponentsIsRefusedAtParse",
       "TestATextAndTruthAbsentMappingDecidesRealPostgresRows",
