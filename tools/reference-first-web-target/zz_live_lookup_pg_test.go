@@ -30,6 +30,10 @@ func TestLiveLookupCreateInChrome(t *testing.T) {
 	run(`insert into public.note_permission values ('subject-order-editor', true)`)
 	run(`insert into public.note_templates values ('N-1',false,'from template'), ('N-2',false,'second'), ('N-1',true,'hurry')`)
 
+	run(`drop table if exists public.weight_templates`)
+	run(`create table public.weight_templates (weight numeric(6,2) primary key, due date)`)
+	run(`insert into public.weight_templates values (1.50,'2026-12-01')`)
+
 	root := liveLookupWorkspace(t)
 	write := func(path, content string) {
 		t.Helper()
@@ -96,6 +100,10 @@ func TestLiveLookupCreateInChrome(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("stored rows: %s", rows)
+	var due string
+	if err := db.QueryRow(`select concat_ws('|', weight, due) from public.shelf_notes where note_code = 'N-2'`).Scan(&due); err != nil || due != "1.50|2026-12-01" {
+		t.Fatalf("the second reference's proposal was not saved: %q (%v)", due, err)
+	}
 	if rows != "N-1|[typed] N-2|[second]" {
 		t.Fatalf("stored: %s", rows)
 	}
@@ -129,6 +137,16 @@ func liveLookupWorkspace(t *testing.T) string {
     relation template to sales.note_template one
         key sales.shelf_note.note_code -> sales.note_template.note_code
         key sales.shelf_note.urgent -> sales.note_template.urgent
+    relation weighting to sales.weight_template one
+        key sales.shelf_note.weight -> sales.weight_template.weight
+}
+
+data WeightTemplate {
+    candidate-key WeightTemplateKey {
+        field sales.weight_template.weight
+    }
+    attribute weight type std.decimal required
+    attribute due type std.date
 }
 
 data NoteTemplate {
@@ -142,6 +160,60 @@ data NoteTemplate {
 }`)
 	edit("applications/order-entry/patterns/shelf-note-record.tei", "        item sales.shelf_note.note_code\n",
 		"        item sales.shelf_note.note_code lookup order_entry.note_template sales.note_template.note_code {\n            output sales.note_template.memo -> sales.shelf_note.memo\n        }\n")
+	edit("applications/order-entry/patterns/shelf-note-record.tei", "        item sales.shelf_note.weight\n",
+		"        item sales.shelf_note.weight lookup order_entry.weight_template sales.weight_template.weight {\n            output sales.weight_template.due -> sales.shelf_note.due\n        }\n")
+	write("applications/order-entry/patterns/weight-template.tei", `pattern order_entry.weight_template reference {
+    relation sales.shelf_note.weighting
+    datasource sales
+    contract-query {
+        contract sales_core.weight_template
+        query find_by_key
+        input sales.weight_template.weight -> weight
+    }
+}
+`)
+	write("databases/sales-core/persistence/weight-template.tei", `persist sales_core.weight_template {
+    database sales_core
+    semantic sales.weight_template
+    table public.weight_templates
+
+    column sales.weight_template.weight -> weight storage decimal required
+    column sales.weight_template.due -> due storage date optional
+
+    primary-key sales.weight_template.weight
+}
+`)
+	write("databases/sales-core/contracts/weight-template.tei", `contract sales_core.weight_template v1.0 {
+    read sales.weight_template
+    query find_by_key {
+        input weight type std.decimal
+        result sales.weight_template zero-or-one
+    }
+}
+`)
+	write("databases/sales-core/query-realizations/weight-template-find-by-key.tei", `contract-query-sql-realization {
+    database sales_core
+    contract sales_core.weight_template
+    query find_by_key
+    sql postgres {
+        SELECT weight, due FROM public.weight_templates WHERE weight = :weight
+    }
+    input weight -> weight
+    result {
+        column weight -> sales.weight_template.weight
+        column due -> sales.weight_template.due
+    }
+}
+`)
+	write("environments/development/contract-query-executors/weight-template-find-by-key.tei", `contract-query-executor-binding {
+    environment development
+    instance sales_core.dev
+    database sales_core
+    contract sales_core.weight_template
+    query find_by_key
+    executor database.query.postgres
+}
+`)
 	write("applications/order-entry/patterns/note-template.tei", `pattern order_entry.note_template reference {
     relation sales.shelf_note.template
     datasource sales
@@ -200,7 +272,7 @@ data NoteTemplate {
     executor database.query.postgres
 }
 `)
-	edit("applications/order-entry/application.tei", "            contract sales_core.order_line ^1\n", "            contract sales_core.order_line ^1\n            contract sales_core.note_template ^1\n")
+	edit("applications/order-entry/application.tei", "            contract sales_core.order_line ^1\n", "            contract sales_core.order_line ^1\n            contract sales_core.note_template ^1\n            contract sales_core.weight_template ^1\n")
 
 	return root
 }
