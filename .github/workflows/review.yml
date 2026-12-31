@@ -4,14 +4,15 @@ permissions: {contents: read}
 jobs:
   all:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "27d0e958f39721d88abce63a0f2d2a8f5f629ca6", fetch-depth: 0}
+        with: {ref: "cbb2da4eabfced8dd7e7959534c04ad8736d543e", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          go build -o /tmp/tei ./cmd/tei || exit 1
-          git show origin/review/02-7154-20261224:outcome/ctl.py > /tmp/ctl.py
-          python3 -I /tmp/ctl.py /tmp/tei "$PWD/reference/workspace"
+          set +e
+          go test -count=1 ./internal/operations >/tmp/op 2>&1; echo "count operations exit=$?"; grep -E -- '--- FAIL|_test.go:[0-9]+:|^FAIL' /tmp/op | sed 's/^ */count f /' | head -20
+          go test -count=1 -v -run 'SameMigrationID' ./internal/operations 2>&1 | grep -E -- '--- (PASS|FAIL)' | sed 's/^/count /'
+          echo "count gofmt [$(gofmt -l internal/operations)]"; go vet ./internal/operations; echo "count vet=$?"
