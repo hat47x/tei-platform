@@ -95,7 +95,7 @@ func TestCapabilityRequirementInARealWorkspace(t *testing.T) {
 		if env.ID != "development" {
 			continue
 		}
-		resolved, err := catalog.ResolveEnvironmentWithCapabilities(env, result.World.Plugins)
+		resolved, err := catalog.ResolveEnvironment(env)
 		if err != nil {
 			t.Fatalf("resolve: %v", err)
 		}
@@ -109,4 +109,35 @@ func TestCapabilityRequirementInARealWorkspace(t *testing.T) {
 			t.Fatalf("the provider that fills the capability is missing: %+v", resolved.Plugins)
 		}
 	}
+}
+
+// validate must not accept an environment that plugin-lock refuses: here the
+// plugin the environment names depends on one whose required capability nobody
+// provides.
+func TestValidateRefusesADependencysMissingCapability(t *testing.T) {
+	root := t.TempDir()
+	for path, content := range map[string]string{
+		"tei.workspace.yaml":                       "workspace: missing_capability\nformatVersion: 1\nsources:\n  - plugins\n  - environments\n",
+		"plugins/app/1.0.0/plugin.tei":             "plugin tei.runtime.app v1.0.0 {\n    runtime builtin\n\n    requires plugin tei.runtime.lib ^1\n}\n",
+		"plugins/lib/1.0.0/plugin.tei":             "plugin tei.runtime.lib v1.0.0 {\n    runtime builtin\n\n    requires capability observation-provider runtime.capability.absent\n}\n",
+		"environments/development/environment.tei": "environment development {\n    plugin tei.runtime.app ^1\n}\n",
+	} {
+		file := filepath.Join(root, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range validation.Validate(result.World) {
+		if d.Code == "PLUGIN_RESOLUTION_FAILED" && strings.Contains(d.Message, "runtime.capability.absent") {
+			return
+		}
+	}
+	t.Fatal("validate accepted an environment whose required capability nobody provides")
 }
