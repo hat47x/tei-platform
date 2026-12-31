@@ -1351,6 +1351,7 @@ func TestDeclaredReceiptOwnerBindsOriginalAttempt(t *testing.T) {
 		"ExpectedVersion": true, // this route carries the version in Inputs
 		"Rows":            true, // this route accepts no detail rows
 		"Inputs":          true, // each entry is checked above
+		"periodDate":      true, // unexported: only the Invoker sets it, no caller can state it
 	}
 	fields := reflect.ValueOf(&req).Elem()
 	for i := range fields.NumField() {
