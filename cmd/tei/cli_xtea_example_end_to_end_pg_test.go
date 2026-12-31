@@ -332,4 +332,35 @@ func TestTheShippedExampleRunsDeclarationToDDLToWriteToReadToRowCheck(t *testing
 	if violated, _ := result["violated"].(float64); violated != 0 {
 		t.Fatalf("after the cascade the remaining rows are judged violated: %+v", result)
 	}
+
+	// The order date chooses the half of the month, so naming a date in the open
+	// half must not delete an order stored in the closed one (#6058).
+	code, out = run(t, "view", "-workspace", workspace, "-application", "order_entry",
+		"-pattern", "order_entry.order_create", "-command", "sales.create_order",
+		"-input", "order_id=9300", "-input", "status=open", "-input", "order_date=2026-12-09",
+		"-period-state", periodState, "-execute", "-postgres-store", "-format", "json")
+	if code != 0 {
+		t.Fatalf("the order write failed: code=%d out=%s", code, out)
+	}
+	firstHalfClosed := filepath.Join(t.TempDir(), "period-closed.json")
+	if err := os.WriteFile(firstHalfClosed, []byte(`{"sales.month#1": "closed"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deleteClosed := func(date string) (int, string) {
+		return run(t, "view", "-workspace", workspace, "-application", "order_entry",
+			"-pattern", "order_entry.order_delete", "-command", "sales.delete_order",
+			"-input", "order_id=9300", "-input", "order_date="+date,
+			"-period-state", firstHalfClosed, "-execute", "-postgres-store", "-format", "json")
+	}
+	code, out = deleteClosed("2026-12-25")
+	if code != 1 || !strings.Contains(out, "COMMAND_RESOURCE_CONFLICT") {
+		t.Fatalf("a date in the open half was accepted: code=%d out=%s", code, out)
+	}
+	var kept int
+	if err := db.QueryRowContext(ctx, "select count(*) from public.xtea_orders where order_id=9300").Scan(&kept); err != nil {
+		t.Fatalf("read the order of the closed half: %v", err)
+	}
+	if kept != 1 {
+		t.Fatalf("the order of the closed half was deleted")
+	}
 }

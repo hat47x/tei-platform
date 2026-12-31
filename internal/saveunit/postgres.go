@@ -472,7 +472,7 @@ func postgresValue(column persistence.ColumnMapping, value string) (any, error) 
 		canonical, err := detaildigest.CanonicalValue(
 			detaildigest.Column{Attribute: string(column.Attribute), Storage: column.Storage}, value)
 		if err != nil {
-			return nil, err
+			return nil, &SaveError{Code: "SAVE_PG_VALUE_TYPE", Message: fmt.Sprintf("column %s: %v", column.Column, err), Cause: err}
 		}
 		if canonical == nil {
 			return nil, nil
@@ -486,7 +486,7 @@ func postgresValue(column persistence.ColumnMapping, value string) (any, error) 
 		canonical, err := detaildigest.CanonicalValue(
 			detaildigest.Column{Attribute: string(column.Attribute), Storage: column.Storage}, value)
 		if err != nil {
-			return nil, err
+			return nil, &SaveError{Code: "SAVE_PG_VALUE_TYPE", Message: fmt.Sprintf("column %s: %v", column.Column, err), Cause: err}
 		}
 		if canonical == nil {
 			// A NULL bind is the caller's nil, not the text of one.
@@ -830,13 +830,13 @@ func (s *PostgresStore) detailDigest(ctx context.Context, ref DetailSetRef, tx T
 				Message: fmt.Sprintf("%s has no row for %q, so the detail set has no parent to belong to", ref.Parent, KeyText(ref.ParentKey)),
 			}
 		}
-		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: refusalOf(err)}
 	}
 
 	columns := query.Columns
 	sqlRows, err := pgTx.tx.QueryContext(ctx, query.SQL, args...)
 	if err != nil {
-		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: refusalOf(err)}
 	}
 	defer sqlRows.Close()
 	padded, err := blankpadded.Columns(sqlRows)
@@ -852,7 +852,7 @@ func (s *PostgresStore) detailDigest(ctx context.Context, ref DetailSetRef, tx T
 			pointers[i] = &raw[i]
 		}
 		if err := sqlRows.Scan(pointers...); err != nil {
-			return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+			return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: refusalOf(err)}
 		}
 		blankpadded.Values(raw, padded)
 		row := make(detaildigest.Row, len(columns))
@@ -866,7 +866,7 @@ func (s *PostgresStore) detailDigest(ctx context.Context, ref DetailSetRef, tx T
 		digestRows = append(digestRows, row)
 	}
 	if err := sqlRows.Err(); err != nil {
-		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+		return "", &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: refusalOf(err)}
 	}
 	digest, err := detaildigest.Of(columns, digestRows)
 	if err != nil {
@@ -946,7 +946,7 @@ func (s *PostgresStore) readSnapshot(keys []EntityKey, row func(string, []any) r
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}
-			return nil, &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+			return nil, &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: refusalOf(err)}
 		}
 		valuesByAttribute := map[string]*string{}
 		for i, column := range entry.Mapping.Columns {
@@ -1691,7 +1691,7 @@ func (s *PostgresStore) requireSingleRow(ctx context.Context, tx *sql.Tx, change
 			return err
 		}
 		if err := tx.QueryRowContext(ctx, "select count(*) from "+table+" where "+where, args...).Scan(&matched); err != nil {
-			return &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+			return &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: refusalOf(err)}
 		}
 		if change.Kind == ChangeKindDelete {
 			// The deleted row is no longer counted.
@@ -1904,7 +1904,7 @@ func (s *PostgresStore) CandidateKeyConflict(data core.CanonicalID, values map[c
 			continue
 		}
 		if err != nil {
-			return &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+			return &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: refusalOf(err)}
 		}
 		return &SaveError{
 			Code: "SAVE_APPLY_FAILED",
@@ -2023,8 +2023,9 @@ func (s *PostgresStore) keyConditionFromKey(data core.CanonicalID, key string, f
 
 // classifyPostgresWriteError turns a database refusal into the failure contract.
 // A unique violation says the record exists; any other integrity constraint
-// refuses the change for the stored state. Both are business refusals. Everything
-// else (a value that does not fit, a lock, the connection) is a technical failure.
+// refuses the change for the stored state, and so does a value the column cannot
+// hold. These are business refusals. Everything else (a lock, the connection) is
+// a technical failure.
 //
 // The unique violation is recognised by its SQLSTATE (23505), not by the wording
 // of the message. The server localises the message, so matching an English
@@ -2046,17 +2047,25 @@ func classifyPostgresWriteError(err error, change EntityChange) error {
 }
 
 func classifyPostgresRefusal(err error) error {
-	// Any other integrity constraint (class 23: a restricted delete, a missing
-	// parent, a check) refuses the change for the stored state, not for a fault.
+	return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: refusalOf(err)}
+}
+
+// refusalOf returns the refusal PostgreSQL's code states, or err itself when it
+// states none. Another integrity constraint (class 23: a restricted delete, a
+// missing parent, a check) refuses for the stored state, and a value the column
+// cannot hold refuses for the request. Neither is a fault.
+//
+// A code the table does not name is read from the message, which may answer
+// "unknown"; the statement failed, so that stays a failure.
+func refusalOf(err error) error {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "23") {
-		// A code the table does not name is read from the message, which may
-		// answer "unknown"; the statement failed, so keep it a failure.
-		if refused := sqlgenpostgres.FailureOf(err); failure.IsBusinessRejection(refused) {
-			return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: refused}
+	if errors.As(err, &pgErr) {
+		refused, _ := failure.AsFailure(sqlgenpostgres.FailureOf(err))
+		if refused.Kind() == failure.BusinessRejection && (strings.HasPrefix(pgErr.Code, "23") || strings.HasPrefix(refused.FailureCode(), "POSTGRES_VALUE_")) {
+			return refused
 		}
 	}
-	return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
+	return err
 }
 
 // IsConcurrentAbort reports whether PostgreSQL ended the transaction because of
