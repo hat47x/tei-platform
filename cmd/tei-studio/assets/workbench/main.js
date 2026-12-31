@@ -19547,7 +19547,8 @@ function createSourceSaveClient(callByName) {
     const reply = await call(name2, workspaceID, candidate, ...rest);
     const value = reply.value;
     const answered = reply.ok ? value?.candidateFingerprint === candidate && recordReadable(value) && (value.state === "accepted" && savedIn(value.saved, workspaceID, cell) && // A lookup reads the Source as it is now, which later edits may have changed.
-    (recorded || value.saved.sourcePath === cell.sourcePath && value.saved.sourceFingerprint === cell.afterFingerprint) || recorded && value.state === "not-recorded") : reply.failure?.effectUnknown === true || RETRY_POLICIES.includes(reply.failure?.retryable ?? "");
+    (recorded || value.saved.sourcePath === cell.sourcePath && value.saved.sourceFingerprint === cell.afterFingerprint) || recorded && value.state === "not-recorded" && // The Host sends the candidate alone: a receipt beside "not recorded" contradicts it.
+    value.saved === void 0 && value.decisionRecord === void 0 && value.warnings === void 0) : reply.failure?.effectUnknown === true || RETRY_POLICIES.includes(reply.failure?.retryable ?? "");
     return answered ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host answered neither saved nor refused", effectUnknown: true } };
   }
   return Object.freeze({
