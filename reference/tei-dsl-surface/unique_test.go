@@ -85,3 +85,11 @@ func TestUniqueComparesTheValueItself(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupsPutBothZeroSignsTogether(t *testing.T) {
+	row := func(n float64) Row { return Row{"a": {Kind: ValueNumber, Number: n}} }
+	groups, unknown, diagnostic := groupIndices([]Row{row(0), row(math.Copysign(0, -1))}, "a")
+	if diagnostic != nil || unknown != "" || len(groups) != 1 {
+		t.Errorf("groups=%v unknown=%q diagnostic=%v, want one group", groups, unknown, diagnostic)
+	}
+}
