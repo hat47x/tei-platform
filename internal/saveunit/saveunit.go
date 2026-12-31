@@ -611,6 +611,10 @@ func (s *Saver) checkDetailDigests(ctx context.Context, unit *SaveUnit, tx Trans
 				Parent:    change.Data,
 				ParentKey: change.Key,
 			}, tx)
+			var refused *SaveError
+			if errors.As(err, &refused) {
+				return refused // a missing header is not a failed read
+			}
 			if err != nil {
 				return &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
 			}
