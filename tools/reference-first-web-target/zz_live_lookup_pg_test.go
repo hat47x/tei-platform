@@ -30,96 +30,13 @@ func TestLiveLookupCreateInChrome(t *testing.T) {
 	run(`insert into public.note_permission values ('subject-order-editor', true)`)
 	run(`insert into public.note_templates values ('N-1','from template'), ('N-2','second')`)
 
-	root := shelfNoteWorkspace(t, "")
-	edit := func(path, old, replacement string) {
-		t.Helper()
-		full := filepath.Join(root, filepath.FromSlash(path))
-		raw, err := os.ReadFile(full)
-		if err != nil || strings.Count(string(raw), old) != 1 {
-			t.Fatalf("%s does not hold %q exactly once (%v)", path, old, err)
-		}
-		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), old, replacement, 1)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	root := liveLookupWorkspace(t)
 	write := func(path, content string) {
 		t.Helper()
-		full := filepath.Join(root, filepath.FromSlash(path))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(root, path), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	edit("semantic/sales/shelf-note.tei", "    attribute writtenBy type std.text\n}", `    attribute writtenBy type std.text
-    relation template to sales.note_template one
-        key sales.shelf_note.note_code -> sales.note_template.note_code
-}
-
-data NoteTemplate {
-    candidate-key NoteTemplateKey {
-        field sales.note_template.note_code
-    }
-    attribute noteCode type sales.note_code required
-    attribute memo type std.text
-}`)
-	edit("applications/order-entry/patterns/shelf-note-record.tei", "        item sales.shelf_note.note_code\n",
-		"        item sales.shelf_note.note_code lookup order_entry.note_template sales.note_template.memo {\n            output sales.note_template.memo -> sales.shelf_note.memo\n        }\n")
-	write("applications/order-entry/patterns/note-template.tei", `pattern order_entry.note_template reference {
-    relation sales.shelf_note.template
-    datasource sales
-    contract-query {
-        contract sales_core.note_template
-        query find_by_key
-        input sales.note_template.note_code -> note_code
-    }
-}
-`)
-	write("databases/sales-core/persistence/note-template.tei", `persist sales_core.note_template {
-    database sales_core
-    semantic sales.note_template
-    table public.note_templates
-
-    column sales.note_template.note_code -> note_code storage varchar required
-    column sales.note_template.memo -> memo storage varchar optional
-
-    primary-key sales.note_template.note_code
-}
-`)
-	write("databases/sales-core/contracts/note-template.tei", `contract sales_core.note_template v1.0 {
-    read sales.note_template
-    query find_by_key {
-        input note_code type sales.note_code
-        result sales.note_template zero-or-one
-    }
-}
-`)
-	write("databases/sales-core/query-realizations/note-template-find-by-key.tei", `contract-query-sql-realization {
-    database sales_core
-    contract sales_core.note_template
-    query find_by_key
-    sql postgres {
-        SELECT note_code, memo FROM public.note_templates WHERE note_code = :note_code
-    }
-    input note_code -> note_code
-    result {
-        column note_code -> sales.note_template.note_code
-        column memo -> sales.note_template.memo
-    }
-}
-`)
-	write("environments/development/contract-query-executors/note-template-find-by-key.tei", `contract-query-executor-binding {
-    environment development
-    instance sales_core.dev
-    database sales_core
-    contract sales_core.note_template
-    query find_by_key
-    executor database.query.postgres
-}
-`)
-	edit("applications/order-entry/application.tei", "            contract sales_core.order_line ^1\n", "            contract sales_core.order_line ^1\n            contract sales_core.note_template ^1\n")
-
 	configPath, authzPath, sessionKey, _ := normalStartCommandConfig(t, root)
 	rewriteDeclaredOperation(t, configPath, noteOperation, normalStartHostAction)
 	setShelfScope(t, configPath, "")
@@ -176,4 +93,99 @@ data NoteTemplate {
 	if rows != "N-1|[typed] N-2|[second]" {
 		t.Fatalf("stored: %s", rows)
 	}
+}
+
+func liveLookupWorkspace(t *testing.T) string {
+	t.Helper()
+	root := shelfNoteWorkspace(t, "")
+	edit := func(path, old, replacement string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(path))
+		raw, err := os.ReadFile(full)
+		if err != nil || strings.Count(string(raw), old) != 1 {
+			t.Fatalf("%s does not hold %q exactly once (%v)", path, old, err)
+		}
+		if err := os.WriteFile(full, []byte(strings.Replace(string(raw), old, replacement, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path, content string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit("semantic/sales/shelf-note.tei", "    attribute writtenBy type std.text\n}", `    attribute writtenBy type std.text
+    relation template to sales.note_template one
+        key sales.shelf_note.note_code -> sales.note_template.note_code
+}
+
+data NoteTemplate {
+    candidate-key NoteTemplateKey {
+        field sales.note_template.note_code
+    }
+    attribute noteCode type sales.note_code required
+    attribute memo type std.text
+}`)
+	edit("applications/order-entry/patterns/shelf-note-record.tei", "        item sales.shelf_note.note_code\n",
+		"        item sales.shelf_note.note_code lookup order_entry.note_template sales.note_template.note_code {\n            output sales.note_template.memo -> sales.shelf_note.memo\n        }\n")
+	write("applications/order-entry/patterns/note-template.tei", `pattern order_entry.note_template reference {
+    relation sales.shelf_note.template
+    datasource sales
+    contract-query {
+        contract sales_core.note_template
+        query find_by_key
+        input sales.note_template.note_code -> note_code
+    }
+}
+`)
+	write("databases/sales-core/persistence/note-template.tei", `persist sales_core.note_template {
+    database sales_core
+    semantic sales.note_template
+    table public.note_templates
+
+    column sales.note_template.note_code -> note_code storage varchar required
+    column sales.note_template.memo -> memo storage varchar optional
+
+    primary-key sales.note_template.note_code
+}
+`)
+	write("databases/sales-core/contracts/note-template.tei", `contract sales_core.note_template v1.0 {
+    read sales.note_template
+    query find_by_key {
+        input note_code type sales.note_code
+        result sales.note_template zero-or-one
+    }
+}
+`)
+	write("databases/sales-core/query-realizations/note-template-find-by-key.tei", `contract-query-sql-realization {
+    database sales_core
+    contract sales_core.note_template
+    query find_by_key
+    sql postgres {
+        SELECT note_code, memo FROM public.note_templates WHERE note_code = :note_code
+    }
+    input note_code -> note_code
+    result {
+        column note_code -> sales.note_template.note_code
+        column memo -> sales.note_template.memo
+    }
+}
+`)
+	write("environments/development/contract-query-executors/note-template-find-by-key.tei", `contract-query-executor-binding {
+    environment development
+    instance sales_core.dev
+    database sales_core
+    contract sales_core.note_template
+    query find_by_key
+    executor database.query.postgres
+}
+`)
+	edit("applications/order-entry/application.tei", "            contract sales_core.order_line ^1\n", "            contract sales_core.order_line ^1\n            contract sales_core.note_template ^1\n")
+
+	return root
 }
