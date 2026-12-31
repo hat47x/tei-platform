@@ -312,6 +312,35 @@ func TestLookupOutputs(t *testing.T) {
 				}
 			}, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_DUPLICATE"},
 		"the key itself": {outputs: []application.InteractionLookupOutput{{SourceAttribute: "customer.customer.customer_id", Item: "sales.order.customer_id"}}, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_IS_SELECTION"},
+		// Another lookup selects its row by a composite key, and only the
+		// first column of it carries that lookup. An output must not fill the other.
+		"another lookup's key column": {outputs: []application.InteractionLookupOutput{name},
+			change: func(w *ir.World) {
+				order := &w.Semantics[0].Data[0]
+				other := order.Relations[0]
+				other.ID = "sales.order.payer"
+				other.Keys = []semantic.RelationKey{
+					{SourceAttribute: "sales.order.customer_code", TargetAttribute: "customer.customer.customer_code"},
+					{SourceAttribute: name.Item, TargetAttribute: "customer.customer.name"},
+				}
+				order.Relations = append(order.Relations, other)
+				patterns := &w.Applications[0].Patterns
+				for _, p := range *patterns {
+					if p.ID == interactionItem(t, w, "sales.order.customer_id").Lookup.Pattern {
+						p.ID, p.Relation = "order_entry.payer_reference", other.ID
+						*patterns = append(*patterns, p)
+						break
+					}
+				}
+				for i := range *patterns {
+					if q := &(*patterns)[i]; q.ID == "order_entry.order_record" {
+						q.Interaction.Items = append(q.Interaction.Items, application.InteractionItem{
+							Attribute: "sales.order.customer_code",
+							Lookup:    &application.InteractionLookup{Pattern: "order_entry.payer_reference", TargetAttribute: "customer.customer.customer_code"},
+						})
+					}
+				}
+			}, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_IS_SELECTION"},
 		"keyless relation": {outputs: []application.InteractionLookupOutput{name},
 			change: func(w *ir.World) { w.Semantics[0].Data[0].Relations[0].Keys = nil }, want: "APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_KEYLESS"},
 	} {

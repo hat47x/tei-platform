@@ -751,6 +751,16 @@ func validateRecordPatternInteraction(
 	dataAttributes := semanticDataAttributes[pattern.Data]
 	seen := map[core.CanonicalID]struct{}{}
 	outputItems := map[core.CanonicalID]bool{}
+	// Every column any lookup of this pattern selects its row by. An output
+	// into one of them would change that selection without asking again.
+	selectionKeys := map[core.CanonicalID]bool{}
+	for _, item := range pattern.Interaction.Items {
+		if item.Lookup != nil {
+			for _, key := range semanticRelations[patterns[item.Lookup.Pattern].Pattern.Relation].Keys {
+				selectionKeys[key.SourceAttribute] = true
+			}
+		}
+	}
 	for _, item := range pattern.Interaction.Items {
 		if _, exists := seen[item.Attribute]; exists {
 			out = append(out, errFor(
@@ -878,7 +888,7 @@ func validateRecordPatternInteraction(
 				item.Lookup.TargetAttribute,
 			))
 		}
-		out = append(out, validateLookupOutputs(patternSubject, pattern, item, relation, dataAttributes, targetAttributes, outputItems)...)
+		out = append(out, validateLookupOutputs(patternSubject, pattern, item, relation, dataAttributes, targetAttributes, selectionKeys, outputItems)...)
 	}
 
 	usedSemantics := map[core.CanonicalID]bool{}
@@ -1535,7 +1545,7 @@ func validateLookupOutputs(
 	item application.InteractionItem,
 	relation applicationPatternRelationRef,
 	dataAttributes, targetAttributes map[core.CanonicalID]core.CanonicalID,
-	filled map[core.CanonicalID]bool,
+	selectionKeys, filled map[core.CanonicalID]bool,
 ) []Diagnostic {
 	var out []Diagnostic
 	if len(item.Lookup.Outputs) == 0 {
@@ -1560,8 +1570,7 @@ func validateLookupOutputs(
 			refuse("APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_UNKNOWN", "copies %s to %s, which is not an interaction item of the pattern", output.SourceAttribute, output.Item)
 			continue
 		}
-		isKey := slices.ContainsFunc(relation.Keys, func(k semantic.RelationKey) bool { return k.SourceAttribute == output.Item })
-		if isKey || pattern.Interaction.Items[index].Lookup != nil {
+		if selectionKeys[output.Item] || pattern.Interaction.Items[index].Lookup != nil {
 			refuse("APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_IS_SELECTION", "copies %s to %s, which selects a referenced row itself", output.SourceAttribute, output.Item)
 			continue
 		}
