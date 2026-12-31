@@ -767,6 +767,19 @@ func TestModelSearchWorkspaceAgreesWithCatalogAndReportsRealLines(t *testing.T) 
 	}
 }
 
+// A decision table declares no subject the search lists, so its rows belong to
+// none of the rules it names after `derives`.
+func TestModelSearchDoesNotGiveADecisionTableRowToARuleItNames(t *testing.T) {
+	root := filepath.Join("..", "..", "examples", "regulation-governance")
+	got, err := SearchWorkspace(root, SearchQuery{Term: "exception-covers"}, 500, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Hits) != 0 {
+		t.Fatalf("hits=%+v, want none", got.Hits)
+	}
+}
+
 // A term several lines of ONE subject carry is several hits and one subject:
 // `sales_core` is written on three lines of the order_entry application, so
 // subjectCount is 1 while total is 3, and the hit breakdown by kind reports the
