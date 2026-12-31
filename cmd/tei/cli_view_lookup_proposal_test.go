@@ -65,7 +65,7 @@ func TestLookupProposalRefusesBeforeConnecting(t *testing.T) {
 		"no key":            {"json", nil, 2},
 		"a name, not a key": {"json", []string{"sale.customer.name=Hanako"}, 2},
 		"print":             {"print", []string{"sale.order.customer_id=C-1"}, 2},
-		"no database":       {"json", []string{"sale.order.customer_id=C-1"}, 1},
+		"no database":       {"json", []string{"sale.order.customer_id=C-1"}, 2},
 	} {
 		if code, out, _ := viewLookupProposal(root, c.format, c.inputs...); code != c.code || strings.Contains(out, `"items"`) {
 			t.Errorf("%s: code=%d want %d out=%s", label, code, c.code, out)
@@ -648,7 +648,7 @@ func checkLookupProposalOnRealPostgreSQL(t *testing.T, db *sql.DB, digest func()
 	if err := os.WriteFile(realization, []byte(string(text)[:where]+"WHERE CAST(:customer_id AS text) IS NOT NULL ORDER BY 1 LIMIT 1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, out := propose(unfiltered, "C-2"); code != 1 || strings.Contains(out, "100-0001") {
+	if code, _, out := propose(unfiltered, "C-2"); code != 2 || !strings.Contains(out, "VIEW_EXECUTION_FAILED") || strings.Contains(out, "100-0001") {
 		t.Errorf("another customer's values were proposed: code=%d out=%s", code, out)
 	}
 	if digest() != before {
