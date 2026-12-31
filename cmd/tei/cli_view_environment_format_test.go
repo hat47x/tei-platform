@@ -92,7 +92,11 @@ func TestEnvironmentViewAcceptsItsFormatsAtTheFormatGate(t *testing.T) {
 					t.Fatalf("a supported format was refused: %s", report.Error.Message)
 				}
 			}
-			if exit != 0 && exit != 1 {
+			if strings.Contains(out.String(), "INVALID_ARGUMENT") {
+				t.Fatalf("a supported format was refused: %s", out.String())
+			}
+			// 2: the read gave no answer (no server here).
+			if exit != 2 {
 				t.Fatalf("unexpected exit code %d", exit)
 			}
 		})

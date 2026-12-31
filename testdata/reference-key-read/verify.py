@@ -119,7 +119,7 @@ def expect_refusal(case, r, exits=(1,), code=None):
 def expect_preconnect(case, pattern, inputs, reason, connfail, ws=WS, code=None):
     """接続前の拒否: 閉じたポートでも同じ理由で拒否し、接続失敗の文言にならないこと。"""
     real = view(case, pattern, inputs, ws=ws)
-    expect_refusal(case, real, (1,), code)
+    expect_refusal(case, real, (2,), code)
     closed = view(case, pattern, inputs, ws=ws, dsn=CLOSED)
     msg = closed["error"].get("message") or ""
     check(case, "same refusal without a database", summary(closed) == summary(real), summary(real), summary(closed))
@@ -162,7 +162,7 @@ def cases(tmp):
         expect_rows(f"{pattern}-found", view(f"{pattern}-found", pattern, [member + "m-001"]), 1, ["MEMO-ALPHA"], {"lib.member.member_id": "m-001"})
     expect_rows("same-name-other-key", view("same-name-other-key", "member_one", [member + "m-002"]), 1, ["MEMO-BRAVO"], {"lib.member.member_id": "m-002"})
     r = view("one-zero-rows", "member_one", [member + "m-999"])
-    expect_refusal("one-zero-rows", r)
+    expect_refusal("one-zero-rows", r, code="SUBJECT_NOT_FOUND")
     r = view("zero-or-one-zero-rows", "member_optional", [member + "m-999"])
     expect_rows("zero-or-one-zero-rows", r, 0)
     # 任意属性 memo: NULL はキーありの null、空文字は ""、値は文字列のまま。行なしは上の rowCount 0。
@@ -181,7 +181,7 @@ def cases(tmp):
 
     dup_member("members_pkey", "'m-001','card-z','ph-9','Sato Hanako','MEMO-DUP'")
     for pattern in ("member_one", "member_optional"):
-        expect_refusal(f"{pattern}-multiple", view(f"{pattern}-multiple", pattern, [member + "m-001"]))
+        expect_refusal(f"{pattern}-multiple", view(f"{pattern}-multiple", pattern, [member + "m-001"]), code="SUBJECT_AMBIGUOUS")
     dup_member("members_card_code_key", "'m-004','card-b','ph-9','Sato Hanako','MEMO-DUP'")
     expect_refusal("unique-alternate-multiple", view("unique-alternate-multiple", "card_holder", ["lib.loan.card_code=card-b"]))
     seed()
@@ -237,7 +237,7 @@ def cases(tmp):
     # SQL 自体は有効(ROLLBACK で確認)。拒否が構文誤りのせいでないことを示す。
     ran = psql("BEGIN;\n" + write.replace(":member_id", "'m-001'") + ";\nROLLBACK;")
     check("insert-returning", "statement is valid SQL (rolled back)", "MEMO-WRITE" in ran, "MEMO-WRITE", ran)
-    expect_refusal("insert-returning", view("insert-returning", "member_one", [member + "m-001"], ws=writes))
+    expect_refusal("insert-returning", view("insert-returning", "member_one", [member + "m-001"], ws=writes), (2,))
 
     # SQL がキーで絞らない・キーを返さない宣言。件数だけでは別の行と見分けられない。
     find = "databases/lib_core/query-realizations/member-find-one.sql"
@@ -245,13 +245,13 @@ def cases(tmp):
     unfiltered = variant(tmp, "unfiltered", find, lambda s: columns +
                          "WHERE CAST(:member_id AS text) IS NOT NULL ORDER BY 1 LIMIT 1\n")
     r = view("other-row", "member_one", [member + "m-999"], ws=unfiltered)
-    expect_refusal("other-row", r, (1,), "VIEW_EXECUTION_FAILED")
+    expect_refusal("other-row", r, (2,), "VIEW_EXECUTION_FAILED")
     check("other-row", "message states the reason /key/", "key" in (r["error"].get("message") or ""), "key", summary(r))
     r = view("other-row-control", "member_one", [member + "m-001"], ws=unfiltered)
     expect_rows("other-row-control", r, 1, ["MEMO-ALPHA"], {"lib.member.member_id": "m-001"})
     unnamed = variant(tmp, "unnamed-key", find, lambda s: s.replace("member_id, card_code", "card_code", 1))
     r = view("key-not-returned", "member_one", [member + "m-001"], ws=unnamed)
-    expect_refusal("key-not-returned", r, (1,))
+    expect_refusal("key-not-returned", r, (2,))
 
     # char(n) は末尾を空白で埋めて返す。同じキーの行として読める。
     psql("ALTER TABLE public.members ALTER COLUMN member_id TYPE char(8)")
