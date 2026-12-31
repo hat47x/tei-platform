@@ -197,5 +197,11 @@ func TestPluginTrustMaterialFlagsAreNotDroppedSilently(t *testing.T) {
 		if err := validateRepeatableArguments(command, []string{"-trusted-key", "a=1", "-trusted-key", "b=2"}); err != nil {
 			t.Fatalf("%s declares -trusted-key repeatable: %v", command, err)
 		}
+		// Through the built CLI: these commands dispatch early, so calling the
+		// check above directly does not show that it is reached.
+		got := runCLIProcessWithStreams(t, sharedCLIBinary(t), command, "-revocations", "a", "-revocations", "b")
+		if got.code != 2 || !strings.Contains(declExecutionCombined(got), "more than once") {
+			t.Fatalf("%s must refuse a second -revocations: exit=%d stdout=%q stderr=%q", command, got.code, got.stdout, got.stderr)
+		}
 	}
 }

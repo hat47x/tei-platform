@@ -751,6 +751,14 @@ func main() {
 		if parseErr == nil {
 			parseErr = validateSelectedReadOnlyFlags(fs, command)
 		}
+		// These dispatch before the shared repeat check below, and a repeated
+		// -revocations would silently drop the first list (#7155).
+		if parseErr == nil {
+			switch command {
+			case "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch", "plugin-package-conformance":
+				parseErr = validateRepeatableArguments(command, os.Args[2:])
+			}
+		}
 		if parseErr != nil {
 			refuseArgumentError(command, parseErr)
 		}
