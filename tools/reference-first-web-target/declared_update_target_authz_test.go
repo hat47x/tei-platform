@@ -847,8 +847,8 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 			code, answer      string
 		}{
 			{"disconnected in the update", "update", disconnect, http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
-			{"serialization failure in the update", "update", raise("40001"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
-			{"deadlock in the update", "update", raise("40P01"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"serialization failure in the update", "update", raise("40001"), http.StatusConflict, "COMMAND_RESOURCE_CONFLICT", "rejected"},
+			{"deadlock in the update", "update", raise("40P01"), http.StatusConflict, "COMMAND_RESOURCE_CONFLICT", "rejected"},
 			{"lock timeout in the update", "update", raise("55P03"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"statement timeout in the update", "update", raise("57014"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"constraint in the update", "update", raise("23505"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
@@ -859,7 +859,9 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 			{"missing database grant in the update", "update", raise("42501"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"reference restricts", "reference", "", http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
 			{"disconnected at commit", "commit", disconnect, http.StatusBadGateway, "COMMAND_EFFECT_UNKNOWN", "unknown"},
-			{"serialization failure at commit", "commit", raise("40001"), http.StatusBadGateway, "COMMAND_EFFECT_UNKNOWN", "unknown"},
+			{"serialization failure at commit", "commit", raise("40001"), http.StatusConflict, "COMMAND_RESOURCE_CONFLICT", "rejected"},
+			{"check at commit", "commit", raise("23514"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			{"exception at commit", "commit", raise("P0001"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"disconnected in the check", "check", disconnect, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
 			{"serialization failure in the check", "check", raise("40001"), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
 			{"deadlock in the check", "check", raise("40P01"), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},

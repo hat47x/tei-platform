@@ -655,7 +655,8 @@ func saveRefusalCode(err error) string {
 	var save *saveunit.SaveError
 	var reference *ReferenceFailure
 	switch {
-	case errors.As(err, &conflict), errors.As(err, &save) && (save.Code == "SAVE_DETAIL_DIGEST_CONFLICT" || save.Code == "SAVE_PG_PARENT_MISSING"):
+	case errors.As(err, &conflict), errors.As(err, &save) && (save.Code == "SAVE_DETAIL_DIGEST_CONFLICT" || save.Code == "SAVE_PG_PARENT_MISSING"),
+		saveunit.IsConcurrentAbort(err):
 		return "COMMAND_RESOURCE_CONFLICT"
 	case errors.Is(err, saveunit.ErrIsolationPrerequisite):
 		return "COMMAND_TRANSACTION_BEGIN_FAILED"
