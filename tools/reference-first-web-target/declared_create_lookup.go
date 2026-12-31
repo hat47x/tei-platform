@@ -223,11 +223,15 @@ function fillLookup(lookup, keys, read, missing) {
     } else target.value = item && item.propose ? item.value : target.defaultValue;
   }
 }
+const lookupKeys = [];
+// A key changed now would ask again and rewrite what the save is showing.
+lockKeys = locked => { for (const key of lookupKeys) key.disabled = locked; };
 for (const lookup of lookups || []) {
   let asked = 0;
   const keys = lookup.keys.map(name => form.elements.namedItem(name));
   for (const key of keys) {
     key.readOnly = false;
+    lookupKeys.push(key);
     key.addEventListener("change", async () => {
       const mine = ++asked;
       const query = new URLSearchParams({lookup: lookup.pattern});
