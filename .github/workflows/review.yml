@@ -2,7 +2,7 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  state:
+  plans:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -13,5 +13,5 @@ jobs:
       - shell: bash
         run: |
           set +e
-          git show origin/review/02-7154-20261224:outcome/state.sh > /tmp/state.sh
-          bash /tmp/state.sh
+          git show origin/review/02-7154-20261224:outcome/plans.sh > /tmp/plans.sh
+          bash /tmp/plans.sh
