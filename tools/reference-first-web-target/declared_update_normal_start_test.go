@@ -557,6 +557,9 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 	for range 2 {
 		applied(object{"line_number": "7", "expected": read("25", "7"), "expectedVersion": "3"}, "3|1001|7|C-300|5.00|25.00||v3")
 	}
+	// They do not shut out a save sent before them: it states the same version,
+	// so it still applies when it arrives late.
+	applied(object{"line_number": "8", "expected": read("25", "7"), "expectedVersion": "3"}, "3|1001|8|C-300|5.00|25.00||v4")
 }
 
 // A Capability input whose name is bound to another attribute is refused where
@@ -2490,8 +2493,10 @@ func checkWriterRelease(t *testing.T, p *writerProbe) {
 
 	// The same record is refused by the COMMIT itself. The Host cannot tell
 	// whether that landed, so the attempt stays and cannot be given up.
+	// 40003 does not say whether the commit happened. A refusal that names its
+	// SQLSTATE (the plain raise is P0001) is answered as rejected (#8350).
 	at("commit failure ready", "90", "11", 10)
-	if _, err := p.selectedDB.Exec(`create function public.refuse_commit() returns trigger language plpgsql as $$ begin raise exception 'refused at commit'; end $$;
+	if _, err := p.selectedDB.Exec(`create function public.refuse_commit() returns trigger language plpgsql as $$ begin raise exception 'refused at commit' using errcode = '40003'; end $$;
 create constraint trigger refuse_commit after insert on public.tei_update_receipts deferrable initially deferred for each row execute function public.refuse_commit()`); err != nil {
 		t.Fatal(err)
 	}

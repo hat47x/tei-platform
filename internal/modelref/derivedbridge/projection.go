@@ -224,7 +224,7 @@ func SupportsSubjectKind(kind string) bool {
 // keeping a second copy that could drift from FromIndex (#3242, #3180).
 var SupportedSubjectKinds = []string{
 	"semantic", "semantic-type", "semantic-data", "semantic-attribute",
-	"semantic-relation", "semantic-validation", "semantic-capability",
+	"semantic-relation", "semantic-validation", "semantic-capability", "semantic-operator",
 	"application", "application-pattern", "query",
 	// The data layer. These are named by the index as edge endpoints and are
 	// materialized so a declared edge is visible; without them a reader could
@@ -249,6 +249,8 @@ func semanticKind(kind string) (string, bool) {
 		return "semantic-validation", true
 	case "capability":
 		return "semantic-capability", true
+	case "operator":
+		return "semantic-operator", true
 	default:
 		return "", false
 	}

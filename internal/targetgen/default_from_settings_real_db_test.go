@@ -469,6 +469,131 @@ func TestTheListScreenShowsItsSettingsDerivedDefaultAndKeepsExplicitFrom(t *test
 	if status != http.StatusOK || !strings.Contains(restartedInitial, `<input name="from" value="2032-03-13" required>`) {
 		t.Fatalf("the restarted server did not read its new setting: %d\n%s", status, restartedInitial)
 	}
+
+	t.Run("a range binds each input to its own placeholder", defaultFromRange)
+	t.Run("a blank optional bound is no condition", defaultFromOptionalBound)
+}
+
+// defaultFromOptionalBound declares the upper bound optional in the Contract
+// Query. The typed cast is PostgreSQL's requirement and lives in its SQL only.
+func defaultFromOptionalBound(t *testing.T) {
+	root := defaultFromSettingsWorkspace(t)
+	database := filepath.Join(root, "databases", "sales-core")
+	replaceOnce(t, filepath.Join(database, "contracts", "order.tei"),
+		"input from type std.date", "input from type std.date\n        input to type std.date optional")
+	replaceOnce(t, filepath.Join(database, "query-realizations", "order-find-open.tei"),
+		"input from -> from", "input from -> from\n    input to -> to")
+	replaceOnce(t, filepath.Join(database, "query-realizations", "order-find-open.sql"),
+		"o.ordered_on >= :from", "o.ordered_on >= :from AND (:to::date IS NULL OR o.ordered_on < :to::date)")
+	app, err := targetgen.Generate(targetgen.Options{Root: root, ReaderID: "sales_core/sales_core.order/find_open/sql/postgres"})
+	if err != nil {
+		t.Fatalf("generate the optional bound screen: %v", err)
+	}
+	addr := freeAddress(t)
+	command := exec.Command(defaultFromBinary(t, app), "-serve")
+	command.Env = append(os.Environ(), "TEI_TARGET_ADDR="+addr, "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	if err := command.Start(); err != nil {
+		t.Fatalf("start the optional bound screen: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = command.Process.Kill()
+		_, _ = command.Process.Wait()
+	})
+	if err := waitForServer(addr, 20*time.Second); err != nil {
+		t.Fatalf("the optional bound screen did not answer: %v", err)
+	}
+	from := "/?from=" + defaultFromBeforeDay
+	for _, tc := range []struct {
+		path      string
+		upperRows bool
+	}{
+		{from, true},
+		{from + "&to=", true},
+		{from + "&to=" + defaultFromBoundaryDay, false},
+	} {
+		page, status := getScreen(t, "http://"+addr+tc.path)
+		if status != http.StatusOK || !strings.Contains(page, `<td class="key">R-702</td>`) ||
+			strings.Contains(page, `<td class="key">R-701</td>`) != tc.upperRows {
+			t.Fatalf("%s: R-701 expected %t, got %d: %s", tc.path, tc.upperRows, status, page)
+		}
+	}
+	read := func(query string) (string, int) { return getScreen(t, "http://"+addr+"/read?"+query) }
+	lower := "from=" + defaultFromBeforeDay
+	omitted, omittedStatus := read(lower)
+	blank, blankStatus := read(lower + "&to=")
+	bounded, boundedStatus := read(lower + "&to=" + defaultFromBoundaryDay)
+	if omittedStatus != http.StatusOK || blankStatus != http.StatusOK || boundedStatus != http.StatusOK ||
+		omitted != blank || omitted == bounded {
+		t.Fatalf("/read: omitted %d %q, blank %d %q, stated %d %q", omittedStatus, omitted, blankStatus, blank, boundedStatus, bounded)
+	}
+	if body, status := read("to=" + defaultFromBoundaryDay); status == http.StatusOK {
+		t.Fatalf("/read accepted a missing required input: %s", body)
+	}
+
+	// The command line goes through the same reading function.
+	binary := defaultFromBinary(t, app)
+	cli := func(pairs ...string) (string, error) {
+		run := exec.Command(binary, append([]string{"-read"}, pairs...)...)
+		run.Env = append(os.Environ(), "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+		output, err := run.Output()
+		return string(output), err
+	}
+	cliOmitted, errOmitted := cli(lower)
+	cliBlank, errBlank := cli(lower, "to=")
+	cliBounded, errBounded := cli(lower, "to="+defaultFromBoundaryDay)
+	if errOmitted != nil || errBlank != nil || errBounded != nil || cliOmitted != cliBlank || cliOmitted == cliBounded {
+		t.Fatalf("-read: omitted %q %v, blank %q %v, stated %q %v", cliOmitted, errOmitted, cliBlank, errBlank, cliBounded, errBounded)
+	}
+	if output, err := cli("to=" + defaultFromBoundaryDay); err == nil {
+		t.Fatalf("-read accepted a missing required input: %s", output)
+	}
+}
+
+// defaultFromRange reads the half-open range [from, to). The SQL names :to
+// before :from, so the placeholder order differs from the declaration order.
+// The expected rows are decided by hand from the seed.
+func defaultFromRange(t *testing.T) {
+	root := defaultFromSettingsWorkspace(t)
+	database := filepath.Join(root, "databases", "sales-core")
+	replaceOnce(t, filepath.Join(database, "contracts", "order.tei"),
+		"input from type std.date", "input from type std.date\n        input to type std.date")
+	replaceOnce(t, filepath.Join(database, "query-realizations", "order-find-open.tei"),
+		"input from -> from", "input from -> from\n    input to -> to")
+	replaceOnce(t, filepath.Join(database, "query-realizations", "order-find-open.sql"),
+		"o.ordered_on >= :from", "o.ordered_on < :to AND o.ordered_on >= :from")
+	app, err := targetgen.Generate(targetgen.Options{Root: root, ReaderID: "sales_core/sales_core.order/find_open/sql/postgres"})
+	if err != nil {
+		t.Fatalf("generate the range screen: %v", err)
+	}
+	addr := freeAddress(t)
+	command := exec.Command(defaultFromBinary(t, app), "-serve")
+	command.Env = append(os.Environ(), "TEI_TARGET_ADDR="+addr, "TEI_TARGET_PG_DSN="+os.Getenv("TEI_TEST_POSTGRES_DSN"))
+	if err := command.Start(); err != nil {
+		t.Fatalf("start the range screen: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = command.Process.Kill()
+		_, _ = command.Process.Wait()
+	})
+	if err := waitForServer(addr, 20*time.Second); err != nil {
+		t.Fatalf("the range screen did not answer: %v", err)
+	}
+	// The form keeps the declared order although the SQL names :to first.
+	form, status := getScreen(t, "http://"+addr+"/")
+	from, to := strings.Index(form, `name="from"`), strings.Index(form, `name="to"`)
+	if status != http.StatusOK || from < 0 || to < from {
+		t.Fatalf("the form must list from before to, got %d: %s", status, form)
+	}
+	for _, tc := range []struct{ from, to, included, excluded string }{
+		{defaultFromBeforeDay, defaultFromBoundaryDay, "R-702", "R-701"},
+		{defaultFromBoundaryDay, defaultFromAfterDay, "R-701", "R-702"},
+	} {
+		page, status := getScreen(t, "http://"+addr+"/?from="+tc.from+"&to="+tc.to)
+		if status != http.StatusOK || !strings.Contains(page, `<td class="key">`+tc.included+`</td>`) ||
+			strings.Contains(page, `<td class="key">`+tc.excluded+`</td>`) {
+			t.Fatalf("from=%s to=%s must return %s and not %s, got %d: %s", tc.from, tc.to, tc.included, tc.excluded, status, page)
+		}
+	}
 }
 
 // TestFilterInitialBindingChangesOnlyTheScreenConsumer is the controlled

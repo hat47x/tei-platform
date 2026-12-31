@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/database/sqlgen"
 	"tei/internal/failure"
 	"tei/internal/semantic"
 )
@@ -193,7 +194,8 @@ type DetailSetRef struct {
 // DetailDigestReader is the optional capability a store needs in order to honour
 // a declared detailGuard digest. It reads the current digest of one detail set
 // inside the caller's transaction, so the comparison and the write happen in
-// one transaction and a concurrent change cannot slip between them.
+// one transaction. Which concurrent writers that keeps out is the store's to say
+// (PostgresStore.DetailDigest: those that lock the parent row).
 //
 // A store that does not implement this capability cannot honour the guard. The
 // Saver refuses a change that states an expected digest rather than applying it
@@ -692,6 +694,11 @@ func (s *Saver) attemptSave(ctx context.Context, unit *SaveUnit, plan *PlanResul
 
 	if err := tx.Commit(ctx); err != nil {
 		_ = tx.Rollback(ctx)
+		// Only the database's own answer proves the rollback. A transaction that
+		// says its effect is unknown keeps that, whatever error it wraps.
+		if sqlgen.RefusedAtCommit(err) && !failure.EffectMayBeUnknown(err) {
+			return NewSaveResultBuilder().BuildPtr(), classifyPostgresRefusal(err)
+		}
 		return NewSaveResultBuilder().BuildPtr(), &SaveError{Code: "SAVE_TRANSACTION_COMMIT_FAILED", Message: err.Error(), Cause: err, EffectUnknown: true}
 	}
 

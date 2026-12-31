@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -627,7 +628,7 @@ func (r storedRow) Scan(dest ...any) error {
 		return err
 	}
 	for i := range dest {
-		if text, ok := dest[i].(*sql.NullString); ok && padded[i] && text.Valid {
+		if text, ok := dest[i].(*snapshotText); ok && padded[i] && text.Valid {
 			text.String = blankpadded.Text(text.String)
 		}
 	}
@@ -674,7 +675,7 @@ func (s *PostgresStore) CheckImmutableChange(change EntityChange) error {
 	}
 	for attribute := range immutable {
 		patch, named := change.Fields[string(attribute)]
-		if !named || patch.Unchanged || patch.Delete || patch.SetNull || patch.Value == nil {
+		if !named || patch.Unchanged || patch.Delete || patch.Value == nil && !patch.SetNull {
 			continue
 		}
 		// The snapshot is keyed by attribute, not by column: the store projects
@@ -683,18 +684,44 @@ func (s *PostgresStore) CheckImmutableChange(change EntityChange) error {
 		if !held || old == nil {
 			continue
 		}
-		value := *patch.Value
+		same := false
 		for i, column := range entry.Mapping.Columns {
-			if column.Attribute == attribute && padded[i] {
+			if column.Attribute != attribute || patch.SetNull {
+				continue
+			}
+			value := *patch.Value
+			if padded[i] {
 				// The blanks the caller sends are no change to a char(n) column.
 				value = blankpadded.Text(value)
 			}
+			same = sameStoredValue(column, *old, value)
 		}
-		if *old != value {
+		if !same {
 			return &UnchangedField{Data: change.Data, Field: attribute, Key: KeyText(change.Key)}
 		}
 	}
 	return nil
+}
+
+// sameStoredValue reports whether sent is the value a column holds. One day,
+// moment or number has several spellings, and database/sql hands a day or a
+// moment over as RFC3339 text in the Host's zone.
+func sameStoredValue(column persistence.ColumnMapping, stored, sent string) bool {
+	if stored == sent {
+		return true
+	}
+	var held any = stored
+	if column.Storage == persistence.StorageDate || column.Storage == persistence.StorageDateTimeTZ {
+		at, err := time.Parse(time.RFC3339Nano, stored)
+		if err != nil {
+			return false
+		}
+		held = at
+	}
+	form := detaildigest.Column{Attribute: string(column.Attribute), Storage: column.Storage}
+	old, oldErr := detaildigest.CanonicalValue(form, held)
+	now, nowErr := detaildigest.CanonicalValue(form, sent)
+	return oldErr == nil && nowErr == nil && old != nil && now != nil && *old == *now
 }
 
 // immutableAttributes collects the attributes of one Data that the meaning
@@ -725,18 +752,12 @@ func (s *PostgresStore) ReadSnapshot(keys []EntityKey) (StoreSnapshot, error) {
 }
 
 // DetailDigest reads the current digest of one detail set inside the caller's
-// transaction, so the comparison and the write cannot be separated by a
-// concurrent change.
+// transaction.
 //
-// The digest is this store's own canonicalization: the child table's rows
-// rendered by the database in a fixed order (the child key's columns) and
-// concatenated, then hashed here. It is derived from the declarations — the
-// mapping names the table and the columns, the relation names the parent/child
-// key correspondence — so no application-side SQL is involved.
-//
-// A caller must present a digest this store produced. The value is opaque: it
-// is a guard over the read-to-save window, not a row version (a set restored to
-// its original rows reproduces the digest).
+// The value is defined by internal/detaildigest, and the statement by
+// DetailDigestQueryFor; both come from the declarations, so no application-side
+// SQL is involved. It is a guard over the read-to-save window, not a row version
+// (a set restored to its original rows reproduces the digest).
 //
 // The parent row is locked before the set is read, in a statement of its own: a
 // writer that also locks the parent is waited for, and its rows are then seen.
@@ -916,7 +937,7 @@ func (s *PostgresStore) readSnapshot(keys []EntityKey, row func(string, []any) r
 			return nil, err
 		}
 		query := "select " + strings.Join(projected, ", ") + " from " + table + " where " + condition
-		targets := make([]sql.NullString, len(entry.Mapping.Columns))
+		targets := make([]snapshotText, len(entry.Mapping.Columns))
 		destinations := make([]any, len(entry.Mapping.Columns))
 		for i := range targets {
 			destinations[i] = &targets[i]
@@ -939,6 +960,22 @@ func (s *PostgresStore) readSnapshot(keys []EntityKey, row func(string, []any) r
 		out[key] = valuesByAttribute
 	}
 	return out, nil
+}
+
+// snapshotText is one stored value as text. database/sql would write a moment as
+// RFC3339 in the Host's zone, which loses the instant where that zone's year has
+// five digits (the end of 9999 UTC, read in Japan) or its offset has seconds
+// (local mean time, before 1888 in Japan). Those moments are written in UTC.
+type snapshotText struct{ sql.NullString }
+
+func (s *snapshotText) Scan(raw any) error {
+	if at, ok := raw.(time.Time); ok {
+		if _, offset := at.Zone(); offset%60 != 0 || at.Year() < 1 || at.Year() > 9999 {
+			at = at.UTC()
+		}
+		raw = at.Format(time.RFC3339Nano)
+	}
+	return s.NullString.Scan(raw)
 }
 
 // keyCondition builds "col = $1 and col = $2 ..." for the declared key parts.
@@ -1168,6 +1205,9 @@ func (s *PostgresStore) applyChange(ctx context.Context, tx *sql.Tx, change Enti
 	if err != nil {
 		return err
 	}
+	if err := s.lockGuardedHeaders(ctx, tx, entry.Mapping, change, keyValues); err != nil {
+		return err
+	}
 	switch change.Kind {
 	case ChangeKindCreate:
 		return s.insertChange(ctx, tx, entry, change, keyValues)
@@ -1178,6 +1218,66 @@ func (s *PostgresStore) applyChange(ctx context.Context, tx *sql.Tx, change Enti
 	default:
 		return &SaveError{Code: "SAVE_UNKNOWN_KIND", Message: fmt.Sprintf("unsupported change kind: %s", change.Kind)}
 	}
+}
+
+// lockGuardedHeaders locks the headers of one detail row before it is written.
+func (s *PostgresStore) lockGuardedHeaders(ctx context.Context, tx *sql.Tx, mapping persistence.Mapping, change EntityChange, keyValues map[core.CanonicalID]string) error {
+	if len(guardedHeadersOf(s.world, change.Data)) == 0 {
+		return nil
+	}
+	write := DetailRowWrite{
+		World: s.world, Mapping: mapping, Written: map[string]any{},
+		MappingFor: func(data core.CanonicalID) (persistence.Mapping, error) {
+			entry, err := s.mappingFor(data)
+			return entry.Mapping, err
+		},
+		Placeholder: func(n int) (string, error) { return fmt.Sprintf("$%d", n), nil },
+	}
+	if change.Kind == ChangeKindCreate {
+		for _, column := range mapping.Columns {
+			if value, ok := keyValues[column.Attribute]; ok {
+				bound, err := postgresValue(column, value)
+				if err != nil {
+					return err
+				}
+				write.Written[column.Column] = bound
+			}
+		}
+	} else {
+		columns, err := s.keyColumns(change.Data)
+		if err != nil {
+			return err
+		}
+		for _, column := range columns {
+			bound, err := postgresValue(column.mapped, keyValues[column.mapped.Attribute])
+			if err != nil {
+				return err
+			}
+			write.Key = append(write.Key, ColumnValue{column.mapped.Column, bound})
+		}
+	}
+	fields, err := s.fieldColumns(change.Data, change.Fields)
+	if err != nil {
+		return err
+	}
+	for _, field := range fields {
+		if field.change.Value == nil {
+			continue
+		}
+		bound, err := postgresValue(field.mapped, *field.change.Value)
+		if err != nil {
+			return err
+		}
+		write.Written[field.mapped.Column] = bound
+	}
+	if err := LockGuardedHeaders(ctx, tx, write); err != nil {
+		var config *ConfigError
+		if errors.As(err, &config) {
+			return err
+		}
+		return classifyPostgresWriteError(err, change)
+	}
+	return nil
 }
 
 func (s *PostgresStore) insertChange(ctx context.Context, tx *sql.Tx, entry PostgresStoreMapping, change EntityChange, keyValues map[core.CanonicalID]string) error {
@@ -1942,6 +2042,10 @@ func classifyPostgresWriteError(err error, change EntityChange) error {
 			Message: err.Error(),
 		}
 	}
+	return classifyPostgresRefusal(err)
+}
+
+func classifyPostgresRefusal(err error) error {
 	// Any other integrity constraint (class 23: a restricted delete, a missing
 	// parent, a check) refuses the change for the stored state, not for a fault.
 	var pgErr *pgconn.PgError
@@ -1953,6 +2057,15 @@ func classifyPostgresWriteError(err error, change EntityChange) error {
 		}
 	}
 	return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
+}
+
+// IsConcurrentAbort reports whether PostgreSQL ended the transaction because of
+// another one that ran at the same time: a serialization failure or a deadlock.
+// A lock that was not free in time (55P03) is not one: nothing says the row
+// changed.
+func IsConcurrentAbort(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01")
 }
 
 // isPostgresUniqueViolation reports whether err is SQLSTATE 23505.
