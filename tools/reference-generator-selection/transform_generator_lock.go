@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"tei/internal/codegen/record"
@@ -79,7 +80,9 @@ func (in *transformInputRecord) bindRule(root string, loaded workspace.Result, l
 	if err != nil {
 		return fmt.Errorf("index Workspace for locked generation: %w", err)
 	}
-	refs := index.ReferencesFor(sourceindex.Subject{Kind: "semantic-validation", ID: id})
+	refs := slices.DeleteFunc(index.ReferencesFor(sourceindex.Subject{Kind: "semantic-validation", ID: id}), func(ref sourceindex.Reference) bool {
+		return ref.Role == sourceindex.RoleUsage
+	})
 	if len(refs) != 1 || refs[0].Role != sourceindex.RoleDefinition {
 		return fmt.Errorf("locked generation requires one Source definition for %s", id)
 	}
