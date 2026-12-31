@@ -174,3 +174,30 @@ test("not-recorded beside a receipt is contradictory and leaves the save unknown
     assert.equal(reply.failure.effectUnknown, true);
   }
 });
+
+test("a success with a failure, or a refusal with a receipt, leaves the save unknown", async () => {
+  const cell = { dataId: "d", attributeId: "d.a", required: true, sourcePath: "p", afterFingerprint: "f" };
+  const value = { state: "accepted", candidateFingerprint: "c", saved: { workspaceId: "w", dataId: "d", attributeId: "d.a",
+    required: true, sourcePath: "p", sourceFingerprint: "f", modelRevision: "m", snapshotFingerprint: "s" } };
+  const refusal = (code) => ({ code, retryable: "not_retryable" });
+  const unknown = { code: "REQUIRED_CELL_ACCEPT_OUTCOME_UNKNOWN", retryable: "lookup_first", effectUnknown: true };
+  const answer = async (reply) => {
+    const client = createSourceSaveClient(async () => reply);
+    return [await client.accept("w", "c", "r", cell), await client.lookup("w", "c", cell)];
+  };
+  const duplicate = { ok: false, value, failure: refusal("REQUIRED_CELL_ALREADY_ACCEPTED") };
+  const [accepted, lookedUp] = await answer(duplicate);
+  assert.equal(accepted.failure.code, "REQUIRED_CELL_ALREADY_ACCEPTED");
+  assert.equal(lookedUp.failure.code, "INVALID_HOST_RESPONSE"); // only Accept answers that way
+  for (const reply of [
+    { ok: true, value, failure: unknown },
+    { ok: false, value, failure: refusal("REQUIRED_CELL_REVIEW_MISMATCH") },
+    { ...duplicate, value: { ...value, candidateFingerprint: "other" } },
+    { ...duplicate, value: { ...value, saved: { ...value.saved, attributeId: "d.b" } } },
+    { ...duplicate, value: null },
+  ])
+    for (const got of await answer(reply)) {
+      assert.equal(got.failure?.code, "INVALID_HOST_RESPONSE", JSON.stringify(reply));
+      assert.equal(got.failure.effectUnknown, true);
+    }
+});

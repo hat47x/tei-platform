@@ -113,7 +113,12 @@ export function createSourceSaveClient(callByName: CallByName) {
   async function outcome(recorded: boolean, name: string, cell: RequiredCell | ReviewedCell, workspaceID: string, candidate: string, ...rest: unknown[]): Promise<HostReply<RequiredCellAcceptance>> {
     const reply = await call<RequiredCellAcceptance>(name, workspaceID, candidate, ...rest);
     const value = reply.value;
-    const answered = reply.ok
+    // Success carries no failure. A refusal carries no receipt, except the
+    // Host's answer to a repeated Accept: nothing written now, saved before.
+    const coherent = reply.ok ? reply.failure === undefined
+      : value === undefined || (!recorded && reply.failure?.code === "REQUIRED_CELL_ALREADY_ACCEPTED" &&
+        value?.candidateFingerprint === candidate && value.state === "accepted" && savedIn(value.saved, workspaceID, cell));
+    const answered = coherent && (reply.ok
       ? value?.candidateFingerprint === candidate && recordReadable(value) &&
         ((value.state === "accepted" && savedIn(value.saved, workspaceID, cell) &&
           // A lookup reads the Source as it is now, which later edits may have changed.
@@ -121,7 +126,7 @@ export function createSourceSaveClient(callByName: CallByName) {
             value.saved!.sourceFingerprint === (cell as ReviewedCell).afterFingerprint))) || (recorded && value.state === "not-recorded" &&
           // The Host sends the candidate alone: a receipt beside "not recorded" contradicts it.
           value.saved === undefined && value.decisionRecord === undefined && value.warnings === undefined))
-      : reply.failure?.effectUnknown === true || RETRY_POLICIES.includes(reply.failure?.retryable ?? "");
+      : reply.failure?.effectUnknown === true || RETRY_POLICIES.includes(reply.failure?.retryable ?? ""));
     return answered ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host answered neither saved nor refused", effectUnknown: true } };
   }
   return Object.freeze({
