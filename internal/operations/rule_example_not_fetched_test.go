@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/core"
 	"tei/internal/ir"
 	"tei/internal/semantic"
 	"tei/internal/semantic/validationeval"
@@ -93,5 +94,62 @@ func TestARuleExampleWithANotReadItemCellDoesNotAnswerSatisfied(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("a not-read cell was read as a number above zero")
+	}
+}
+
+// A rule over all the rows reads the word the same way: it is a value nobody
+// read, never a key two rows share and never a day. The expected answers are
+// written from the rules: an unread row leaves the rule undecided unless the
+// rows that were read already break it.
+func TestARuleOverAllTheRowsReadsTheNotReadWordAsUnread(t *testing.T) {
+	const april, may = "2026-04-01 2026-04-30", "2026-05-01 2026-05-31"
+	world := ir.World{Semantics: []semantic.Namespace{{
+		ID: "org",
+		Validations: []semantic.Validation{
+			{ID: "org.person_unique", Kind: semantic.ValidationRelationUnique,
+				Attribute: "org.member.person", Relation: "org.dept.members"},
+			{ID: "org.seat_unique", Kind: semantic.ValidationRelationUnique,
+				Attribute: "org.member.seat", Relation: "org.dept.members"},
+			{ID: "org.no_overlap", Kind: semantic.ValidationNoOverlap, Attribute: "org.member.starts",
+				Compared: "org.member.ends", Relation: "org.dept.members", GroupBy: "org.member.person"},
+		},
+	}}}
+	for _, c := range []struct {
+		name, rule string
+		rows       []string // person seat starts ends
+		want       syntax.RuleExampleExpect
+	}{
+		{"one text key unread", "org.person_unique", []string{"A 1 " + april, "not-fetched 2 " + april}, syntax.RuleExampleUndecided},
+		{"two text keys unread are not one key", "org.person_unique", []string{"not-fetched 1 " + april, "not-fetched 2 " + april}, syntax.RuleExampleUndecided},
+		{"a repeated key decides beside an unread one", "org.person_unique", []string{"A 1 " + april, "A 2 " + april, "not-fetched 3 " + april}, syntax.RuleExampleNotSatisfied},
+		{"one number key unread", "org.seat_unique", []string{"A 1 " + april, "B not-fetched " + april}, syntax.RuleExampleUndecided},
+		{"first day unread", "org.no_overlap", []string{"A 1 not-fetched 2026-04-30", "A 2 " + april}, syntax.RuleExampleUndecided},
+		{"last day unread", "org.no_overlap", []string{"A 1 2026-04-01 not-fetched", "A 2 " + may}, syntax.RuleExampleUndecided},
+		{"one group unread", "org.no_overlap", []string{"A 1 " + april, "not-fetched 2 " + april}, syntax.RuleExampleUndecided},
+		{"two groups unread are not one group", "org.no_overlap", []string{"not-fetched 1 " + april, "not-fetched 2 " + april}, syntax.RuleExampleUndecided},
+		{"an overlap decides beside an unread group", "org.no_overlap", []string{"A 1 " + april, "A 2 " + april, "not-fetched 3 " + may}, syntax.RuleExampleNotSatisfied},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			example := workspace.RuleExample{
+				File: "semantic/org/examples.tei.md", Data: "org.member",
+				Items: []workspace.RuleExampleItem{
+					{Attribute: "org.member.person", Symbol: "person"},
+					{Attribute: "org.member.seat", Symbol: "seat", Numeric: true},
+					{Attribute: "org.member.starts", Symbol: "starts", Date: true},
+					{Attribute: "org.member.ends", Symbol: "ends", Date: true},
+				},
+				Expectations: []workspace.RuleExampleExpectation{{Rule: core.CanonicalID(c.rule), Row: -1, Expect: c.want}},
+			}
+			for _, row := range c.rows {
+				var cells []workspace.RuleExampleCell
+				for _, text := range strings.Fields(row) {
+					cells = append(cells, workspace.RuleExampleCell{Text: text})
+				}
+				example.Rows = append(example.Rows, cells)
+			}
+			for _, found := range CheckRuleExamples(workspace.Result{World: world, RuleExamples: []workspace.RuleExample{example}}, nil) {
+				t.Errorf("%s: %s", found.Diagnostic.Code, found.Diagnostic.Message)
+			}
+		})
 	}
 }

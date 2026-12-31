@@ -1,6 +1,7 @@
 package plugin_test
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/core"
@@ -116,7 +117,13 @@ func TestReissueLockRefusesAChangedOptionalDependencyState(t *testing.T) {
 		}
 	}
 	changedCatalog := plugin.Catalog{Plugins: withoutProvider}
-	if _, err := plugin.ReissueLock(changedCatalog, []environment.Environment{env}, lock, nil); err == nil {
-		t.Fatal("reissuing a lock whose resolution changed must be refused")
+	if _, err := plugin.ReissueLock(changedCatalog, []environment.Environment{envFull}, lock, nil); err == nil {
+		t.Fatal("reissuing a lock whose provider disappeared must be refused")
+	}
+	// An environment that still resolves, but to other pins, is refused by the
+	// comparison with the previous lock.
+	_, err = plugin.ReissueLock(changedCatalog, []environment.Environment{env}, lock, nil)
+	if !plugin.IsLockMismatch(err) || !strings.Contains(err.Error(), "change Runtime pins") {
+		t.Fatalf("reissuing a lock whose resolution changed: %v", err)
 	}
 }
