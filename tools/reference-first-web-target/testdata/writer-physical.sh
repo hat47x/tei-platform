@@ -47,7 +47,10 @@ archive_image() {
     ' sh "$1" "$mode"
 }
 
-if [[ ${2:-identity} == ledger ]]; then
+if [[ ${2:-identity} == register ]]; then
+    db=${TEI_REGISTER_FIXTURE:?}
+    label=register
+elif [[ ${2:-identity} == ledger ]]; then
     db=${TEI_LEDGER_FIXTURE:?}
     label=ledger
 elif [[ ${2:-identity} == anchor ]]; then

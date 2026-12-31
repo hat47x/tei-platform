@@ -182,8 +182,13 @@ SQL
                     start_memory_witness watcher
                     if [[ ${TEI_KEEPER_VM:-} == 1 ]]; then
                         start_memory_witness keeper
-                        register_db=$(docker run --rm -d --network "$network" --network-alias writer-register \
-                            -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
+                        if [[ ${TEI_REGISTER_VM:-} == 1 ]]; then
+                            start_attested_checkpoint register register_db register_archive
+                            export TEI_REGISTER_ARCHIVE="$register_archive"
+                        else
+                            register_db=$(docker run --rm -d --network "$network" --network-alias writer-register \
+                                -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
+                        fi
                         export TEI_REGISTER_FIXTURE="$register_db"
                         start_checkpoint_relay ledger ledger_db
                     elif [[ ${TEI_LEDGER_VM:-} == 1 ]]; then
@@ -338,7 +343,7 @@ SQL
 CREATE ROLE writer_reader LOGIN PASSWORD '$observe_role';
 CREATE ROLE cut_append LOGIN PASSWORD '$issue_role';
 SQL
-                if [[ $role == register ]] ||
+                if [[ $role == register && ${TEI_REGISTER_VM:-} != 1 ]] ||
                    [[ $role == ledger && ( ${TEI_LEDGER_VM:-} != 1 || ${TEI_KEEPER_VM:-} == 1 ) ]] ||
                    [[ $role == anchor && ( ${TEI_ANCHOR_DB_VM:-} != 1 || ${TEI_WATCHER_VM:-} == 1 ) ]] ||
                    [[ $role == notary && ( ${TEI_NOTARY_VM:-} != 1 || ${TEI_RECEIPT_VM:-} == 1 ) ]]; then
@@ -356,7 +361,7 @@ CREATE USER MAPPING FOR CURRENT_USER SERVER ${link}_read OPTIONS (user 'writer_r
 SQL
                 case "$role" in
                     issuer|volume) docker exec -i "$business" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d guard <"testdata/writer-$role-link.sql" ;;
-                    notary|anchor|ledger) [[ $checkpoint_only == 0 ]] || continue ;&
+                    notary|anchor|ledger|register) [[ $checkpoint_only == 0 ]] || continue ;&
                     history|receipt|watcher|keeper) docker exec -i "$member" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-history.sql ;;
                 esac
             done
@@ -367,6 +372,10 @@ SQL
                         if [[ ${TEI_WATCHER_VM:-} == 1 ]]; then
                             if [[ ${TEI_KEEPER_VM:-} == 1 ]]; then
                                 docker exec -i "$ledger_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-receipt-link.sql
+                                if [[ ${TEI_REGISTER_VM:-} == 1 ]]; then
+                                    docker exec "$ledger_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer \
+                                        -c "ALTER FOREIGN TABLE public.anchor_frontier OPTIONS (SET table_name 'live_application_cut')"
+                                fi
                             fi
                             docker exec -i "$anchor_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-receipt-link.sql
                             if [[ ${TEI_LEDGER_VM:-} == 1 ]]; then
