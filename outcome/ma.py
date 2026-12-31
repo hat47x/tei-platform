@@ -4,7 +4,7 @@ W = "/tmp/dup"
 shutil.copytree(SRC, W)
 d = W + "/databases/master-data/migrations/20260826_001"
 os.makedirs(d)
-open(d + "/migration.tei", "w").write("migration 20260826_001 {\n    database master_data\n    recovery forward-fix\n\n    schema sql postgres {\n        CREATE INDEX x ON public.y (z);\n    }\n\n    verify sql postgres {\n        SELECT 0;\n    }\n}\n")
+open(d + "/migration.tei", "w").write("migration 20260826_001 {\n    database master_data\n    recovery forward-fix\n\n    schema sql postgres {\n        CREATE INDEX x ON public.y (z);\n    }\n\n    verify sql postgres expect 0 {\n        SELECT 0;\n    }\n}\n")
 f = W + "/databases/master-data/database.tei"
 t = open(f).read(); open(f, "w").write(t.replace("external-observed", "managed-here"))
 print("count env", [l.strip() for l in open(W + "/environments/development/environment.tei").read().splitlines() if "database" in l][:12])
