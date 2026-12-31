@@ -149,7 +149,7 @@ func failViewMedium(out io.Writer, format string, err error) (int, error) {
 		code = "VIEW_MEDIUM_UNSUPPORTED_TEXT"
 	}
 	report := cliViewReport{
-		SchemaVersion: "tei.cli.view/v0",
+		SchemaVersion: "tei.cli.view/v1",
 		Error: &cliInspectionFailure{
 			Code:    code,
 			Message: "view -format " + format + " " + err.Error(),
