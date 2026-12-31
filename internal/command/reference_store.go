@@ -14,6 +14,7 @@ import (
 	"tei/internal/applicationview"
 	"tei/internal/core"
 	"tei/internal/ir"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 )
 
@@ -263,7 +264,9 @@ func (e ReferenceDataExecutor) Execute(_ context.Context, request Request) (Resu
 	if e.Store == nil {
 		return Result{}, fmt.Errorf("reference store is not configured")
 	}
-	if len(request.ExpectedState) > 0 || request.ExpectedVersion != nil {
+	_, periodOnly := request.ExpectedState[string(request.periodDate)]
+	periodOnly = periodOnly && len(request.ExpectedState) == 1
+	if (len(request.ExpectedState) > 0 && !periodOnly) || request.ExpectedVersion != nil {
 		// The reference Executor has no compare-and-swap guard. Declared
 		// expectations are refused below after the plan is read; the typed
 		// Request can state a value, NULL or a version before any plan input,
@@ -310,6 +313,11 @@ func (e ReferenceDataExecutor) Execute(_ context.Context, request Request) (Resu
 	targetAttributes := attributeValues(plan)
 	key := recordKeyFields(request.Inputs, e.KeyFields)
 	var applied []AppliedOperation
+	if periodOnly && capability.Effect != nil {
+		if err := e.checkStoredDate(capability.Effect.Data, key, request); err != nil {
+			return Result{}, err
+		}
+	}
 	// A delete applies its cascade before its own record, so a refusal at either
 	// step puts the whole store back: a delete happens completely or not at all.
 	restore := func() {}
@@ -347,6 +355,22 @@ func (e ReferenceDataExecutor) Execute(_ context.Context, request Request) (Resu
 		)
 	}
 	return result, nil
+}
+
+// checkStoredDate compares the one precondition the Invoker adds for a split
+// period. A missing row is left to the write, which names it.
+func (e ReferenceDataExecutor) checkStoredDate(data core.CanonicalID, key string, request Request) error {
+	for _, record := range e.Store.RecordsWithAttributes(data) {
+		if record.Key != key {
+			continue
+		}
+		expected := request.ExpectedState[string(request.periodDate)]
+		if expected != nil && record.Attributes[request.periodDate] == *expected {
+			return nil
+		}
+		return &saveunit.ExpectedStateConflict{Data: data, Key: displayRecordKey(key)}
+	}
+	return nil
 }
 
 func (e ReferenceDataExecutor) checkCandidateKeys(request Request) error {
