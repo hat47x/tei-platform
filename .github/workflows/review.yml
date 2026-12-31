@@ -7,12 +7,18 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "c6355c5b80b128757690e776fe68700836b0e11d", fetch-depth: 0}
+        with: {ref: "13ffeeb935119ef8a126c9a5f25a29c683c692b6", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
-          go build -o /tmp/tei ./cmd/tei || exit 1
-          git show origin/review/02-7154-20261224:outcome/ma.py > /tmp/ma.py
-          python3 -I /tmp/ma.py /tmp/tei "$PWD/reference/workspace"
-          echo "count apply-gofmt [$(gofmt -l cmd/tei)]"; go vet ./cmd/tei; echo "count apply-vet=$?"
+          set +e
+          g="git -c user.name=r -c user.email=r@invalid merge -q --no-edit"
+          git show origin/review/02-7154-20261224:outcome/cross.py > /tmp/cross.py
+          $g 7261e70c89c6655bdb6ba5181c3a3a61929313f2 c6355c5b80b128757690e776fe68700836b0e11d || { echo "count merge failed"; exit 1; }
+          go build -o /tmp/before ./cmd/tei; echo "count == before"; python3 -I /tmp/cross.py /tmp/before "$PWD/reference/workspace"; rm -rf /tmp/both /tmp/literal-only
+          $g e9e85fd04e067edbd3028a769330c0c0b8b68200 || { echo "count merge failed"; exit 1; }
+          go build -o /tmp/after ./cmd/tei; echo "count == after"; python3 -I /tmp/cross.py /tmp/after "$PWD/reference/workspace"
+          go test -count=1 ./internal/... >/tmp/t 2>&1; echo "count internal exit=$?"; grep -E -- '--- FAIL|_test.go:[0-9]+:|^FAIL' /tmp/t | sed 's/^ */count f /' | head
+          go test -count=1 -run 'Migration|Diagnostic' ./cmd/tei >/tmp/c 2>&1; echo "count cli exit=$?"; grep -E -- '--- FAIL|_test.go:[0-9]+:|^FAIL' /tmp/c | sed 's/^ */count f /' | head
+          echo "count gofmt [$(gofmt -l cmd/tei internal/validation)]"; go vet ./cmd/tei ./internal/validation; echo "count vet=$?"
