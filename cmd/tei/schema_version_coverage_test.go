@@ -108,7 +108,7 @@ func TestViewSchemaVersionIsAsserted(t *testing.T) {
 	if code, err := runViewCommand([]string{"-workspace", root, "-application", "order_entry", "-format", "json"}, &out); err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
-	assertSchemaVersionLiteral(t, out.Bytes(), "tei.cli.view/v0")
+	assertSchemaVersionLiteral(t, out.Bytes(), "tei.cli.view/v1")
 }
 
 func assertSchemaVersionLiteral(t *testing.T, body []byte, want string) {

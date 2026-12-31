@@ -74,7 +74,7 @@ func TestRuntimeViewChecksOnlySelectedRecordRuleInputsBeforeConnection(t *testin
 						"-workspace", root, "-application", "order_entry", "-pattern", pattern.id,
 						"-environment", "development", "-input", pattern.input, "-format", "json",
 					}, &out)
-					if err != nil || code != 1 {
+					if err != nil || code != 2 {
 						t.Fatalf("want JSON execution error: exit=%d err=%v report=%s", code, err, &out)
 					}
 					var report struct {
