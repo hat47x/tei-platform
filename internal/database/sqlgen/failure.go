@@ -136,6 +136,19 @@ var postgresSQLState = map[string]databaseClassification{
 	"53300": {"TOO_MANY_CONNECTIONS", failure.TechnicalFailure, true, true},
 }
 
+// RefusedAtCommit reports that PostgreSQL answered COMMIT with an error it only
+// gives when it rolls back: a constraint (23), a deferred trigger's exception
+// (P0), a serialization failure or a deadlock. Any other error may come with a
+// closed connection, and 40003 says the completion is unknown.
+func RefusedAtCommit(err error) bool {
+	var answer interface{ SQLState() string }
+	if !errors.As(err, &answer) {
+		return false
+	}
+	state := answer.SQLState()
+	return strings.HasPrefix(state, "23") || strings.HasPrefix(state, "P0") || state == "40001" || state == "40P01"
+}
+
 // sqliteResultCode maps the SQLite primary result codes. The driver reports the
 // extended code, which puts the constraint subtype in the high byte; only the
 // primary code is mapped here, because that is what every SQLite version agrees

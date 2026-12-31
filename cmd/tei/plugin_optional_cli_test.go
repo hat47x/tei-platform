@@ -52,10 +52,12 @@ func writeOptionalFixture(t *testing.T, root string, withProvider bool) {
 	writeFile("tei.workspace.yaml", "workspace: optional_probe\nformatVersion: 1\nsources:\n  - semantic\n  - plugins\n  - environments\n")
 	writeFile("semantic/sales/order.tei", optionalFixtureModel)
 	writeFile("plugins/needy/plugin.tei", optionalFixtureNeedy)
+	selected := "    plugin tei.opt.needy ^1\n"
 	if withProvider {
 		writeFile("plugins/provider/plugin.tei", optionalFixtureProvider)
+		selected += "    plugin tei.opt.provider ^1\n"
 	}
-	writeFile("environments/test/environment.tei", "environment test {\n    plugin tei.opt.needy ^1\n}\n")
+	writeFile("environments/test/environment.tei", "environment test {\n"+selected+"}\n")
 }
 
 func runOptionalCLI(t *testing.T, binary, repo, root string, args ...string) (int, string) {

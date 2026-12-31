@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/database/sqlgen"
 	"tei/internal/failure"
 	"tei/internal/semantic"
 )
@@ -697,6 +698,11 @@ func (s *Saver) attemptSave(ctx context.Context, unit *SaveUnit, plan *PlanResul
 
 	if err := tx.Commit(ctx); err != nil {
 		_ = tx.Rollback(ctx)
+		// Only the database's own answer proves the rollback. A transaction that
+		// says its effect is unknown keeps that, whatever error it wraps.
+		if sqlgen.RefusedAtCommit(err) && !failure.EffectMayBeUnknown(err) {
+			return NewSaveResultBuilder().BuildPtr(), classifyPostgresRefusal(err)
+		}
 		return NewSaveResultBuilder().BuildPtr(), &SaveError{Code: "SAVE_TRANSACTION_COMMIT_FAILED", Message: err.Error(), Cause: err, EffectUnknown: true}
 	}
 

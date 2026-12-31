@@ -1205,6 +1205,9 @@ func (s *PostgresStore) applyChange(ctx context.Context, tx *sql.Tx, change Enti
 	if err != nil {
 		return err
 	}
+	if err := s.lockGuardedHeaders(ctx, tx, entry.Mapping, change, keyValues); err != nil {
+		return err
+	}
 	switch change.Kind {
 	case ChangeKindCreate:
 		return s.insertChange(ctx, tx, entry, change, keyValues)
@@ -1215,6 +1218,66 @@ func (s *PostgresStore) applyChange(ctx context.Context, tx *sql.Tx, change Enti
 	default:
 		return &SaveError{Code: "SAVE_UNKNOWN_KIND", Message: fmt.Sprintf("unsupported change kind: %s", change.Kind)}
 	}
+}
+
+// lockGuardedHeaders locks the headers of one detail row before it is written.
+func (s *PostgresStore) lockGuardedHeaders(ctx context.Context, tx *sql.Tx, mapping persistence.Mapping, change EntityChange, keyValues map[core.CanonicalID]string) error {
+	if len(guardedHeadersOf(s.world, change.Data)) == 0 {
+		return nil
+	}
+	write := DetailRowWrite{
+		World: s.world, Mapping: mapping, Written: map[string]any{},
+		MappingFor: func(data core.CanonicalID) (persistence.Mapping, error) {
+			entry, err := s.mappingFor(data)
+			return entry.Mapping, err
+		},
+		Placeholder: func(n int) (string, error) { return fmt.Sprintf("$%d", n), nil },
+	}
+	if change.Kind == ChangeKindCreate {
+		for _, column := range mapping.Columns {
+			if value, ok := keyValues[column.Attribute]; ok {
+				bound, err := postgresValue(column, value)
+				if err != nil {
+					return err
+				}
+				write.Written[column.Column] = bound
+			}
+		}
+	} else {
+		columns, err := s.keyColumns(change.Data)
+		if err != nil {
+			return err
+		}
+		for _, column := range columns {
+			bound, err := postgresValue(column.mapped, keyValues[column.mapped.Attribute])
+			if err != nil {
+				return err
+			}
+			write.Key = append(write.Key, ColumnValue{column.mapped.Column, bound})
+		}
+	}
+	fields, err := s.fieldColumns(change.Data, change.Fields)
+	if err != nil {
+		return err
+	}
+	for _, field := range fields {
+		if field.change.Value == nil {
+			continue
+		}
+		bound, err := postgresValue(field.mapped, *field.change.Value)
+		if err != nil {
+			return err
+		}
+		write.Written[field.mapped.Column] = bound
+	}
+	if err := LockGuardedHeaders(ctx, tx, write); err != nil {
+		var config *ConfigError
+		if errors.As(err, &config) {
+			return err
+		}
+		return classifyPostgresWriteError(err, change)
+	}
+	return nil
 }
 
 func (s *PostgresStore) insertChange(ctx context.Context, tx *sql.Tx, entry PostgresStoreMapping, change EntityChange, keyValues map[core.CanonicalID]string) error {
@@ -1980,6 +2043,10 @@ func classifyPostgresWriteError(err error, change EntityChange) error {
 			Message: err.Error(),
 		}
 	}
+	return classifyPostgresRefusal(err)
+}
+
+func classifyPostgresRefusal(err error) error {
 	return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: refusalOf(err)}
 }
 
@@ -1999,6 +2066,15 @@ func refusalOf(err error) error {
 		}
 	}
 	return err
+}
+
+// IsConcurrentAbort reports whether PostgreSQL ended the transaction because of
+// another one that ran at the same time: a serialization failure or a deadlock.
+// A lock that was not free in time (55P03) is not one: nothing says the row
+// changed.
+func IsConcurrentAbort(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01")
 }
 
 // isPostgresUniqueViolation reports whether err is SQLSTATE 23505.

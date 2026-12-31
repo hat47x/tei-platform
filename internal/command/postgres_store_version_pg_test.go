@@ -248,7 +248,7 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 			{"denied in the transaction", "", "5", denied, "COMMAND_UNAUTHORIZED", failure.BusinessRejection, failure.NotRetryable, "300"},
 			{"permission unreadable", "", "5", unreadable, "COMMAND_TRANSACTION_BEGIN_FAILED", failure.TechnicalFailure, failure.Retryable, "300"},
 			{"unnamed integrity error", fmt.Sprintf(statement, "23000"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "300"},
-			{"written before the check failed", "", "5", writesFirst{writeDB, unreadable}, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "301"},
+			{"written before the check failed", "", "5", writesFirst{writeDB, unreadable}, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst, "301"},
 			{"foreign key", fmt.Sprintf(statement, "23503"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
 			{"check", fmt.Sprintf(statement, "23514"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
 			{"value too long", fmt.Sprintf(statement, "22001"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
@@ -259,12 +259,16 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 			{"byte the encoding cannot hold", fmt.Sprintf(statement, "22021"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
 			{"character the database cannot hold", fmt.Sprintf(statement, "22P05"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
 			{"division by zero", fmt.Sprintf(statement, "22012"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "300"},
-			{"serialization", fmt.Sprintf(statement, "40001"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "300"},
+			{"serialization", fmt.Sprintf(statement, "40001"), "5", direct, "COMMAND_RESOURCE_CONFLICT", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"deadlock", fmt.Sprintf(statement, "40P01"), "5", direct, "COMMAND_RESOURCE_CONFLICT", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"serialization at commit", fmt.Sprintf(commit, "40001"), "5", direct, "COMMAND_RESOURCE_CONFLICT", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"written before the deadlock", fmt.Sprintf(statement, "40P01"), "5", writesFirst{writeDB, direct}, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst, "301"},
 			{"lock not available", fmt.Sprintf(statement, "55P03"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "300"},
-			{"foreign key at commit", fmt.Sprintf(commit, "23503"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst, "300"},
-			{"replaced saver", "", "4", replaced, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "300"},
-			{"written before the conflict", "", "4", writesFirst{writeDB, direct}, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "301"},
-			{"written before the denial", "", "5", writesFirst{writeDB, denied}, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable, "301"},
+			{"foreign key at commit", fmt.Sprintf(commit, "23503"), "5", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable, "300"},
+			{"completion unknown at commit", fmt.Sprintf(commit, "40003"), "5", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst, "300"},
+			{"replaced saver", "", "4", replaced, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst, "300"},
+			{"written before the conflict", "", "4", writesFirst{writeDB, direct}, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst, "301"},
+			{"written before the denial", "", "5", writesFirst{writeDB, denied}, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst, "301"},
 		} {
 			install(c.trigger)
 			if _, err := writeDB.ExecContext(ctx, `update public.versioned_order_lines set amount = 300 where order_line_id = 9103`); err != nil {
@@ -690,11 +694,11 @@ func TestCommandVersionAndStatePreconditionsReachRealPostgres(t *testing.T) {
 			{"two stored rows", "", "9018", "4", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable},
 			{"restricted by a reference", "23503", "9017", "4", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable},
 			{"restricted, as PostgreSQL 18 reports it", "23001", "9017", "4", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable},
-			{"serialization", "40001", "9016", "4", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable},
-			{"deadlock", "40P01", "9016", "4", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable},
+			{"serialization", "40001", "9016", "4", direct, "COMMAND_RESOURCE_CONFLICT", failure.BusinessRejection, failure.NotRetryable},
+			{"deadlock", "40P01", "9016", "4", direct, "COMMAND_RESOURCE_CONFLICT", failure.BusinessRejection, failure.NotRetryable},
 			{"an error nobody classified", "XX000", "9016", "4", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable},
-			{"reference checked at commit", "commit 23503", "9016", "4", direct, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst},
-			{"written before the conflict", "", "9016", "3", writesFirst{writeDB, direct}, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.Retryable},
+			{"reference checked at commit", "commit 23503", "9016", "4", direct, "COMMAND_BUSINESS_DENIED", failure.BusinessRejection, failure.NotRetryable},
+			{"written before the conflict", "", "9016", "3", writesFirst{writeDB, direct}, "COMMAND_EXECUTION_FAILED", failure.TechnicalFailure, failure.LookupFirst},
 		} {
 			statement := ""
 			if code, commit := strings.CutPrefix(c.trigger, "commit "); commit {
