@@ -131,7 +131,7 @@ go run ./cmd/tei plugin-inventory -workspace reference/workspace -environment pr
 [Studio／CLI／Web Backend・配布更新統合設計](STUDIO_CLI_BACKEND_PROCESS_DISTRIBUTION_UPDATE_2026-11.md) §11〜17を参照する。Desktopの子Backendが`CORE_READY`であることは、個々のPluginがInstalled／Enabled／Activeであることを意味しない。Studio・CLI・Webは管理契約の同じInventory／Planを投影し、未知の状態は`notModelled`のまま返す。
 
 - **S2 #4377**：Plugin更新と本体更新の候補について、依存Closure、必要な停止・再起動、対象UI Asset、Source不変、現在Grant／実Providerへの影響を計画できるようにする。計画で導入・有効化を確定しない。
-- **S3 #4378**：Installed／Enabled等の設定源・settingsVersion・操作履歴をSourceの正本から分離する。Plugin更新のStagingと有効世代の切替は別操作とし、実行中のInvocationを旧・新構成へ混合しない。
+- **S3 #4378**：Installed／Enabled等の設定源・settingsVersion・操作履歴をSourceの正本から分離する。Plugin更新のStagingと有効世代の切替は別操作とし、実行中のInvocationを旧・新構成へ混合しない。新しい構成は次のビルドと再起動から効かせ、動いているプロセスの中では切り替えない（[#6075の判断](https://github.com/hat47x/tei-platform/issues/6075#issuecomment-7642483293)）。
 - **S4 #4379**：Studio画面とCLIから同じ状態・診断・構成版を参照する。GUIはControllerではなくAdapterであり、Remote CLIはServer側の選択済み構成を使用する。CLI引数から未選択Providerを自動で採用しない。
 - **S5 #4380**：無効化・実装削除・Plugin保持データ削除・形式変換・外部Effectは別操作。更新前の旧Artifactへ戻しても、DB Migration・確定済みEffectは元に戻らない。
 - **説明文書とSkill**：Plugin Package／Releaseが公開するContract、Manual、Example、短いAI Skill、上位依存の文書参照をVersion／Digest／公開範囲で辿る。文書からの実行Grant継承や秘密情報の無断開示を認めない。
@@ -167,7 +167,7 @@ go run ./cmd/tei plugin-inventory -workspace reference/workspace -environment pr
 | --- | --- | --- | --- |
 | このバイト列は何か | `plugin-package-verify` | 正規のSB-1直列化か、宣言する指紋が同梱定義と合うか、呼び手の期待値と合うか | 構築の実行、Source対応、公開・署名、契約の意味適合、実行権限、導入 |
 | この環境に導入できるか | `plugin-package-adoption` | 宣言をCatalogへ足したとき既存Resolverが解決するか、環境が権限を既に付与しているか | 提供元の被覆、Workspace宣言、構築、公開、署名、適合、採用、実行権限、導入 |
-| 版を切り替えると何が変わるか | `plugin-package-switch` | 二つのバイト列の差、対象の導入可否、失われる機能、増える権限、再起動・再生成の要否、戻したときに失うもの | 切替の実行、進行中処理の版（#6075）、適用済み移行の可逆性（#6076）、対象が書いたデータ・外部作用 |
+| 版を切り替えると何が変わるか | `plugin-package-switch` | 二つのバイト列の差、対象の導入可否、失われる機能、増える権限、再起動・再生成の要否、戻したときに失うもの | 切替の実行、進行中処理が実際に完了した版、適用済み移行の可逆性（決まりは[版の切替](../../docs/plugins.md#版を切り替える前に何が変わるか確かめる)）、対象が書いたデータ・外部作用 |
 | 何が宣言されているか | `plugin-catalog-search` | 機能種別・機能ID・環境機能・DB提供元・権限種別・実行方式・依存先・ID・版で絞った宣言 | 環境選択、依存解決、提供元の被覆、採用、実行権限 |
 | 現在の環境は何を選んでいるか | `plugin-inventory`（既存） | 宣言・選択・解決・lock固定・実行境界・権限の別々の事実と、モデル化していない事実 | 導入・有効化・実呼出し・実作用 |
 

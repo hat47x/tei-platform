@@ -3,9 +3,11 @@
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 
@@ -133,7 +135,13 @@ func runSingleApplicationTarget(application string, factory singleApplicationRun
 	server := &http.Server{Addr: *listen, Handler: target.Handler()}
 	log.Printf("TEI compiled %s reference Web Target: http://%s/ baseline=%s R=%s T=%s",
 		application, *listen, *baselineID, *baselineRev, *targetRev)
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	listener, err := net.Listen("tcp", cmp.Or(*listen, ":http")) // an empty address means port 80, as in ListenAndServe
+	if err != nil {
+		return fmt.Errorf("serve compiled %s reference target: %w", application, err)
+	}
+	stop, release := stopOnSignal()
+	defer release()
+	if err := serveUntilStopped(stop, server, listener, stopWait); err != nil {
 		return fmt.Errorf("serve compiled %s reference target: %w", application, err)
 	}
 	return nil

@@ -414,7 +414,17 @@ tei plugin-package-switch \
 
 `switch.rollback`は、**現在版へ戻すときに何が残るか**を分けて返します。`declarationReversible`は宣言の水準で戻せることだけを言います。`capabilitiesLostOnRollback[]`は対象版が追加する機能であり、戻すと失われます。`rollback.notChecked[]`は、対象版が書き込んだデータ、適用した移行、起こした外部作用であり、**この投影からは観測できないため判定しません**。
 
-**切替は、切替の前後で進行中の処理がどちらの版で完了するかを決めません**（#6075）。適用済みの移行を戻せるかも決めません（#6076）。どちらも`switch.notEstablished[]`に載ります。`switchable:true`は「宣言と解決の水準で切替を妨げる事実が見つからなかった」であり、切替を実行した・再起動した・戻せる、のいずれでもありません。
+**この入口は、進行中の処理がどちらの版で完了したかも、適用済みの移行を戻せるかも確かめません。** どちらも`switch.notEstablished[]`に載ります。版の効き方の決まりは次のとおりです。
+
+- 新しい版は、次のビルドと再起動から効きます。進行中の処理は、それを始めたプロセス（古い版）のまま終わります。動いているプロセスの中で版を切り替えず、常駐の管理Hostも持ちません（[#6075の判断](https://github.com/hat47x/tei-platform/issues/6075#issuecomment-7642483293)）。`SWITCH_RESTART_REQUIRED`は組み込み実装だけに出ます。出ないことは、再起動が不要という意味ではありません。
+- 戻すときは、Sourceの変更をGitで戻して再ビルドします。古い版が新しいデータを読めないと分かったら、起動とビルドを止めて理由を示します。データは自動で戻しません。データの互換は、新しい移行の版を足して直します（[#6076の判断](https://github.com/hat47x/tei-platform/issues/6076#issuecomment-7642484187)）。
+
+これは決まりであり、どの実行先でも満たしているという意味ではありません。今の実装との差は二つあります。
+
+- **進行中の処理を待つ停止**：古いプロセスで処理を終えるには、停止するときに新しい要求の受付を止め、受付済みの処理を待つ必要があります。`tools/reference-first-web-target`のサーバーは、[10秒まで待ちます](../tools/reference-first-web-target/README.md#停止6075)。`tei target`で生成したアプリの`-serve`も、同じく10秒まで待ちます。待つのは`SIGTERM`かCtrl+Cで止めたときだけで、強制終了では待ちません。以前に生成したアプリは、生成し直すまで待ちません。生成したアプリの保存は別のHostが行うので、アプリを先に止め、終わってからHostを止めます。Hostが先に止まると、待っている保存の答えは「結果不明」になります。
+- **読めないデータでの停止**：生成アプリ（SQLite）の実測では、持っていない版の移行が適用済みのとき、`migrate`は止まりますが、`query`は止まりませんでした（[記録](https://github.com/hat47x/tei-platform/issues/6076#issuecomment-8188724665)）。
+
+`switchable:true`は「宣言と解決の水準で切替を妨げる事実が見つからなかった」であり、切替を実行した・再起動した・戻せる、のいずれでもありません。
 
 **切替の入口も、対象（`-target`）の署名・鍵台帳・失効の材料を受けます**（`-signature`／`-trusted-key`／`-trusted-keys`／`-revocations`）。材料を渡すと、対象の信頼の事実が **`switch.targetTrust`** に載ります（`signature`＝`not-asked`／`verified`／`refused`、`publisher`、`publicKeyFingerprint`、`keyBinding`、`revocationAsked`）。**`switchable` は材料で動きません**——切替の問いは「何が変わるか」であり、「対象を信頼できるか」ではありません。**拒否された署名でも切替の事実（喪失・追加・再起動）は返り続け、止めるかどうかは呼び手が `targetTrust.signature` を読んで決めます**。信頼結果と切替可能性は別の報告であり、後続の手動Source編集の承認に読み替えません。
 
