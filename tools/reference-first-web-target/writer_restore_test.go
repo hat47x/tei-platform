@@ -110,7 +110,11 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 		key = "TEI_WATERMARK_FIXTURE"
 		database = "issuer"
 	}
-	joint := db == "watermark" || db == "frontier" || db == "register" || db == "ledger" || db == "anchor" || db == "notary" || db == "guard" || db == "fence" || db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
+	if db == "tip" {
+		key = "TEI_TIP_FIXTURE"
+		database = "issuer"
+	}
+	joint := db == "tip" || db == "watermark" || db == "frontier" || db == "register" || db == "ledger" || db == "anchor" || db == "notary" || db == "guard" || db == "fence" || db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
 	if joint || (db == "identity" && os.Getenv("TEI_PHYSICAL_VM") == "1") {
 		if joint {
 			switch name {
@@ -224,6 +228,8 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	historyVM := os.Getenv("TEI_HISTORY_VM") == "1"
 	watermarkVM := os.Getenv("TEI_WATERMARK_VM") == "1"
 	watermarkSQL := func(q string) string { return fixtureSQL(t, "TEI_WATERMARK_FIXTURE", "issuer", q) }
+	tipVM := os.Getenv("TEI_TIP_VM") == "1"
+	tipSQL := func(q string) string { return fixtureSQL(t, "TEI_TIP_FIXTURE", "issuer", q) }
 	recorderVM := os.Getenv("TEI_RECORDER_VM") == "1"
 	recorderSQL := func(q string) string { return fixtureSQL(t, "TEI_RECORDER_FIXTURE", "issuer", q) }
 	var recorderBoot string
@@ -265,7 +271,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		checkMode = "--verify"
 	}
 	switch {
-	// The recorder fixture includes watermarkVM but moves its archive into the guest.
+	// Nested modes inherit earlier flags. Select the witness outside the entire restore set.
+	case tipVM:
+		archiveID = os.Getenv("TEI_TIP_ARCHIVE")
 	case recorderVM:
 		archiveID = os.Getenv("TEI_TIP_FIXTURE")
 	case watermarkVM:
@@ -299,7 +307,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		return string(b)
 	}
 	matches := func(cut, sum string) bool {
-		if recorderVM || (attestorVM && !watermarkVM) || (sentinelVM && !frontierVM) || (keeperVM && !registerVM) || (watcherVM && !ledgerVM) || (receiptVM && !anchorDBVM) {
+		if (recorderVM && !tipVM) || (attestorVM && !watermarkVM) || (sentinelVM && !frontierVM) || (keeperVM && !registerVM) || (watcherVM && !ledgerVM) || (receiptVM && !anchorDBVM) {
 			key := "TEI_ANCHOR_FIXTURE_DB"
 			if recorderVM {
 				key = "TEI_TIP_FIXTURE"
@@ -473,6 +481,14 @@ esac`, "sh", action, scope)
 															for _, other := range []string{attestorBoot, sentinelBoot, keeperBoot, watcherBoot, receiptBoot, historyBoot, volumeBoot, issuerBoot, channelBoot} {
 																if strings.Split(stamp, "/")[0] == strings.Split(other, "/")[0] {
 																	t.Fatal("watermark watcher guest is not distinct")
+																}
+															}
+															if tipVM {
+																if tipSQL(rawRow) != recorderSQL(rawRow) || tipSQL("select has_table_privilege('writer_reader','public.writer_checkpoint','SELECT')") != "f" {
+																	t.Fatal("tip PGDATA or reader grants do not match restore phase")
+																}
+																if admitted && tipSQL("select cut_number,incarnation from live_application_cut") != cut {
+																	t.Fatal("tip missing externally verified cut")
 																}
 															}
 															if stamp != recorderBoot || recorderSQL("select cut_number,incarnation from live_application_cut") != cut || recorderSQL(rawRow) != watermarkSQL(rawRow) {
@@ -683,6 +699,9 @@ esac`, "sh", action, scope)
 																restoreFixtureImage(t, false, "watermark", "prior")
 																if recorderVM {
 																	restoreFixtureImage(t, false, "recorder", "prior")
+																	if tipVM {
+																		restoreFixtureImage(t, false, "tip", "prior")
+																	}
 																}
 															}
 														}
@@ -775,6 +794,9 @@ esac`, "sh", action, scope)
 																restoreFixtureImage(t, false, "watermark", "latest")
 																if recorderVM {
 																	restoreFixtureImage(t, false, "recorder", "latest")
+																	if tipVM {
+																		restoreFixtureImage(t, false, "tip", "latest")
+																	}
 																}
 															}
 														}
@@ -880,6 +902,9 @@ esac`, "sh", action, scope)
 																	restoreFixtureImage(t, true, "watermark", "prior")
 																	if recorderVM {
 																		restoreFixtureImage(t, true, "recorder", "prior")
+																		if tipVM {
+																			restoreFixtureImage(t, true, "tip", "prior")
+																		}
 																	}
 																}
 															}
@@ -996,12 +1021,25 @@ esac`, "sh", action, scope)
 																					if recorderVM {
 																						if recorderSQL("select cut_digest(c) from writer_checkpoint c") != old ||
 																							watermarkSQL("select count(*) from receipt_frontier r join writer_checkpoint c on row(r.*) is not distinct from row(c.*)") != "1" ||
-																							watermarkSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||
 																							watermarkSQL("select count(*) from live_application_cut") != "0" ||
 																							frontierSQL("select count(*) from anchor_frontier") != "0" {
 																							t.Fatal("restored watermark and its watcher must agree locally, external successor must prevent publication")
 																						}
-																						t.Log("recorder: old receipt history verified locally, external tip alone differs, watermark view empty")
+																						if tipVM {
+																							if matches(beforeCheckpoint, old) || tipSQL("select cut_digest(c) from writer_checkpoint c") != old ||
+																								tipSQL("select count(*) from live_application_cut") != "0" ||
+																								watermarkSQL("select count(*) from anchor_frontier") != "0" ||
+																								archiveReceipt(t, "TEI_TIP_ARCHIVE", tipSQL, "cut_number") != old ||
+																								archiveReceipt(t, "TEI_TIP_ARCHIVE", tipSQL, "cut_number+1") != digest {
+																								t.Fatal("tip rewind must hide the old cut while external history retains its successor")
+																							}
+																							t.Log("tip: restored recorder and tip agree on old history, external successor verified, frontier empty")
+																						} else {
+																							if watermarkSQL("select row_to_json(c) from anchor_frontier c") != latestRow {
+																								t.Fatal("outside tip disagrees with latest cut")
+																							}
+																							t.Log("recorder: old receipt history verified locally, external tip alone differs, watermark view empty")
+																						}
 																					} else if watermarkVM {
 																						if matches(beforeCheckpoint, old) || watermarkSQL("select cut_digest(c) from writer_checkpoint c") != old ||
 																							watermarkSQL("select count(*) from live_application_cut") != "0" ||
@@ -1265,6 +1303,15 @@ esac`, "sh", action, scope)
 							if registerVM {
 								if frontierVM {
 									if watermarkVM {
+										if tipVM {
+											restoreFixtureImage(t, true, "tip", "latest")
+											if identity() != liveWriter || !matches(retained, digest) || tipSQL(rawRow) != latestRow ||
+												tipSQL("select cut_number,incarnation from live_application_cut") != retained ||
+												watermarkSQL("select count(*) from live_application_cut") != "0" || guardSQL("select count(*) from live_application_cut") != "0" {
+												t.Fatal("tip recovery alone must not publish")
+											}
+											t.Log("tip: latest external and tip agree, stale watermark refused")
+										}
 										restoreFixtureImage(t, true, "watermark", "latest")
 										if recorderVM {
 											if watermarkSQL(rawRow) != latestRow || watermarkSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||

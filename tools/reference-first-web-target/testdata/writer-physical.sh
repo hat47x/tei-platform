@@ -47,7 +47,10 @@ archive_image() {
     ' sh "$1" "$mode"
 }
 
-if [[ ${2:-identity} == watermark ]]; then
+if [[ ${2:-identity} == tip ]]; then
+    db=${TEI_TIP_FIXTURE:?}
+    label=tip
+elif [[ ${2:-identity} == watermark ]]; then
     db=${TEI_WATERMARK_FIXTURE:?}
     label=watermark
 elif [[ ${2:-identity} == frontier ]]; then
