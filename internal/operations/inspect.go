@@ -397,6 +397,11 @@ func inspectCanonical(world ir.World, subject sourceindex.Subject) (json.RawMess
 		}
 	case "migration":
 		for _, item := range world.Migrations {
+			// A migration ID is unique per database only, so "database/ID",
+			// the form its source references use, also names it (#4128).
+			if qualified := string(item.Database) + "/" + item.ID; subject.ID == qualified {
+				item.ID = qualified
+			}
 			if item.ID == subject.ID {
 				matches = append(matches, item)
 			}
