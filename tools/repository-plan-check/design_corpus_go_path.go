@@ -36,12 +36,9 @@ var designCorpusGlobs = []string{
 // usually an example filename in prose.
 var goSourceCitationPrefixes = []string{"internal/", "cmd/", "tools/"}
 
-// staleCitationNoteMarker marks a document whose stale citations have been
-// acknowledged in prose. A document carrying it has been updated to warn the
-// reader, before they follow a citation, that the file it names no longer
-// exists. The check then stops counting that document: the defect this check
-// exists for is a citation that silently points nowhere, and a document that says
-// so is not silent any more.
+// staleCitationNoteMarker closes the dated acknowledgement note. Only the
+// complete paths listed immediately before it are acknowledged, not every
+// citation in the document.
 const staleCitationNoteMarker = "<!-- STALE-CITATION-NOTE-2026-12-07 -->"
 
 // designCorpusGoPathProblems returns one message per Go source path a design
@@ -52,8 +49,8 @@ const staleCitationNoteMarker = "<!-- STALE-CITATION-NOTE-2026-12-07 -->"
 // does not mean plan/design/internal/hook/reads.go, so the document-relative
 // candidate the entry check also tries is deliberately not used here.
 //
-// A document that carries the stale-citation note is skipped: its stale
-// citations have already been acknowledged to the reader.
+// Only an explicitly acknowledged path is exempt. Newly added stale citations
+// still fail even in a document carrying a historical note.
 func designCorpusGoPathProblems(root string) ([]string, error) {
 	var problems []string
 	for _, glob := range designCorpusGlobs {
@@ -67,9 +64,7 @@ func designCorpusGoPathProblems(root string) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
-			if strings.Contains(string(raw), staleCitationNoteMarker) {
-				continue
-			}
+			acknowledged := acknowledgedStaleGoPaths(string(raw))
 			rel, err := filepath.Rel(root, doc)
 			if err != nil {
 				rel = doc
@@ -81,6 +76,9 @@ func designCorpusGoPathProblems(root string) ([]string, error) {
 					continue
 				}
 				for _, expanded := range braceExpansions(span) {
+					if acknowledged[expanded] {
+						continue
+					}
 					candidate := filepath.Join(root, filepath.FromSlash(expanded))
 					if _, err := os.Stat(candidate); err != nil {
 						problems = append(problems, fmt.Sprintf("%s: `%s` は実在しない Go ソースパス", rel, expanded))
@@ -91,6 +89,37 @@ func designCorpusGoPathProblems(root string) ([]string, error) {
 	}
 	sort.Strings(problems)
 	return problems, nil
+}
+
+// acknowledgedStaleGoPaths reads the existing note format: a contiguous list
+// of quoted, individually named paths followed by the marker. A marker alone,
+// a prose mention, or a list elsewhere in the document grants no exception.
+func acknowledgedStaleGoPaths(raw string) map[string]bool {
+	acknowledged := map[string]bool{}
+	lines := strings.Split(raw, "\n")
+	for i, line := range lines {
+		if strings.TrimSpace(line) != staleCitationNoteMarker {
+			continue
+		}
+		j := i - 1
+		for j >= 0 && strings.TrimSpace(lines[j]) == "" {
+			j--
+		}
+		for ; j >= 0; j-- {
+			line := strings.TrimSpace(lines[j])
+			prefix := "> - "
+			if !strings.HasPrefix(line, prefix) {
+				break
+			}
+			item := strings.TrimPrefix(line, prefix)
+			match := codeSpanPattern.FindStringSubmatch(item)
+			if len(match) != 2 || match[0] != item || !isGoSourceCitation(match[1]) || strings.ContainsAny(match[1], "{}") {
+				break
+			}
+			acknowledged[match[1]] = true
+		}
+	}
+	return acknowledged
 }
 
 // isGoSourceCitation reports whether a code span names a Go source file under
