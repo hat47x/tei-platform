@@ -40,6 +40,9 @@ try {
   const saved = "document.querySelector('#create-answer')?.dataset.state === 'saved'";
 
   await open();
+  const ask = tail => `fetch(location.pathname + '?lookup=order_entry.note_template&sales.shelf_note.note_code=N-1&sales.shelf_note.urgent=false${tail}').then(r => r.status)`;
+  await until(ask("") + ".then(s => s === 200)", "a complete key is read");
+  await until(ask("&x=%ZZ") + ".then(s => s === 400)", "a broken query is refused");
   await pick("N-1"); await until(`${memo}.value === 'from template'`, "proposal from the database");
   await until(`!!${note}`, "the proposal is noted");
   // The same code with the boolean half of the key: false, true, false.

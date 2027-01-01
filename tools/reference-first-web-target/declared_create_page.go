@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -96,7 +97,8 @@ func withDeclaredCreatePage(
 			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
-		if r.URL.Query().Has("lookup") {
+		// URL.Query drops a broken pair, so a broken query would be read as the rest of it (#6070).
+		if _, err := url.ParseQuery(r.URL.RawQuery); err != nil || r.URL.Query().Has("lookup") {
 			reads.serve(w, r, principal, world, view, lookups)
 			return
 		}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"slices"
 
 	"tei/internal/applicationview"
@@ -129,7 +130,11 @@ func (reads referenceReads) serve(w http.ResponseWriter, r *http.Request, princi
 		http.Error(w, "access denied", http.StatusForbidden)
 		return
 	}
-	query := r.URL.Query()
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		http.Error(w, "the query cannot be read", http.StatusBadRequest)
+		return
+	}
 	i := slices.IndexFunc(lookups, func(l pageLookup) bool { return string(l.Pattern) == query.Get("lookup") })
 	if i < 0 || len(query["lookup"]) != 1 || len(query) != len(lookups[i].Keys)+1 {
 		http.Error(w, "unknown lookup", http.StatusBadRequest)
@@ -146,10 +151,9 @@ func (reads referenceReads) serve(w http.ResponseWriter, r *http.Request, princi
 	answer := lookupAnswer{State: "not-loaded", Items: []lookupFill{}}
 	_, outputs := referenceread.LookupOutputs(world, reads.application, view.Pattern)
 	read, err := reads.read(lookups[i].Pattern, key)
-	var violation driver.ContractQueryCardinalityError
+	// A broken cardinality promise, including no row where one is declared, is a
+	// failed read, as it is in tei view.
 	switch {
-	case errors.As(err, &violation) && violation.Rows == 0:
-		answer.State = "no-row"
 	case err == nil:
 		proposal, proposeErr := referenceread.Propose(read, view.Pattern, outputs[lookups[i].Pattern])
 		if proposeErr != nil {
