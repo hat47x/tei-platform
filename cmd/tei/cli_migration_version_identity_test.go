@@ -74,7 +74,15 @@ func TestMigrationVersionDeclaredByTwoDatabasesIsNotPicked(t *testing.T) {
 		{Database: "sales_core", ID: "20260826_001"}, {Database: "master_data", ID: "20260826_001"}, third,
 	}
 	message = noDeclaredMigrationMessage(loaded, "20260826_001")
-	if !strings.Contains(message, "name one: master_data/20260826_001 (no -version value names sales_core/20260826_001 alone") {
+	if !strings.Contains(message, "name one: master_data/20260826_001; no -version value names sales_core/20260826_001 alone") {
+		t.Fatal(message)
+	}
+	// When none of the matches can be named, nothing is offered.
+	fourth := third
+	fourth.ID = "master_data/20260826_001"
+	loaded.World.Migrations = append(loaded.World.Migrations, fourth)
+	message = noDeclaredMigrationMessage(loaded, "20260826_001")
+	if strings.Contains(message, "name one") || !strings.Contains(message, "no -version value names master_data/20260826_001, sales_core/20260826_001 alone") {
 		t.Fatal(message)
 	}
 }

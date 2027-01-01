@@ -23,11 +23,12 @@ func acceptedVersion(loaded workspace.Result, definition migration.Definition) (
 	return qualified, false
 }
 
-// declaredMigrationIDs lists these declarations by the values -version accepts,
-// and says which ones no value can name. A caller that mistyped `-version`
-// cannot recover from "declares no migration" alone: the ID is not derivable
-// from what it typed.
-func declaredMigrationIDs(loaded workspace.Result, declarations []migration.Definition) string {
+// declaredMigrationIDs returns these declarations' values -version accepts, and
+// a note naming the ones no value can. The note does not advise renaming: a
+// report run cannot tell whether a version is applied, and the history records
+// its ID. A caller that mistyped `-version` cannot recover from "declares no
+// migration" alone: the ID is not derivable from what it typed.
+func declaredMigrationIDs(loaded workspace.Result, declarations []migration.Definition) (string, string) {
 	var ids, unnamed []string
 	seen := map[string]bool{}
 	for _, definition := range declarations {
@@ -44,22 +45,28 @@ func declaredMigrationIDs(loaded workspace.Result, declarations []migration.Defi
 	}
 	sort.Strings(ids)
 	sort.Strings(unnamed)
-	list := strings.Join(ids, ", ")
+	note := ""
 	if len(unnamed) != 0 {
-		list += fmt.Sprintf(" (no -version value names %s alone; rename one of the declarations that share its spelling)", strings.Join(unnamed, ", "))
+		note = fmt.Sprintf("; no -version value names %s alone (do not rename a version that has been applied)", strings.Join(unnamed, ", "))
 	}
-	return list
+	return strings.Join(ids, ", "), note
 }
 
 // noDeclaredMigrationMessage names the migrations that would have worked.
 func noDeclaredMigrationMessage(loaded workspace.Result, version string) string {
+	message, label, declarations := "", "declared migrations", loaded.World.Migrations
 	if matches := declaredMigrations(loaded, version); len(matches) > 1 {
-		return fmt.Sprintf("-version %s names more than one declared migration; name one: %s", version, declaredMigrationIDs(loaded, matches))
-	}
-	if len(loaded.World.Migrations) == 0 {
+		message, label, declarations = fmt.Sprintf("-version %s names more than one declared migration", version), "name one", matches
+	} else if len(declarations) == 0 {
 		return fmt.Sprintf("the Workspace declares no migration %s; it declares no migration at all", version)
+	} else {
+		message = fmt.Sprintf("the Workspace declares no migration %s", version)
 	}
-	return fmt.Sprintf("the Workspace declares no migration %s; declared migrations: %s", version, declaredMigrationIDs(loaded, loaded.World.Migrations))
+	ids, note := declaredMigrationIDs(loaded, declarations)
+	if ids != "" {
+		message += "; " + label + ": " + ids
+	}
+	return message + note
 }
 
 // instanceAlternatives names the database instances of the migration's database,
