@@ -19561,7 +19561,8 @@ function createSourceSaveClient(callByName) {
     async plan(workspaceID, dataID, attributeID, snapshot, required) {
       const reply = await call(SOURCE_SAVE_CALLS.plan, workspaceID, dataID, attributeID, snapshot, required);
       const change = reply.value;
-      return !reply.ok || reply.failure === void 0 && change?.workspaceId === workspaceID && change.dataId === dataID && change.attributeId === attributeID && change.snapshotFingerprint === snapshot && change.required === required && reviewReadable(change) ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host reviewed another change than the one asked for" } };
+      if (!reply.ok) return { ok: false, failure: { ...reply.failure, effectUnknown: false, retryable: "not_retryable" } };
+      return reply.failure === void 0 && change?.workspaceId === workspaceID && change.dataId === dataID && change.attributeId === attributeID && change.snapshotFingerprint === snapshot && change.required === required && reviewReadable(change) ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host reviewed another change than the one asked for" } };
     },
     accept: (workspaceID, candidateFingerprint, reviewFingerprint, cell) => outcome(false, SOURCE_SAVE_CALLS.accept, cell, workspaceID, candidateFingerprint, reviewFingerprint),
     lookup: (workspaceID, candidateFingerprint, cell) => outcome(true, SOURCE_SAVE_CALLS.lookup, cell, workspaceID, candidateFingerprint)
