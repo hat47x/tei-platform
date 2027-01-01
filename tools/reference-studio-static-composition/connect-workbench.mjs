@@ -278,8 +278,8 @@ export const WORKBENCH_STALE_LOOKUP_MAIN_BLOB = 'd2e70cebca2e2ff1cd7e43f05ece2b2
 
 // #4583: the screen refuses a Review or a saved result about another cell than
 // the one asked for. main.ts and the save client differ.
-export const WORKBENCH_REPLY_CORRELATION_HEAD = '4eed90b5d0f60b0d0379a428f661aba585fc9642';
-export const WORKBENCH_REPLY_CORRELATION_MAIN_BLOB = '4c6a79a1048df9622acf44d161128023d6e87078';
+export const WORKBENCH_REPLY_CORRELATION_HEAD = '074dbeda4bb822f207df42629c5efafc8becd4d8';
+export const WORKBENCH_REPLY_CORRELATION_MAIN_BLOB = '5ac4572d846b822da28a71145c8139aaeb9e92bf';
 export const WORKBENCH_REPLY_CORRELATION_CLOSURE = Object.freeze({
   ...WORKBENCH_UNKNOWN_ANSWER_CLOSURE,
   'reference/tei-studio-workbench/source-save.ts': '4c32acc281173542beb72b5a3cabcda4bb1edf8a',

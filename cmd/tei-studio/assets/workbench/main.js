@@ -19689,7 +19689,8 @@ function showAccepted(result, reviewed) {
   const unrecorded = result.warnings?.includes("DECISION_RECORD_FAILED") ? "\u305F\u3060\u3057\u53D7\u7406\u306E\u8A18\u9332\u3092\u6B8B\u305B\u307E\u305B\u3093\u3067\u3057\u305F\u3002" : "";
   const moved = reviewed && (saved.sourcePath !== reviewed.sourcePath || saved.sourceFingerprint !== reviewed.afterFingerprint) ? "\u53D7\u7406\u306F\u8A18\u9332\u3055\u308C\u3066\u3044\u307E\u3059\u304C\u3001\u73FE\u5728\u306ESource\u306FReview\u3057\u305F\u7248\u3068\u7570\u306A\u308A\u307E\u3059\u3002" : "";
   showSaveStatus(
-    `\u4FDD\u5B58\u3057\u307E\u3057\u305F\uFF1A${saved.sourcePath}\uFF08${saved.attributeId} required=${saved.required}\uFF09\u3002\u518D\u8AAD\u8FBC\u3057\u305FSource\u306E\u6307\u7D0B ${saved.sourceFingerprint}\u3001Snapshot ${saved.snapshotFingerprint}\u3002${moved}${unrecorded}`,
+    // A lookup answers for the content, not for the Accept that was sent.
+    `${reviewed ? "\u3053\u306E\u5185\u5BB9\u306E\u53D7\u7406\u306F\u8A18\u9332\u3055\u308C\u3066\u3044\u307E\u3059\uFF08\u3069\u306E\u9069\u7528\u64CD\u4F5C\u306B\u3088\u308B\u304B\u306F\u533A\u5225\u3057\u307E\u305B\u3093\uFF09" : "\u4FDD\u5B58\u3057\u307E\u3057\u305F"}\uFF1A${saved.sourcePath}\uFF08${saved.attributeId} required=${saved.required}\uFF09\u3002\u518D\u8AAD\u8FBC\u3057\u305FSource\u306E\u6307\u7D0B ${saved.sourceFingerprint}\u3001Snapshot ${saved.snapshotFingerprint}\u3002${moved}${unrecorded}`,
     "saved"
   );
   const status = element("required-save-status");
