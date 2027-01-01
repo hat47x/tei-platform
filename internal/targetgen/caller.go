@@ -20,7 +20,7 @@ import (
 //
 // The generated program takes no opinion on whether a Rule should hold; it
 // prints the Rule's answer.
-func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader *Reader, detailBindings map[string]string, operations []Operation) ([]byte, error) {
+func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader *Reader, detailBindings map[string]string, operations []Operation, checksSettings bool) ([]byte, error) {
 	if len(out.Trace) == 0 {
 		return nil, fmt.Errorf("no traced Rule to call from the application")
 	}
@@ -68,12 +68,15 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader 
 		b.WriteString("\t\"net/http\"\n")
 		b.WriteString("\t\"net/url\"\n")
 		b.WriteString("\t\"os\"\n")
+		b.WriteString("\t\"os/signal\"\n")
 		b.WriteString("\t\"sort\"\n")
 		b.WriteString("\t\"strconv\"\n")
 		b.WriteString("\t\"strings\"\n")
+		b.WriteString("\t\"syscall\"\n")
 		b.WriteString("\t\"time\"\n")
 		b.WriteString(")\n\n")
 	} else {
+		b.WriteString("\t\"context\"\n")
 		b.WriteString("\t\"encoding/json\"\n")
 		b.WriteString("\t\"fmt\"\n")
 		b.WriteString("\t\"io\"\n")
@@ -81,7 +84,10 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader 
 		b.WriteString("\t\"net\"\n")
 		b.WriteString("\t\"net/http\"\n")
 		b.WriteString("\t\"os\"\n")
+		b.WriteString("\t\"os/signal\"\n")
 		b.WriteString("\t\"sort\"\n")
+		b.WriteString("\t\"syscall\"\n")
+		b.WriteString("\t\"time\"\n")
 		b.WriteString(")\n\n")
 	}
 	b.WriteString("// record is what the application knows about one row. An attribute the\n")
@@ -111,6 +117,12 @@ func readRecord(input io.Reader) (record, error) {
 	b.WriteString("\t// reads back the rules' answers, so a UI can talk to the generated\n")
 	b.WriteString("\t// application without rebuilding it.\n")
 	b.WriteString("\tif len(os.Args) == 2 && os.Args[1] == \"-serve\" {\n")
+	if checksSettings {
+		b.WriteString("\t\tif err := checkStartupSettings(); err != nil {\n")
+		b.WriteString("\t\t\tfmt.Fprintln(os.Stderr, err)\n")
+		b.WriteString("\t\t\tos.Exit(1)\n")
+		b.WriteString("\t\t}\n")
+	}
 	if readerHasInputInitials(reader) {
 		// A screen whose initial value is derived from deployment Settings
 		// reads them once before the listener exists. A missing or malformed
@@ -378,6 +390,10 @@ func readRecord(input io.Reader) (record, error) {
 // A record that is not a JSON object is a 400, and a rule that cannot be
 // evaluated is not reported as satisfied: the same evaluate the command line
 // uses answers here.
+//
+// An interrupt or SIGTERM stops new connections and lets the accepted requests
+// finish, so a save in progress still answers its caller. A second one ends the
+// program at once.
 func serve() {
 	addr := os.Getenv("TEI_TARGET_ADDR")
 	if addr == "" {
@@ -414,9 +430,26 @@ func serve() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	// shortcut: 10s is provisional, not measured; raise it once a save is seen to take longer.
+	const stopWait = 10 * time.Second
+	stop, release := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	server := &http.Server{Handler: mux}
+	drained := make(chan error, 1)
+	go func() {
+		<-stop.Done()
+		release()
+		limit, cancel := context.WithTimeout(context.Background(), stopWait)
+		defer cancel()
+		drained <- server.Shutdown(limit)
+	}()
 	fmt.Fprintln(os.Stderr, "serving on", listener.Addr().String())
-	if err := http.Serve(listener, mux); err != nil {
+	if err := server.Serve(listener); err != http.ErrServerClosed {
 		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	// Serve returns as soon as the stop begins; the requests are still running.
+	if err := <-drained; err != nil {
+		fmt.Fprintln(os.Stderr, "stopped with requests still running after", stopWait, "- their results are unknown:", err)
 		os.Exit(1)
 	}
 }

@@ -49,6 +49,7 @@ func TestFirstWebTargetApplicationBuildTagsSelectDisjointBusinessSources(t *test
 	common := []string{
 		"server.go", "scenario_contracts.go", "projection.go",
 		"shared_semantic_projection.go", "reference_contract_query_fixture.go",
+		"graceful_stop.go",
 	}
 	orderSources := []string{
 		"read_scenario.go", "command_scenario.go", "custom_ui.go",

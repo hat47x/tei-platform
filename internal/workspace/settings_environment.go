@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"tei/internal/core"
+	"tei/internal/semantic"
 	"tei/internal/settingsenv"
 	"tei/internal/syntax"
 )
@@ -20,6 +21,7 @@ import (
 // The projection carries no value. It is the design's structure, and the whole
 // point of an environment-owned sheet is that the value is not in the design.
 func (r Result) EnvironmentSheets() []settingsenv.Sheet {
+	types := semantic.TypeIndex(r.World.Semantics)
 	var sheets []settingsenv.Sheet
 	for _, sheet := range r.SettingsSheets {
 		if sheet.Owner != syntax.SettingOwnerEnvironment {
@@ -27,9 +29,11 @@ func (r Result) EnvironmentSheets() []settingsenv.Sheet {
 		}
 		projected := settingsenv.Sheet{Sheet: sheet.Sheet}
 		for _, setting := range sheet.Settings {
+			values, _ := semantic.EffectiveTypeValues(types, setting.TypeName)
 			projected.Settings = append(projected.Settings, settingsenv.Setting{
 				Name:     setting.Name,
-				Type:     setting.TypeName,
+				Type:     rootType(types, setting.TypeName),
+				Values:   values,
 				Required: setting.Required,
 				Secret:   setting.Secret,
 			})
@@ -37,6 +41,21 @@ func (r Result) EnvironmentSheets() []settingsenv.Sheet {
 		sheets = append(sheets, projected)
 	}
 	return sheets
+}
+
+// rootType follows an alias to the type it stands for. An unknown type, or a
+// cycle of aliases, answers the last type reached.
+func rootType(types map[core.CanonicalID]semantic.Type, id core.CanonicalID) core.CanonicalID {
+	seen := map[core.CanonicalID]bool{}
+	for !seen[id] {
+		seen[id] = true
+		typ, known := types[id]
+		if !known || typ.Kind != semantic.TypeAlias || typ.Underlying == "" {
+			break
+		}
+		id = typ.Underlying
+	}
+	return id
 }
 
 // DeclaredSettingNames returns every setting name any sheet declares, whatever

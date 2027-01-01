@@ -18,7 +18,7 @@ import (
 	"tei/internal/workspace"
 )
 
-// The development server starts from workspace.Load plus validation only. A
+// The development server starts from workspace.Load, validation and the settings check. A
 // workspace with a validation error is refused with its diagnostics, before the
 // listen address is bound.
 func TestCombinedWebTargetRefusesAnInvalidWorkspaceBeforeBinding(t *testing.T) {
@@ -54,6 +54,100 @@ func TestCombinedWebTargetRefusesAnInvalidWorkspaceBeforeBinding(t *testing.T) {
 	})
 	if err == nil || !strings.HasPrefix(err.Error(), "WORKSPACE_INVALID:") || !strings.Contains(err.Error(), "error\t") {
 		t.Fatalf("an invalid workspace was not refused with its diagnostics: %v", err)
+	}
+}
+
+// The normal Host reads the environment-owned settings before it binds. A value
+// the design cannot use stops the start; a usable one reaches the bind.
+func TestCombinedWebTargetChecksTheEnvironmentSettingsBeforeBinding(t *testing.T) {
+	held, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	const header = "# 設定\n\n" +
+		"<!-- tei: settings app.startup_check owner=environment refresh=restart -->\n" +
+		"| setting | type | required | initial | secret |\n| --- | --- | --- | --- | --- |\n"
+	for _, tc := range []struct {
+		name, rows string
+		env        map[string]string
+		want       string // empty means the start reaches the bind
+	}{
+		{"missing required", "| startup.limit | std.integer | yes | | no |\n", nil, "startup.limit"},
+		{"unreadable value", "| startup.limit | std.integer | yes | | no |\n", map[string]string{"STARTUP_LIMIT": "old-value"}, "std.integer"},
+		{"secret in the environment", "| startup.limit | std.text | no | | yes |\n", map[string]string{"STARTUP_LIMIT": "old-value"}, "startup.limit"},
+		{"two settings, one variable", "| startup.limit | std.text | yes | | no |\n| startup-limit | std.text | yes | | no |\n", map[string]string{"STARTUP_LIMIT": "old-value"}, "STARTUP_LIMIT"},
+		{"one name in two sheets", "| startup.limit | std.text | yes | | no |\n\n<!-- tei: settings app.other owner=environment refresh=restart -->\n" +
+			"| setting | type | required | initial |\n| --- | --- | --- | --- |\n| startup.limit | std.text | yes | |\n", map[string]string{"STARTUP_LIMIT": "old-value"}, "app.other"},
+		{"value outside the declared list", "| startup.limit | startup_check.startup_mode | yes | | no |\n", map[string]string{"STARTUP_LIMIT": "old-value"}, "startup.limit"},
+		{"value in the declared list", "| startup.limit | startup_check.startup_mode | yes | | no |\n", map[string]string{"STARTUP_LIMIT": "readonly"}, ""},
+		{"absent optional", "| startup.limit | std.integer | no | | no |\n", nil, ""},
+		{"readable value", "| startup.limit | std.integer | yes | | no |\n", map[string]string{"STARTUP_LIMIT": "20"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scratch := filepath.Join(t.TempDir(), "workspace")
+			copyWorkspaceForRuleChange(t, referenceWorkspacePath(t), scratch)
+			if err := os.WriteFile(filepath.Join(scratch, "semantic", "startup_check.tei.md"), []byte(header+tc.rows), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(scratch, "semantic", "startup_mode.tei"),
+				[]byte("namespace startup_check\ntype startup_mode from std.text values { \"normal\" \"readonly\" }\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for name, value := range tc.env {
+				t.Setenv(name, value)
+			}
+			err := runCombinedWebTarget(t.Context(), []string{
+				"-workspace", scratch, "-application", "order_entry",
+				"-baseline-id", "B", "-baseline-revision", testBaselineRevision,
+				"-target-revision", testTargetRevision, "-listen", held.Addr().String(),
+				"-legacy-users", legacyFixturePath(t, "users.json"),
+				"-legacy-authorization", legacyFixturePath(t, "authorization.json"),
+			})
+			if err == nil {
+				t.Fatal("the Web target served on a held address")
+			}
+			if tc.want == "" {
+				if !strings.HasPrefix(err.Error(), "WEB_TARGET_LISTEN_FAILED:") {
+					t.Fatalf("a usable configuration was refused: %v", err)
+				}
+				return
+			}
+			if !strings.HasPrefix(err.Error(), "WEB_SETTINGS_UNRESOLVED:") || !strings.Contains(err.Error(), tc.want) ||
+				strings.Contains(err.Error(), "old-value") {
+				t.Fatalf("error=%v, want a settings refusal naming %s and no value", err, tc.want)
+			}
+		})
+	}
+}
+
+// A startup file key this Host does not know may be a renamed or misspelled
+// setting, and a field stated twice is ambiguous. Both are refused rather than
+// ignored, without quoting a value.
+func TestDeclaredUpdateStartupConfigRefusesWhatItDoesNotKnow(t *testing.T) {
+	const known = `{"operationId":"o","actionId":"a","csrfKey":"k","links":{"x":"y"},` +
+		`"session":{"headerName":"h","providerId":"p","issuer":"i","clientId":"c","keyId":"k","publicKey":"pk"}`
+	path := filepath.Join(t.TempDir(), "update.json")
+	for _, tc := range []struct{ name, text, want string }{
+		{"known keys", known + "}", ""},
+		{"unknown key", known + `,"scopeOrder":"1"}`, "scopeOrder"},
+		{"second document", known + "} {}", "one JSON document"},
+		{"the same value twice", known + `,"operationId":"o"}`, "operationId"},
+		{"another value later", known + `,"operationId":"secret-value"}`, "operationId"},
+		{"another letter case", known + `,"OperationId":"secret-value"}`, "perationId"},
+		{"a folded letter", known + `,"\u017fession":{"issuer":"secret-value"}}`, "more than once"},
+		{"inside session", strings.Replace(known, `"issuer":"i"`, `"issuer":"i","issuer":"secret-value"`, 1) + "}", "issuer"},
+		{"inside session, another letter case", strings.Replace(known, `"issuer":"i"`, `"issuer":"i","Issuer":"secret-value"`, 1) + "}", "ssuer"},
+		{"links that differ in letter case", strings.Replace(known, `"x":"y"`, `"x":"y","X":"z"`, 1) + "}", ""},
+		{"a link stated twice", strings.Replace(known, `"x":"y"`, `"x":"y","x":"secret-value"`, 1) + "}", `"x"`},
+	} {
+		if err := os.WriteFile(path, []byte(tc.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := readDeclaredUpdateStartupConfig(path)
+		if (tc.want == "") != (err == nil) || (err != nil && (!strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "secret-value"))) {
+			t.Errorf("%s: error=%v, want %q", tc.name, err, tc.want)
+		}
 	}
 }
 
