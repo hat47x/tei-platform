@@ -1,0 +1,318 @@
+{
+  "schema": "tei.reference.epistemic-corpus/v0",
+  "assertions": [
+    {
+      "id": "observation-a",
+      "target": {
+        "kind": "observation",
+        "id": "sample-line.output"
+      },
+      "text": "Output is 100 units per hour.",
+      "meaningFingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "origin": "external",
+      "assertionMode": "observation",
+      "context": [
+        {
+          "dimension": "condition",
+          "value": "standard",
+          "provenance": "declared"
+        }
+      ],
+      "ingestedBy": "import",
+      "metadataState": "complete",
+      "evidence": [
+        {
+          "kind": "document",
+          "ref": "doc://report",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "kind": "document",
+          "ref": "doc://report-copy-1",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "kind": "document",
+          "ref": "doc://report-copy-2",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "reviewEvents": [
+        {
+          "sequence": 1,
+          "id": "review-observation-a",
+          "kind": "confirm",
+          "reviewer": "reviewer",
+          "method": "human-review",
+          "meaningFingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "occurredAt": "2026-12-01T00:00:00Z",
+          "statementKind": "observation",
+          "context": [
+            {
+              "dimension": "condition",
+              "value": "standard",
+              "provenance": "declared"
+            }
+          ],
+          "targetIdentity": {
+            "kind": "observation",
+            "id": "sample-line.output"
+          },
+          "evidence": [
+            {
+              "kind": "document",
+              "ref": "doc://report",
+              "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            {
+              "kind": "document",
+              "ref": "doc://report-copy-1",
+              "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            {
+              "kind": "document",
+              "ref": "doc://report-copy-2",
+              "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "observation-opposite",
+      "target": {
+        "kind": "observation",
+        "id": "sample-line.output"
+      },
+      "text": "Output is 60 units per hour.",
+      "meaningFingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "origin": "external",
+      "assertionMode": "observation",
+      "context": [
+        {
+          "dimension": "condition",
+          "value": "standard",
+          "provenance": "declared"
+        }
+      ],
+      "ingestedBy": "import",
+      "metadataState": "complete",
+      "evidence": [
+        {
+          "kind": "document",
+          "ref": "doc://other-measurement",
+          "fingerprint": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "reviewEvents": [
+        {
+          "sequence": 1,
+          "id": "review-observation-opposite",
+          "kind": "confirm",
+          "reviewer": "reviewer",
+          "method": "human-review",
+          "meaningFingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "occurredAt": "2026-12-01T00:00:00Z",
+          "statementKind": "observation",
+          "context": [
+            {
+              "dimension": "condition",
+              "value": "standard",
+              "provenance": "declared"
+            }
+          ],
+          "targetIdentity": {
+            "kind": "observation",
+            "id": "sample-line.output"
+          },
+          "evidence": [
+            {
+              "kind": "document",
+              "ref": "doc://other-measurement",
+              "fingerprint": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ]
+        }
+      ],
+      "conflictsWith": [
+        "observation-a"
+      ]
+    },
+    {
+      "id": "observation-other-condition",
+      "target": {
+        "kind": "observation",
+        "id": "sample-line.output"
+      },
+      "text": "Output is 40 units per hour at low temperature.",
+      "meaningFingerprint": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "origin": "external",
+      "assertionMode": "observation",
+      "context": [
+        {
+          "dimension": "condition",
+          "value": "low-temperature",
+          "provenance": "declared"
+        }
+      ],
+      "ingestedBy": "import",
+      "metadataState": "complete",
+      "evidence": [
+        {
+          "kind": "document",
+          "ref": "doc://low-temperature",
+          "fingerprint": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      ],
+      "reviewEvents": [
+        {
+          "sequence": 1,
+          "id": "review-observation-other-condition",
+          "kind": "confirm",
+          "reviewer": "reviewer",
+          "method": "human-review",
+          "meaningFingerprint": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "occurredAt": "2026-12-01T00:00:00Z",
+          "statementKind": "observation",
+          "context": [
+            {
+              "dimension": "condition",
+              "value": "low-temperature",
+              "provenance": "declared"
+            }
+          ],
+          "targetIdentity": {
+            "kind": "observation",
+            "id": "sample-line.output"
+          },
+          "evidence": [
+            {
+              "kind": "document",
+              "ref": "doc://low-temperature",
+              "fingerprint": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ground-old",
+      "target": {
+        "kind": "observation",
+        "id": "sample-line.buffer"
+      },
+      "text": "The buffer holds 500 units.",
+      "meaningFingerprint": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "origin": "external",
+      "assertionMode": "observation",
+      "context": [
+        {
+          "dimension": "condition",
+          "value": "standard",
+          "provenance": "declared"
+        }
+      ],
+      "ingestedBy": "import",
+      "metadataState": "complete",
+      "evidence": [
+        {
+          "kind": "document",
+          "ref": "doc://buffer-v1",
+          "fingerprint": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      ],
+      "reviewEvents": [
+        {
+          "sequence": 1,
+          "id": "review-ground-old",
+          "kind": "confirm",
+          "reviewer": "reviewer",
+          "method": "human-review",
+          "meaningFingerprint": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "occurredAt": "2026-12-01T00:00:00Z",
+          "statementKind": "observation",
+          "context": [
+            {
+              "dimension": "condition",
+              "value": "standard",
+              "provenance": "declared"
+            }
+          ],
+          "targetIdentity": {
+            "kind": "observation",
+            "id": "sample-line.buffer"
+          },
+          "evidence": [
+            {
+              "kind": "document",
+              "ref": "doc://buffer-v1",
+              "fingerprint": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ground-corrected",
+      "target": {
+        "kind": "observation",
+        "id": "sample-line.buffer"
+      },
+      "text": "The buffer holds 50 units.",
+      "meaningFingerprint": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "origin": "external",
+      "assertionMode": "observation",
+      "context": [
+        {
+          "dimension": "condition",
+          "value": "standard",
+          "provenance": "declared"
+        }
+      ],
+      "ingestedBy": "import",
+      "metadataState": "complete",
+      "evidence": [
+        {
+          "kind": "document",
+          "ref": "doc://buffer-v2",
+          "fingerprint": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        }
+      ],
+      "supersedes": [
+        "ground-old"
+      ]
+    },
+    {
+      "id": "claim-without-ground",
+      "target": {
+        "kind": "observation",
+        "id": "sample-line.stop"
+      },
+      "text": "The line never stops.",
+      "meaningFingerprint": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+      "origin": "external",
+      "assertionMode": "observation",
+      "context": [
+        {
+          "dimension": "condition",
+          "value": "standard",
+          "provenance": "declared"
+        }
+      ],
+      "ingestedBy": "import",
+      "metadataState": "complete"
+    }
+  ],
+  "dependencies": [
+    {
+      "assertionId": "observation-a",
+      "consumer": "claim:daily-plan",
+      "criticality": "high"
+    },
+    {
+      "assertionId": "ground-old",
+      "consumer": "claim:buffer-size",
+      "criticality": "critical"
+    }
+  ]
+}

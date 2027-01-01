@@ -16,6 +16,7 @@ ADR-0030 / ISSUE-000082の最初のTEI Referenceです。
 - [意味変更とreview binding](#意味変更とreview-binding)
 - [context generalizationをしない](#context-generalizationをしない)
 - [Supersession / Conflict](#supersession--conflict)
+- [原資料の写しと根拠の訂正](#原資料の写しと根拠の訂正)
 - [annotation対象の再特定](#annotation対象の再特定)
 - [Epistemic coverage](#epistemic-coverage)
 - [Consumer freshness requirement](#consumer-freshness-requirement)
@@ -163,6 +164,41 @@ supersessionは確認状態へ混ぜません。後続assertionの `supersedes` 
 Conflict relationも消しません。片側だけに `conflictsWith` が記録されていても、Projectionでは対称な関係として扱います。現在contextで両方が利用候補になる場合、AIが一方を選んで解消したことにはせず、双方を `review-required` として残します。
 
 supersessionは方向を持つため対称化しません。ただしcycleは時間的・論理的な置換関係として解釈できないため、corpus validationで拒否します。
+
+## 原資料の写しと根拠の訂正
+
+同じ原資料の写しがいくつあっても、独立した根拠が増えたとは扱いません（#5936）。今ある項目を、次のように使い分けます。
+
+| 登録したいもの | 登録のしかた | 評価の結果 |
+| --- | --- | --- |
+| 一つの原資料と、その写し | assertionを一つにし、写しはそのEvidenceとして並べる | Evidenceの件数は、確認状態も利用状態も変えない |
+| 条件が違う観測 | 別のassertionにし、条件を`context`へ書く | 今の条件に合わない観測は`CONTEXT_INCOMPATIBLE`で外れる |
+| 食い違う観測 | `conflictsWith`で結ぶ | 今の条件で両方が利用候補なら、双方が`review-required`になる。片方を自動で選ばない |
+| 根拠の訂正 | 新しいassertionから、`supersedes`で古い方を指す | 古い方は`blocked`になる。利用者以外が登録した訂正は、確認されるまで`premise`にならない |
+| 根拠を使う主張 | `dependencies`の`consumer`に主張、`assertionId`に根拠を書く | 使えない根拠を直接使う主張が`health.issues`に並ぶ |
+| 根拠も確認もない、利用者以外の主張 | Evidenceなしで登録する | `unreviewed`のままで、`premise`にならない |
+
+登録するときは、次の点に注意します。
+
+- 写しを別々のassertionにしません。相反や訂正は関係を書いた一件にしか効かず、残りの写しはそのまま使えるように見えます。`resolutionCoverage`の件数にも、写しが一件ずつ入ります。
+- 訂正後も別の観測と食い違うなら、新しいassertionにも`conflictsWith`を書きます。相反は引き継がれません。書かないと、相手側が`premise`へ戻ります。
+- 訂正後の根拠を確認したら、主張を見直してから`assertionId`を付け替えます。付け替えると、主張は`health.issues`から消えます。主張そのものを見直したかどうかは、記録に残りません。
+
+`fingerprint`は登録する側が入れる値で、このReferenceは資料の中身と照合しません。正しく計算した値が同じなら、同じ内容だと分かります。違っていても、独立した資料だとは言えません。書式を変えた写しも、値は違うからです。独立かどうかはここでは判定できないため、確かめるまでは「未確認」とします。
+
+次の三つは、確認状態にも利用状態にも表れません。
+
+- 確認済みのassertionのEvidenceを、その場で書き換えたこと。`maxAgeSeconds`を持つ利用側の`CHECK_BINDING_STALE`や、detail resolverの`drift`で気付ける場合もありますが、訂正は必ず新しいassertionとして登録します。
+- 主張の上に重ねた、別の主張への影響。並ぶのは根拠を直接使う主張だけで、間の主張は`premise`のまま残ります。その先は`dependencies`を人がたどります。
+- 人が確認したassertionに、Evidenceが一件もないこと。detail resolverで確かめます。Evidenceが空でも`metadataState`が`partial`なら、権限がなくて見えないだけの場合があります。
+
+合成例は次のコマンドで評価できます。上の表、相反の注意、三つの限界は、`grounds_test.go`が確かめます。
+
+```bash
+go run ./tools/reference-epistemic-knowledge \
+  -corpus tools/reference-epistemic-knowledge/testdata/grounds-fixture-v0.json \
+  -context tools/reference-epistemic-knowledge/testdata/grounds-context.json
+```
 
 ## annotation対象の再特定
 
