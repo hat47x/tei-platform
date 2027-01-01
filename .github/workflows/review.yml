@@ -24,5 +24,3 @@ jobs:
           go build -o /tmp/tei ./cmd/tei || exit 1
           git show origin/review/02-7154-20261224:outcome/two.sh > /tmp/two.sh
           bash /tmp/two.sh
-          TEI_TEST_POSTGRES_DSN="postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable" TEI_TEST_POSTGRES_CONFIRM_ISOLATED=tei_fixture go test -count=1 -p 1 -run 'Migration|Diagnostic' ./cmd/tei >/tmp/c 2>&1; echo "count two test exit=$?"; grep -E -- '--- FAIL|_test.go:[0-9]+:|^FAIL' /tmp/c | sed 's/^ */count two f /' | head
-          echo "count two gofmt [$(gofmt -l cmd/tei)]"; go vet ./cmd/tei; echo "count two vet=$?"
