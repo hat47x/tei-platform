@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync, mkdirSync, copyFileSync, statSync } from '
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { forbiddenDependency } from './audit-imports.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const providers = {
@@ -74,7 +75,7 @@ for (const dependency of codeMirrorDependencies) {
     throw new Error(`CODEMIRROR_IMPORT_NOT_BUNDLED: ${dependency}`);
   }
 }
-if (inputs.some(x => /(?:^|\/)(?:internal\/(?:operations|desktophost|servicehost)|workspace|acceptance|semantic-subject)(?:\/|$)/i.test(x))) {
+if (inputs.some(forbiddenDependency)) {
   throw new Error('TEI_SPECIFIC_IMPLEMENTATION_IMPORTED');
 }
 mkdirSync(dist, { recursive: true });

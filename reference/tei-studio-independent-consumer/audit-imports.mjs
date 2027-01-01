@@ -12,6 +12,10 @@ const forbidden = [
   // The Workbench owns what a Source or a Rule means; a shared part must not (#6687).
   /(?:^|\/)tei-studio-workbench(?:\/|$)/i,
 ];
+// The static graph and actual bundle provenance use one forbidden-path predicate.
+export function forbiddenDependency(path) {
+  return forbidden.some(re => re.test(path.replaceAll('\\', '/')));
+}
 const extensions = ['', '.mjs', '.js', '.ts', '.mts', '/index.mjs', '/index.js'];
 const kinds = { '.ts': ts.ScriptKind.TS, '.mts': ts.ScriptKind.TS, '.tsx': ts.ScriptKind.TSX };
 // A bare name is a dependency the consumer declares, or a Node builtin. Anything
@@ -46,7 +50,26 @@ function specifiersOf(source, path) {
 export function auditImportGraph(entryFiles, root) {
   const rootPath = realpathSync(root);
   const visited = new Set();
+  const configs = new Map();
   const errors = [];
+  const configFor = path => {
+    const file = ts.findConfigFile(dirname(path), candidate => {
+      const inside = relative(rootPath, candidate);
+      return !inside.startsWith('..') && !isAbsolute(inside) && existsSync(candidate);
+    });
+    if (!file) return {};
+    if (!configs.has(file)) {
+      const diagnostics = [];
+      const parsed = ts.getParsedCommandLineOfConfigFile(file, {}, {
+        ...ts.sys, onUnRecoverableConfigFileDiagnostic: diagnostic => diagnostics.push(diagnostic),
+      });
+      if (!parsed || diagnostics.length || parsed.errors.some(error => error.code !== 18003)) {
+        errors.push(`unreadable module resolution config: ${file}`);
+        configs.set(file, null);
+      } else configs.set(file, parsed.options);
+    }
+    return configs.get(file);
+  };
   const visit = path => {
     let physical;
     try { physical = realpathSync(path); }
@@ -67,13 +90,42 @@ export function auditImportGraph(entryFiles, root) {
     if (found.computed) errors.push(`computed dynamic import: ${physical}`);
     // The name written and the file it reaches are both held to the same list.
     const inRepository = relative(rootPath, physical).replaceAll('\\', '/');
-    if (forbidden.some(re => re.test(inRepository))) errors.push(`TEI-specific dependency: ${inRepository}`);
+    if (forbiddenDependency(inRepository)) errors.push(`TEI-specific dependency: ${inRepository}`);
     for (const specifier of found.specifiers) {
-      if (forbidden.some(re => re.test(specifier))) {
+      if (forbiddenDependency(specifier)) {
         errors.push(`TEI-specific dependency: ${physical} imports ${specifier}`);
       }
       if (!specifier.startsWith('.')) {
-        if (!isDeclared(specifier)) errors.push(`undeclared dependency: ${physical} imports ${specifier}`);
+        if (!isDeclared(specifier)) {
+          errors.push(`undeclared dependency: ${physical} imports ${specifier}`);
+          continue;
+        }
+        if (specifier.startsWith('node:')) continue;
+        // Even a declared package name can resolve to local Source through
+        // tsconfig paths/baseUrl. Resolve it using the same TypeScript library
+        // that enumerates type-only imports, and audit any local target.
+        const options = configFor(physical);
+        if (!options) continue; // configuration error already recorded
+        if (options.paths || options.baseUrl) {
+          const resolved = ts.resolveModuleName(specifier, physical, {
+            moduleResolution: ts.ModuleResolutionKind.Bundler, ...options,
+          }, ts.sys).resolvedModule;
+          if (resolved) {
+            let target;
+            try { target = realpathSync(resolved.resolvedFileName); }
+            catch { errors.push(`unresolved configured import: ${physical} imports ${specifier}`); continue; }
+            // A package under node_modules is the declared external boundary.
+            // A symlink to repository Source is not.
+            if (!target.replaceAll('\\', '/').split('/').includes('node_modules')) visit(target);
+            else if (forbiddenDependency(relative(rootPath, target))) errors.push(`TEI-specific dependency: ${physical} resolves ${specifier} to ${target}`);
+          } else if (options.paths && Object.keys(options.paths).some(pattern => {
+            // The resolver could not establish an applicable alias target.
+            const star = pattern.indexOf('*');
+            return star < 0 ? pattern === specifier : specifier.startsWith(pattern.slice(0, star)) && specifier.endsWith(pattern.slice(star + 1));
+          })) {
+            errors.push(`unresolved configured alias: ${physical} imports ${specifier}`);
+          }
+        }
         continue;
       }
       const base = resolve(dirname(physical), specifier);
