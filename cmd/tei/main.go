@@ -539,7 +539,7 @@ func main() {
 	providerName := fs.String("provider", "", "database provider")
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it; project-index: json or text; adoption-plan: json, or text for -aspect tables, relations and next-actions")
 	projectIndexTrace := fs.String("trace", "", "project-index: feature ID whose reading path is projected instead of the whole feature map")
-	migrationVersion := fs.String("version", "", "migration version/id; database/id when two databases declare the id")
+	migrationVersion := fs.String("version", "", "migration ID for migration commands, release version for release commands")
 	applicationID := fs.String("application", "", "application canonical ID")
 	// The per-operation contract needs one derived operation, not a whole surface:
 	// an empty operation ID would print a contract that reads like "nothing is

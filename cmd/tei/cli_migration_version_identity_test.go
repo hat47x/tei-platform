@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/database/migration"
 	"tei/internal/workspace"
 )
 
@@ -64,5 +65,16 @@ func TestMigrationVersionDeclaredByTwoDatabasesIsNotPicked(t *testing.T) {
 		if _, ok := declaredMigration(loaded, name); !ok {
 			t.Fatalf("offered name %q does not work: %s", name, message)
 		}
+	}
+	// Two databases share an ID and a third declaration spells one of their
+	// qualified names: that one cannot be named, and is not offered as if it could.
+	third := loaded.World.Migrations[0]
+	third.Database, third.ID = "other", "sales_core/20260826_001"
+	loaded.World.Migrations = []migration.Definition{
+		{Database: "sales_core", ID: "20260826_001"}, {Database: "master_data", ID: "20260826_001"}, third,
+	}
+	message = noDeclaredMigrationMessage(loaded, "20260826_001")
+	if !strings.Contains(message, "name one: master_data/20260826_001 (no -version value names sales_core/20260826_001 alone") {
+		t.Fatal(message)
 	}
 }
