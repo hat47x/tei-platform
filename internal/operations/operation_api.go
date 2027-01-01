@@ -317,7 +317,7 @@ func apiForContract(world ir.World, applicationID core.CanonicalID, contract Ope
 		Info: APIInfo{
 			Title:       apiTitle(contract),
 			Version:     OperationAPISchemaVersion,
-			Description: "Derived from one TEI operation contract. The request and response schemas are derived; the HTTP route is not.",
+			Description: "Derived from one TEI operation contract. The request and response schemas are derived; an HTTP route appears only when the command declares one.",
 			XTeiSource: APISourceShape{
 				ContractSchemaVersion: contract.SchemaVersion,
 				SurfaceRule:           operationSurfaceRuleID + "/" + operationSurfaceRuleVersion,
@@ -344,7 +344,7 @@ func apiForContract(world ir.World, applicationID core.CanonicalID, contract Ope
 		},
 		XTeiTransport: APITransport{
 			Binding:  OperationAPITransportBindingNotDerived,
-			Reason:   "the contract declares no route, verb, media type or security scheme, so none is derived; a path invented from the operation kind would be read as a deployed endpoint",
+			Reason:   "no single route is declared for this operation, so no route, verb, media type or security scheme is derived; a path invented from the operation kind would be read as a deployed endpoint",
 			Security: OperationAPITransportBindingNotDerived,
 		},
 		AuthorityLimits: OperationAPIAuthorityLimits(),
@@ -1222,7 +1222,7 @@ func BuildApplicationAPI(world ir.World, applicationID core.CanonicalID) (Applic
 		Info: APIInfo{
 			Title:       "operations of " + string(applicationID),
 			Version:     ApplicationAPISchemaVersion,
-			Description: "Derived from the operation surface and one contract per operation. The request and response schemas are derived; the HTTP route is not.",
+			Description: "Derived from the operation surface and one contract per operation. The request and response schemas are derived; an HTTP route appears only for an operation whose command declares one.",
 			XTeiSource: APISourceShape{
 				ContractSchemaVersion: OperationContractSchemaVersion,
 				SurfaceRule:           operationSurfaceRuleID + "/" + operationSurfaceRuleVersion,
