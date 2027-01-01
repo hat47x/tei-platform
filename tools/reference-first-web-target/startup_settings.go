@@ -1,10 +1,9 @@
-//go:build (tei_order_only && !tei_repair_only) || (tei_repair_only && !tei_order_only)
-
 package main
 
 import (
+	"fmt"
 	"os"
-	"strings"
+	"slices"
 
 	"tei/internal/settingsenv"
 	"tei/internal/settingstartup"
@@ -62,6 +61,23 @@ func resolveStartupSettings(in settingstartup.Input, source settingsenv.Source, 
 	return startupSettings{Startup: result}, nil
 }
 
+// resolveProcessSettings runs the check against this process's environment. It
+// is what a Host calls before it binds. Two settings that share one variable
+// are refused: the deployment could not give them different values.
+func resolveProcessSettings(in settingstartup.Input) (startupSettings, error) {
+	readers := map[string]string{}
+	for _, sheet := range in.EnvironmentSheets {
+		for _, setting := range sheet.Settings {
+			variable, reader := envVariableFor(setting.Name), fmt.Sprintf("%s (sheet %s)", setting.Name, sheet.Sheet)
+			if prior, taken := readers[variable]; taken {
+				return startupSettings{}, fmt.Errorf("settings %s and %s are both read from the environment variable %s; rename one", prior, reader, variable)
+			}
+			readers[variable] = reader
+		}
+	}
+	return resolveStartupSettings(in, startupEnvironmentSource(in), settingsenv.SecretDelivery(""))
+}
+
 // checkEnvironmentTypes reads every resolved environment value as its declared
 // type. It returns the first refusal in declaration order; a refusal names the
 // setting and the type and never quotes the value, so a secret's value cannot
@@ -72,14 +88,13 @@ func checkEnvironmentTypes(resolved settingsenv.Result) error {
 			if refusal := settingtype.Check(string(setting.Type), setting.Name, setting.Value); refusal != nil {
 				return refusal
 			}
+			if len(setting.Values) > 0 && !slices.Contains(setting.Values, setting.Value) {
+				return fmt.Errorf("setting %s states a value its declared type does not list", setting.Name)
+			}
 		}
 	}
 	return nil
 }
-
-// strings is imported for the reader's own shape checks; keep the dependency
-// explicit so a later reader that drops it is caught by the compiler.
-var _ = strings.TrimSpace
 
 // environmentSourceFromProcess reads the deployment's values from the process
 // environment by setting name.
@@ -114,9 +129,8 @@ func envVariableFor(name string) string {
 			out = append(out, c)
 		default:
 			// A dot, a dash and an underscore all map to one underscore, so
-			// `db.url` and `db-url` reach the same variable. The design should
-			// not declare both, and the duplicate check in the parser refuses
-			// it if it does.
+			// `db.url` and `db-url` reach the same variable.
+			// resolveProcessSettings refuses a design that declares both.
 			out = append(out, '_')
 		}
 	}

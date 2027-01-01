@@ -1,5 +1,3 @@
-//go:build (tei_order_only && !tei_repair_only) || (tei_repair_only && !tei_order_only)
-
 package main
 
 import (

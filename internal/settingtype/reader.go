@@ -29,6 +29,7 @@ package settingtype
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"strconv"
@@ -51,7 +52,7 @@ type TypeRefusal struct {
 
 // Error renders the refusal.
 func (r *TypeRefusal) Error() string {
-	return fmt.Sprintf("%s: setting %s declares %s: %s", r.Rule, r.Setting, r.Type, r.Detail)
+	return fmt.Sprintf("%s: setting %s is read as %s: %s", r.Rule, r.Setting, r.Type, r.Detail)
 }
 
 // Reader is the type dictionary the caller supplies. The generated application
@@ -71,7 +72,7 @@ func Check(typeName string, setting string, text string) *TypeRefusal {
 		}
 		return nil
 	case "std.decimal":
-		if _, _, err := big.ParseFloat(strings.TrimSpace(text), 10, 53, big.ToNearestEven); err != nil {
+		if !finiteDecimal(strings.TrimSpace(text)) {
 			return refuse(setting, typeName, "a decimal is digits with an optional sign and fraction")
 		}
 		return nil
@@ -120,16 +121,16 @@ func Check(typeName string, setting string, text string) *TypeRefusal {
 		if len(parts) != 2 {
 			return refuse(setting, typeName, "a money value is an amount and a currency code separated by one space")
 		}
-		if _, _, err := big.ParseFloat(parts[0], 10, 53, big.ToNearestEven); err != nil {
+		if !finiteDecimal(parts[0]) {
 			return refuse(setting, typeName, "a money amount is digits with an optional sign and fraction")
 		}
-		if len(parts[1]) != 3 {
-			return refuse(setting, typeName, "a currency code is three letters")
+		if len(parts[1]) != 3 || strings.Trim(parts[1], "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" {
+			return refuse(setting, typeName, "a currency code is three capital letters")
 		}
 		return nil
 	case "std.json":
-		if !balancedJSON(text) {
-			return refuse(setting, typeName, "a json value is a balanced object or array or a scalar literal")
+		if !json.Valid([]byte(text)) {
+			return refuse(setting, typeName, "a json value is exactly one JSON document")
 		}
 		return nil
 	case "std.binary":
@@ -178,35 +179,9 @@ func parseBase64(text string) ([]byte, error) {
 	return base64Std.DecodeString(text)
 }
 
-// balancedJSON reports whether text is a plausible JSON scalar or container.
-// It checks bracket balance and string quoting, which is enough to refuse
-// obviously broken JSON at startup; full parsing belongs to the reader of the
-// value, not to the startup check.
-func balancedJSON(text string) bool {
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
-		return false
-	}
-	depth := 0
-	inString := false
-	escaped := false
-	for _, r := range trimmed {
-		switch {
-		case escaped:
-			escaped = false
-		case inString && r == '\\':
-			escaped = true
-		case r == '"':
-			inString = !inString
-		case inString:
-		case r == '{' || r == '[':
-			depth++
-		case r == '}' || r == ']':
-			depth--
-			if depth < 0 {
-				return false
-			}
-		}
-	}
-	return depth == 0 && !inString
+// finiteDecimal reports whether text is a decimal number. ParseFloat also reads
+// "Inf" and a binary exponent such as "1p5".
+func finiteDecimal(text string) bool {
+	number, _, err := big.ParseFloat(text, 10, 53, big.ToNearestEven)
+	return err == nil && !number.IsInf() && !strings.ContainsAny(text, "pP")
 }
