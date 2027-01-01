@@ -11,6 +11,7 @@ on:
     paths:
       - '.github/workflows/tei-plugin-signature-real-pg-ci.yml'
       - 'cmd/tei/**'
+      - 'internal/referenceread/**'
       - 'internal/plugin/**'
       - 'internal/environment/**'
       - 'internal/workspace/**'

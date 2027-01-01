@@ -14,6 +14,7 @@ on:
       - go.sum
       - internal/**
       - cmd/tei/**
+      - internal/referenceread/**
       - tools/reference-go-build-from-plan/**
       - tools/reference-build-plan-authoring/**
       - plan/design/SELF_BUILD_REENTRY_CONTRACT_SB0C_2026-11.md
@@ -33,6 +34,7 @@ on:
       - go.sum
       - internal/**
       - cmd/tei/**
+      - internal/referenceread/**
       - tools/reference-go-build-from-plan/**
       - tools/reference-build-plan-authoring/**
       - plan/design/SELF_BUILD_REENTRY_CONTRACT_SB0C_2026-11.md

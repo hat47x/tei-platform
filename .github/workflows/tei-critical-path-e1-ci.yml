@@ -14,6 +14,7 @@ on:
       - 'reference/studio-authoring/**'
       - 'reference/workspace/**'
       - 'cmd/tei/**'
+      - 'internal/referenceread/**'
   push:
     branches: [main]
     paths:
@@ -25,6 +26,7 @@ on:
       - 'reference/studio-authoring/**'
       - 'reference/workspace/**'
       - 'cmd/tei/**'
+      - 'internal/referenceread/**'
 
 permissions:
   contents: read

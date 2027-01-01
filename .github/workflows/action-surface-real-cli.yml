@@ -9,6 +9,7 @@ on:
       - '.github/workflows/action-surface-real-cli.yml'
       - 'reference/standard-crud/**'
       - 'cmd/tei/**'
+      - 'internal/referenceread/**'
       - 'internal/operations/**'
       - 'internal/driver/**'
   workflow_dispatch:
