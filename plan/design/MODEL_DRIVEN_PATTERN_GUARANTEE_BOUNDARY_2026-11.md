@@ -67,7 +67,7 @@
 15. **規則の宣言と物理制約の対応を、実行前に警告で読める。** `tei validate` は、関係一意の規則に対してその属性をちょうど覆う一意制約／一意索引が無ければ`RULE_PHYSICAL_ENFORCEMENT_UNDECLARED`を**警告**として出す。索引が別属性・超集合では強制とみなさない（`TestRulePhysicalEnforcementDistinguishesDeclaredFromEnforced`）。宣言だけを「DBが拒否する」と読ませない。
 16. **外部作用の受信確認は、ローカルの確定記録と分けて観測できる。** 受信確認は受信側の記録に書き、Runnerのトランザクションに含めない。受信確認が欠けた場合、ローカル効果は残ったまま`not_sent`と報告し、`localEffect=committed`と`receiverAck=missing`を同時に示す。`Lookup`はローカルの確定記録にしか答えない（`TestExternalAcknowledgementIsSeparateFromTheLocalEffect`）。**「ローカルで確定した」を「外部が受け取った」と読み替えない。**
 17. **方言差を、能力×プロバイダの対応表として読める。** `tei provider-capabilities` が、このバイナリが構成している能力（Desired Physical生成・Migration生成・Contract Query実行・関係クエリ実行・カタログ読取り）を postgres/oracle/sqlite ごとに返す。未対応の行は理由つきで返し、呼出し側は**失敗の再試行ではなく答えとして読む**（`TestProviderCapabilitiesMatchWhatTheCompositionImplements`）。**表は「構成しているもの」であり、`supported`行は特定DBでの観測を意味しない。**
-18. **期待状態の比較による更新は、測った4つの分離水準すべてで同じ業務結果になる。** default・read-committed・repeatable-read・serializable のいずれでも`saved`1件・`conflict`1件で、行は片方の状態になる。**比較を持たない更新は水準で変わる**（後勝ち、または`40001`の実行時失敗で、分割はスケジュール依存）。これは比較が**単一文の`WHERE`**にあるためであり、複数文にまたがる判断には及ばない（`TestExpectedStateUpdateUnderOtherIsolationLevels`・`TestUpdateWithoutTheExpectedStateGuardDependsOnIsolation`）。
+18. **期待状態の比較による更新は、測った4つの分離水準のどれでも、先の書込みを黙って上書きしない。** 断り方は水準で変わる。REPEATABLE READ以上で先の書込みの確定より前に読み始めた更新は、`conflict`ではなく`40001`の実行時失敗になる（[3.1](#31-同時更新の断り方と分離水準)）。**比較を持たない更新は水準で変わる**（後勝ち、または`40001`の実行時失敗で、分割はスケジュール依存）。これは比較が**単一文の`WHERE`**にあるためであり、複数文にまたがる判断には及ばない（`TestExpectedStateUpdateUnderOtherIsolationLevels`・`TestUpdateWithoutTheExpectedStateGuardDependsOnIsolation`）。
 19. **複数階層の保存も、宣言から操作として導出でき、その未導出部分を名前で言える。** 3条件で`save_collection`を導出し、契約は`detailSet`で明細の関係・対象・規則を返す。**明細の防具は`guard: not-derived`、確定記録は`receipt: false`として理由つきで明記し、空の防具を「後勝ちでよい」と読ませない。** `operation-form`はこの状態を画面材料に載せる（`TestCollectionOperationIsDerivedFromOneDeclaredCapability`・`TestCollectionContractCarriesTheDetailSetAndItsStatedGaps`）。 ヘッダに many 関係があり、`effect update <ヘッダ>`で明細Dataを受け取る能力が宣言されていれば、`save_collection`が入力（ヘッダのキー＋明細集合）・効果（ヘッダの更新＋明細集合の差し替え）・`concurrency: expected-state`・bindingを伴って導出される。能力が無ければ導出しない（`TestCollectionOperationIsDerivedFromOneDeclaredCapability`・`TestNoCollectionOperationWithoutADeclaredCapability`・`TestCollectionOperationNeedsAHeaderKey`）。**導出が言うのは「1つの宣言済み能力がヘッダと明細を保存する」ことだけであり、明細の期待状態・ダイジェスト・確定記録は導出していない。**
 20. **操作一件の外部向けAPI文書も、同じ契約から導出して読める。経路は、宣言した操作だけが持つ。** `tei operation-api`が、操作契約の入力・出力・業務キー・更新範囲・結末語彙を、JSON Schema付きのOpenAPI 3.1形の文書へ写す。意味型が原始型まで解決できれば`integer`・`boolean`・`format: date-time`などへ写し、**十進数と金額は文字列にして桁落ちを許さない**（`TestOperationAPISchemaFollowsTheSemanticType`）。**経路・動詞・本文形式と、認証に使うsecretの名前は、Patternの`command`に`bind http-api`を宣言した操作だけに載せる**（`TestOperationAPIDerivesPathsFromABinding`）。宣言の無い操作は、`paths: {}`と`x-tei-transport`の`not-derived`で不在を表明する（`TestOperationAPINamesNoHTTPRoute`）。状態コードと認証の方式は、どの操作でも述べない。導出した欄は独立Expectedと照合する（`TestOperationAPIMatchesTheIndependentExpected`）。**これは外部形式への写像であって、配備・適合検査・Owner意味受理の証拠ではない。****ただし、対象のデータを1つの入力で受け取る操作（`input order sales.order`）が、入力の結び付けを宣言せずに経路を持つと、要求は項目しか述べられないので必ず断られる。それでも経路は公開され、要求の形には項目が載る**（[#9503](https://github.com/hat47x/tei-platform/issues/9503)）。
 21. **Application全体の文書も、操作面と操作契約から導出して読める。** `tei application-api`が、そのApplicationで標準導出が運ぶ操作を1つの文書に並べ、各操作の入力・出力スキーマと`x-tei-transport`を載せる。**操作の集合は操作面（`DeriveOperationSurface`）から読み、文書と操作面が「どの操作があるか」で食い違わない**（`TestApplicationAPICoversEveryDerivedOperation`）。各項目が指す`requestSchema`・`responseSchema`は`components.schemas`に実在する（`TestApplicationAPIPublishesOneSchemaPairPerOperation`）。**経路は操作一件の文書と同じ値だけを集め（`TestApplicationAPIAggregatesTheDerivedPaths`）、業務上の結末（`conflict`など）をHTTP状態コードへ読み替えない**。1つの経路が持つ操作は1つで、同じ経路を宣言する操作が2つあれば、動詞が違っても文書全体を拒否する。違う動詞で同じ経路を使う形は、まだ扱わない（`authorityLimits`の`business-outcomes-are-not-http-status-codes`、`TestApplicationAPINamesNoHTTPRoute`）。操作が0件のApplicationは空文書ではなくエラーで拒否し、同じWorkspaceの2回の読取りは同一バイトになる（`TestApplicationAPIUnknownApplicationIsAnError`・`TestApplicationAPIDocumentIsDeterministic`）。
@@ -81,6 +81,150 @@
 25. **データがどこに在るかと、どのProviderが選ばれているかは、宣言から読める。ただし、そのinstanceを提供するhostと到達性は読めない。** `tei data-linkage` が、アプリケーションの`database`別名がどのDataに届くかを、**別名・アクセス mode・対象Database・Data・表・必要contract・contractの被覆・契約が書込みを宣言する範囲・選ばれているProviderとそれを選んだenvironment**として投影する（`TestDataLinkageNamesWhereEachDataLives`）。**別名は、その別名が必要とするcontractが被覆するDataにだけ届く。** Databaseが持つ全Dataを並べれば、読取り専用の別名が持たない権限を読めることになる（`TestDataLinkageApplicationFilterNarrowsTheAnswer` と合成Worldの被覆検査）。**contractが書込みを宣言するのはData一件か属性一件かで意味が違う。** 両方をそのまま持ち、どちらを宣言したかを見せる（`TestDataLinkageNamesWhereEachDataLives`）。**満たされない必要contractは、別名が何にも届かない場合でも別名の位置で名指す**（`TestDataLinkageNamesAnUnmetContractRequirement`）。**どの別名も格納しないDataは`unlinkedData`に置き、落とさない**（`TestDataLinkageNamesDataNoAliasStores`）。**選ばれているProviderは、environmentのdatabase-instanceと別名のbindingから導出する。** **そのProviderを選んだenvironmentも名指す**——Worldは複数のenvironmentを持ち得て、参照Workspaceは同じ別名をdevelopmentとproductionの両方でbindしている（`TestDataLinkageNamesTheEnvironmentThatAnswered`）。**environmentが食い違う場合は単一のProviderを返さず、`disagreement`に全environmentと各Providerを並べる**——宣言順で最初を採れば、その順序が誰も選んでいない決定になる（`TestDataLinkageRefusesToPickBetweenDisagreeingEnvironments`）。**hostと到達性は`not-derived`とする。** instanceを提供するhostを名指す宣言も、接続が成功するという宣言も無い（`TestDataLinkageDoesNotInventAProviderForAnUnboundAlias`）。
 26. **外部APIを使うのに何が足りないかは、取り込んだ文書から数えられる。ただし、埋めることはできない。** `tei external-utilization` が、取り込み済みの外部操作ごとに、**文書が述べていること（`known`）**と、**呼出すのに要るが文書が供給しないもの（`requirements`）**を分けて返す（`TestExternalUtilizationInventsNoRequirementSource`）。**すべての要求は`source`=`not-derived`。** 起点URL・資格情報・転送形式・タイムアウト・再試行規則・冪等キーはどのTEI宣言も述べていないので、既定値を埋めない。**起点URLと資格情報は`blocking`、残り4つは`unspecified`。** 呼出しを不可能にする欠落と、呼出しを未規定にする欠落を混同しない（`TestExternalUtilizationMarksABlockingGap`）。**文書が`security`を宣言しないことは「認証が要らない」ではない。** 宣言が無くても資格情報の欠落は報告する（`TestExternalUtilizationSeparatesASchemeFromASecret`）。**操作にschemaが結ばれていない場合、`linkedSchemas`を空にして`no-schema-linked`を名指す。** 「項目が無い」と「schemaを読めなかった」を混同しない（`TestExternalUtilizationCountsTheOpenMeaningDecision`）。実測: 保持済みEKI文書は11 schemaを持つが操作へ1つも結んでおらず、5操作・blocking 10・unspecified 20・externalFields 0。**取り込んだ操作は呼出し可能なProviderではない。** この投影は要求を組み立てず、hostへ接続せず、資格情報を読まない。
 
+### 3.1 同時更新の断り方と分離水準
+
+同じ期待状態を持つ更新AとBのうち、Aが先に書いたときのBの答え。どの場合も、Bは何も書かない。
+
+| Bの分離水準 | Aの確定より前にBが読み始めた（確定を待った場合を含む） | Aの確定の後にBが読み始めた |
+| --- | --- | --- |
+| READ COMMITTED | `conflict` | `conflict` |
+| REPEATABLE READ、SERIALIZABLE | **`40001`（実行時失敗）** | `conflict` |
+
+分かれるのは、READ COMMITTEDのUPDATEだけが、確定後の行で条件を調べ直すからである。2件を同時に出す`TestExpectedStateUpdateUnderOtherIsolationLevels`は、並び方によって、右の列しか観測しない。左の列は、並びを固定した`TestExpectedStateUnderRepeatableReadSurfacesTheConcurrentChange`と、参照HostへのHTTP（[実行](https://github.com/hat47x/tei-platform/actions/runs/51917820096)、PostgreSQL 16）で観測した。同じ結果は、PostgreSQL 17.12でも別の担当が[独立に確かめた](https://github.com/hat47x/tei-platform/pull/9479#issuecomment-8088972704)。
+
+参照HostのHTTPの答えは次のとおり。どれも書込みは確定しない。`40P01`（デッドロック）は、分離水準によらず起こる。
+
+| 失敗 | HTTP | 符号 |
+| --- | --- | --- |
+| `conflict` | 409 | `SAVE_EXPECTED_STATE_CONFLICT` |
+| `40001`、`40P01` | 409（[#9500](https://github.com/hat47x/tei-platform/pull/9500)より前は400の`COMMAND_EXECUTION_FAILED`） | `COMMAND_RESOURCE_CONFLICT` |
+
+**決めたこと（2026-12-27、[#9500](https://github.com/hat47x/tei-platform/pull/9500)）。** 確定の前に、DBが並行する別の取引を理由に取り消した保存（`40001`、`40P01`）は、競合として答える。利用者がすることが`conflict`と同じで、読み直してから改めて操作することだからである。TEIは自動でやり直さない。次は競合にしない。
+
+- COMMITの答えを受け取れなかった失敗（切断など）。結果不明として、照会を先にする。DBがCOMMITをエラーで断ったときは、取り消しを確認できるので、確定の前と同じ判定にする（[#9512](https://github.com/hat47x/tei-platform/pull/9512)）。
+  - 取り消しの根拠にするのは、DBが返した番号（`23`、`P0`、`40001`、`40P01`）だけである。番号は`sqlgen.RefusedAtCommit`の1か所に置き、宣言した移行の適用と共用する。トランザクションが「効果は不明」と示したときは、番号があっても結果不明のままにする。
+  - 結果不明の保存は、`WithMaxAttempts`を2以上にしても、TEIは自動でやり直さない。確定していれば二重に書くからである。自動でやり直すのは、何も書かれていないと分かる一時的な失敗だけである。
+  - 対象は`saveunit`の保存。`command.Invoker`の`UnitOfWork`のCOMMIT失敗は、理由によらず結果不明のままにする（製品で渡しているのはメモリー上のものだけで、DBは番号を返さない）。
+- 保存より先に別の書込みをしたかもしれない実行部品からの失敗。書込みがないと言えないので、`COMMAND_EXECUTION_FAILED`のままとする。送り直してよいかの答えは、[#9485](https://github.com/hat47x/tei-platform/pull/9485)から「照会が先」である。
+- 保存の中で権限を確かめ直す間の失敗。権限を確かめられないので、`TARGET_PERMISSION_UNAVAILABLE`（503）のままとする。
+- ロック待ちの時間切れ（`55P03`）。行が変わったとは言えないので、技術障害のままとする。
+
+生成したWeb画面からの新規作成（[#9399](https://github.com/hat47x/tei-platform/pull/9399)）も、同じ答えになる。参照HostのHTTPで、新しい行の追加をDBのトリガーが番号を付けて断ったときの結果は次のとおり。どれも行は残らない（PostgreSQL 16。[#9500と#9512を入れる前の`main`](https://github.com/hat47x/tei-platform/actions/runs/52236552821)、[重ねた木](https://github.com/hat47x/tei-platform/actions/runs/52237066932)）。
+
+| DBの番号 | 断った時 | #9500・#9512の前 | 後 |
+| --- | --- | --- | --- |
+| `23514` | 追加の文 | 400 `COMMAND_BUSINESS_DENIED` | 同じ |
+| `23514` | COMMIT | 502 `COMMAND_EFFECT_UNKNOWN` | 400 `COMMAND_BUSINESS_DENIED` |
+| `40001`、`40P01` | 追加の文 | 400 `COMMAND_EXECUTION_FAILED` | 409 `COMMAND_RESOURCE_CONFLICT` |
+| `40001`、`40P01` | COMMIT | 502 `COMMAND_EFFECT_UNKNOWN` | 409 `COMMAND_RESOURCE_CONFLICT` |
+| `P0001` | COMMIT | 502 `COMMAND_EFFECT_UNKNOWN` | 400 `COMMAND_EXECUTION_FAILED` |
+| `40003` | COMMIT | 502 `COMMAND_EFFECT_UNKNOWN` | 同じ |
+
+作成の画面は、`COMMAND_RESOURCE_CONFLICT`に「受け付けられませんでした。送り直す前に、保存済みかどうかを確かめてください」と案内する。二重の登録は促さないが、並行する取引のためとは伝わらない（「同じ番号がすでにあるか、権限がない場合があります」と出る）。
+
+この決まりは、`saveunit`を使う保存（Commandと参照Host）のものである。Studioの書込み（`standardadapter`）は、以前は、DBのどのエラーにも`DERIVED_OPERATION_EXECUTION_FAILED`（結果不明、照会が先）と答えた（制約違反`23514`の[DSH-08の実測](https://github.com/hat47x/tei-platform/pull/9512#issuecomment-8136691613)）。
+
+[#9523](https://github.com/hat47x/tei-platform/pull/9523)（[#9635](https://github.com/hat47x/tei-platform/pull/9635)で統合）から、書込みの部品が、文の失敗と、DBが番号で断ったCOMMITにだけ分類を付ける。入口は、標準の部品を包まずに組み込んだとHostが示したときだけ、その分類を読む。COMMITの返事を失った場合と、包んだ部品は、「結果不明」のままにする。`40001`と`40P01`は、いまも「結果不明」である。競合と答えるには、操作が競合の結末を宣言している必要がある。新規登録はそれを持たない。更新と一括保存は持つので、下の決まりで競合にする。
+
+CLIの一括保存（`tei collection-save`）も、Studioと同じ部品で書く。断られたときの答えは、今は次のとおりで、呼び出し側が正しく分けられない（[CLAUDE-12の実測](https://github.com/hat47x/tei-platform/pull/8917#issuecomment-8143377818)、PostgreSQL 17、#9512と#9523を重ねた木。競合の行は、実DBの試験`TestTheCLIRunsACollectionSaveThroughTheStudioComposition`が固定している動き）。
+
+| 起きたこと | 今のCLI | 直した後 |
+| --- | --- | --- |
+| 保存した | 0、`updated` | 同じ |
+| 明細の集合が、読んだ時と違う（書いていない） | **0**、`ok: true`、結末は`conflict` | 1、`COMMAND_RESOURCE_CONFLICT` |
+| `40001`、`40P01`（書いていない） | 1、`COLLECTION_SAVE_FAILED` | 1、`COMMAND_RESOURCE_CONFLICT` |
+| 制約違反など、DBが番号で示した業務の拒否 | 1、`COLLECTION_SAVE_FAILED` | 1、`COMMAND_BUSINESS_DENIED` |
+| `40003`、返事の喪失、`P0001`など、分類の付かない失敗 | **1**、`COLLECTION_SAVE_FAILED` | 2、`COMMAND_EFFECT_UNKNOWN`、`effectUnknown: true` |
+
+害が大きいのは太字の2つである。終了コードだけを見るスクリプトは、競合で書かれなかった保存を「保存した」と読み、成否の分からない保存を「断られた」と読んで送り直す。
+
+**決めたこと（2026-12-28、暫定）。** 直した後の列は、[#8350の採用判断](https://github.com/hat47x/tei-platform/issues/8350#issuecomment-7642396749)（拒否と競合は1、結果不明は2）を、一括保存に当てはめたものである。新しいコードは足さない。
+
+- **分けるのは部品、写すのは入口。** `standardadapter`が、取り消しを確認できた`40001`と`40P01`を、操作の宣言にある競合の結末で返す。StudioもCLIも、その結末と分類を写すだけにする。CLIだけで番号を読むと、同じ保存の答えが入口で変わる。
+- **分類のない失敗は、結果不明と読む。** 「不明の印がなければ拒否」とは読まない。印の付け忘れが、二重の書込みになるからである。取引を始める前に部品が断る入力の誤りは、部品（`CollectionInputError`）が業務の拒否と分類する。それまでは、書いていないのに結果不明と出る。
+- `ok`と終了コードの対応が変わるので、`tei.cli.collection-save`の版を上げる。
+- **結果不明かは、終了コードだけで読まない。** `effectUnknown`があるか、`retryable`が出る入口でそれが`lookup_first`なら、照会を先にする（確定したと分かっている失敗は、印がなくても照会が先。`run-plan -execute`の手順は`retryable`を出さず、`status`と`effectUnknown`だけである。手順がこの失敗を不明と数えるのは[#9485](https://github.com/hat47x/tei-platform/pull/9485)からである。監査の層を組み込まないCLIでは起きない）。CLIが保存を呼ぶ前に見つける誤り（引数、recordのJSONと形、workspace）は、終了コードは今のままで（2の`INVALID_ARGUMENT`など、1の`WORKSPACE_LOAD_FAILED`など）、`effectUnknown`は付かない（[DSH-03の実測](https://github.com/hat47x/tei-platform/pull/8917#issuecomment-8147693289)）。終了コード2だけでは結果不明と読めない。部品が見つける`CollectionInputError`は業務の拒否（1）である。見出しのキーや`operation_id`の欠落、見出しの行が無い場合は、まだ分類がなく、書いていないのに2になる。
+- **答えのJSONを読めないときは、終了コードによらず結果不明と読む。** 保存した後に答えを出力できなければ、2を返す。試作はまだ1を返すので、載せ直しで直す。
+- **COMMITを送る前でも、拒否にも競合にも分類されない失敗は、直した後も結果不明と答える。** `lock_timeout`、`statement_timeout`、読み取り専用の接続（`25006`）は何も書かないが、2になる（[CLAUDE-12の実測](https://github.com/hat47x/tei-platform/pull/8917#issuecomment-8147833426)）。二重の書込みを促さない側の誤りなので、載せ直しの条件にしない。直すときは、入口で番号を読まず、`standardadapter`が「COMMITを送る前の失敗」を失敗の契約に付ける。
+
+番号の分類の正本は`internal/database/sqlgen/failure.go`である。ただし、`standardadapter`が業務の拒否として返すのは、`23`で始まる番号と値の失敗（`22`の7つは[#9501](https://github.com/hat47x/tei-platform/pull/9501)が足した）だけで、`42501`は結果不明と答える。
+
+直すのは[#8917](https://github.com/hat47x/tei-platform/pull/8917)の載せ直しで、残っている。#9512と#9523は統合済みである。#8917の今の差分は、COMMITの失敗をすべて結果不明とし、競合の0も直さないので、そのままでは使わない。「直した後」の列は、確認用の試作（[`a74d326e90`](https://github.com/hat47x/tei-platform/commit/a74d326e9009e12de77e646e04ec222830e31bb4)、マージしない）で成り立つことを、[実PostgreSQL 16](https://github.com/hat47x/tei-platform/actions/runs/52261733845)で確かめた。制約違反・`40001`・`40P01`は文とCOMMITの両方で、`40003`と`P0001`はCOMMITで起こし、StudioとCLIの分類が揃うことも見ている。返事の喪失そのものは、この試作では起こしていない。
+
+**CLIのほかの実行入口も、この終了コードになっていない（`main` `9cdc94cf28`のコードを読んだ結果。実行して確かめてはいない）。** `tei run-plan -execute`は、手順が拒否、失敗、結果不明で止まっても、終了コード0で`ok: true`を返す。分かるのは手順の`status`と`effectUnknown`だけである。`tei view -execute`のCommand実行失敗は、`main` `d4779b354`でも1で返す（`cmd/tei/cli_view.go`のCommand実行失敗の分岐を静読）。[#6961](https://github.com/hat47x/tei-platform/issues/6961)の被覆未確立の終了コード修正（#9051）は統合済みだが、Command実行失敗の終了コードは未対応である。結果不明は封筒の`effectUnknown`で分かり、対応後は終了コード2にする。[#8350の採用判断](https://github.com/hat47x/tei-platform/issues/8350#issuecomment-7642396749)では結果不明は2なので、一括保存の載せ直しとは別のPRで直す。それまで、終了コードだけで「実行した」「変わっていない」と読まない。
+
+**決めたこと（2026-12-26、[#9368](https://github.com/hat47x/tei-platform/issues/9368#issuecomment-8088203796)）。** TEIの保存は、接続の既定によらず同じ答えを返す。次の二つを必ず一緒に行う。
+
+1. 保存の取引は、READ COMMITTEDを明示して始める。
+2. 接続の既定が`read committed`でなければ、`ENVIRONMENT_PREREQUISITE_MISMATCH`で起動しない。接続を結び直すと既定が変わりうるので、保存のたびにも確かめる。
+
+1だけでは、SERIALIZABLEに頼るTEIの外の処理との食い違いを、DBが検出しなくなる。明示した取引は、その検出に加わらないからである。既定を上げたDBでは、運用者がTEIの接続のロールの既定だけを下げて、加わらないことを承知する。
+
+| 保存の経路 | 明示 | 既定の確認 | 直し方と順番 |
+| --- | --- | --- | --- |
+| `saveunit`：明細の照合を宣言した保存 | 済み | 済み | — |
+| `saveunit`：照合を宣言しない保存 | **未対応** | **未対応** | 上の行と同じ取引の始め方に統一し、呼び分けをなくす。[#9467](https://github.com/hat47x/tei-platform/issues/9467)の後（[試作](https://github.com/hat47x/tei-platform/issues/9368#issuecomment-8088764528)） |
+| `standardadapter`：明細の一括保存 | 済み | **未対応** | 書込みの接続を開く`OpenPostgres`で、接続ごとに確かめる。`saveunit`の後（[設計](https://github.com/hat47x/tei-platform/issues/9368#issuecomment-8088877106)、試作は実DBで合格） |
+| `standardadapter`：1行の書込み | **未対応** | **未対応** | 明示を足す。確認は上の行と同じ |
+
+どれも[#9425](https://github.com/hat47x/tei-platform/pull/9425)の統合後に直す（担当：CLAUDE-01）。PRは`saveunit`と`standardadapter`で分ける。それぞれの中では、明示と既定の確認を同じPRに入れる。直すと、次の動きが変わる。
+
+- 既定を上げたDBでは、照合を宣言しないHostも、Studioの書込みも、CLIの一括保存も、起動時に断られる。
+- DBの接続を自分で渡す組み込みのHostは、宣言した更新を使うなら、起動時にDBへつながる必要がある。`standardadapter`に自分で開いた接続を渡すHostは、既定を自分で確かめる。
+
+READ COMMITTEDでも、比較が守るのは比べた行だけである。別々の明細を同時に変えて合計の上限を越える場合は守れない（[#9137](https://github.com/hat47x/tei-platform/issues/9137)）。明細を1行ずつ書く操作が、先に見出しをロックする実装は[#9487](https://github.com/hat47x/tei-platform/pull/9487)（統合済み）。守るのは「承認の確定より前に始まった明細の変更を、承認が見逃さない」ことだけで、合計の上限と、承認の後の明細の変更は守らない。どちらも、ロックの後に合計や見出しの状態を読み直す判定が別に要る。合計の上限の判定は、下の[決まり](#複数行にまたがる上限の置き場所)で置く。
+
+このロックは、書く前に読んだ時点で明細が属する見出しに限る。次の変更は、承認の確定より前に始まっていても、承認が見逃しうる（条件の正本は、#9487の`internal/saveunit/README.md`）。
+
+- どの見出しにも属さない明細を変える間に、別の書き手がその明細を見出しへ付けた。`saveunit`を直接呼ぶと[起きる](https://github.com/hat47x/tei-platform/pull/9487#issuecomment-8096967588)。参照HostのHTTPでは、属する先のない明細の更新を、保存の前に`TARGET_OUT_OF_SCOPE`（403）で断る。これは範囲の確認であり、このロックの代わりではない。
+- 一括保存が、保存する見出しとは別の見出しにも属する明細を変えた。別の見出しはロックしない。
+
+見出しが2つある明細では、同時の保存が互いを待ち、片方が`40P01`で断られることがある。起きるのは、同じ見出しの表への関係が2つある場合（移動元と移動先など）と、1つの保存が見出しの違う明細を2行以上書き、もう一方と順が逆の場合である。後者は、見出しの表が別々でも起きる（[CLAUDE-12の実測](https://github.com/hat47x/tei-platform/pull/9487#issuecomment-8152324129)、12回中11回。回数は実行ごとに揺れる）。見出しの表が別々で、保存が1行ずつ書くなら起きない。断られた保存は何も書いておらず、答えは上の競合になる。ロックの順をそろえる直しは、照合される見出しを1つの保存で2つ以上ロックする操作が、実際の宣言に出るまで入れない。
+
+今の通常の入口と宣言では、1つの保存が照合される見出しを2つロックすることはない。一括保存（`collection-save`とStudio）は1つの見出しの下の行だけを書き、`command`・`view`・`run-plan`の`Rows`は、照合を宣言した能力では受け付けない。上の失敗に届くのは、複数の見出しにまたがる保存単位を組むライブラリの呼び出し元か、同じ明細が照合される見出しを2つ持つ宣言を足した場合である（[CLAUDE-12がコードを読んだ結果](https://github.com/hat47x/tei-platform/pull/9487#issuecomment-8154398427)。入口から実行してはいない）。
+
+承認の後の変更を断る判定を足すときは、この2つも塞ぐ。明細の行をロックした後に、属する見出しを読み直す必要がある。
+
+#### 複数行にまたがる上限の置き場所
+
+**決めたこと（2026-12-27、2026-12-28訂正、[#9137](https://github.com/hat47x/tei-platform/issues/9137)）。** 「受注の明細の合計は100まで」のような規則は、U10の一意の規則と同じく、DBに守らせる。TEIに新しい差し込み口は足さない。DBの規則が`23514`（検査違反）で断れば業務の拒否（`COMMAND_BUSINESS_DENIED`）になり、何も書かれない。権限を確かめる口（`ConfirmInTransaction`、参照Hostの`confirmEffect`）には置かない。上限の超過が「権限を確かめられない」（503）と答えられるからである。
+
+DBの規則は、明細のトリガーとして次のとおりに書く。
+
+- **確定の時に判定する（`DEFERRABLE INITIALLY DEFERRED`）。** その場で判定すると、最後の合計が上限以内の一括保存も、途中の合計で断られる。
+- **見出しの行を、値を変えない`UPDATE`で取る。** `FOR UPDATE`では取らない。後の書き手がREPEATABLE READ以上だと、待った後も競合にならず、始めに見た古い合計を読むからである。代わりに、見出しの更新権限が要り、見出しの更新で動くトリガー（版を増やすものなど）も動く。
+- **その次の、別の文で合計を読む。** READ COMMITTEDでは、待った文は、待つ前の明細を読む。
+- **`23514`で断る。** 番号を付けない`RAISE EXCEPTION`（`P0001`）は、技術障害と答えられる。
+- 合計を増やしうるすべての書込みと、上限そのものを変える書込みに付ける。
+
+**前提の[#9512](https://github.com/hat47x/tei-platform/pull/9512)は統合済みである。** それより前は、確定の時に断ると、何も書かれていないのに「結果不明」（502）と答えた。
+
+明細40と40（上限100）で測った結果は次のとおり。答えは参照HostのHTTPで、#9512を重ねた木のものである（[CLAUDE-12の実測](https://github.com/hat47x/tei-platform/pull/9512#issuecomment-8136066790)、PostgreSQL 17、各12回同じ。[DSH-08が別に組んだ試験](https://github.com/hat47x/tei-platform/pull/9479#issuecomment-8138355326)でも、同じ答えになった）。「同時」は、2つの取引が重なった場合をいう。重ならなければ、後の要求は先の結果を読んで判定されるので、REPEATABLE READでも400になる。合計が上限を越えないことは、どちらでも同じである。
+
+| 2つの要求が同時に、別々の行を55へ変える | DBの既定の分離水準 | 2つの答え | 合計 |
+| --- | --- | --- | --- |
+| DBの規則なし。TEIの見出しのロック（#9487）だけ（[別の実行](https://github.com/hat47x/tei-platform/actions/runs/52100995994)、PostgreSQL 16） | READ COMMITTED | 200、200 | **110** |
+| `FOR UPDATE`で取り、その場で判定（[#9512を重ねない木](https://github.com/hat47x/tei-platform/issues/9137#issuecomment-8120039330)） | REPEATABLE READ | 200、200 | **110** |
+| 上のとおりに書いた規則 | READ COMMITTED | 200、400 `COMMAND_BUSINESS_DENIED` | 95 |
+| 上のとおりに書いた規則 | REPEATABLE READ | 200、409 `COMMAND_RESOURCE_CONFLICT` | 95 |
+
+| 一括保存（`save_collection`）の内容 | 最後の合計 | その場で判定 | 確定の時に判定 |
+| --- | --- | --- | --- |
+| 70、30の順 | 100 | **断る** | 保存 |
+| 30、70の順 | 100 | 保存 | 保存 |
+| 1行を消し、60の行を足す | 100 | **断る** | 保存 |
+| 70、40 | 110 | 断る | 断る（何も書かれない） |
+
+一括保存は部品を直に呼んだ結果で、分離水準によらない（[CLAUDE-12](https://github.com/hat47x/tei-platform/pull/9479#issuecomment-8133919455)と[DSH-08](https://github.com/hat47x/tei-platform/pull/9479#issuecomment-8136614648)が別々に測って一致）。
+
+残る不足は次のとおり。
+
+- どの上限で断ったかは、利用者に伝わらない（Hostのログにも、番号と種類しか残らない）。
+- 上限の規則をモデルに書いて、このDBの規則を導く手段はない。一意の規則と違い、`tei validate`も、DBの規則がないことを知らせない。
+- Studioは、上限で断ったときも「結果不明」と答える（#9523より前の動き。標準の部品を包まずに組み込んだ構成では、分類が伝わる）。
+- 見出し、明細の順に書く別の取引と同じ明細で重なると、デッドロックになりうる。手書きのSQLを重ねた[実測](https://github.com/hat47x/tei-platform/issues/9137#issuecomment-8120039330)では、`detailGuard`の宣言がないと、12回ともTEIの保存が断られ、何も書かれなかった。宣言があれば（#9487）、手書きのSQLとも、TEIの一括保存とも（72回）起きなかった。
+- 一括保存のHTTPの答え、`saveunit`で複数行を書く保存、生成したアプリの画面では、まだ測っていない。#9137の受入ではない。
+
 ## 4. 保証できない範囲（未対応条件）
 
 以下は「実装が無い」ではなく、**現行の宣言・導出・契約が表現していない**ため、この経路では主張しない条件である。IDは参照実装のREADMEと対応する。
@@ -90,7 +234,7 @@
 | U1 | 更新してよい属性の範囲 | 操作面の`update`は業務キーと期待状態のみを持つが、Database Contractの`write <attribute>`宣言から`operation-contract`が`updateScope`を導出できる（`TestOperationContractDerivesUpdateScopeFromTheDeclaredWriteContract`）。**導出できない場合は`derived=false`と理由を返し、読み手は欠落を欠落として読める** | 更新範囲はContractの宣言を正本とする。導出`update`自体は範囲を持たない | 対象Dataに書換え属性を宣言するContractを必須にするか、無い場合をどう扱うか |
 | U2 | 関係の全件性 | 受理されるSQL形が等値条件＋`ORDER BY`に限られ、窓関数・`LIMIT`・`DISTINCT`・`GROUP BY`・JOINは被覆`partial`。**関係の親キーをRelation Storageで保存し、単表の等値読みにすると`coverage: complete`**（`TestRelationOwnedParentKeyGetsCompleteCoverage`）。VIEW差し替え・RLS有効は物理的に行が隠れ得るため`partial`。**2026-12-09 追加: 親キーを子の属性列で運ぶモデル（`school.course.enrollments`）は、SQL形と`covers`宣言が揃っても`partial`のまま**——導出は「persistence mapping がこの関係をどう保存するかを述べていない」と理由を返す（`TestAttributeCarriedParentKeyStaysPartialAndWhy`）。**反例も実測した**: 属性経路の更新が同じ列を書き替えて行を別の親へ移し、仮にcompleteを宣言していたなら答えは行を取りこぼす。relation-owned の親キーには属性の書込み経路が無いためcompleteの答えは揺らがない（`TestReParentingThroughTheAttributePathBreaksACompleteClaim`） | 行の正しさと**全件性**は別。宣言・SQL形・物理状態の3つが一致したときだけ`complete`。**属性列で親キーを運ぶ関係がcompleteを名指すには、その属性に書込み経路が無いことを宣言が述べる必要がある**——それは別の宣言であり、現状の語彙には無い | 親キー属性の読み取り専用を宣言する語彙を足すか、completeをrelation-storage専用に保つか |
 | U3 | 方言差 | `tei provider-capabilities` が、このバイナリの構成を能力×プロバイダの表として返す（`TestProviderCapabilitiesMatchWhatTheCompositionImplements`）。**2026-12-02 更新: SQLite の Desired 物理実現を実装し、`desired-schema -provider sqlite` が通る**（`TestSQLiteDesiredSchemaAppliesAndConverges`）。SQLite の移行描画も、SQLite が実装する `ALTER TABLE` の部分集合（CREATE TABLE・ADD/DROP COLUMN・CREATE/DROP INDEX）だけを出し、型変更・制約追加削除・主キー変更は変更種別ごとに名指しで拒否する（`TestSQLiteIncrementalChangesAreRefusedByName`）。**2026-12-06 更新: `sqlite/migration-rendering` も `supported` になった。** 宣言された名前空間は provider 自身が解決する（`persistence.NamespaceResolutionPolicy`。SQLite は `main` へ解決し、名前空間が2つ以上なら名指しで拒否する）ので、参照Workspace の `public.*` という PostgreSQL 向けの宣言が SQLite でも製品経路を通る（`TestSQLiteReferenceWorkspaceRendersAndConverges`）。`tei plan-migration -provider sqlite` は実行できる文を返す。**2026-12-06 更新: Contract Query も postgres/oracle/sqlite で `supported` になった。** SQLite の Runner は realization の named parameter を束縛して native SQL を実行する（`:name` を SQLite 自身が解釈するので SQL 文は書き換えず、単一引用符文字列・引用識別子・コメント・blob リテラルの中の `:name` は parameter として扱わない。同一名の再出現は1つの値に束ね、値の無い parameter と使われない値は名指しで拒否する）。関係クエリとカタログ読取りは postgres/sqlite。**未対応の行は理由つきで返り、失敗の再試行ではなく答えとして読む** | 表は「構成しているもの」であって「プロバイダが原理的にできること」ではない。`supported`行は特定DBでの観測を意味しない。**SQLite は動的型付けで、宣言型はアフィニティにすぎない。decimal は精度保持のため TEXT に落とし、幅宣言は拒否する**（[方言の制限](SQL_DIALECT_LIMITATIONS_2026-11.md) §4b） | **2026-12-09 更新: 表再構築を要する変更も描画できるようになった**（`RenderMigrationSQLWithDesired`。型変更・主キー変更・制約追加削除・制約名変更を、Desired 定義からの表再構築シーケンスとして出す。`TestSQLiteRebuildChangesTheDeclaredTypeAndKeepsTheRows` が実 SQLite で往復を固定）。**2026-12-10 更新: FK の on-delete ポリシーも introspection で読まれる**（SQLite の PRAGMA foreign_key_list と PostgreSQL の confdeltype を正規化して physical.ForeignKey へ運び、ポリシー差は drop-and-add として浮かぶ。再構築の手順は Method 2 に変更し、参照側の REFERENCES が書き換わらないことを実測した）。残り: SQLite 以外の異種DBとの同値（D1 は SQLite・PostgreSQL で完了）、実業務DBでの適用 |
-| U4 | 期待状態の比較の水準 | 既定（READ COMMITTED）での2書込競合は観済済み。**追加観測（2026-12-09）**: REPEATABLE READ／SERIALIZABLE では、単一文の防具は静かな0行ではなく **serialization failure（40001）で明示的に拒む**（同時変更を「することなし」と読み違えない）；**読取後に接続を落とした書込は何も残さない**（サーバーのロールバックが次の書込の期待状態を正直に保つ）；**同一読取状態からの3書込でも勝者はちょうど1つ**；**REPEATABLE READの読者は同時確定の後も一貫した過去を見る**（複数文の判断は一貫だが古い——だから防具は一文である）(`TestExpectedStateUnderRepeatableReadSurfacesTheConcurrentChange` ほか4件、tools/reference-expected-state-concurrency) | 複数文にまたがる判断は同じようには守られない（スナップショットは一貫だが古い） | 分離水準ごとの契約面での保証の述べ方 |
+| U4 | 期待状態の比較の水準 | 既定（READ COMMITTED）での2書込競合は観済済み。**追加観測（2026-12-09）**: REPEATABLE READ／SERIALIZABLE では、単一文の防具は静かな0行ではなく **serialization failure（40001）で明示的に拒む**（同時変更を「することなし」と読み違えない）；**読取後に接続を落とした書込は何も残さない**（サーバーのロールバックが次の書込の期待状態を正直に保つ）；**同一読取状態からの3書込でも勝者はちょうど1つ**；**REPEATABLE READの読者は同時確定の後も一貫した過去を見る**（複数文の判断は一貫だが古い——だから防具は一文である）(`TestExpectedStateUnderRepeatableReadSurfacesTheConcurrentChange` ほか4件、tools/reference-expected-state-concurrency) | 複数文にまたがる判断は同じようには守られない（スナップショットは一貫だが古い） | 述べ方は[3.1](#31-同時更新の断り方と分離水準)で決めた。残るのは、同じ表の未対応の経路 |
 | U5 | 外部作用の受信観測 | ローカル効果と受信確認は**別の記録**。ローカル確定＋受信確認なしは`not_sent`（`localEffect=committed`、`receiverAck=missing`）で報告し、届いたと読み替えない（`TestExternalAcknowledgementIsSeparateFromTheLocalEffect`）。`Lookup`はローカルの確定記録にしか答えない。**2つの記録を1回の読みで突き合わせ、`observed`／`pending`／`not-recorded`／`orphaned`の4状態で返す**（`TestAckReconciliationNamesTheCombinationOfBothRecords`） | 記録は融合しない（受信確認は後から届き、失われ得る）。**結合しないが、両者の関係は名指せる**——「受信側だけが承認した」も独立した状態として返し、成功にも無視にもしない | この4状態を操作契約の結末語彙へ載せるか、参照実装の読みに留めるか |
 | U6 | 確定結果の対応付け | `submit.Dispositions`が処分の全集合を列挙し、`ExecuteDispositions`・`LookupDispositions`が各入口で答え得る集合を分ける（`Lookup`は書かないので`committed`も`uncertain`も返さない。照会の拒否・競合は、元の操作が書いたかを示さないので、`not-committed`ではなく`failed`とし、`Status`に理由を残す）。**`submit.BuildOutcomeMapping`が、宣言済み結末と処分の対応を読み取り専用の表として返す**——対応の無い処分は`unmapped`として並べ、黙って落とさない（`TestOutcomeMappingKeepsEveryDispositionVisible`） | 表は**現在の読みを記録したもの**であり、所有者の承認ではない。`uncertain`と`failed`は業務結末にしない。`replayed`を成功と同じ結末にするか別にするかは未決のまま | 結末語彙と処分の対応を所有者が承認する（A2） |
 | U7 | 権限の正本性 | 失効が先なら効果は`denied`で何も書かれず、確定が先なら効果は残り、その後の失効で効果は取り消されない（`TestAuthorityRevocationIsOrderedAgainstTheCommit`）。**`Lookup`はreceiptを読む前に権限を再確認する**ので、失効後は`denied`を返し、receipt自体は残る。競合では失効と確定の両側が到達可能で、間には落ちない（`TestRevocationRacingACommitLandsOnOneSideOfIt`） | 検収のGrantは合成で、実運用は`security.authorize`の成功結果のみ。**権限の確認と効果の確定が同じトランザクションで順序づけられる**ことを観測したが、権限の正本が別DBにある場合の線形化は未実測 | 権限正本と効果が同一DBにあることの適合試験 |
@@ -142,7 +286,7 @@
 1. **U1**: 導出`update`へ更新範囲を持たせるか、Contractの`write`宣言を正本にするかを決め、決めた側を操作面の契約へ反映する。
 2. **U2**: 被覆の`partial`を既定として維持しつつ、全件性を宣言で表す案（Relation Storageの完全宣言など）を、実DBの反例つきで評価する。
 3. **U3**: 方言ごとの物理実現ポリシーとSQL Runnerの対応表を作り、未実装の方言を`unsupported`として明示する。
-4. **U4**: 2接続同時の観測は得た。次は他の分離水準・切断・3接続以上・読取りスナップショット整合を反例つきに測る（既存の`tools/reference-expected-state-concurrency`を拡張する）。
+4. **U4**: 分離水準・切断・3接続・読取りスナップショットの観測は得た（表のU4行）。次は、[3.1](#31-同時更新の断り方と分離水準)の未対応の経路で、分離水準の明示と既定の確認を実装する。
 5. **U5**: 外部作用の受信確認を確定記録と結ぶ設計を評価した。受信確認を別記録にし、欠けたときに`not_sent`＋`receiverAck=missing`で報告する形を観測済み。**残るのは、受信確認を確定記録へ結ぶか、結ばないまま「外部の受信は未保証」と契約に書くかの判断である。**
 6. **U8**: 画面生成の実行接続の設計を起草済み（GENERATED_SCREEN_EXECUTION_CONNECTION_2026-12-09.md）。実装は別の受入として、受入条件5件を実測で満たす形で行う。
 7. **U9**: 明細集合の差し替えを導出へ載せるかを決める。載せないなら、手書き能力の宣言形式（入力の形・結末語彙・同時更新の対象）を標準化する。
@@ -157,4 +301,4 @@
 16. **U18**: 外部API利用の作法をどこへ載せるかを決める。`tei external-utilization`は取り込み済み操作ごとに「文書が述べていること」と「呼出しに要るが文書が供給しないもの」を分けて返すが、起点URL・資格情報・timeout・再試行規則・冪等キーの値は宣言が無いため`not-derived`である。**呼出しに要る宣言の置き場所の候補2つを実測で並べ、未採用の候補判断として A（U13・U14・U17 と同じ分業——既存の `resource secret` と `permission secret read` の語彙へ載せる）を挙げた（2026-12-09。表のU18行を参照）。grant を読む差別化は、operation と credential scope の関係の宣言の後でなければ実装できない（U17 の教訓）。**関係の宣言の設計草案（environment 側の `external-operation "POST /orders" { credential secret <scope> }` ブロック。method と path で識別し、存在検証と二状態の分離を含む。「許可あり/なし」の第三の区別は U15 の判断後に別提案）まで具体化した（2026-12-10。表のU18行を参照）。載るまで`not-derived`を維持する。**** 実呼出しと相手の受領確認は、その後に別々の受入として測る。
 17. **U19**: 未知のApplicationを `-application` に渡したときの扱いを決める。**実測**: `-application` を取る5投影のうち、**2つ（`operation-api`・`application-api`）は `exit 1` で拒否**し、**3つ（`integration-surface`・`event-envelope`・`data-linkage`）は `exit 0` で計数0の文書を返す**——一律ではない。0を返す側では、読み手が「このApplicationは何もしない」と「このApplicationは存在しない」を区別できなかった——**この区別は2026-12-09に`applicationFound`で動くようになった（表のU19行を参照）。残るのは、0を返す3投影に `APPLICATION_NOT_FOUND`（`internal/documentdraft` が同種のエラーに使う code、S2-c）を適用するかである。** 適用は確定の読みの意味を変えるため、v0 のまま理由を述べるか v1 を切るかを併せて決める。**同じ「未知のApplication」に対して投影間で振る舞いが揃っていないこと自体が論点である。**
 
-補足（2026-11-29の追加観測）: U4の既定分離水準での同時更新、および同一トランザクション内の確定記録失敗による全ロールバックは観測済みである（§2の6・7）。**未実測のまま残るのは、他の分離水準、途中切断、3接続以上、読取りスナップショットとの整合**である。
+補足（2026-11-29の追加観測）: U4の既定分離水準での同時更新、および同一トランザクション内の確定記録失敗による全ロールバックは観測済みである（§2の6・7）。当時未実測だった他の分離水準、途中切断、3接続以上、読取りスナップショットとの整合は、2026-12-09に観測した（表のU4行）。
