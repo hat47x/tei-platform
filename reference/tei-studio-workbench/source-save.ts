@@ -144,7 +144,9 @@ export function createSourceSaveClient(callByName: CallByName) {
     async plan(workspaceID: string, dataID: string, attributeID: string, snapshot: string, required: boolean): Promise<HostReply<RequiredCellChange>> {
       const reply = await call<RequiredCellChange>(SOURCE_SAVE_CALLS.plan, workspaceID, dataID, attributeID, snapshot, required);
       const change = reply.value;
-      return !reply.ok || (reply.failure === undefined && change?.workspaceId === workspaceID && change.dataId === dataID &&
+      // A plan writes nothing and leaves nothing to look up, whatever stopped it.
+      if (!reply.ok) return { ok: false, failure: { ...reply.failure!, effectUnknown: false, retryable: "not_retryable" } };
+      return (reply.failure === undefined && change?.workspaceId === workspaceID && change.dataId === dataID &&
           change.attributeId === attributeID && change.snapshotFingerprint === snapshot && change.required === required &&
           reviewReadable(change))
         ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host reviewed another change than the one asked for" } };

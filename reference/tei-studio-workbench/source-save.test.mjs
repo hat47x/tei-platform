@@ -221,3 +221,15 @@ test("a Review with a missing or mistyped field is not shown as a Review", async
     assert.notEqual(reply.failure.effectUnknown, true);
   }
 });
+
+test("a failed plan never asks the user to look a result up (#4583)", async () => {
+  for (const callByName of [
+    async () => { throw new Error("offline"); },
+    async () => ({ ok: false, failure: { code: "WORKSPACE_LOAD_FAILED", retryable: "lookup_first", effectUnknown: true } }),
+  ]) {
+    const reply = await createSourceSaveClient(callByName).plan("w", "d", "a", "s", true);
+    assert.equal(reply.ok, false);
+    assert.equal(reply.failure.effectUnknown, false);
+    assert.equal(reply.failure.retryable, "not_retryable");
+  }
+});
