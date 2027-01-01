@@ -74,12 +74,13 @@ test('layout, minifying and comments do not hide an import, and a comment is not
 
 test('declared bare name does not hide a local TypeScript alias', () => {
   const root = mkdtempSync(join(tmpdir(), 'tei-independent-audit-'));
+  const outside = mkdtempSync(join(tmpdir(), 'tei-independent-external-'));
   try {
     for (const dir of ['graph', 'tei-studio-workbench', 'shared', 'node_modules/@codemirror/view'])
       mkdirSync(join(root, dir), { recursive: true });
     writeFileSync(join(root, 'tei-studio-workbench', 'a.ts'), 'export const x = 1; export type A = string;');
     writeFileSync(join(root, 'shared', 'bridge.ts'), "export { x } from '@codemirror/view';");
-    writeFileSync(join(root, 'node_modules/@codemirror/view/package.json'), JSON.stringify({ name: '@codemirror/view', main: 'index.js', types: 'index.d.ts' }));
+    writeFileSync(join(root, 'node_modules/@codemirror/view/package.json'), JSON.stringify({ name: '@codemirror/view', type: 'module', exports: { '.': { types: './index.d.ts', default: './index.js' } } }));
     writeFileSync(join(root, 'node_modules/@codemirror/view/index.js'), 'export const x = 1;');
     writeFileSync(join(root, 'node_modules/@codemirror/view/index.d.ts'), 'export declare const x: number; export type A = string;');
     const config = join(root, 'tsconfig.json');
@@ -119,7 +120,15 @@ test('declared bare name does not hide a local TypeScript alias', () => {
     assert.deepEqual(auditImportGraph(['graph/graph.ts'], root).errors, []);
     const typeBundle = buildSync({ absWorkingDir: root, entryPoints: [entry], bundle: true, format: 'esm', write: false, metafile: true });
     assert.equal(Object.keys(typeBundle.metafile.inputs).some(forbiddenDependency), false);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+    // Resolving the spelling to a non-package file beyond the repository
+    // does not grant an external-package exception.
+    writeFileSync(join(outside, 'a.ts'), 'export type A = string;');
+    writeFileSync(config, JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@codemirror/view': [join(outside, 'a.ts')] } } }));
+    assert.ok(auditImportGraph(['graph/graph.ts'], root).errors.some(e => e.includes('module outside repository')));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
 });
 
 test('missing shared components do not count as integrated', () => {
