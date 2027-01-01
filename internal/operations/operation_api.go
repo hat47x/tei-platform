@@ -11,6 +11,7 @@ import (
 
 	"tei/internal/application"
 	"tei/internal/core"
+	"tei/internal/database/persistence"
 	"tei/internal/ir"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
@@ -35,18 +36,17 @@ const OperationAPISchemaVersion = "tei.operations.operation-api/v0"
 const OperationAPIOpenAPIVersion = "3.1.0"
 
 // OperationAPITransportBindingNotDerived is the value x-tei-transport.binding
-// carries today. The contract declares what an operation takes and answers, not
-// how a caller reaches it: no path, verb, media type or security scheme is
-// declared anywhere the derivation can read, so none is invented here.
+// carries for an operation whose command declares no `bind http-api`: no route is
+// invented for it.
 const OperationAPITransportBindingNotDerived = "not-derived"
 
 // OperationAPI is the OpenAPI-shaped projection of one operation contract.
 //
 // It answers "what does this operation take and give back, in a form an external
-// client generator can read" and it answers nothing about where that operation is
-// published. `paths` is therefore always the empty object and `x-tei-transport`
-// says why: a document that carried an invented `POST /orders/{id}` would be read
-// as a deployed endpoint and as permission to call it.
+// client generator can read". `paths` holds the route its command declares and is
+// the empty object without one, and `x-tei-transport` says which: a document that
+// carried an invented `POST /orders/{id}` would be read as a deployed endpoint and
+// as permission to call it.
 //
 // The parts that ARE derived are the request and response schemas: each contract
 // field is turned into a JSON Schema from the semantic type the World declares,
@@ -66,7 +66,7 @@ type OperationAPI struct {
 	// verbatim, so a reader never has to look up the contract to know what kind
 	// of operation this is or which capability is bound to it.
 	XTeiOperation APIOperationRef `json:"x-tei-operation"`
-	// XTeiTransport states that no route is derived, with the reason. It is
+	// XTeiTransport states whether a route is declared, with the reason. It is
 	// present on every document so an empty `paths` object is never read as
 	// "this operation is published nowhere" or "it takes no input".
 	XTeiTransport APITransport `json:"x-tei-transport"`
@@ -265,7 +265,7 @@ func BuildOperationAPI(world ir.World, applicationID, operationID core.Canonical
 	if err != nil {
 		return OperationAPI{}, err
 	}
-	return apiForContract(world, contract)
+	return apiForContract(world, applicationID, contract)
 }
 
 // OperationAPIWorkspace reads a Workspace root and derives one operation's API
@@ -299,7 +299,7 @@ func OperationAPIWorkspace(root, applicationID, operationID string) (OperationAP
 	return out, nil
 }
 
-func apiForContract(world ir.World, contract OperationContract) (OperationAPI, error) {
+func apiForContract(world ir.World, applicationID core.CanonicalID, contract OperationContract) (OperationAPI, error) {
 	types := semanticTypeIndex(world)
 	values := typeValueIndex(world)
 	attributeFacets := attributeContractFacets(contract)
@@ -354,7 +354,8 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 	// external caller reaches it. When it does, the route, verb and body format
 	// stop being not-derived, and the secret name becomes the document's
 	// security statement — the value stays in the environment that declares it.
-	if bound := httpBindingForCapability(world, contract.Binding, routeBasis(contract.Basis, contract.OverriddenBy)); bound != nil {
+	bound := httpBindingForCapability(world, applicationID, contract.Binding, routeBasis(contract.Basis, contract.OverriddenBy))
+	if bound != nil {
 		out.XTeiTransport = APITransport{
 			Binding:  bound.Entry,
 			Reason:   "the interaction command of the pattern that drives this capability declares this route, verb and body format",
@@ -482,14 +483,14 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 		if contract.Transition == nil {
 			requestRequired = append(requestRequired, DeclaredUpdateExpectedField)
 		}
-		if operationDeclaresVersion(world, core.CanonicalID(contract.Target)) {
-			requestProperties[DeclaredUpdateExpectedVersionField] = map[string]any{
-				"type":        "string",
-				"description": "the business row version read before this update",
-				"x-tei-role":  "read-version",
-			}
-			requestRequired = append(requestRequired, DeclaredUpdateExpectedVersionField)
+	}
+	if (contract.Kind == "update" || contract.Kind == "save_collection") && contract.versionAttribute != "" {
+		requestProperties[DeclaredUpdateExpectedVersionField] = map[string]any{
+			"type":        "string",
+			"description": "the business row version read before this update",
+			"x-tei-role":  "read-version",
 		}
+		requestRequired = append(requestRequired, DeclaredUpdateExpectedVersionField)
 	}
 	// A declared digest guard is a required input the contract names without
 	// making it an attribute. It travels as a string so a caller cannot send a
@@ -509,16 +510,51 @@ func apiForContract(world ir.World, contract OperationContract) (OperationAPI, e
 	if err != nil {
 		return OperationAPI{}, err
 	}
-	out.Unresolved = append(out.Unresolved, responseGaps...)
+
+	// A create or update reaches TEI's Host when a record pattern runs it. A route
+	// declared without one is served by a counterparty, from these JSON types.
+	generated := (contract.Kind == "create" || contract.Kind == "update") && (bound == nil || routeRunsOnHost(world, applicationID, contract))
+	if generated {
+		writeAsEntranceText(world, types, requestProperties, contract.Kind == "create")
+	}
+	responseSchema := apiObjectSchema(responseProperties, nil)
+	answersWhatHappened := generated && bound != nil
+	if answersWhatHappened {
+		out.Unresolved = append(out.Unresolved, rowInputGaps(world, contract)...)
+	}
+	if answersWhatHappened {
+		responseSchema = hostAnswerSchema()
+		answer := out.Paths[bound.Route][bound.Method].Responses["default"].(map[string]any)
+		answer["description"] = "what happened to the row; the row itself is not returned"
+		if contract.Kind == "create" {
+			// The caller of a create may reach the Host itself, which refuses a
+			// session, a missing proof or a permission in plain text.
+			answer["content"].(map[string]any)["text/plain"] = map[string]any{"schema": map[string]any{"type": "string"}}
+		}
+	} else {
+		out.Unresolved = append(out.Unresolved, responseGaps...)
+	}
+	if generated && bound != nil && len(mutableInputNames) != 0 {
+		// The Command requires every input its Capability declares, so an item that
+		// keeps its value is sent as well, with the value that was read.
+		sort.Strings(mutableInputNames)
+		requestProperties[DeclaredUpdateExpectedField].(map[string]any)["required"] = mutableInputNames
+		requestRequired = dedupeStrings(append(append(requestRequired, DeclaredUpdateExpectedField), mutableInputNames...))
+		sort.Strings(requestRequired)
+	}
 
 	requestName := contract.Operation + apiRequestSchemaSuffix
 	responseName := contract.Operation + apiResponseSchemaSuffix
-	out.Components.Schemas[requestName] = apiObjectSchema(requestProperties, requestRequired)
-	out.Components.Schemas[responseName] = apiObjectSchema(responseProperties, nil)
+	requestSchema := apiObjectSchema(requestProperties, requestRequired)
+	if generated && contract.Kind == "update" {
+		requestSchema["description"] = "the request sent to the generated application, whose route adds " + DeclaredUpdateWorkspaceRevisionField + " before the Host"
+	}
+	out.Components.Schemas[requestName] = requestSchema
+	out.Components.Schemas[responseName] = responseSchema
 
 	for _, outcome := range contract.Outcomes {
 		entry := APIOutcome{Name: outcome.Name, Payload: outcome.Payload}
-		if outcome.Payload == target {
+		if outcome.Payload == target && !answersWhatHappened {
 			entry.Ref = "#/components/schemas/" + responseName
 		}
 		out.XTeiOutcomes = append(out.XTeiOutcomes, entry)
@@ -552,15 +588,23 @@ func routeBasis(basis, overriddenBy string) string {
 //
 // A named operation is one Pattern (basis "declared:<pattern>"). Several
 // operations, in one or more applications, may run the same capability, so only
-// that Pattern's binding is the operation's route. A basis that names no
-// declared Pattern keeps the capability-level lookup: there is no operation
-// identity to narrow it to.
-func httpBindingForCapability(world ir.World, capabilityID, basis string) *application.InteractionBinding {
+// that Pattern's binding is the operation's route. A derived operation has no
+// Pattern identity of its own: its route must be the single http-api binding
+// for the capability in its own application. A binding in another application
+// is not borrowed, and more than one local binding is not chosen by iteration
+// order; both cases return nil. An empty applicationID is the capability-level
+// view of an execution profile rather than an operation's route.
+func httpBindingForCapability(world ir.World, applicationID core.CanonicalID, capabilityID, basis string) *application.InteractionBinding {
 	if capabilityID == "" {
 		return nil
 	}
 	declaredBy := patternIDFromDeclaredBasis(basis)
+	var found *application.InteractionBinding
+	matches := 0
 	for i := range world.Applications {
+		if applicationID != "" && world.Applications[i].ID != applicationID {
+			continue
+		}
 		for j := range world.Applications[i].Patterns {
 			pattern := &world.Applications[i].Patterns[j]
 			if pattern.Kind != application.PatternCommand || string(pattern.Capability) != capabilityID {
@@ -578,14 +622,22 @@ func httpBindingForCapability(world ir.World, capabilityID, basis string) *appli
 				}
 				for _, binding := range pattern.Interaction.Commands[k].Bindings {
 					if binding.Entry == "http-api" {
-						found := binding
-						return &found
+						matches++
+						copied := binding
+						found = &copied
 					}
 				}
 			}
 		}
 	}
-	return nil
+	if matches != 1 {
+		// Zero means no route is declared. More than one means the operation
+		// has no declared basis that could choose between the candidate routes;
+		// return no route instead of taking whichever Pattern happened to be
+		// first.
+		return nil
+	}
+	return found
 }
 
 // transportSecurityFor states the document's security claim. The name is the
@@ -615,10 +667,6 @@ func contractFieldFor(contract OperationContract, attributeID core.CanonicalID) 
 		}
 	}
 	return ContractField{}, false
-}
-
-func operationDeclaresVersion(world ir.World, target core.CanonicalID) bool {
-	return operationVersionAttribute(world, target) != ""
 }
 
 // apiTitle names the document from the operation, not from a hand-written header.
@@ -798,6 +846,130 @@ func apiSchemaFor(
 	return schema, gap
 }
 
+// routeRunsOnHost reports whether TEI's Host serves the declared route of an
+// operation: a record pattern runs it.
+func routeRunsOnHost(world ir.World, applicationID core.CanonicalID, contract OperationContract) bool {
+	if httpBindingForCapability(world, applicationID, contract.Binding, routeBasis(contract.Basis, contract.OverriddenBy)) == nil {
+		return false
+	}
+	_, _, err := recordPatternRunning(world, applicationID, core.CanonicalID(contract.Operation), APIOperationRef{Target: core.CanonicalID(contract.Target), Binding: contract.Binding})
+	return err == nil
+}
+
+// ReasonRowInputNotInRequest marks an input that takes a whole row, which the
+// declared route's request cannot carry.
+const ReasonRowInputNotInRequest = "row-input-not-in-request"
+
+// rowInputGaps names an input a declared create or update cannot be sent. The
+// request states attributes only, so a row of any declared Data never arrives:
+// an update is refused for the missing input, and the Host does not start with
+// such a create. Other entrances can still run the operation.
+func rowInputGaps(world ir.World, contract OperationContract) []ProjectionGap {
+	capability, ok := capabilityFor(world, core.CanonicalID(contract.Binding))
+	if (contract.Kind != "update" && contract.Kind != "create") || !ok || capability.Effect == nil {
+		return nil
+	}
+	rows := map[core.CanonicalID]bool{}
+	for _, namespace := range world.Semantics {
+		for _, data := range namespace.Data {
+			rows[data.ID] = true
+		}
+	}
+	// An input named like an attribute the request states is filled by it.
+	stated := map[core.LocalName]bool{}
+	for _, input := range contract.Inputs {
+		if name, ok := localNameFor(input.Attribute); ok {
+			stated[name] = true
+		}
+	}
+	var gaps []ProjectionGap
+	for _, input := range capability.Inputs {
+		if rows[input.Type] && !stated[input.Name] {
+			gaps = append(gaps, ProjectionGap{
+				Subject: string(input.Name),
+				Reason:  ReasonRowInputNotInRequest,
+				Detail:  "a request to the declared route cannot carry this row input, so that route cannot run this operation",
+			})
+		}
+	}
+	return gaps
+}
+
+// hostAnswerSchema is the answer TEI's Host and the generated application give to
+// a declared create or update (DeclaredUpdateAnswer of the Host).
+func hostAnswerSchema() map[string]any {
+	text := map[string]any{"type": "string"}
+	return apiObjectSchema(map[string]any{
+		"status": map[string]any{
+			"type": "string", "enum": []string{"applied", "rejected", "unknown"},
+			"description": "applied: the row holds the values that were sent; rejected: this request stored nothing; unknown: read the row before deciding, do not resend",
+		},
+		"code":     text,
+		"conflict": map[string]any{"type": "string", "enum": []string{"missing", "row-version", "expected-state", "workspace-revision"}},
+		"message":  text,
+	}, []string{"status"})
+}
+
+// writeAsEntranceText states the properties of a request as TEI's Host reads
+// them (attribute contract §3.2): every value is JSON text in the spelling
+// CheckInputValue takes, and a create may send "" only where that check takes it.
+func writeAsEntranceText(world ir.World, types map[core.CanonicalID]semantic.Type, properties map[string]any, create bool) {
+	attributes := semanticAttributeIndex(world)
+	for _, property := range properties {
+		schema := property.(map[string]any)
+		text := func(key string) string {
+			value, _ := schema[key].(string)
+			return value
+		}
+		primitive, ok := primitiveOf(core.CanonicalID(text("x-tei-type")), types)
+		if !ok {
+			continue
+		}
+		attribute, storage := core.CanonicalID(text("x-tei-attribute")), text("x-tei-storage")
+		empty := false
+		if column := InputColumn(world, attribute, storage, text("x-tei-column")); create && column != nil {
+			_, refusal := CheckInputValue(primitive, column, attributes[attribute].Required, "")
+			empty = refusal == nil
+			if !empty && plainStringPrimitive(primitive) {
+				schema["minLength"] = 1
+			}
+		}
+		// The column of an identifier may be an integer; its JSON is text either way.
+		kind := storageOfPrimitive(primitive)
+		if kind == "" {
+			kind = persistence.StorageType(storage)
+		}
+		spelling := ""
+		switch {
+		case primitive == "std.time":
+			spelling = `([01]?[0-9]|2[0-3]):[0-5][0-9]`
+		case kind == persistence.StorageInt64:
+			spelling = `[+-]?[0-9]+`
+		case kind == persistence.StorageDecimal:
+			spelling = `[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)`
+		case kind == persistence.StorageBoolean:
+			spelling = `true|false`
+		}
+		if spelling != "" {
+			schema["type"] = "string"
+			schema["pattern"] = "^(" + spelling + ")$"
+			if empty {
+				schema["pattern"] = "^(" + spelling + ")?$"
+			}
+			delete(schema, "format")
+			if value, ok := schema["default"]; ok {
+				schema["default"] = fmt.Sprint(value)
+			}
+		} else if format := text("format"); empty && format != "" {
+			schema["anyOf"] = []any{map[string]any{"format": format}, map[string]any{"maxLength": 0}}
+			delete(schema, "format")
+		}
+		if values, ok := schema["enum"].([]any); ok && empty {
+			schema["enum"] = append(values, "")
+		}
+	}
+}
+
 // plainStringPrimitive reports whether the primitive's JSON form is a bare
 // string, which is where `maxLength` can be stated without changing the type.
 func plainStringPrimitive(primitive core.CanonicalID) bool {
@@ -866,7 +1038,8 @@ func primitiveOf(typeID core.CanonicalID, types map[core.CanonicalID]semantic.Ty
 	}
 }
 
-// primitiveSchema is the wire form of one TEI primitive. Decimals and money are
+// primitiveSchema is the wire form of one TEI primitive in a response and on a
+// declared route. Decimals and money are
 // strings because TEI passes decimals as text: a JSON number would let a producer
 // round a value the contract never said could be rounded.
 func primitiveSchema(primitive core.CanonicalID) map[string]any {
@@ -967,8 +1140,8 @@ const ApplicationAPISchemaVersion = "tei.operations.application-api/v0"
 // not express.
 //
 // Two things this document deliberately does NOT do. It does not invent routes:
-// `paths` is empty for the same reason the per-operation document's is, and
-// every operation says so in its own `x-tei-transport`. And it does not
+// `paths` holds only the routes commands declare, and every operation says in
+// its own `x-tei-transport` whether it has one. And it does not
 // renumber the business outcomes into HTTP status codes: an outcome named
 // `conflict` is a business refusal, and a consumer that mapped it to 409 would
 // have invented a transport contract TEI never declared.
@@ -1098,9 +1271,9 @@ func BuildApplicationAPI(world ir.World, applicationID core.CanonicalID) (Applic
 		})
 		// The entry above says how its caller reaches the operation; this
 		// document's paths must say the same thing, or one document would state
-		// the route twice and disagree with itself. Two operations claiming one
-		// route+method cannot share the address, so the document is refused
-		// rather than letting one overwrite the other.
+		// the route twice and disagree with itself. One route holds one
+		// operation, also under another method: a second one refuses the document
+		// rather than overwriting the first.
 		for route, item := range doc.Paths {
 			if _, exists := out.Paths[route]; exists {
 				return ApplicationAPI{}, fmt.Errorf(

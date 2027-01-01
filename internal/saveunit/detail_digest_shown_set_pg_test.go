@@ -14,6 +14,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	"tei/internal/failure"
 	"tei/internal/semantic"
 )
 
@@ -119,6 +120,50 @@ func approve(ctx context.Context, store Store, begin UnitOfWorkTx, world Semanti
 	return err
 }
 
+// The header another actor deleted is named by the refusal itself, not by a read
+// failure around it: the command layer decides from the outermost code.
+func TestHeaderOnlySaveNamesTheMissingHeader(t *testing.T) {
+	db, store, world := headerOnlyFixture(t)
+	mustExec(t, db, `DELETE FROM public.hdr_request WHERE request_no = 'R1'`)
+	err := approve(context.Background(), store, store.ReadCommittedUnitOfWork(), world, "sha256:any")
+	var refused *SaveError
+	if !errors.As(err, &refused) || refused.Code != "SAVE_PG_PARENT_MISSING" {
+		t.Fatalf("err=%v, want SAVE_PG_PARENT_MISSING", err)
+	}
+}
+
+// PostgreSQL text cannot hold U+0000, so no retry of this key ever succeeds. The
+// save reads the row by its key before it writes, and that read refuses first.
+func TestHeaderOnlyReadRefusesAKeyTheColumnCannotHold(t *testing.T) {
+	db, store, _ := headerOnlyFixture(t)
+	key := EncodeKey(KeyValue{Attribute: "desk.request.no", Value: "R\x00"})
+	_, err := store.ReadSnapshot([]EntityKey{{Data: "desk.request", Key: key}})
+	if !failure.IsBusinessRejection(err) {
+		t.Fatalf("err=%v, want a refusal", err)
+	}
+	mustExec(t, db, `DROP TABLE public.hdr_request`)
+	if _, err := store.ReadSnapshot([]EntityKey{{Data: "desk.request", Key: headerOnlyKey}}); !failure.IsTechnicalFailure(err) {
+		t.Fatalf("err=%v, want a missing table to stay a fault", err)
+	}
+}
+
+// The store finds these before it sends anything, and no retry changes them.
+func TestAValueTheMappingCannotCarryIsARefusal(t *testing.T) {
+	store := &PostgresStore{}
+	required := persistence.ColumnMapping{Attribute: "desk.line.paid", Column: "paid", Storage: persistence.StorageBoolean, Nullability: persistence.Required}
+	entry := PostgresStoreMapping{Mapping: persistence.Mapping{SemanticData: "desk.line", Table: "line", Columns: []persistence.ColumnMapping{required}}}
+	store.mappings = map[core.CanonicalID]PostgresStoreMapping{"desk.line": entry}
+	word := "perhaps"
+	for name, fields := range map[string]PatchSet{
+		"left out": {}, "null": {"desk.line.paid": {SetNull: true}}, "not a boolean": {"desk.line.paid": {Value: &word}},
+	} {
+		err := store.insertChange(context.Background(), nil, entry, EntityChange{Data: "desk.line", Kind: ChangeKindCreate, Fields: fields}, nil)
+		if !failure.IsBusinessRejection(err) || failure.IsRetryable(err) {
+			t.Errorf("%s: err=%v, want a refusal that is not retryable", name, err)
+		}
+	}
+}
+
 func digestConflict(err error) bool {
 	var refused *SaveError
 	return errors.As(err, &refused) && refused.Code == "SAVE_DETAIL_DIGEST_CONFLICT"
@@ -206,7 +251,8 @@ func TestHeaderOnlyUpdateComparesTheLinesThatWereShown(t *testing.T) {
 	}
 }
 
-// withLock runs one statement in the save transaction before the digest is read.
+// withLock runs one statement, if any, in the save transaction before the digest
+// is read. A test of the store's own header lock must not state one here.
 type withLock struct {
 	*PostgresStore
 	statement string
@@ -216,8 +262,10 @@ type withLock struct {
 const lockHeader = `SELECT 1 FROM public.hdr_request WHERE request_no='R1' FOR UPDATE`
 
 func (s withLock) DetailDigest(ctx context.Context, ref DetailSetRef, tx Transaction) (string, error) {
-	if _, err := tx.(*PostgresTransaction).tx.ExecContext(ctx, s.statement); err != nil {
-		return "", err
+	if s.statement != "" {
+		if _, err := tx.(*PostgresTransaction).tx.ExecContext(ctx, s.statement); err != nil {
+			return "", err
+		}
 	}
 	digest, err := s.PostgresStore.DetailDigest(ctx, ref, tx)
 	if s.after != nil {
@@ -408,21 +456,24 @@ func TestShownLineValuesByType(t *testing.T) {
 }
 
 // A writer that never looks at the header still takes a key-share lock on it
-// when the line has a foreign key. FOR UPDATE meets that lock.
+// when the line has a foreign key, and the store's FOR UPDATE meets that lock.
+// A deferred foreign key takes it at the writer's commit, so a save that reads
+// the lines before then does not wait.
 func TestShownLinesAndAnAttachUnderAForeignKey(t *testing.T) {
 	const attach = `UPDATE public.hdr_line SET request_no='R1' WHERE line_no=3`
 	const attached = "1:R1:30.00:a 2:R1:70.00:b 3:R1:70.00:c 4:R2:40.00:d"
 	for _, tc := range []struct {
-		name, lock string
-		fk, waits  bool
+		name, constraint       string
+		saveWaits, attachWaits bool
 	}{
-		{"foreign key, FOR UPDATE", lockHeader, true, true},
-		{"no foreign key, FOR UPDATE", lockHeader, false, false},
+		{"foreign key", `ADD FOREIGN KEY (request_no) REFERENCES public.hdr_request`, true, true},
+		{"deferred foreign key", `ADD FOREIGN KEY (request_no) REFERENCES public.hdr_request DEFERRABLE INITIALLY DEFERRED`, false, true},
+		{"no foreign key", ``, false, false},
 	} {
 		setup := func(t *testing.T) (*sql.DB, *PostgresStore, headerOnlyWorld, string) {
 			db, store, world := headerOnlyFixture(t)
-			if tc.fk {
-				mustExec(t, db, `ALTER TABLE public.hdr_line ADD FOREIGN KEY (request_no) REFERENCES public.hdr_request`)
+			if tc.constraint != "" {
+				mustExec(t, db, `ALTER TABLE public.hdr_line `+tc.constraint)
 			}
 			digest, err := store.ReadDetailDigest(context.Background(), headerOnlyRef)
 			if err != nil {
@@ -442,7 +493,7 @@ func TestShownLinesAndAnAttachUnderAForeignKey(t *testing.T) {
 			mustExec(t, writer, attach)
 			done := make(chan error, 1)
 			go func() {
-				done <- approve(ctx, withLock{PostgresStore: store, statement: tc.lock}, store.UnitOfWork(), world, digest)
+				done <- approve(ctx, store, store.UnitOfWork(), world, digest)
 			}()
 			finished, waited := false, false
 			for deadline := time.Now().Add(10 * time.Second); !finished && !waited && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
@@ -455,8 +506,8 @@ func TestShownLinesAndAnAttachUnderAForeignKey(t *testing.T) {
 					}
 				}
 			}
-			if waited != tc.waits {
-				t.Errorf("waited=%v, want %v", waited, tc.waits)
+			if waited != tc.saveWaits {
+				t.Errorf("waited=%v, want %v", waited, tc.saveWaits)
 			}
 			if e := writer.Commit(); e != nil {
 				t.Fatal(e)
@@ -464,7 +515,7 @@ func TestShownLinesAndAnAttachUnderAForeignKey(t *testing.T) {
 			if !finished {
 				err = <-done
 			}
-			check(t, db, err, !tc.waits, attached)
+			check(t, db, err, !tc.saveWaits, attached)
 		})
 		t.Run(tc.name+"/attach after the comparison", func(t *testing.T) {
 			db, store, world, digest := setup(t)
@@ -483,9 +534,9 @@ func TestShownLinesAndAnAttachUnderAForeignKey(t *testing.T) {
 					attachErr = tx.Commit()
 				}
 			}
-			err := approve(context.Background(), withLock{store, tc.lock, between}, store.UnitOfWork(), world, digest)
+			err := approve(context.Background(), withLock{PostgresStore: store, after: between}, store.UnitOfWork(), world, digest)
 			lines := attached
-			if tc.waits {
+			if tc.attachWaits {
 				lines = shownLines
 				if attachErr == nil || !strings.Contains(attachErr.Error(), "55P03") {
 					t.Errorf("the attach should have waited: %v", attachErr)
@@ -529,7 +580,7 @@ func TestShownLinesAndAWriterThatLeavesTheHeaderAlone(t *testing.T) {
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
-				err = approve(ctx, withLock{PostgresStore: store, statement: lockHeader}, store.UnitOfWork(), world, digest)
+				err = approve(ctx, store, store.UnitOfWork(), world, digest)
 				if !committed {
 					if e := writer.Commit(); e != nil {
 						t.Fatal(e)

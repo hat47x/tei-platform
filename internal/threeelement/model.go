@@ -589,6 +589,27 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 					diags = append(diags, Diagnostic{Code: "COMPOSITE_KEY_MISSING_ATTRIBUTE", Severity: SeverityError, Message: fmt.Sprintf("composite key %q on data %q does not match any attribute", k, e.ID), SubjectIDs: []string{e.ID}})
 				}
 			}
+			// compositeKey and the attribute key flags are two spellings of one
+			// logical key (#5844). Order is not compared: only compositeKey can state it.
+			member := map[string]bool{}
+			for _, k := range e.CompositeKey {
+				if member[k] {
+					diags = append(diags, Diagnostic{Code: "COMPOSITE_KEY_DUPLICATE_ATTRIBUTE", Severity: SeverityError, Message: fmt.Sprintf("composite key on data %q names %q twice", e.ID, k), SubjectIDs: []string{e.ID}})
+				}
+				member[k] = true
+			}
+			flagged, differs := 0, false
+			for _, attr := range e.Attributes {
+				if attr.Key {
+					flagged++
+					differs = differs || !member[attr.ID]
+				} else if member[attr.ID] && attr.Nullable {
+					diags = append(diags, Diagnostic{Code: "NULLABLE_KEY_ATTRIBUTE", Severity: SeverityWarning, Message: fmt.Sprintf("data %q attribute %q is declared both a key and nullable", e.ID, attr.ID), SubjectIDs: []string{e.ID, attr.ID}})
+				}
+			}
+			if flagged > 0 && (differs || flagged != len(member)) {
+				diags = append(diags, Diagnostic{Code: "KEY_DECLARATION_MISMATCH", Severity: SeverityWarning, Message: fmt.Sprintf("data %q: compositeKey and the attribute key flags name different attributes", e.ID), SubjectIDs: []string{e.ID}})
+			}
 		}
 	}
 
@@ -825,9 +846,11 @@ func (m ThreeElementModel) CopyDiagnostics(diags []Diagnostic) ThreeElementModel
 
 // UnusedData returns data IDs that no Function reaches.
 //
-// "Reaches" is every declared reference this package can see: a
-// Function.Operations entry, an explicit CRUDDefinition whose Function
-// resolves, a DataRelation to the element, or a CrossReference ending at it.
+// "Reaches" is every declared business reference: a Function.Operations entry,
+// an explicit CRUDDefinition whose Function resolves, a DataRelation to the
+// element, or a CrossReference ending at it. A physical ForeignKeys entry is
+// not counted: obligations and the row check deal with it (#6113), so an
+// element listed here may still be the target of a foreign key.
 // Reporting only the Function and CRUD paths made one model answer two ways:
 // a Data element that a DataRelation points at was "unused" here while
 // AnalyzeImpact listed the same relation as a dependency (#6113).

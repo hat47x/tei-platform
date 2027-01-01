@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/database/sqlgen"
 	"tei/internal/failure"
 	"tei/internal/semantic"
 )
@@ -193,7 +194,8 @@ type DetailSetRef struct {
 // DetailDigestReader is the optional capability a store needs in order to honour
 // a declared detailGuard digest. It reads the current digest of one detail set
 // inside the caller's transaction, so the comparison and the write happen in
-// one transaction and a concurrent change cannot slip between them.
+// one transaction. Which concurrent writers that keeps out is the store's to say
+// (PostgresStore.DetailDigest: those that lock the parent row).
 //
 // A store that does not implement this capability cannot honour the guard. The
 // Saver refuses a change that states an expected digest rather than applying it
@@ -609,6 +611,10 @@ func (s *Saver) checkDetailDigests(ctx context.Context, unit *SaveUnit, tx Trans
 				Parent:    change.Data,
 				ParentKey: change.Key,
 			}, tx)
+			var refused *SaveError
+			if errors.As(err, &refused) {
+				return refused // a missing header is not a failed read
+			}
 			if err != nil {
 				return &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
 			}
@@ -692,6 +698,11 @@ func (s *Saver) attemptSave(ctx context.Context, unit *SaveUnit, plan *PlanResul
 
 	if err := tx.Commit(ctx); err != nil {
 		_ = tx.Rollback(ctx)
+		// Only the database's own answer proves the rollback. A transaction that
+		// says its effect is unknown keeps that, whatever error it wraps.
+		if sqlgen.RefusedAtCommit(err) && !failure.EffectMayBeUnknown(err) {
+			return NewSaveResultBuilder().BuildPtr(), classifyPostgresRefusal(err)
+		}
 		return NewSaveResultBuilder().BuildPtr(), &SaveError{Code: "SAVE_TRANSACTION_COMMIT_FAILED", Message: err.Error(), Cause: err, EffectUnknown: true}
 	}
 
@@ -790,15 +801,10 @@ func hookCode(id string) string {
 	return upper
 }
 
+// A save whose outcome is unknown is not transient: saving again may write twice.
 func isTransientSaveError(err error) bool {
 	var saveErr *SaveError
-	if errors.As(err, &saveErr) {
-		switch saveErr.Code {
-		case "SAVE_TRANSACTION_COMMIT_FAILED", "SAVE_PROVIDER_TRANSIENT":
-			return true
-		}
-	}
-	return false
+	return errors.As(err, &saveErr) && saveErr.Retryable() == failure.Retryable
 }
 
 func toPersistenceState(method string) PersistenceState {
@@ -1147,7 +1153,8 @@ func WithUnitOfWork(uow UnitOfWorkTx) SaverOption {
 	return func(s *Saver) { s.UnitOfWork = uow }
 }
 
-// WithMaxAttempts sets retry attempts.
+// WithMaxAttempts sets how often a transient failure is tried. A save whose
+// outcome is unknown is never repeated.
 func WithMaxAttempts(n int) SaverOption {
 	return func(s *Saver) { s.MaxAttempts = n }
 }

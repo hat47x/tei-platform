@@ -274,6 +274,30 @@ func buildSourceIndex(root string, result Result, strict bool) (sourceindex.Inde
 		}
 	}
 
+	// A decision table names its operator and, after `derives`, the rules that
+	// derive an input. Those names are usages of the declarations (#2482).
+	for _, table := range result.DecisionTables {
+		if _, err := ensureArtifact(table.File); err != nil {
+			return sourceindex.Index{}, fmt.Errorf("decision table %s: %w", table.File, err)
+		}
+		use := func(kind, id string, rng sourceindex.Range) {
+			idx.References = append(idx.References, sourceindex.Reference{
+				Subject:      sourceindex.Subject{Kind: kind, ID: id},
+				ArtifactPath: table.File,
+				Range:        rng,
+				Role:         sourceindex.RoleUsage,
+			})
+		}
+		use("semantic-operator", string(table.Operator), table.OperatorRange)
+		for _, derivation := range table.Derivations {
+			for i, rule := range derivation.Rules {
+				if i < len(derivation.RuleRanges) {
+					use("semantic-validation", string(rule), derivation.RuleRanges[i])
+				}
+			}
+		}
+	}
+
 	// Index declarations are nested inside Persistence Mapping files and do not
 	// have their own loader entry. Derive their source references from the
 	// canonical Mapping plus its already-known source artifact. The subject is
@@ -451,6 +475,23 @@ func declarationIdentifierRange(content []byte, subject sourceindex.Subject) (so
 		anchor, err := syntax.ContractQueryDeclarationAnchor(string(content), queryName)
 		if err != nil {
 			return sourceindex.Range{}, true, err
+		}
+		rng, err := sourceindex.RangeFromOffsets(content, anchor.Start.Offset, anchor.End.Offset)
+		return rng, true, err
+	}
+
+	switch subject.Kind {
+	case "migration", "application-release", "database-release", "solution-release":
+		// The key is "database/migration" or "owner/version"; the declaration
+		// writes the migration or the owner right after the keyword.
+		word, name, _ := strings.Cut(subject.ID, "/")
+		if subject.Kind == "migration" {
+			word = name
+		}
+		anchor, err := syntax.DeclarationIdentifierAnchor(string(content), subject.Kind, word)
+		if err != nil {
+			// Not worth failing the whole index: the file is still recorded.
+			return sourceindex.Range{}, false, nil
 		}
 		rng, err := sourceindex.RangeFromOffsets(content, anchor.Start.Offset, anchor.End.Offset)
 		return rng, true, err

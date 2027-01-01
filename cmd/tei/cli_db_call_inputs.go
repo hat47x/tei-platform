@@ -36,6 +36,15 @@ func convertDBCallInputs(contract database.QueryContract, inputs map[string]any)
 			// completed here.
 			continue
 		}
+		if value == nil {
+			// An explicit null has no value to convert. It is refused here for a
+			// required input, because the command replaces the executor's reason
+			// with a general one.
+			if !input.Nullable {
+				return nil, fmt.Errorf("input %s is required; null is accepted only for an optional input", input.Name)
+			}
+			continue
+		}
 		convertedValue, err := convertDBCallInputValue(input.Type, value)
 		if err != nil {
 			return nil, fmt.Errorf("input %s (type %s): %w", input.Name, input.Type, err)

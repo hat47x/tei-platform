@@ -1,11 +1,13 @@
 package standardadapter
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	"tei/internal/failure"
 )
 
 func TestADateAndAMomentValueUseTheCanonicalFormBeforeBinding(t *testing.T) {
@@ -20,6 +22,11 @@ func TestADateAndAMomentValueUseTheCanonicalFormBeforeBinding(t *testing.T) {
 	}
 	if _, err := canonicalAdapterValue(dateColumn, "05/11/2026"); err == nil {
 		t.Fatalf("ambiguous date was accepted for binding")
+	}
+	// The refusal comes before any statement, so no entrance may call its effect unknown.
+	_, err := expectedAdapterValue(dateColumn, "05/11/2026")
+	if refused, ok := failure.AsFailure(fmt.Errorf("bind: %w", err)); !ok || refused.Kind() != failure.BusinessRejection || refused.HasEffectUnknown() {
+		t.Fatalf("the refusal is not classified as a business rejection: %v", err)
 	}
 	if got, err := canonicalAdapterValue(momentColumn, "2026-11-05T09:00:00Z"); err != nil || got != "2026-11-05T09:00:00.000000Z" {
 		t.Fatalf("offset moment became %#v (%v), want the canonical text", got, err)

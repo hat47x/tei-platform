@@ -9,6 +9,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/failure"
 	"tei/internal/ir"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 )
 
@@ -41,6 +42,9 @@ type Request struct {
 	// 行の適用の意味は差分である。明示した削除操作（_kind=delete）だけが
 	// 行を消し、渡さなかった行を勝手に消さない。
 	Rows []map[string]string `json:"rows,omitempty"`
+	// periodDate names the ExpectedState entry the Invoker added so that the
+	// period is judged on the stored row. ReferenceDataExecutor compares only it.
+	periodDate core.CanonicalID
 }
 
 // Resultは、Commandの正常終了で得られる業務上の結末と効果である。
@@ -142,7 +146,9 @@ func ReportedFailure(err error) (string, string, bool) {
 	// it changes what the caller must do: a blind retry can apply the change
 	// twice. Any ExecutionError can carry the flag, and so can a wrapped error
 	// whose cause does, so this is checked before the code is reported.
-	if EffectMayBeUnknown(err) {
+	// A known effect is answered the same way: a caller that reads only the code
+	// would otherwise resend a committed save, or call it refused.
+	if EffectMayBeUnknown(err) || knownEffect(err) {
 		return "COMMAND_EFFECT_UNKNOWN", err.Error(), true
 	}
 	var execution *ExecutionError
@@ -223,7 +229,7 @@ func (e *ExecutionError) Retryable() failure.RetryPolicy {
 	default:
 		base = failure.NotRetryable
 	}
-	if base == failure.Retryable && e.EffectUnknown {
+	if e.EffectUnknown || knownEffect(e.Cause) {
 		return failure.LookupFirst
 	}
 	return base
@@ -248,6 +254,14 @@ func NewUnknownExecutionError(code, message string, cause error) *ExecutionError
 // どれか一つでも不明を告げるならtrueにする。
 func EffectMayBeUnknown(err error) bool {
 	return errorChainMayHaveUnknownEffect(err, 0)
+}
+
+// knownEffect reports whether err asks for a lookup although its effect is known,
+// such as a required record that could not be stored after the commit. It is not
+// an unknown effect, and it must not be sent again either.
+func knownEffect(err error) bool {
+	classified, ok := failure.AsFailure(err)
+	return ok && classified.Retryable() == failure.LookupFirst && !EffectMayBeUnknown(err)
 }
 
 func errorChainMayHaveUnknownEffect(err error, depth int) bool {
@@ -311,7 +325,18 @@ type Invoker struct {
 // Invokeは、Commandを実行する。入力の不備、Executorの不在、実行の失敗、
 // 宣言されていない結末、取引の失敗は、いずれもExecutionErrorとして返す。
 func (i Invoker) Invoke(ctx context.Context, request Request) (Result, error) {
-	plan, err := applicationview.BuildCommandPlan(i.World, request.Application, request.Pattern, request.Capability, request.Inputs)
+	// The plan reads preconditions under their reserved names, so one stated
+	// only in the typed field is handed over under the same name.
+	planInputs := make(map[string]string, len(request.Inputs)+len(request.ExpectedState))
+	for attribute, value := range request.ExpectedState {
+		if value != nil {
+			planInputs[ExpectedStateInputPrefix+attribute] = *value
+		}
+	}
+	for name, value := range request.Inputs {
+		planInputs[name] = value
+	}
+	plan, err := applicationview.BuildCommandPlan(i.World, request.Application, request.Pattern, request.Capability, planInputs)
 	if err != nil {
 		return Result{}, &ExecutionError{Code: "COMMAND_NOT_DECLARED", Message: err.Error(), Cause: err}
 	}
@@ -330,7 +355,7 @@ func (i Invoker) Invoke(ctx context.Context, request Request) (Result, error) {
 		} else if *request.ExpectedVersion != *expectedVersion {
 			return Result{}, &ExecutionError{
 				Code:    "INVALID_COMMAND_INPUT",
-				Message: fmt.Sprintf("the business version is stated both in Request.ExpectedVersion (%q) and as a reserved input name (%q); the mismatch is refused", *request.ExpectedVersion, *expectedVersion),
+				Message: "the business version is stated with different values in Request.ExpectedVersion and as a reserved input name; the mismatch is refused",
 			}
 		}
 	}
@@ -396,7 +421,10 @@ func (i Invoker) Invoke(ctx context.Context, request Request) (Result, error) {
 	if err := checkDatasourceAccess(i.World, request, plannedEffect); err != nil {
 		return Result{}, err
 	}
-	if err := i.checkPeriod(ctx, plan); err != nil {
+	if err := i.checkPeriod(ctx, plan, businessDate(plan)); err != nil {
+		return Result{}, err
+	}
+	if err := i.requireStoredDate(ctx, &request, plan); err != nil {
 		return Result{}, err
 	}
 	if i.UnitOfWork == nil {
@@ -447,7 +475,7 @@ func declaredEffect(plan applicationview.CommandPlan) *semantic.DataEffect {
 	return &semantic.DataEffect{Kind: semantic.DataEffectKind(plan.Effect.Kind), Data: plan.Effect.Data}
 }
 
-func (i Invoker) checkPeriod(ctx context.Context, plan applicationview.CommandPlan) error {
+func (i Invoker) checkPeriod(ctx context.Context, plan applicationview.CommandPlan, date string) error {
 	if plan.Period == nil {
 		return nil
 	}
@@ -457,7 +485,7 @@ func (i Invoker) checkPeriod(ctx context.Context, plan applicationview.CommandPl
 	if plan.Effect == nil {
 		return nil
 	}
-	scope, scopeErr := applicationview.ScopeFor(*plan.Period, businessDateOf(plan, *plan.Period))
+	scope, scopeErr := applicationview.ScopeFor(*plan.Period, date)
 	if scopeErr != nil {
 		return &ExecutionError{Code: "COMMAND_PERIOD_SCOPE_UNKNOWN", Message: scopeErr.Error(), Cause: scopeErr}
 	}
@@ -496,6 +524,67 @@ func (i Invoker) checkPeriod(ctx context.Context, plan applicationview.CommandPl
 	return nil
 }
 
+// requireStoredDate ties a period split by a closing day to the stored row. The
+// date chooses the half, so a date the caller merely supplies could name an open
+// half for a row of a closed one. An update or a delete therefore writes only
+// while the row still has that date: the one stated as read, or else the input.
+// The added date guards the row; it is not a value the caller read, so an update
+// of a Data without a version still has to state it (applyPostgresExpectations).
+func (i Invoker) requireStoredDate(ctx context.Context, request *Request, plan applicationview.CommandPlan) error {
+	period := plan.Period
+	if period == nil || period.ClosingDay == 0 || plan.Effect == nil {
+		return nil
+	}
+	kind := semantic.DataEffectKind(plan.Effect.Kind)
+	if kind != semantic.DataEffectUpdate && kind != semantic.DataEffectDelete {
+		return nil
+	}
+	// A closure that cannot refuse this change needs no date from the row.
+	refusable := period.Correction != "" && plan.Capability != period.Correction
+	for _, rejected := range period.ClosedRejects {
+		refusable = refusable || (rejected == plan.Effect.Kind && plan.Capability != period.Correction)
+	}
+	if !refusable {
+		return nil
+	}
+	attribute := period.BusinessDate
+	// The same attribute may be stated under its ID and its local name. Resolve
+	// both as the save does, so the answer does not depend on which is read first.
+	attributes := dataAttributes(i.World, plan.Effect.Data)
+	var stated []*string
+	for name, value := range request.ExpectedState {
+		if resolved, ok := expectedAttribute(attributes, name); ok && resolved == attribute {
+			stated = append(stated, value)
+		}
+	}
+	if len(stated) > 0 {
+		for _, other := range stated[1:] {
+			if (other == nil) != (stated[0] == nil) || (other != nil && *other != *stated[0]) {
+				return &ExecutionError{Code: "INVALID_COMMAND_INPUT", Message: fmt.Sprintf("expected state names %s more than once with different values", attribute)}
+			}
+		}
+		if stated[0] == nil {
+			return i.checkPeriod(ctx, plan, "")
+		}
+		return i.checkPeriod(ctx, plan, *stated[0])
+	}
+	date := businessDate(plan)
+	expected := map[string]*string{string(attribute): &date}
+	for name, value := range request.ExpectedState {
+		expected[name] = value
+	}
+	request.ExpectedState = expected
+	request.periodDate = attribute
+	return nil
+}
+
+func businessDate(plan applicationview.CommandPlan) string {
+	if plan.Period == nil {
+		return ""
+	}
+	return businessDateOf(plan, *plan.Period)
+}
+
 // businessDateOf finds the input that fills the period's business date, so the
 // scope follows the date the caller actually supplied rather than the plan's
 // declaration.
@@ -508,6 +597,75 @@ func businessDateOf(plan applicationview.CommandPlan, period applicationview.Com
 	return ""
 }
 
+// receiptExecutor is an Executor that writes each operation and its receipt in one
+// transaction of its own. A type that embeds one inherits these methods and may
+// write before it, so both take the Executor the Invoker holds, and must answer
+// only for their own type.
+type receiptExecutor interface {
+	// RefusalCode names the refusal err stands for, or "" when err does not
+	// prove that the transaction was rolled back.
+	RefusalCode(held Executor, err error) string
+	// AnswersRepeat reports whether running a recorded operation again returns
+	// its receipt instead of writing again.
+	AnswersRepeat(held Executor) bool
+}
+
+// receiptRefusalCode is the refusal the Executor's own transaction proves.
+func (i Invoker) receiptRefusalCode(err error) string {
+	if executor, ok := i.Executor.(receiptExecutor); ok {
+		return executor.RefusalCode(i.Executor, err)
+	}
+	return ""
+}
+
+// mayRepeat reports whether running an operation whose outcome is unknown settles
+// it without applying it twice. An Executor that writes nothing does not: its
+// success says nothing about the earlier attempt.
+func (i Invoker) mayRepeat() bool {
+	executor, ok := i.Executor.(receiptExecutor)
+	return ok && executor.AnswersRepeat(i.Executor)
+}
+
+// provesNothingWritten reports whether a failed Execute left nothing written. It
+// asks which Executor failed, not what the error says: PostgresDataExecutor with
+// its own Saver writes one transaction, which has not reached COMMIT unless the
+// error says the effect is unknown. An Executor that wraps it may have written
+// first, and a replaced Saver may run hooks with outside effects.
+func (i Invoker) provesNothingWritten(err error) bool {
+	if EffectMayBeUnknown(err) {
+		return false
+	}
+	switch executor := i.Executor.(type) {
+	case PostgresDataExecutor:
+		return executor.Saver == nil
+	case ReferenceDataExecutor:
+		// It checks before it writes, and a refused delete restores the store.
+		return true
+	case ReferenceExecutor:
+		// It never writes.
+		return true
+	}
+	return i.receiptRefusalCode(err) != ""
+}
+
+// saveRefusalCode names the refusal a save returned for the stored state, or ""
+// when the failure is not one.
+func saveRefusalCode(err error) string {
+	var conflict *saveunit.ExpectedStateConflict
+	var save *saveunit.SaveError
+	var reference *ReferenceFailure
+	switch {
+	case errors.As(err, &conflict), errors.As(err, &save) && (save.Code == "SAVE_DETAIL_DIGEST_CONFLICT" || save.Code == "SAVE_PG_PARENT_MISSING"),
+		saveunit.IsConcurrentAbort(err):
+		return "COMMAND_RESOURCE_CONFLICT"
+	case errors.Is(err, saveunit.ErrIsolationPrerequisite):
+		return "COMMAND_TRANSACTION_BEGIN_FAILED"
+	case errors.As(err, &reference), failure.IsBusinessRejection(err):
+		return "COMMAND_BUSINESS_DENIED"
+	}
+	return ""
+}
+
 func (i Invoker) execute(ctx context.Context, request Request, plan applicationview.CommandPlan) (Result, error) {
 	result, err := i.Executor.Execute(ctx, request)
 	if err != nil {
@@ -515,22 +673,46 @@ func (i Invoker) execute(ctx context.Context, request Request, plan applicationv
 		// deterministic precondition error, not an uncertain Provider write.
 		// Keep it a non-retryable INVALID_COMMAND_INPUT instead of the
 		// technical, retryable COMMAND_EXECUTION_FAILED wrapper below.
+		// An Executor that wraps the save may have written before it.
+		nothingWritten := i.provesNothingWritten(err)
 		var inputErr *expectedInputError
-		if errors.As(err, &inputErr) {
+		if nothingWritten && errors.As(err, &inputErr) {
 			return Result{}, &ExecutionError{
 				Code:    "INVALID_COMMAND_INPUT",
 				Message: inputErr.Error(),
 				Cause:   err,
 			}
 		}
-		// A Provider that cannot tell whether its write landed reports an
-		// unknown effect. Preserve that marker across the boundary so the
-		// lifecycle does not record the call as a clean rejection.
+		// What ConfirmInTransaction answered came before anything was
+		// written, so it stays that answer. An Executor's own
+		// COMMAND_UNAUTHORIZED proves no such thing: it may follow a write.
+		if nothingWritten {
+			var refused confirmRefusal
+			if errors.As(err, &refused) {
+				return Result{}, refused.answer
+			}
+			code := saveRefusalCode(err)
+			if code == "" {
+				code = i.receiptRefusalCode(err)
+			}
+			if code != "" {
+				return Result{}, &ExecutionError{Code: code, Message: err.Error(), Cause: err}
+			}
+		}
+		// The executor cannot do what the capability declares. Sending the same
+		// request again cannot help, and the request is not at fault.
+		var config *saveunit.ConfigError
+		if errors.As(err, &config) && !EffectMayBeUnknown(err) {
+			return Result{}, &ExecutionError{Code: "UNDECLARED_COMMAND_EFFECT", Message: err.Error(), Cause: err, EffectUnknown: !nothingWritten}
+		}
+		// A failure nobody can show to have left nothing written is unknown,
+		// also when the Executor did not say so: it may have forgotten to, and
+		// a resend would then write twice.
 		return Result{}, &ExecutionError{
 			Code:          "COMMAND_EXECUTION_FAILED",
 			Message:       err.Error(),
 			Cause:         err,
-			EffectUnknown: EffectMayBeUnknown(err),
+			EffectUnknown: !nothingWritten && !knownEffect(err),
 		}
 	}
 	if result.Effect != nil {

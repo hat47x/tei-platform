@@ -8,8 +8,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
+
+	commandboundary "tei/internal/command"
+	"tei/internal/command/lifecyclesqlite"
 )
 
 // runTakeoverCLI runs one invocation and returns the decoded envelope.
@@ -53,36 +55,34 @@ func takeoverArgs(state string, owner string, generation int, takeover bool) []s
 	return args
 }
 
-// TestLifecycleTakeoverRecoversAnUnknownOutcome checks the operator path AC-5
-// left open: a command whose outcome is unknown can be picked up by a new owner
-// at a larger generation, instead of staying stuck.
+// TestLifecycleTakeoverLeavesAnUnknownOutcomeUnknown checks that a takeover does
+// not settle an attempt nobody looked up. None of this command's executors keeps
+// a receipt, and a reference run writes nothing, so its success would be recorded
+// for a save that may never have been committed.
 //
 // The state file is written directly, because the CLI has no way to produce an
 // unknown outcome by itself: a reference run either observes an outcome or
 // fails. That is what the stage store is for, and it is the same store the CLI
 // opens.
-func TestLifecycleTakeoverRecoversAnUnknownOutcome(t *testing.T) {
+func TestLifecycleTakeoverLeavesAnUnknownOutcomeUnknown(t *testing.T) {
 	binary := sharedCLIBinary(t)
 	state := filepath.Join(t.TempDir(), "lifecycle.db")
 	prepareUnknownAttempt(t, state, "cmd-takeover")
 
-	doc, code := runTakeoverCLI(t, binary, takeoverArgs(state, "owner-b", 2, true)...)
-	if code != 0 {
-		t.Fatalf("takeover refused the recovery: exit=%d doc=%+v", code, doc)
+	for _, store := range [][]string{nil, {"-reference-store"}} {
+		doc, code := runTakeoverCLI(t, binary, append(takeoverArgs(state, "owner-b", 2, true), store...)...)
+		errorInfo, _ := doc["error"].(map[string]any)
+		if code == 0 || errorInfo == nil || errorInfo["code"] != "COMMAND_LIFECYCLE_REFUSED" {
+			t.Fatalf("%v: exit=%d doc=%+v", store, code, doc)
+		}
 	}
-	if ok, _ := doc["ok"].(bool); !ok {
-		t.Fatalf("takeover did not run the command: %+v", doc)
+	stages, err := lifecyclesqlite.Open(state)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	// The attempt is now observed, so a second takeover must refuse: recovery is
-	// not a way to re-run a finished command.
-	again, secondCode := runTakeoverCLI(t, binary, takeoverArgs(state, "owner-c", 3, true)...)
-	if secondCode == 0 {
-		t.Fatalf("a second takeover ran the command again: %+v", again)
-	}
-	errorInfo, _ := again["error"].(map[string]any)
-	if errorInfo == nil || errorInfo["code"] != "COMMAND_LIFECYCLE_REFUSED" {
-		t.Fatalf("second takeover error=%+v", again)
+	defer stages.Close()
+	if attempt, _ := stages.Attempt("cmd-takeover"); attempt.Stage != commandboundary.StageUnknown || attempt.Owner != "owner-a" {
+		t.Fatalf("a refused takeover changed the attempt: %+v", attempt)
 	}
 }
 
@@ -105,10 +105,6 @@ func TestLifecycleTakeoverRefusesAClaimedCommand(t *testing.T) {
 	errorInfo, _ := doc["error"].(map[string]any)
 	if errorInfo == nil || errorInfo["code"] != "COMMAND_LIFECYCLE_REFUSED" {
 		t.Fatalf("error=%+v", doc)
-	}
-	message, _ := errorInfo["message"].(string)
-	if !strings.Contains(message, "takeover requires an unknown outcome") {
-		t.Fatalf("unexpected refusal: %s", message)
 	}
 }
 

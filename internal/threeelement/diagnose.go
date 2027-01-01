@@ -91,6 +91,8 @@ var nextActions = map[string]string{
 	"DUPLICATE_ATTRIBUTE_ID":                    "dataElements[].attributes[].id: two attributes of one Data share this id",
 	"EMPTY_ATTRIBUTE_ID":                        "dataElements[].attributes[].id: state an id",
 	"COMPOSITE_KEY_MISSING_ATTRIBUTE":           "dataElements[].compositeKey: it names an attribute this Data does not declare",
+	"COMPOSITE_KEY_DUPLICATE_ATTRIBUTE":         "dataElements[].compositeKey: name each attribute once",
+	"KEY_DECLARATION_MISMATCH":                  "dataElements[].compositeKey and attributes[].key: make both name the same attributes, or state only one of them",
 	"DUPLICATE_DATA_ID":                         "dataElements[].id: two Data elements share this id",
 	"EMPTY_DATA_ID":                             "dataElements[].id: state an id",
 	"EMPTY_DATA_NAME":                           "dataElements[].name: state a name",

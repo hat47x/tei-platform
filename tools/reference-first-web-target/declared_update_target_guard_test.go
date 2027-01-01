@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +21,14 @@ import (
 	"testing"
 	"time"
 
+	"regexp"
+	"tei/internal/command"
+	"tei/internal/core"
+	"tei/internal/database/persistence"
+	"tei/internal/failure"
+	"tei/internal/ir"
 	"tei/internal/operations"
+	"tei/internal/saveunit"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 	webcomposition "tei/reference/web-composition/go-host"
@@ -366,6 +374,13 @@ func TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget(t *testing.T) {
 	if err := os.WriteFile(appBinary, generated, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// Hold the Host's port before asking for the application's port. Both are
+	// loopback addresses from the same pool; starting the application first
+	// could hand it the Host's address, and its health check would then be the
+	// application answering on both ports.
+	host := exec.Command(hostBinary, f.hostArgs(t, f.root, hostAddress)...)
+	host.Env = append(os.Environ(), "TEI_WEB_READ_PG_DSN="+guardedShelfHostDSN())
+	guardedShelfStart(t, hostAddress, host)
 	appAddress := freeLoopbackAddress(t)
 	app := exec.Command(appBinary, "-serve")
 	app.Env = append(os.Environ(),
@@ -374,9 +389,6 @@ func TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget(t *testing.T) {
 		"TEI_TARGET_HOST_URL=http://"+hostAddress,
 	)
 	guardedShelfStart(t, appAddress, app)
-	host := exec.Command(hostBinary, f.hostArgs(t, f.root, hostAddress)...)
-	host.Env = append(os.Environ(), "TEI_WEB_READ_PG_DSN="+guardedShelfHostDSN())
-	guardedShelfStart(t, hostAddress, host)
 
 	send := func(subject, label, version string) shelfAnswer {
 		return shelfPost(t, "http://"+appAddress+guardedShelfRoute, f.key, f.csrf, subject,
@@ -479,8 +491,8 @@ func TestGuardedShelfNormalHostCancelsAGeneratedUpdatePerTarget(t *testing.T) {
 	answered = guardedShelfSend(func() shelfAnswer { return send("editor", "SL-2", "1") })
 	query := strings.ToLower(f.waiting(t, answered))
 	_, where, _ := strings.Cut(query, " where ")
-	if !strings.HasPrefix(query, "update") {
-		t.Fatalf("the Host waits on %q, want its update", query)
+	if !strings.HasPrefix(query, "update") && !strings.HasSuffix(query, "for no key update") {
+		t.Fatalf("the Host waits on %q, want its update or the row lock before it", query)
 	}
 	// The driver writes the values into the statement text, so compare them too.
 	compact := strings.Join(strings.Fields(where), " ")
@@ -539,7 +551,7 @@ func TestGuardedShelfEmbeddedStartup(t *testing.T) {
 		rewriteDeclaredOperation(t, configPath, guardedShelfOperation, normalStartHostAction)
 		setShelfScope(t, configPath, scope)
 		_, err = buildDeclaredUpdateWiring(configPath, "order_entry", loaded, root,
-			legacyFixturePath(t, "users.json"), authzPath, db, nil, nil)
+			legacyFixturePath(t, "users.json"), authzPath, db, nil, nil, nil)
 		return err
 	}
 	if err := start(true, true, ""); err != nil {
@@ -572,7 +584,7 @@ func TestGuardedShelfEmbeddedAfterGuardReadHook(t *testing.T) {
 			if _, err := f.other.Exec(`update public.shelf_labels set recall_code = 'R-2' where label_code = 'SL-2'`); err != nil {
 				t.Error(err)
 			}
-		})
+		}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -770,4 +782,309 @@ func TestGuardedShelfEmbeddedHostCheckAndKeys(t *testing.T) {
 	}
 	checked("SL-1", 2)
 	f.unchanged(t, "allowed", strings.Replace(guardedShelfRows, "(SL-1,approved,1,)", "(SL-1,cancelled,2,)", 1))
+}
+
+var errProposalRevoked = errors.New("the permission this request was granted is no longer current")
+
+// The order-line save re-checks the granted authority version inside its own transaction, through
+// the row lock internal/security/effectcommit/postgres already requires (lock_authority). Expected
+// answers and rows are written by hand. "off" is today's path: no check inside the transaction.
+func TestTheSaveConfirmsTheAuthorityInItsOwnTransaction(t *testing.T) {
+	ctx := context.Background()
+	db := normalStartDB(t)
+	loaded, err := workspace.Load(normalStartWorkspace(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mappings, err := command.PostgresMappingsFromWorld(loaded.World)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := saveunit.NewPostgresStore(db, command.WorldSemantics{World: loaded.World}, mappings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string) {
+		t.Helper()
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _, _ = db.Exec(`drop schema if exists proposal_authority cascade`) })
+	reset := func() {
+		normalStartLineTables(t, db)
+		exec(`drop schema if exists proposal_authority cascade; create schema proposal_authority;
+create table proposal_authority.authority(subject text, resource text, policy bigint not null, enabled boolean not null, primary key(subject,resource));
+insert into proposal_authority.authority values ('editor','order/1001',1,true);
+create function proposal_authority.lock_authority(p_subject text,p_resource text,p_policy bigint) returns boolean language plpgsql as $$
+declare v_policy bigint; v_enabled boolean; begin
+select policy,enabled into v_policy,v_enabled from proposal_authority.authority where subject=p_subject and resource=p_resource for update;
+if not found then return false; end if; return v_enabled and v_policy=p_policy; end $$;`)
+	}
+	const revoke = `update proposal_authority.authority set policy=policy+1, enabled=false where subject='editor'`
+	confirm := func(ctx context.Context, tx *sql.Tx, _ command.Request) error {
+		var allowed bool
+		if err := tx.QueryRowContext(ctx, `select proposal_authority.lock_authority('editor','order/1001',1)`).Scan(&allowed); err != nil {
+			return err
+		}
+		if !allowed {
+			return &command.ExecutionError{Code: "COMMAND_UNAUTHORIZED", Message: "revoked", Cause: errProposalRevoked}
+		}
+		return nil
+	}
+	save := func(on bool) string {
+		executor := command.PostgresDataExecutor{World: loaded.World, Store: store,
+			ScopeValues: map[core.CanonicalID]string{"sales.order.order_id": "1001"}}
+		if on {
+			executor.ConfirmInTransaction = confirm
+		}
+		invoker := command.Invoker{World: loaded.World, Executor: executor, Authorizer: command.ReferenceAuthorizer{}, DurableStore: true}
+		_, err := invoker.Invoke(ctx, command.Request{
+			Application: "order_entry", Pattern: "order_entry.line_update", Capability: "sales.update_line",
+			Inputs: map[string]string{"order_line_id": "3", "unit_price": "25",
+				"expected:sales.order_line.unit_price": "0", "expected_version": "1"},
+		})
+		var conflict *saveunit.ExpectedStateConflict
+		switch {
+		case err == nil:
+			return "applied"
+		case errors.Is(err, errProposalRevoked):
+			var refused *command.ExecutionError
+			if !errors.As(err, &refused) || refused.Code != "COMMAND_UNAUTHORIZED" || refused.Retryable() != failure.NotRetryable || command.EffectMayBeUnknown(err) {
+				return "misclassified revocation: " + err.Error()
+			}
+			return "revoked"
+		case errors.As(err, &conflict):
+			return "conflict"
+		}
+		return "error: " + err.Error()
+	}
+	const before, after = "3|1001|2|C-300|5.00|0.00||v1", "3|1001|2|C-300|5.00|25.00||v2"
+	want := func(t *testing.T, got, answer, row string) {
+		t.Helper()
+		stored := normalStartSnapshot(t, db)[2]
+		t.Logf("%s row=%s", got, stored)
+		if got != answer || stored != row {
+			t.Errorf("got %s %s; want %s %s", got, stored, answer, row)
+		}
+	}
+	// waiting returns once a backend that runs pattern is blocked by the given backend.
+	waiting := func(t *testing.T, blocker int, pattern string) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			var n int
+			if err := db.QueryRow(`select count(*) from pg_stat_activity where $1 = any(pg_blocking_pids(pid)) and query ilike $2`, blocker, pattern).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n > 0 {
+				return
+			}
+		}
+		t.Fatalf("nothing matching %s waits for backend %d", pattern, blocker)
+	}
+	begin := func(t *testing.T) (*sql.Tx, int) {
+		t.Helper()
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pid int
+		if err := tx.QueryRow(`select pg_backend_pid()`).Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		return tx, pid
+	}
+
+	t.Run("control_current_permission", func(t *testing.T) { reset(); want(t, save(true), "applied", after) })
+	t.Run("off_revoked_after_the_decision", func(t *testing.T) { reset(); exec(revoke); want(t, save(false), "applied", after) })
+	t.Run("revoked_after_the_decision", func(t *testing.T) { reset(); exec(revoke); want(t, save(true), "revoked", before) })
+	for _, commit := range []bool{true, false} {
+		name, answer, row := "revoker_first_commits", "revoked", before
+		if !commit {
+			name, answer, row = "revoker_first_rolls_back", "applied", after
+		}
+		t.Run(name, func(t *testing.T) {
+			reset()
+			tx, pid := begin(t)
+			defer tx.Rollback()
+			if _, err := tx.Exec(revoke); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan string, 1)
+			go func() { done <- save(true) }()
+			waiting(t, pid, "%lock_authority%")
+			if commit {
+				err = tx.Commit()
+			} else {
+				err = tx.Rollback()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			want(t, <-done, answer, row)
+		})
+	}
+	t.Run("save_first_the_revocation_waits", func(t *testing.T) {
+		reset()
+		tx, pid := begin(t)
+		defer tx.Rollback()
+		if _, err := tx.Exec(`select 1 from public.order_lines where order_line_id=3 for update`); err != nil {
+			t.Fatal(err)
+		}
+		saved := make(chan string, 1)
+		go func() { saved <- save(true) }()
+		waiting(t, pid, "%order_lines%")
+		var savePid int
+		if err := db.QueryRow(`select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid)) limit 1`, pid).Scan(&savePid); err != nil {
+			t.Fatal(err)
+		}
+		revoked := make(chan error, 1)
+		start := time.Now()
+		go func() { _, err := db.Exec(revoke); revoked <- err }()
+		waiting(t, savePid, "update proposal_authority%")
+		// The business row lock now also delays the revocation.
+		time.Sleep(700 * time.Millisecond)
+		select {
+		case <-revoked:
+			t.Fatal("the revocation did not wait")
+		default:
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		want(t, <-saved, "applied", after)
+		if err := <-revoked; err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("the revocation waited %v, as long as the save waited for its row", time.Since(start).Round(100*time.Millisecond))
+		want(t, save(true), "revoked", after)
+	})
+	// A check that cannot answer is not a denial.
+	t.Run("check_failure_is_not_a_denial", func(t *testing.T) {
+		reset()
+		exec(`drop function proposal_authority.lock_authority(text,text,bigint)`)
+		if got := save(true); !strings.HasPrefix(got, "error: ") || !strings.Contains(got, "COMMAND_EXECUTION_FAILED") && !strings.Contains(got, "lock_authority") {
+			t.Errorf("got %s", got)
+		}
+		if stored := normalStartSnapshot(t, db)[2]; stored != before {
+			t.Errorf("row changed: %s", stored)
+		}
+	})
+	t.Run("scope_condition_still_applies", func(t *testing.T) {
+		reset()
+		exec(`update public.order_lines set order_id=1002 where order_line_id=3`)
+		want(t, save(true), "conflict", "3|1002|2|C-300|5.00|0.00||v1")
+	})
+}
+
+func TestDeclaredWriterIsAnExactSingleExpectation(t *testing.T) {
+	const a = "development/sales/sales_core.order_line"
+	const b = "development/other/other_core.order_line"
+	for _, tc := range []struct {
+		want     string
+		values   []string
+		accepted bool
+	}{
+		{"", nil, true}, {"", []string{a}, false}, {a, nil, false}, {a, []string{a}, true},
+		{a, []string{b}, false}, {a, []string{a, b}, false}, {a, []string{a, a}, false},
+		{a, []string{a + "," + b}, false},
+	} {
+		h := make(http.Header)
+		for _, v := range tc.values {
+			h.Add("X-Tei-Writer", v)
+		}
+		if matchesDeclaredWriter(h, tc.want) != tc.accepted {
+			t.Errorf("Host %q, request %q: want match=%t", tc.want, tc.values, tc.accepted)
+		}
+	}
+}
+
+func TestDeclaredWriterScopeUsesMappedNames(t *testing.T) {
+	w := ir.World{Persistence: []persistence.Mapping{{
+		SemanticData: "sales.order_line", Table: "legacy.items",
+		Columns: []persistence.ColumnMapping{{Attribute: "sales.order_line.order_line_id", Column: "item_key"}},
+		RelationStorage: []persistence.RelationStorageMapping{{
+			Relation:   declaredOrderScopeRelation,
+			Components: []persistence.RelationStorageComponentMapping{{SourceAttribute: declaredOrderScopeAttribute, Column: "parent_key"}},
+		}},
+	}}}
+	got, err := orderLineScopeQuery(w)
+	if err != nil || got != `select "parent_key"::text from "legacy"."items" where "item_key"::text = $1` {
+		t.Fatalf("scope query = %q (%v)", got, err)
+	}
+	w.Persistence[0].RelationStorage = nil
+	if _, err := orderLineScopeQuery(w); err == nil {
+		t.Fatal("unmapped scope must never fall back to the reference table")
+	}
+}
+
+func TestDeclaredWriterRejectsIncompletePhysicalIdentity(t *testing.T) {
+	for _, in := range [][3]string{{"", "a", "1"}, {"password=private", "", "1"}, {"password=private", "a", ""}, {"postgres://%zz:private", "a", "1"}} {
+		db, err := openDeclaredWriter(in[0], in[1], in[2])
+		if db != nil || err == nil || !strings.Contains(err.Error(), "WRITER_TARGET_MISMATCH") || strings.Contains(err.Error(), "private") {
+			t.Fatal("expected a refusal without connection fragments")
+		}
+		// A connection opened later meets the same refusal inside a permission read.
+		reason := webcomposition.LogReason(fmt.Errorf("%w: %w", webcomposition.ErrTargetPermissionUnavailable, err))
+		if !strings.Contains(reason, "WRITER_TARGET_MISMATCH") || strings.Contains(reason, "private") {
+			t.Fatalf("the Host log must name the refusal: %q", reason)
+		}
+	}
+}
+
+// A declared route's request cannot carry a row, so an application generated
+// for such an operation could never run it: `tei target` refuses to make one.
+func TestTargetRefusesAnOperationThatTakesARow(t *testing.T) {
+	repo := filepath.Clean(filepath.Join(referenceWorkspacePath(t), "..", ".."))
+	cli := filepath.Join(t.TempDir(), "tei.exe")
+	build := exec.Command("go", "build", "-o", cli, "./cmd/tei")
+	build.Dir = repo
+	if raw, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, raw)
+	}
+	for name, tc := range map[string]struct {
+		workspace func(t *testing.T) string
+		operation string
+		want      string
+	}{
+		"create": {func(t *testing.T) string {
+			root := shelfNoteWorkspace(t, "")
+			guardedShelfEdit(t, root, "semantic/sales/shelf-note.tei", "    output sales.shelf_note\n", "    input shelf_note sales.shelf_note\n    output sales.shelf_note\n")
+			return root
+		}, noteOperation, "shelf_note: a request to the declared route cannot carry this row input"},
+		"create with another data's row": {func(t *testing.T) string {
+			root := shelfNoteWorkspace(t, "")
+			guardedShelfEdit(t, root, "semantic/sales/shelf-note.tei", "    output sales.shelf_note\n", "    input line sales.order_line\n    output sales.shelf_note\n")
+			return root
+		}, noteOperation, "line: a request to the declared route cannot carry this row input"},
+		"update": {func(t *testing.T) string {
+			root := normalStartWorkspace(t)
+			// With input bindings the update derivation already refuses this.
+			for _, pattern := range []string{"line-update.tei", "line-update-http.tei"} {
+				full := filepath.Join(root, "applications", "order-entry", "patterns", pattern)
+				raw, err := os.ReadFile(full)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(full, regexp.MustCompile(`(?m)^ +input .*\n`).ReplaceAll(raw, nil), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			guardedShelfEdit(t, root, "semantic/sales/line-actions.tei", "    input order_line_id sales.order_line_id\n", "    input order_line_id sales.order_line_id\n    input order_line sales.order_line\n")
+			return root
+		}, normalStartOperationID, "order_line: a request to the declared route cannot carry this row input"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := tc.workspace(t)
+			dest := filepath.Join(t.TempDir(), "app")
+			raw, err := exec.Command(cli, "target", "-workspace", root, "-out", dest, "-module", "example.com/row",
+				"-reader", "sales_core/sales_core.order_line/find_by_order/sql/postgres", "-operation", tc.operation, "-no-checkout").CombinedOutput()
+			if err == nil || !strings.Contains(string(raw), tc.want) {
+				t.Fatalf("tei target: %v\n%s", err, raw)
+			}
+			if _, err := os.Stat(dest); !os.IsNotExist(err) {
+				t.Fatal("an application was generated")
+			}
+		})
+	}
 }

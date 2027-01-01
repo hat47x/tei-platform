@@ -251,6 +251,31 @@ export const WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE = Object.freeze({
   'reference/tei-studio-workbench/presentation.ts': 'd798173a5457d0f2e1e03356ed7d556b0b562e31',
 });
 
+// #8350: an Accept or Lookup answer that settles nothing is now unknown, not
+// "not saved". Historical pins stay byte-for-byte unchanged.
+export const WORKBENCH_UNKNOWN_ANSWER_HEAD = '06abf3c1a9368acb64f98bd728a8a4975a1d940d';
+export const WORKBENCH_UNKNOWN_ANSWER_MAIN_BLOB = 'e756337ec11c0fe78325fbb8e1e80c8a1e09e3a6';
+export const WORKBENCH_UNKNOWN_ANSWER_CLOSURE = Object.freeze({
+  ...WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE,
+  'reference/tei-studio-workbench/source-save.ts': 'e5203607000c6718916168735ca6a74f49188788',
+  'reference/tei-studio-workbench/source-save.test.mjs': '4fb309753426220614efc54c794418882920d532',
+});
+
+// #8350: the screen now says when an accepted change has no Decision record,
+// and what to do about an unknown outcome. Only main.ts differs.
+export const WORKBENCH_UNRECORDED_NOTICE_HEAD = 'b12472cdbda410d0df94fa21d86d56077d2b5901';
+export const WORKBENCH_UNRECORDED_NOTICE_MAIN_BLOB = 'd24af07e56f5e759a8befea0feb46856023ebdd0';
+
+// #5859: a late save answer no longer drops what the user chose meanwhile.
+// Only main.ts differs.
+export const WORKBENCH_KEPT_SELECTION_HEAD = 'c697a9de273bd7e3dd58ceec17a795d2ddcc2529';
+export const WORKBENCH_KEPT_SELECTION_MAIN_BLOB = '2ea4f3032402a1693c6c008daa7ff7498ff98f40';
+
+// #5859: a late duplicate lookup no longer clears a newer unknown save. Only
+// main.ts differs.
+export const WORKBENCH_STALE_LOOKUP_HEAD = '1b0cb09c2825f2fce2042c982a4263f72e3d2469';
+export const WORKBENCH_STALE_LOOKUP_MAIN_BLOB = 'd2e70cebca2e2ff1cd7e43f05ece2b24cda99c91';
+
 export const WORKBENCH_PINS = Object.freeze([
   Object.freeze({head: WORKBENCH_HEAD, mainBlob: WORKBENCH_MAIN_BLOB,
     commandHead: '26f47772ed49f5c4a9e1c50026c335783bc5e153',
@@ -435,6 +460,34 @@ export const WORKBENCH_PINS = Object.freeze([
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
     graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
     closureBlobs: WORKBENCH_RECIPES_COMPOSITION_APPLICATION_CLOSURE}),
+  Object.freeze({head: WORKBENCH_UNKNOWN_ANSWER_HEAD,
+    mainBlob: WORKBENCH_UNKNOWN_ANSWER_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_UNKNOWN_ANSWER_CLOSURE}),
+  Object.freeze({head: WORKBENCH_UNRECORDED_NOTICE_HEAD,
+    mainBlob: WORKBENCH_UNRECORDED_NOTICE_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_UNKNOWN_ANSWER_CLOSURE}),
+  Object.freeze({head: WORKBENCH_KEPT_SELECTION_HEAD,
+    mainBlob: WORKBENCH_KEPT_SELECTION_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_UNKNOWN_ANSWER_CLOSURE}),
+  Object.freeze({head: WORKBENCH_STALE_LOOKUP_HEAD,
+    mainBlob: WORKBENCH_STALE_LOOKUP_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_UNKNOWN_ANSWER_CLOSURE}),
 ]);
 const graphImport = 'import { mountReadonlyGraph } from "../tei-studio-graph/graph.ts";\n';
 const commandImport = 'import { mountCommandPanel } from "../tei-studio-command/command.ts";\n';

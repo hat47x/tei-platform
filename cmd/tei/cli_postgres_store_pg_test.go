@@ -230,13 +230,62 @@ func TestCLIAppliesADeclaredEffectToRealPostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("an update that does not state what it read changes nothing", func(t *testing.T) {
+		for _, stated := range [][]string{nil, {"-input", "expected:status=open"}, {"-input", "expected_null:status=", "-input", "expected:order_date=2026-12-07"}} {
+			args := []string{"view", "-workspace", workspace,
+				"-application", "order_entry", "-pattern", "order_entry.order_update",
+				"-command", "sales.update_order_status",
+				"-input", "order_id=9001", "-input", "status=cancelled", "-input", "order_date=2026-12-07",
+				"-period-state", periodState, "-execute", "-postgres-store", "-format", "json"}
+			code, out := run(t, append(args, stated...)...)
+			if code == 0 || len(stated) < 4 && !strings.Contains(out, "does not state the value read for sales.order.order_date") {
+				t.Errorf("stated=%v: code=%d out=%s", stated, code, out)
+			}
+			var status string
+			if err := db.QueryRowContext(ctx, `select status from public.xtea_orders where order_id = 9001`).Scan(&status); err != nil || status != "open" {
+				t.Errorf("stated=%v: stored status=%q err=%v, want open", stated, status, err)
+			}
+		}
+	})
+
+	t.Run("an update does not leave a closed half by naming an open date", func(t *testing.T) {
+		firstHalfClosed := filepath.Join(t.TempDir(), "period-closed.json")
+		if err := os.WriteFile(firstHalfClosed, []byte(`{"sales.month#1": "closed"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct{ name, read, refusal string }{
+			{"no read date", "", "does not state the value read for sales.order.order_date"},
+			{"the stored date", "2026-12-07", "COMMAND_PERIOD_CORRECTION_REQUIRED"},
+			{"a date that is not stored", "2026-12-25", "COMMAND_RESOURCE_CONFLICT"},
+		} {
+			args := []string{"view", "-workspace", workspace,
+				"-application", "order_entry", "-pattern", "order_entry.order_update",
+				"-command", "sales.update_order_status",
+				"-input", "order_id=9001", "-input", "status=cancelled", "-input", "expected:status=open",
+				"-input", "order_date=2026-12-25",
+				"-period-state", firstHalfClosed, "-execute", "-postgres-store", "-format", "json"}
+			if tc.read != "" {
+				args = append(args, "-input", "expected:order_date="+tc.read)
+			}
+			if code, out := run(t, args...); code == 0 || !strings.Contains(out, tc.refusal) {
+				t.Errorf("%s: code=%d out=%s, want %s", tc.name, code, out, tc.refusal)
+			}
+			var status, orderDate string
+			if err := db.QueryRowContext(ctx, `select status, order_date::text from public.xtea_orders where order_id = 9001`).Scan(&status, &orderDate); err != nil || status != "open" || orderDate != "2026-12-07" {
+				t.Errorf("%s: stored status=%q order_date=%q err=%v", tc.name, status, orderDate, err)
+			}
+		}
+	})
+
 	t.Run("a declared update changes only the column it names", func(t *testing.T) {
 		code, out := run(t, "view", "-workspace", workspace,
 			"-application", "order_entry", "-pattern", "order_entry.order_update",
 			"-command", "sales.update_order_status",
 			"-input", "order_id=9001",
 			"-input", "status=cancelled",
+			"-input", "expected:status=open",
 			"-input", "order_date=2026-12-07",
+			"-input", "expected:order_date=2026-12-07",
 			"-period-state", periodState,
 			"-execute", "-postgres-store", "-format", "json")
 		if code != 0 {
@@ -249,7 +298,7 @@ func TestCLIAppliesADeclaredEffectToRealPostgres(t *testing.T) {
 		if status != "cancelled" {
 			t.Fatalf("status=%q", status)
 		}
-		// The order_date was not named by the update, so it must keep its value.
+		// The update restates order_date, so it must keep its value.
 		if orderDate != "2026-12-07" {
 			t.Fatalf("order_date=%q, an unnamed column was lost", orderDate)
 		}

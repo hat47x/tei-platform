@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 
 	"tei/internal/application"
 	apprelease "tei/internal/application/release"
@@ -610,7 +612,7 @@ func main() {
 	var runPlanInputPairs pathList
 	fs.Var(&runPlanInputPairs, "input", "run-plan: name=value for one declared key; repeatable")
 	var runPlanOperationPairs pathList
-	fs.Var(&runPlanOperationPairs, "operation-input", "run-plan: with -execute, name=value for one operation input (the capability's input names); repeatable")
+	fs.Var(&runPlanOperationPairs, "operation-input", "run-plan: with -execute, name=value for one operation input (the capability's input names); an update or a delete in a real database also states what was read as expected:<attribute>=<value>, expected_null:<attribute>= or expected_version=<version>; repeatable")
 	runPlanID := fs.String("run-plan", "", "run-plan: the declared plan ID, or its short name")
 	runPlanBusinessDate := fs.String("business-date", "", "run-plan: derive the key values from this business date (YYYY-MM-DD) instead of -input")
 	runPlanTimeZone := fs.String("time-zone", "", "run-plan: IANA zone the business date is read in; required with -business-date")
@@ -2017,6 +2019,15 @@ func main() {
 		for _, item := range kept {
 			fmt.Fprintf(os.Stderr, "kept %s: the database has it, no mapping names it, and TEI cannot tell who created it. To remove it, write the DROP in the version yourself\n", item)
 		}
+		for _, item := range diff.Undeclared {
+			reason := item.Reason
+			if slices.ContainsFunc(diff.Changes, func(change schemadiff.Change) bool {
+				return change.Kind == schemadiff.DropForeignKey && change.Table == item.Table && change.ForeignKey.Name == item.ObjectName
+			}) {
+				reason = "matching the mapping means dropping the foreign key, and that action goes with it. A mapping cannot state one"
+			}
+			fmt.Fprintf(os.Stderr, "not compared %s %s on %s (%s): the database has %q: %s\n", item.Kind, item.ObjectName, item.Table, strings.Join(item.Columns, ", "), item.ActualValue, reason)
+		}
 		// The version carries the observation the plan was made against, and
 		// the fingerprint comes from the one function the apply also uses: a
 		// plan's based-on and the apply's pre-run observation are only
@@ -2268,13 +2279,10 @@ func main() {
 			os.Exit(2)
 		}
 		states := uniqueManagedReleaseStates(w, app)
-		for _, path := range statePaths {
-			var st release.StateSnapshot
-			if err := decodeJSONFile(path, &st); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(2)
-			}
-			states = upsertState(states, st)
+		states, err := applyStateFiles(states, statePaths)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
 		}
 		if *deploymentPath != "" {
 			var dep deployment.Snapshot
@@ -2300,13 +2308,10 @@ func main() {
 			os.Exit(2)
 		}
 		states := uniqueManagedReleaseStatesForRelease(w, ar)
-		for _, path := range statePaths {
-			var st release.StateSnapshot
-			if err := decodeJSONFile(path, &st); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(2)
-			}
-			states = upsertState(states, st)
+		states, err := applyStateFiles(states, statePaths)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
 		}
 		if *deploymentPath != "" {
 			var dep deployment.Snapshot
@@ -2743,9 +2748,13 @@ func mustRuntimeFingerprints(w ir.World, path string, environmentID core.Canonic
 
 func loadObservations(analysisPaths, schemaPaths, planPaths []string) ([]analyzer.Result, []physical.SchemaSnapshot, []plan.IR, error) {
 	var analyses []analyzer.Result
+	seen := map[string]string{}
 	for _, path := range analysisPaths {
 		var a analyzer.Result
 		if err := decodeJSONFile(path, &a); err != nil {
+			return nil, nil, nil, err
+		}
+		if err := onePerSubject(seen, "analysis", "query "+string(a.Query), path); err != nil {
 			return nil, nil, nil, err
 		}
 		analyses = append(analyses, a)
@@ -2754,6 +2763,9 @@ func loadObservations(analysisPaths, schemaPaths, planPaths []string) ([]analyze
 	for _, path := range schemaPaths {
 		var snap physical.SchemaSnapshot
 		if err := decodeJSONFile(path, &snap); err != nil {
+			return nil, nil, nil, err
+		}
+		if err := onePerSubject(seen, "schema", "database "+string(snap.Database), path); err != nil {
 			return nil, nil, nil, err
 		}
 		snapshots = append(snapshots, snap)
@@ -3045,6 +3057,33 @@ func uniqueManagedReleaseStates(w ir.World, app application.Application) []relea
 	}
 	return out
 }
+
+// applyStateFiles lays the observed states over what the Workspace declares.
+func applyStateFiles(states []release.StateSnapshot, paths []string) ([]release.StateSnapshot, error) {
+	seen := map[string]string{}
+	for _, path := range paths {
+		var st release.StateSnapshot
+		if err := decodeJSONFile(path, &st); err != nil {
+			return nil, err
+		}
+		if err := onePerSubject(seen, "state", "database "+string(st.Database), path); err != nil {
+			return nil, err
+		}
+		states = upsertState(states, st)
+	}
+	return states, nil
+}
+
+// onePerSubject refuses a second file that describes what an earlier one
+// already described: only one of them would be used, without saying which.
+func onePerSubject(seen map[string]string, flagName, subject, path string) error {
+	if first, ok := seen[subject]; ok {
+		return fmt.Errorf("-%s: %s and %s both describe %s; give one", flagName, first, path, subject)
+	}
+	seen[subject] = path
+	return nil
+}
+
 func upsertState(states []release.StateSnapshot, state release.StateSnapshot) []release.StateSnapshot {
 	for i := range states {
 		if states[i].Database == state.Database {

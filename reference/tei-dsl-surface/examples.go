@@ -323,6 +323,10 @@ func (w *Workspace) cellValue(data *semantic.Data, attrID, cell string) (TypedVa
 		// zero and not an empty text.
 		return TypedValue{Kind: ValueAbsent}, nil
 	}
+	if semantic.IsOperatorCaseNotFetchedWord(cell) {
+		// The product's word for a value nobody read, whatever the item's type.
+		return TypedValue{Kind: ValueUnread}, nil
+	}
 	attr := w.attributeByID(data, attrID)
 	if attr == nil {
 		bad := Diagnostic{Code: "E_EXAMPLE_ITEM", Message: "attribute not found"}

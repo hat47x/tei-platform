@@ -18,7 +18,7 @@ import (
 // The SQL is carried verbatim from the Workspace, not rewritten here: the
 // Workspace owns it, and a generator that edited SQL would be a second author
 // of the query. The parameters the SQL declares are passed as the query's
-// arguments in the order the declaration lists them.
+// arguments in the order the SQL first names them, not the declaration order.
 //
 // The connection string is read from the environment at startup, never
 // embedded: a generated file that held a password would be a secret in a
@@ -62,7 +62,7 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	}
 	b.WriteString("// readerQuery is the Workspace's declared SQL, with its :name placeholders\n")
 	b.WriteString("// already bound to PostgreSQL's $1, $2, ... by the generator.\n")
-	fmt.Fprintf(&b, "const readerQuery = %s\n\n", quote(bound))
+	fmt.Fprintf(&b, "const readerQuery = %s\n\n", quote(bound.SQL))
 
 	// The connection variable, named so a reader of the program can see what
 	// it has to set, and the reader identity for diagnostics.
@@ -78,14 +78,25 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	fmt.Fprintf(&b, "// readerDatabase is the Database definition this reader belongs to.\n")
 	fmt.Fprintf(&b, "const readerDatabase = %s\n\n", quote(string(reader.Database)))
 
-	// Inputs: the query's parameters in declaration order.
-	b.WriteString("// readerInputs names the parameters the SQL takes, in the order it takes them.\n")
+	// Inputs: the query's parameters in declaration order, which the screen
+	// shows. The placeholders are numbered in the order the SQL first names
+	// them, so the arguments follow their own list.
+	b.WriteString("// readerInputs names the parameters the SQL takes, in declaration order.\n")
 	b.WriteString("var readerInputs = []string{")
 	for i, input := range reader.Inputs {
 		if i > 0 {
 			b.WriteString(", ")
 		}
 		b.WriteString(quote(input.Parameter))
+	}
+	b.WriteString("}\n\n")
+	b.WriteString("// readerArguments names the same parameters in placeholder order ($1, $2, ...).\n")
+	b.WriteString("var readerArguments = []string{")
+	for i, name := range bound.ParameterNames {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(quote(name))
 	}
 	b.WriteString("}\n\n")
 
@@ -307,11 +318,13 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	// The declared SQL already carries PostgreSQL's positional placeholders:
 	// the generator bound them with the product's own binder. Here the
 	// arguments are placed in the order the placeholders take them, which is
-	// the order the declaration lists its inputs.
-	args := make([]any, 0, len(readerInputs))
-	for _, parameter := range readerInputs {
+	// the order of readerArguments.
+	args := make([]any, 0, len(readerArguments))
+	for _, parameter := range readerArguments {
 		value, present := values[parameter]
-		if !present || value == nil {
+		// A blank optional field is an omitted condition: the screen always
+		// sends every field, and "" is not a value of a date or a number.
+		if !present || value == nil || (nullable[parameter] && value == "") {
 			if !nullable[parameter] {
 				return readerRead{}, fmt.Errorf("reader %s needs the input %q", readerID, parameter)
 			}
@@ -335,6 +348,11 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	columns, err := rows.Columns()
 	if err != nil {
 		return readerRead{}, fmt.Errorf("reader %s could not read the result columns: %w", readerID, err)
+	}
+	columnTypes, err := rows.ColumnTypes()
+	if err != nil {
+		rows.Close()
+		return readerRead{}, fmt.Errorf("reader %s could not read the result column types: %w", readerID, err)
 	}
 	// The query's result must carry every column the declaration maps, exactly
 	// once. A query whose shape no longer matches the declaration would put a
@@ -379,6 +397,11 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 				continue
 			}
 			text := formatCell(cell)
+			// The driver pads a char(n) value with blanks the database does not
+			// compare or measure. varchar and text keep theirs: they are data.
+			if columnTypes[position[column.Column]].DatabaseTypeName() == "BPCHAR" {
+				text = strings.TrimRight(text, " ")
+			}
 			row[column.Attribute] = &text
 		}
 		if len(readerKeyAttributes) != 0 {
@@ -587,7 +610,7 @@ func renameGeneratedIdentifiers(source []byte, names map[string]string) ([]byte,
 // readerIdentifierNames are the top-level names a generated reader file
 // declares. A second reader gets every one of them under its own prefix.
 var readerIdentifierNames = []string{
-	"readerQuery", "readerDSNEnv", "readerID", "readerDatabase", "readerInputs",
+	"readerQuery", "readerDSNEnv", "readerID", "readerDatabase", "readerInputs", "readerArguments",
 	"readerInputInitial", "readerInputInitials", "readerInitialValues", "loadReaderInitialValues",
 	"readerColumns", "readerKeyAttributes", "readerRules", "readerCoverageStatus",
 	"readerCoverageComplete", "readerCoverageBasis", "readerCoverageReason",
@@ -605,7 +628,7 @@ var screenIdentifierNames = []string{
 	"screenRow", "screenAnswer", "screenAttributes", "screenProjectionAttributes", "screenRules",
 	"screenRelationRules", "screenKeyAttributes", "screenTemplateSource",
 	"screenOperationField", "screenOperationSpec", "screenOperationControl", "screenOperationForm",
-	"screenOperations", "screenOperationFormsFor", "screenGuardedOperations", "screenGuardedFormsFor",
+	"screenOperations", "screenOperationFormsFor", "screenGuardedOperations", "screenGuardedFormsFor", "screenRecoveryFor", "screenRecoveryWriterFor",
 	"screenGuardedKey", "screenGuardedAttributes",
 	"screenTemplate", "screenPage", "identityValue", "identityRow",
 	"identityResult", "identityHandler",
@@ -640,7 +663,7 @@ func detailReaderSource(reader Reader, rules []Rule) ([]byte, error) {
 // The binder refuses SQL that uses a parameter it was not given, so a
 // declaration whose inputs do not cover its placeholders is reported here
 // rather than at run time in the generated application.
-func bindDeclaredSQL(reader Reader) (string, error) {
+func bindDeclaredSQL(reader Reader) (postgres.BoundQuery, error) {
 	parameters := map[string]any{}
 	for _, input := range reader.Inputs {
 		// A placeholder value stands in for every input: the binder only
@@ -650,7 +673,7 @@ func bindDeclaredSQL(reader Reader) (string, error) {
 	}
 	bound, err := postgres.BindNamedParameters(reader.Source, parameters)
 	if err != nil {
-		return "", fmt.Errorf("reader %s declares SQL the product cannot bind: %w", reader.ID, err)
+		return postgres.BoundQuery{}, fmt.Errorf("reader %s declares SQL the product cannot bind: %w", reader.ID, err)
 	}
-	return bound.SQL, nil
+	return bound, nil
 }

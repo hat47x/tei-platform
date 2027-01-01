@@ -879,7 +879,7 @@ func (s *server) documentSymbol(params json.RawMessage) (any, error) {
 	grouped := map[sourceindex.Subject]*entry{}
 	order := []sourceindex.Subject{}
 	for _, ref := range index.References {
-		if ref.ArtifactPath != rel {
+		if ref.ArtifactPath != rel || ref.Role == sourceindex.RoleUsage {
 			continue
 		}
 		existing, found := grouped[ref.Subject]

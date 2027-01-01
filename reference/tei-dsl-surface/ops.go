@@ -515,9 +515,10 @@ func (w *Workspace) Decide(ruleID string, rows Rows) (Decision, error) {
 	}
 	if len(set.Rows) == 0 {
 		// A row-scoped fold has an identity: "every row holds" over no rows
-		// holds, and "some row holds" over no rows fails. A rule that is not
-		// row-scoped holds no witness and no counterexample, so it stays undecided.
-		if !rowScoped {
+		// holds, and "some row holds" over no rows fails. Uniqueness reads the
+		// whole relation too. Any other rule holds no witness and no
+		// counterexample, so it stays undecided.
+		if !rowScoped && d.Rule.Kind != semantic.ValidationRelationUnique {
 			return Decision{Rule: ruleID, State: StateUndecided, Reason: "no-rows", Coverage: coverage}, nil
 		}
 	}
@@ -628,41 +629,53 @@ func decideEach(rows []Row, coverage string, refutes, confirms bool, ruleID stri
 	return out, nil
 }
 
+// decideUnique answers as the product's decideRelationUnique
+// (internal/semantic/validationeval/reading.go) does: a duplicate that was read
+// settles the rule whatever else is unknown, one row without a value shares its
+// key with no other row, and a value nobody read can collide with any other row.
 func decideUnique(rows []Row, coverage string, d *RuleDecl) (Decision, error) {
 	if d.Target == "" {
 		return Decision{}, &Diagnostics{Items: []Diagnostic{{Code: "E_RULE_RELATION", Message: fmt.Sprintf("rule %s names relation %s but this source does not declare its target; the evaluator will not guess it", d.Rule.ID, d.Rule.Relation)}}}
 	}
 	out := Decision{Rule: string(d.Rule.ID), Coverage: coverage}
 	seen := map[string]int{}
+	unreadAt, absentAt, absent := 0, 0, 0
 	for i, row := range rows {
 		v, ok := row[d.Attribute]
-		if !ok || v.IsAbsent() {
-			out.State = StateUndecided
-			out.Reason = fmt.Sprintf("value-absent-at-row-%d", i+1)
-			out.Coverage = CoveragePartial
-			return out, nil
-		}
-		key := string(v.Kind) + ":" + fmt.Sprintf("%g", v.Number) + ":" + v.Text
-		if prev, dup := seen[key]; dup {
-			if coverage == CoverageComplete {
-				out.State = StateNotSatisfied
-				out.Reason = fmt.Sprintf("duplicate-at-row-%d-of-row-%d", i+1, prev)
-				return out, nil
+		if !ok || v.IsUnread() {
+			if unreadAt == 0 {
+				unreadAt = i + 1
 			}
-			out.State = StateUndecided
-			out.Reason = fmt.Sprintf("duplicate-in-partial-read-at-row-%d-of-row-%d", i+1, prev)
-			out.Coverage = CoveragePartial
+			continue
+		}
+		if v.IsAbsent() {
+			if absent++; absent == 1 {
+				absentAt = i + 1
+			}
+			continue
+		}
+		key := groupKey(v)
+		if prev, dup := seen[key]; dup {
+			out.State = StateNotSatisfied
+			out.Reason = fmt.Sprintf("duplicate-at-row-%d-of-row-%d", i+1, prev)
 			return out, nil
 		}
 		seen[key] = i + 1
 	}
-	if coverage == CoverageComplete {
+	out.State = StateUndecided
+	switch {
+	case unreadAt > 0 && len(rows) > 1:
+		out.Reason = fmt.Sprintf("value-not-read-at-row-%d", unreadAt)
+		out.Coverage = CoveragePartial
+	case coverage != CoverageComplete:
+		out.Reason = "rows-partially-read"
+	case absent > 1:
+		out.Reason = fmt.Sprintf("value-absent-at-row-%d", absentAt)
+		out.Coverage = CoveragePartial
+	default:
 		out.State = StateSatisfied
 		out.Reason = "all-values-unique"
-		return out, nil
 	}
-	out.State = StateUndecided
-	out.Reason = "rows-partially-read"
 	return out, nil
 }
 

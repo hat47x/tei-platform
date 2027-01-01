@@ -123,6 +123,25 @@ func TestFromLoadDescribesTheSameLoad(t *testing.T) {
 	}
 }
 
+// A decision table that names the rule after `derives` is a usage of it, not a
+// second definition (#2482).
+func TestFromLoadPinsTheDefinitionOfARuleADecisionTableNames(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "examples", "regulation-governance")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := options()
+	opts.Root, opts.Rule = root, "governance.exception.approved_on_is_stated"
+	r, err := inputrecord.FromLoad(loaded, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Rule.Role != "definition" || r.Rule.ArtifactPath != "semantic/governance/governance-rules.tei.md" {
+		t.Fatalf("rule %+v, want its definition", r.Rule)
+	}
+}
+
 // Editing the artifact after the Load must not change the record of that
 // Load. If it did, the record would name bytes the generation never saw.
 func TestFromLoadIsNotALaterRead(t *testing.T) {

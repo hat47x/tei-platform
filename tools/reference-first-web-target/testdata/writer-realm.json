@@ -1,0 +1,46 @@
+{
+  "realm": "writer",
+  "eventsListeners": ["jboss-logging", "tei-end-disabled-sessions"],
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "defaultSignatureAlgorithm": "RS256",
+  "accessTokenLifespan": 1800,
+  "clients": [
+    {
+      "clientId": "tei-writer",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "id.token.signed.response.alg": "RS256"
+      },
+      "redirectUris": ["CALLBACK"]
+    }
+  ],
+  "users": [
+    {
+      "id": "00000000-0000-4000-8000-000000000101",
+      "username": "editor",
+      "firstName": "Synthetic",
+      "lastName": "Editor",
+      "email": "editor@example.invalid",
+      "emailVerified": true,
+      "enabled": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "username": "viewer",
+      "firstName": "Synthetic",
+      "lastName": "Peer",
+      "email": "viewer@example.invalid",
+      "emailVerified": true,
+      "enabled": true
+    }
+  ]
+}
