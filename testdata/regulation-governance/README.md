@@ -46,4 +46,4 @@ DSN未設定のときはSKIPする。**SKIPは成功ではない。** CIの `tei
 
 - 実承認権限・実署名・実Host認可（別Issue #8018）。
 - 実Consumerの到達性。
-- `DECISION_UNPROVED` 3件の意味（数値入力を読まない判定表の範囲証明は無い）。
+- 文字を読む判定表 `governance.change_reverify` の答える範囲（`DECISION_UNPROVED` 1件のまま）。

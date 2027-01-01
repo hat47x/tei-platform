@@ -107,7 +107,7 @@ SKIPなし）を観測しました。
 
 | 問い | 入口 | 2026-12-09の実測 |
 | --- | --- | --- |
-| モデルが読めるか | `tei validate` | `ok` と3件の `DECISION_UNPROVED` |
+| モデルが読めるか | `tei validate` | `ok` と3件の `DECISION_UNPROVED`（#8025 の後、2026-12-30の実測では文字を読む `governance.change_reverify` の1件） |
 | どの決定があるか | `tei decisions` | 三つの決定表と入力・行 |
 | 一枚の記録に当たるか | `tei decide` | 期間外の例外は row 3 `"control-required"`、有効なら row 1 `"exception-covers"` |
 | 実DBの行に当たるか | `tei view -environment` | 例外14件の行別規則と2決定の行・答えを独立Expectedと照合（ローカルPASS） |
@@ -178,8 +178,8 @@ SKIPなし）を観測しました。
 拒否が無く不明があれば `undecided`、どちらも無ければ `pass` です。レポートは
 `isApproval` を常に `false` とし、通った検査を名指すだけにします。
 
-`DECISION_UNPROVED` は `advisory` として報告し、`deny` にはしません。三つの表が
-数値入力を持たないため範囲を証明できないという意味で、モデルの欠陥ではありません。
+`DECISION_UNPROVED` は `advisory` として報告し、`deny` にはしません。文字を読む
+`governance.change_reverify` の範囲を証明できないという意味で、モデルの欠陥ではありません。
 
 ## 6. 承認と失効の管理
 
@@ -262,8 +262,8 @@ command境界のAuthorizerで観測しています。
 - `go test ./tools/reference-regulation-governance/...` が `ok`。12件の評価期待、
   影響の件数と未解決target、事前検証の拒否コード、lifecycle の遷移、パケットの
   拒否、決定表の契約違反の負例を含む。
-- `tei validate -workspace examples/regulation-governance` が `ok` と3件の
-  `DECISION_UNPROVED`。規則の例（期限の有無、期間の順序、職務分掌、承認日時）は
+- `tei validate -workspace examples/regulation-governance` が `ok` と1件の
+  `DECISION_UNPROVED`（#8025 の前は3件）。規則の例（期限の有無、期間の順序、職務分掌、承認日時）は
   製品のValidatorが照合済み。
 - `tei decide` で、期間外の例外が `control-required`、有効な例外が
   `exception-covers` を返すことを実測。
@@ -334,7 +334,7 @@ command境界のAuthorizerで観測しています。
 | 変更影響の既存基盤との接続 | [`reference-change-assurance`](../../tools/reference-change-assurance/README.md) の変更packetと、ここのbinding宣言を同じ変更IDで照合する（#8019） |
 | 製品CLIの入口 | 適用範囲・例外被覆・変更影響・事前検証を、既存の封筒・失敗コード・help・`authorityLimits` で問える入口を決める（#8020） |
 | 参照実装自身の規則実行 | 実DBの受入は製品の `tei view -environment` が行別規則を評価する。参照実装も同じ分離で `internal/semantic/validationeval` の経路へ接続するかをOwnerと決める |
-| 真偽値決定表の範囲証明 | 真偽値の全組み合わせを書いた表が `DECISION_UNPROVED` のままになる。真偽値の有限domainを証明するか、証明できないことを文書で限定するかをOwnerが決める（#8025） |
+| 真偽値決定表の範囲証明 | **実装**（#8025）。真偽値だけの二つの表は全組み合わせを確かめ、警告が出ない。残りは、数値と真偽値の両方を読む表と、閉じた値の集合（`Values`） |
 | browse Patternでの決定表 | browse の `tei view` は規則を答えるが決定表を当てない（#8052）。当てるか、文書で限定するかをOwnerが決める |
 | 時点の反転の受入 | 独立した時点Fixtureで、A→B→A・境界日・終了日を含む負例を足す（#8019） |
 

@@ -92,4 +92,5 @@
 - #8019: 変更影響は `decide` の変更種別表と、`reference-change-assurance` の
   共通変更packetで同じ変更IDを使う。変更影響の製品CLI入口は未実装であり、既存Operation等の契約との整合を別途確認する。
 - #8018: Effectの実行と拒否分類。
-- #8025 / #8052: 決定表のdomain証明とbrowseの決定適用は各Owner判断。
+- #8025: 真偽値の組み合わせの証明は `tei validate` に実装した（`BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md` 第112節）。
+- #8052: browseの決定適用はOwner判断。
