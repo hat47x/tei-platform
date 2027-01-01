@@ -19528,6 +19528,11 @@ function savedIn(saved, workspaceID, cell) {
 function recordReadable(value) {
   return (value.warnings === void 0 || Array.isArray(value.warnings) && value.warnings.every((w) => typeof w === "string")) && (value.decisionRecord === void 0 || typeof value.decisionRecord === "string");
 }
+var REVIEW_TEXT = ["providerId", "sourcePath", "before", "after", "reviewText"];
+var REVIEW_IDS = ["sourcePath", "afterFingerprint", "candidateFingerprint", "reviewFingerprint"];
+function reviewReadable(change) {
+  return typeof change.acceptable === "boolean" && REVIEW_TEXT.every((key2) => typeof change[key2] === "string") && REVIEW_IDS.every((key2) => typeof change[key2] === "string" && change[key2] !== "");
+}
 function envelope(result) {
   const r = result;
   if (r === null || typeof r !== "object" || typeof r.ok !== "boolean" || r.ok && !Object.hasOwn(r, "value") || !r.ok && (!r.failure || typeof r.failure.code !== "string"))
@@ -19556,7 +19561,7 @@ function createSourceSaveClient(callByName) {
     async plan(workspaceID, dataID, attributeID, snapshot, required) {
       const reply = await call(SOURCE_SAVE_CALLS.plan, workspaceID, dataID, attributeID, snapshot, required);
       const change = reply.value;
-      return !reply.ok || change?.workspaceId === workspaceID && change.dataId === dataID && change.attributeId === attributeID && change.snapshotFingerprint === snapshot && change.required === required ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host reviewed another change than the one asked for" } };
+      return !reply.ok || reply.failure === void 0 && change?.workspaceId === workspaceID && change.dataId === dataID && change.attributeId === attributeID && change.snapshotFingerprint === snapshot && change.required === required && reviewReadable(change) ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host reviewed another change than the one asked for" } };
     },
     accept: (workspaceID, candidateFingerprint, reviewFingerprint, cell) => outcome(false, SOURCE_SAVE_CALLS.accept, cell, workspaceID, candidateFingerprint, reviewFingerprint),
     lookup: (workspaceID, candidateFingerprint, cell) => outcome(true, SOURCE_SAVE_CALLS.lookup, cell, workspaceID, candidateFingerprint)
