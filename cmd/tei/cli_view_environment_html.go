@@ -121,7 +121,7 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 {{end}}
 {{if .NotApplied}}
 <h2>当てなかった決定</h2>
-<p>この読みは決定表ごとに独立に当てるため、次の決定には当てていない。当てなかったことは、その決定が一致したことではない。</p>
+<p>次の決定は、下の理由で、読んだ行に当てていない。当てなかったことは、その決定が一致したことではない。</p>
 <ul>{{range .NotApplied}}<li><code>{{.Operator}}</code>: {{.Reason}}</li>{{end}}</ul>
 {{end}}
 </main>

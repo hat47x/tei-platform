@@ -147,13 +147,14 @@ type destinationDecisionTable struct {
 type destinationDecisionInput struct {
 	// Name is the input name the table's header states.
 	Name string `json:"name"`
-	// Item is the Data item the rows carry the value in.
+	// Item is the Data item the rows carry the value in. It is empty for an
+	// input an earlier decision supplies.
 	Item core.CanonicalID `json:"item,omitempty"`
 	// DerivedFrom are the rules the table derives the value from (`derives`).
 	// An input has an item or these rules, never both.
 	DerivedFrom []core.CanonicalID `json:"derivedFrom,omitempty"`
-	// DerivationNotUsed is why the read took the value from Item although the
-	// table declares rules to derive it from.
+	// DerivationNotUsed is why the rules the table declares were not used: an
+	// earlier decision supplies the input.
 	DerivationNotUsed string `json:"derivationNotUsed,omitempty"`
 }
 
@@ -718,7 +719,11 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 		HitPolicy: string(table.HitPolicy),
 	}
 	for _, input := range table.Inputs {
-		entry.Inputs = append(entry.Inputs, viewDecisionInputOf(detail, table, input.Name, itemOf, notUsed))
+		stated := viewDecisionInputOf(detail, table, input.Name, itemOf, notUsed)
+		if _, isFed := fed[input.Name]; isFed {
+			stated.Item = "" // only a type placeholder, not the source
+		}
+		entry.Inputs = append(entry.Inputs, stated)
 	}
 	result.DecisionTables = append(result.DecisionTables, entry)
 	if result.DecisionPerRow == nil {

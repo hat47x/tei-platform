@@ -38,6 +38,7 @@ func TestHTMLStatesTheDecisionsTheReadDidNotApply(t *testing.T) {
 	page := out.String()
 	for _, want := range []string{
 		"当てなかった決定",
+		"次の決定は、下の理由で、読んだ行に当てていない。",
 		"sales.final_rate",
 		"sales.rate",
 		"reading the rows cannot supply it",
