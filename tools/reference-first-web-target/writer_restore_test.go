@@ -113,11 +113,15 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 		key = "TEI_WATERMARK_FIXTURE"
 		database = "issuer"
 	}
+	if db == "summit" {
+		key = "TEI_SUMMIT_FIXTURE"
+		database = "issuer"
+	}
 	if db == "tip" {
 		key = "TEI_TIP_FIXTURE"
 		database = "issuer"
 	}
-	joint := db == "tip" || db == "watermark" || db == "frontier" || db == "register" || db == "ledger" || db == "anchor" || db == "notary" || db == "guard" || db == "fence" || db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
+	joint := db == "summit" || db == "tip" || db == "watermark" || db == "frontier" || db == "register" || db == "ledger" || db == "anchor" || db == "notary" || db == "guard" || db == "fence" || db == "proof" || db == "witness" && os.Getenv("TEI_JOINT_VM") == "1"
 	if joint || (db == "identity" && os.Getenv("TEI_PHYSICAL_VM") == "1") {
 		if joint {
 			switch name {
@@ -231,6 +235,8 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	historyVM := os.Getenv("TEI_HISTORY_VM") == "1"
 	watermarkVM := os.Getenv("TEI_WATERMARK_VM") == "1"
 	watermarkSQL := func(q string) string { return fixtureSQL(t, "TEI_WATERMARK_FIXTURE", "issuer", q) }
+	summitVM := os.Getenv("TEI_SUMMIT_VM") == "1"
+	summitSQL := func(q string) string { return fixtureSQL(t, "TEI_SUMMIT_FIXTURE", "issuer", q) }
 	tipVM := os.Getenv("TEI_TIP_VM") == "1"
 	tipSQL := func(q string) string { return fixtureSQL(t, "TEI_TIP_FIXTURE", "issuer", q) }
 	scribeVM := os.Getenv("TEI_SCRIBE_VM") == "1"
@@ -278,6 +284,8 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	}
 	switch {
 	// Nested modes inherit earlier flags. Select the witness outside the entire restore set.
+	case summitVM:
+		archiveID = os.Getenv("TEI_SUMMIT_ARCHIVE")
 	case scribeVM:
 		archiveID = os.Getenv("TEI_SUMMIT_FIXTURE")
 	case tipVM:
@@ -315,7 +323,7 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		return string(b)
 	}
 	matches := func(cut, sum string) bool {
-		if scribeVM || (recorderVM && !tipVM) || (attestorVM && !watermarkVM) || (sentinelVM && !frontierVM) || (keeperVM && !registerVM) || (watcherVM && !ledgerVM) || (receiptVM && !anchorDBVM) {
+		if (scribeVM && !summitVM) || (recorderVM && !tipVM) || (attestorVM && !watermarkVM) || (sentinelVM && !frontierVM) || (keeperVM && !registerVM) || (watcherVM && !ledgerVM) || (receiptVM && !anchorDBVM) {
 			key := "TEI_ANCHOR_FIXTURE_DB"
 			if scribeVM {
 				key = "TEI_SUMMIT_FIXTURE"
@@ -501,6 +509,14 @@ esac`, "sh", action, scope)
 																for _, other := range []string{recorderBoot, attestorBoot, sentinelBoot, keeperBoot, watcherBoot, receiptBoot, historyBoot, volumeBoot, issuerBoot, channelBoot} {
 																	if strings.Split(stamp, "/")[0] == strings.Split(other, "/")[0] {
 																		t.Fatal("tip watcher guest is not distinct")
+																	}
+																}
+																if summitVM {
+																	if summitSQL(rawRow) != scribeSQL(rawRow) || summitSQL("select has_table_privilege('writer_reader','public.writer_checkpoint','SELECT')") != "f" {
+																		t.Fatal("summit PGDATA or reader grants do not match restore phase")
+																	}
+																	if admitted && summitSQL("select cut_number,incarnation from live_application_cut") != cut {
+																		t.Fatal("summit missing externally verified cut")
 																	}
 																}
 																if stamp != scribeBoot || scribeSQL("select cut_number,incarnation from live_application_cut") != cut || scribeSQL(rawRow) != tipSQL(rawRow) {
@@ -727,6 +743,9 @@ esac`, "sh", action, scope)
 																		restoreFixtureImage(t, false, "tip", "prior")
 																		if scribeVM {
 																			restoreFixtureImage(t, false, "scribe", "prior")
+																			if summitVM {
+																				restoreFixtureImage(t, false, "summit", "prior")
+																			}
 																		}
 																	}
 																}
@@ -825,6 +844,9 @@ esac`, "sh", action, scope)
 																		restoreFixtureImage(t, false, "tip", "latest")
 																		if scribeVM {
 																			restoreFixtureImage(t, false, "scribe", "latest")
+																			if summitVM {
+																				restoreFixtureImage(t, false, "summit", "latest")
+																			}
 																		}
 																	}
 																}
@@ -936,6 +958,9 @@ esac`, "sh", action, scope)
 																			restoreFixtureImage(t, true, "tip", "prior")
 																			if scribeVM {
 																				restoreFixtureImage(t, true, "scribe", "prior")
+																				if summitVM {
+																					restoreFixtureImage(t, true, "summit", "prior")
+																				}
 																			}
 																		}
 																	}
@@ -1062,12 +1087,26 @@ esac`, "sh", action, scope)
 																							if matches(beforeCheckpoint, old) || !matches(retained, digest) ||
 																								scribeSQL("select cut_digest(c) from writer_checkpoint c") != old ||
 																								tipSQL("select count(*) from receipt_frontier r join writer_checkpoint c on row(r.*) is not distinct from row(c.*)") != "1" ||
-																								tipSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||
 																								tipSQL("select count(*) from live_application_cut") != "0" ||
 																								watermarkSQL("select count(*) from anchor_frontier") != "0" {
 																								t.Fatal("tip and restored watcher agree locally but must defer to the external successor")
 																							}
-																							t.Log("scribe: old receipt history verified locally, external summit alone differs, tip view empty")
+
+																							if summitVM {
+																								if summitSQL("select cut_digest(c) from writer_checkpoint c") != old ||
+																									summitSQL("select count(*) from live_application_cut") != "0" ||
+																									tipSQL("select count(*) from anchor_frontier") != "0" ||
+																									archiveReceipt(t, "TEI_SUMMIT_ARCHIVE", summitSQL, "cut_number") != old ||
+																									archiveReceipt(t, "TEI_SUMMIT_ARCHIVE", summitSQL, "cut_number+1") != digest {
+																									t.Fatal("summit rewind must hide the old cut while external history retains its successor")
+																								}
+																								t.Log("summit: restored scribe and summit agree on old history, external successor verified, tip frontier empty")
+																							} else {
+																								if tipSQL("select row_to_json(c) from anchor_frontier c") != latestRow {
+																									t.Fatal("outside summit disagrees with latest cut")
+																								}
+																								t.Log("scribe: old receipt history verified locally, external summit alone differs, tip view empty")
+																							}
 																						} else if tipVM {
 																							if matches(beforeCheckpoint, old) || tipSQL("select cut_digest(c) from writer_checkpoint c") != old ||
 																								tipSQL("select count(*) from live_application_cut") != "0" ||
@@ -1347,6 +1386,15 @@ esac`, "sh", action, scope)
 								if frontierVM {
 									if watermarkVM {
 										if tipVM {
+											if summitVM {
+												restoreFixtureImage(t, true, "summit", "latest")
+												if identity() != liveWriter || !matches(retained, digest) || summitSQL(rawRow) != latestRow ||
+													summitSQL("select cut_number,incarnation from live_application_cut") != retained ||
+													tipSQL("select count(*) from live_application_cut") != "0" || guardSQL("select count(*) from live_application_cut") != "0" {
+													t.Fatal("summit recovery alone must not publish")
+												}
+												t.Log("summit: latest external and summit agree, stale tip refused")
+											}
 											restoreFixtureImage(t, true, "tip", "latest")
 											if scribeVM {
 												if tipSQL(rawRow) != latestRow || tipSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||

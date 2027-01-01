@@ -190,8 +190,13 @@ SQL
                                     start_memory_witness recorder
                                     if [[ ${TEI_SCRIBE_VM:-} == 1 ]]; then
                                         start_memory_witness scribe
-                                        summit_db=$(docker run --rm -d --network "$network" --network-alias writer-summit \
-                                            -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
+                                        if [[ ${TEI_SUMMIT_VM:-} == 1 ]]; then
+                                            start_attested_checkpoint summit summit_db summit_archive
+                                            export TEI_SUMMIT_ARCHIVE="$summit_archive"
+                                        else
+                                            summit_db=$(docker run --rm -d --network "$network" --network-alias writer-summit \
+                                                -e POSTGRES_PASSWORD -e POSTGRES_DB=issuer postgres:17.12-alpine)
+                                        fi
                                         export TEI_SUMMIT_FIXTURE="$summit_db"
                                         start_checkpoint_relay tip tip_db
                                     elif [[ ${TEI_TIP_VM:-} == 1 ]]; then
@@ -398,7 +403,7 @@ SQL
 CREATE ROLE writer_reader LOGIN PASSWORD '$observe_role';
 CREATE ROLE cut_append LOGIN PASSWORD '$issue_role';
 SQL
-                if [[ $role == summit ]] ||
+                if [[ $role == summit && ${TEI_SUMMIT_VM:-} != 1 ]] ||
                    [[ $role == tip && ( ${TEI_TIP_VM:-} != 1 || ${TEI_SCRIBE_VM:-} == 1 ) ]] ||
                    [[ $role == watermark && ( ${TEI_WATERMARK_VM:-} != 1 || ${TEI_RECORDER_VM:-} == 1 ) ]] ||
                    [[ $role == frontier && ( ${TEI_FRONTIER_VM:-} != 1 || ${TEI_ATTESTOR_VM:-} == 1 ) ]] ||
@@ -435,6 +440,10 @@ SQL
                                         if [[ ${TEI_RECORDER_VM:-} == 1 ]]; then
                                             if [[ ${TEI_SCRIBE_VM:-} == 1 ]]; then
                                                 docker exec -i "$tip_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-receipt-link.sql
+                                                if [[ ${TEI_SUMMIT_VM:-} == 1 ]]; then
+                                                    docker exec "$tip_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer \
+                                                        -c "ALTER FOREIGN TABLE public.anchor_frontier OPTIONS (SET table_name 'live_application_cut')"
+                                                fi
                                             fi
                                             docker exec -i "$watermark_db" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d issuer <testdata/writer-receipt-link.sql
                                             if [[ ${TEI_TIP_VM:-} == 1 ]]; then
