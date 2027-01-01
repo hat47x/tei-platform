@@ -654,7 +654,7 @@ func decideUnique(rows []Row, coverage string, d *RuleDecl) (Decision, error) {
 			}
 			continue
 		}
-		key := string(v.Kind) + ":" + fmt.Sprintf("%g", v.Number) + ":" + v.Text
+		key := groupKey(v)
 		if prev, dup := seen[key]; dup {
 			out.State = StateNotSatisfied
 			out.Reason = fmt.Sprintf("duplicate-at-row-%d-of-row-%d", i+1, prev)

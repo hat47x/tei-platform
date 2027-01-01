@@ -7,7 +7,7 @@ permissions:
 jobs:
   live:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16
@@ -36,3 +36,11 @@ jobs:
           node --version && "$TEI_CHROME" --version
           go test -count=1 -v -run '^TestLiveLookupCreateInChrome$' ./tools/reference-first-web-target | tee live.log
           grep -q -- '--- PASS: TestLiveLookupCreateInChrome' live.log
+      - name: affected packages of the composed tree on the same PostgreSQL
+        shell: bash
+        run: |
+          status=0
+          go test -count=1 -p 1 -timeout 25m -v -skip '^TestLiveLookupCreateInChrome$' ./tools/reference-first-web-target ./internal/targetgen ./internal/referenceread > full.log || status=$?
+          for k in PASS FAIL SKIP; do echo "$k $(grep -cE -- "--- $k:" full.log || true)"; done
+          grep -E -A8 -- '--- (FAIL|SKIP):|^(ok|FAIL)[[:space:]]' full.log | head -300
+          exit $status
