@@ -140,6 +140,9 @@ const (
 	pendingAccepting
 	pendingOutcomeUnknown
 	pendingAccepted
+	// Refused with nothing written. The candidate is spent, but the fact is
+	// kept: the renderer may never have received the refusal.
+	pendingRefused
 )
 
 type pendingChange struct {
@@ -253,7 +256,7 @@ func (s *studioSourceSave) Plan(workspaceID, dataID, attributeID, snapshot strin
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := pendingKey{workspaceID, change.CandidateFingerprint}
-	if prior, ok := s.pending[key]; ok && prior.state != pendingReviewed {
+	if prior, ok := s.pending[key]; ok && prior.state != pendingReviewed && prior.state != pendingRefused {
 		// The same candidate is being or was accepted. Do not hand out a second
 		// reviewable copy; the renderer must look the first one up.
 		return RequiredCellChangeResponse{Failure: rejection(codeAlreadyAccepted,
@@ -316,14 +319,17 @@ func reviewPlan(plan studiohost.RequiredCellPlan, snapshot string, required bool
 // candidate fingerprint and repeats the review fingerprint it was shown.
 func (s *studioSourceSave) Accept(workspaceID, candidateFingerprint, reviewFingerprint string) RequiredCellAcceptanceResponse {
 	s.mu.Lock()
-	key := pendingKey{workspaceID, candidateFingerprint}
-	p, ok := s.pending[key]
+	p, ok := s.pending[pendingKey{workspaceID, candidateFingerprint}]
 	if !ok {
 		s.mu.Unlock()
 		return acceptFailure(rejection(codeCandidateUnknown,
 			"no reviewed candidate with this fingerprint exists for this Workspace in this Studio"))
 	}
 	switch p.state {
+	case pendingRefused:
+		s.mu.Unlock()
+		return acceptFailure(rejection(codeCandidateUnknown,
+			"this candidate was refused with nothing written; observe the Workspace and review again"))
 	case pendingAccepted:
 		result := *p.result
 		s.mu.Unlock()
@@ -354,8 +360,9 @@ func (s *studioSourceSave) Accept(workspaceID, candidateFingerprint, reviewFinge
 		return RequiredCellAcceptanceResponse{OK: true, Value: result}
 	case settled:
 		// Refused before or by Accept with nothing written: the candidate is
-		// spent. A new observation and plan are needed.
-		delete(s.pending, key)
+		// spent. A new observation and plan are needed, and a Lookup can still
+		// say that this one was not recorded.
+		p.state = pendingRefused
 	default:
 		p.state = pendingOutcomeUnknown
 	}

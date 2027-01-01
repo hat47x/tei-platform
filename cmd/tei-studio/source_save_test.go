@@ -396,6 +396,16 @@ func TestStudioSaysNothingWasWrittenWhenTheReplanFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.unchanged(t, root)
+	// The refusal may never reach the renderer. It then asks, and must be told
+	// that nothing was recorded; the same candidate is still not accepted again.
+	look := f.bridge.LookupRequiredCellChange("workspace-1", plan.CandidateFingerprint)
+	if !look.OK || look.Value == nil || look.Value.State != "not-recorded" {
+		t.Fatalf("Lookup after a refusal: %+v", look)
+	}
+	again := f.bridge.AcceptRequiredCellChange("workspace-1", plan.CandidateFingerprint, plan.ReviewFingerprint)
+	if again.OK || failureCode(again.Failure) != codeCandidateUnknown {
+		t.Fatalf("retry of a refused candidate: %+v", again.Failure)
+	}
 	mustPlan(t, f, "workspace-1") // a new Review is possible once it loads again
 }
 
