@@ -50,10 +50,14 @@ test("a plan is bound to the snapshot the Inspect reply carried", () => {
   assert.throws(() => inspectedSnapshot({ snapshotFingerprint: "sha256:short" }), /SNAPSHOT_MISSING/);
 });
 
+// Everything a Review is shown and accepted by.
+const review = { providerId: "p", sourcePath: "x", before: "no", after: "yes", reviewText: "r", acceptable: true,
+  afterFingerprint: "f", candidateFingerprint: "c", reviewFingerprint: "v", writerGrant: "granted" };
+
 test("the save client sends only IDs and fingerprints, and checks the envelope", async () => {
   const calls = [];
   const replies = [
-    { ok: true, value: { candidateFingerprint: "c", workspaceId: "workspace-1", dataId: "d", attributeId: "d.a",
+    { ok: true, value: { ...review, workspaceId: "workspace-1", dataId: "d", attributeId: "d.a",
       snapshotFingerprint: "sha256:" + "c".repeat(64), required: true } },
     { ok: true }, // ok without value is not a valid envelope
     { ok: false, failure: { code: "REQUIRED_CELL_ACCEPT_REFUSED", retryable: "not_retryable" } },
@@ -128,13 +132,13 @@ test("only a complete answer about this candidate settles it", async () => {
 });
 
 test("a Review of another change than the one asked for is refused (#4583)", async () => {
-  const asked = { workspaceId: "w", dataId: "d", attributeId: "d.a", snapshotFingerprint: "s", required: true };
+  const asked = { ...review, workspaceId: "w", dataId: "d", attributeId: "d.a", snapshotFingerprint: "s", required: true };
   let value;
   const client = createSourceSaveClient(async () => ({ ok: true, value }));
   const plan = () => client.plan("w", "d", "d.a", "s", true);
   for (const other of [{ workspaceId: "x" }, { dataId: "x" }, { attributeId: "d.b" },
     { snapshotFingerprint: "x" }, { required: false }]) {
-    value = { ...asked, acceptable: true, writerGrant: "granted", ...other };
+    value = { ...asked, ...other };
     const reply = await plan();
     assert.equal(reply.ok, false, JSON.stringify(other));
     assert.equal(reply.failure.code, "INVALID_HOST_RESPONSE");
@@ -200,4 +204,20 @@ test("a success with a failure, or a refusal with a receipt, leaves the save unk
       assert.equal(got.failure?.code, "INVALID_HOST_RESPONSE", JSON.stringify(reply));
       assert.equal(got.failure.effectUnknown, true);
     }
+});
+
+test("a Review with a missing or mistyped field is not shown as a Review", async () => {
+  const change = { workspaceId: "w", dataId: "d", attributeId: "d.a", snapshotFingerprint: "s", required: true,
+    providerId: "p", sourcePath: "x", before: "no", after: "yes", reviewText: "r", acceptable: false,
+    afterFingerprint: "f", candidateFingerprint: "c", reviewFingerprint: "v" };
+  const plan = (reply) => createSourceSaveClient(async () => reply).plan("w", "d", "d.a", "s", true);
+  assert.equal((await plan({ ok: true, value: change })).ok, true);
+  assert.equal((await plan({ ok: true, value: change, failure: { code: "X" } })).ok, false);
+  for (const [key, bad] of [["acceptable", 1], ["acceptable", "false"], ["reviewText", undefined], ["reviewText", 42],
+    ["providerId", undefined], ["before", undefined], ["after", 1], ["sourcePath", ""], ["afterFingerprint", ""],
+    ["candidateFingerprint", ""], ["reviewFingerprint", undefined]]) {
+    const reply = await plan({ ok: true, value: { ...change, [key]: bad } });
+    assert.equal(reply.failure?.code, "INVALID_HOST_RESPONSE", `${key}=${bad}`);
+    assert.notEqual(reply.failure.effectUnknown, true);
+  }
 });

@@ -86,6 +86,17 @@ function recordReadable(value: RequiredCellAcceptance): boolean {
     (value.decisionRecord === undefined || typeof value.decisionRecord === "string");
 }
 
+// A Review is shown and then accepted by these; one missing or mistyped is no
+// Review. writerGrant is left to the screen, which allows only "granted".
+const REVIEW_TEXT = ["providerId", "sourcePath", "before", "after", "reviewText"] as const;
+const REVIEW_IDS = ["sourcePath", "afterFingerprint", "candidateFingerprint", "reviewFingerprint"] as const;
+
+function reviewReadable(change: RequiredCellChange): boolean {
+  return typeof change.acceptable === "boolean" &&
+    REVIEW_TEXT.every((key) => typeof change[key] === "string") &&
+    REVIEW_IDS.every((key) => typeof change[key] === "string" && change[key] !== "");
+}
+
 type CallByName = (name: string, ...args: unknown[]) => Promise<unknown>;
 
 function envelope<T>(result: unknown): HostReply<T> {
@@ -133,8 +144,9 @@ export function createSourceSaveClient(callByName: CallByName) {
     async plan(workspaceID: string, dataID: string, attributeID: string, snapshot: string, required: boolean): Promise<HostReply<RequiredCellChange>> {
       const reply = await call<RequiredCellChange>(SOURCE_SAVE_CALLS.plan, workspaceID, dataID, attributeID, snapshot, required);
       const change = reply.value;
-      return !reply.ok || (change?.workspaceId === workspaceID && change.dataId === dataID &&
-          change.attributeId === attributeID && change.snapshotFingerprint === snapshot && change.required === required)
+      return !reply.ok || (reply.failure === undefined && change?.workspaceId === workspaceID && change.dataId === dataID &&
+          change.attributeId === attributeID && change.snapshotFingerprint === snapshot && change.required === required &&
+          reviewReadable(change))
         ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host reviewed another change than the one asked for" } };
     },
     accept: (workspaceID: string, candidateFingerprint: string, reviewFingerprint: string, cell: ReviewedCell) =>
