@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"tei/internal/application"
@@ -43,7 +44,8 @@ func TestReferenceDataExecutorEnforcesValueDomain(t *testing.T) {
 
 	invalid := request()
 	invalid.Inputs = map[string]string{"order": "ORD-2", "status": "unknown"}
-	if _, err := executor.Execute(context.Background(), invalid); err == nil {
-		t.Fatal("out-of-domain value was accepted")
+	// An entrance returns this message to the caller, so it names the attribute and never the value.
+	if _, err := executor.Execute(context.Background(), invalid); err == nil || !strings.Contains(err.Error(), "sales.order.status") || strings.Contains(err.Error(), "unknown") {
+		t.Fatalf("err = %v, want a refusal that names the attribute and not the value", err)
 	}
 }

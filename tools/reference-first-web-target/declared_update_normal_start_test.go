@@ -422,6 +422,7 @@ func normalStartHostAndServer(t *testing.T, db *sql.DB, root string) (string, op
 
 func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedApp(t *testing.T) {
 	t.Run("a required text cannot be emptied", aRequiredTextCannotBeEmptied)
+	t.Run("a refused choice is not repeated", aRefusedChoiceIsNotRepeated)
 	t.Run("the published request is what the Host takes", thePublishedUpdateRequestIsWhatTheHostTakes)
 	db := normalStartDB(t)
 	normalStartLineTables(t, db)
@@ -1327,6 +1328,12 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 			return shelfPost(t, route, sessionKey, csrfIssuer, "editor", map[string]any{"note_code": "Z-1", "urgent": "false", "due": "", "weight": "", "memo": "", "seen": seen})
 		}
 		refused("a date-time without an offset", send("2027-01-31T08:15"), http.StatusBadRequest, "INVALID_COMMAND_INPUT", first+"db")
+		// The caller gets the refusal back, so it names the item and never the value.
+		choice := shelfPost(t, route, sessionKey, csrfIssuer, "editor", map[string]any{"note_code": "Z-2", "urgent": "false", "due": "", "weight": "", "memo": "purple", "seen": ""})
+		refused("a choice nobody declared", choice, http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", first+"db")
+		if strings.Contains(choice.raw, "purple") || !strings.Contains(choice.raw, "sales.shelf_note.memo") {
+			t.Fatalf("a choice nobody declared: %s", choice.raw)
+		}
 		if got, rows := send("2027-01-31T08:15:00-05:00"), first+"db Z-1|f|null|null|[]|2027-01-31 13:15|db"; got.status != http.StatusOK || stored() != rows {
 			t.Fatalf("a stated offset: status=%d body=%s rows=%s", got.status, got.raw, stored())
 		}
@@ -3465,15 +3472,16 @@ func thePublishedUpdateRequestIsWhatTheHostTakes(t *testing.T) {
 	}
 }
 
-// A create refuses an empty required text, so an update must not empty one. A
-// row that already holds an empty text can still be saved unchanged.
-func aRequiredTextCannotBeEmptied(t *testing.T) {
-	db := normalStartDB(t)
-	normalStartLineTables(t, db)
+// itemCodeUpdate serves an update of the item code, declared as the given type.
+func itemCodeUpdate(t *testing.T, db *sql.DB, typeRef, declared string) (operations.DeclaredUpdate, webcomposition.DeclaredUpdateHandler) {
+	t.Helper()
 	root := normalStartWorkspace(t)
+	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "item-mark.tei"), []byte("namespace sales\n\ntype ItemMark from std.text values { \"C-300\" \"C-400\" }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for path, edit := range map[string][2]string{
-		"semantic/sales/order.tei":                               {"attribute itemCode type std.code\n", "attribute itemCode type std.code required\n"},
-		"semantic/sales/line-actions.tei":                        {"unit_price std.money", "item_code std.code"},
+		"semantic/sales/order.tei":                               {"attribute itemCode type std.code\n", "attribute itemCode type " + declared + "\n"},
+		"semantic/sales/line-actions.tei":                        {"unit_price std.money", "item_code " + typeRef},
 		"applications/order-entry/patterns/line-update.tei":      {"unit_price", "item_code"},
 		"applications/order-entry/patterns/line-update-http.tei": {"unit_price", "item_code"},
 		"databases/sales-core/contracts/order-line.tei":          {"write sales.order_line.unit_price", "write sales.order_line.item_code"},
@@ -3490,7 +3498,48 @@ func aRequiredTextCannotBeEmptied(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	update, handler := normalStartHandler(t, db, root)
+	return normalStartHandler(t, db, root)
+}
+
+// The caller gets the refusal back, so it names the item and never the value.
+func aRefusedChoiceIsNotRepeated(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	update, handler := itemCodeUpdate(t, db, "sales.item_mark", "sales.item_mark")
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	for _, c := range []struct {
+		sent   string
+		status int
+		saved  string
+	}{{"purple", http.StatusBadRequest, "C-300|1"}, {"C-400", http.StatusOK, "C-400|2"}} {
+		if _, err := db.Exec(`update public.order_lines set item_code = 'C-300', row_version = 1 where order_line_id = 3`); err != nil {
+			t.Fatal(err)
+		}
+		body := `{"order_line_id":"3","item_code":"` + c.sent + `","expected":{"item_code":"C-300"},"expectedVersion":"1","workspaceRevision":"r1"}`
+		answer := httptest.NewRecorder()
+		handler.ServeHTTP(answer, httptest.NewRequest(http.MethodPost, update.Route, strings.NewReader(body)))
+		var saved string
+		if err := db.QueryRow(`select item_code||'|'||row_version from public.order_lines where order_line_id = 3`).Scan(&saved); err != nil {
+			t.Fatal(err)
+		}
+		raw := answer.Body.String()
+		if answer.Code != c.status || saved != c.saved || strings.Contains(raw+logged.String(), "purple") {
+			t.Errorf("sent %s: %d %s, the row holds %s, the log holds %q", c.sent, answer.Code, raw, saved, logged.String())
+		}
+		if c.status != http.StatusOK && (!strings.Contains(raw, "COMMAND_BUSINESS_DENIED") || !strings.Contains(raw, "sales.order_line.item_code")) {
+			t.Errorf("sent %s: %s", c.sent, raw)
+		}
+	}
+}
+
+// A create refuses an empty required text, so an update must not empty one. A
+// row that already holds an empty text can still be saved unchanged.
+func aRequiredTextCannotBeEmptied(t *testing.T) {
+	db := normalStartDB(t)
+	normalStartLineTables(t, db)
+	update, handler := itemCodeUpdate(t, db, "std.code", "std.code required")
 	for _, c := range []struct {
 		stored, sent string
 		applied      bool

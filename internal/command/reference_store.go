@@ -573,7 +573,7 @@ func checkValueDomains(world ir.World, plan applicationview.CommandPlan) error {
 			}
 		}
 		if !allowed {
-			return referenceFailure(ReferenceValueRejected, "value-domain", "value %s is outside the domain of %s", input.Value, input.Attribute)
+			return referenceFailure(ReferenceValueRejected, "value-domain", "the value is outside the domain of %s", input.Attribute)
 		}
 	}
 	return nil
