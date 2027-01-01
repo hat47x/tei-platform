@@ -44,7 +44,7 @@ test('a shared part importing the Workbench is rejected', () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('layout, minifying, comments and joined strings do not hide an import', () => {
+test('layout, minifying and comments do not hide an import, and a comment is not one', () => {
   const root = mkdtempSync(join(tmpdir(), 'tei-independent-audit-'));
   try {
     for (const dir of ['graph', 'tei-studio-workbench', 'shared']) mkdirSync(join(root, dir));
@@ -58,11 +58,14 @@ test('layout, minifying, comments and joined strings do not hide an import', () 
     for (const source of [
       `import{x}from${to};x();`, `export{x}from${to};`, `import${to};`, `import {\n x,\n} from ${to};`,
       `import type {\n A,\n} from ${to};`, `export type { A } from ${to};`, `const m = import/*gap*/(${to});`,
-      `const m = import('../shared/ok.ts' + '/../../../tei-studio-workbench/a.ts');`, `let a: import(${to}).A;`,
+      `let a: import(${to}).A;`, `import/*gap*/type { A } from ${to};`, `export/*gap*/type { A } from ${to};`,
+      `type A = import/*gap*/(${to}).A; export type { A };`, `const m = require(${to});`,
     ]) assert.ok(audit(source).errors.some(e => e.includes('TEI-specific dependency')), source);
-    for (const source of ['const m = import(name);', 'import {'])
+    // Not resolvable here, so refused rather than passed: a computed name, broken syntax, an alias.
+    for (const source of ['const m = import(name);', `const m = import('../shared/ok.ts' + '/x');`, 'import {',
+      "import { x } from '@local/workbench';"])
       assert.notDeepEqual(audit(source).errors, [], source);
-    const ok = audit("import {\n x,\n} from '../shared/ok.ts';\nexport type B = string;\nx();\n");
+    const ok = audit(`// import ${to}\nconst text = "import ${to}";\nimport {\n x,\n} from '../shared/ok.ts';\nimport 'node:fs';\nx();\n`);
     assert.deepEqual(ok.errors, []);
     assert.equal(ok.inspected.length, 2);
   } finally { rmSync(root, { recursive: true, force: true }); }

@@ -3,7 +3,7 @@
 import { readFileSync, realpathSync, existsSync } from 'node:fs';
 import { extname, dirname, resolve, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildSync } from 'esbuild';
+import ts from 'typescript';
 
 const forbidden = [
   /(^|[/@])tei(?:-platform)?(?:\/|$)/i,
@@ -12,24 +12,35 @@ const forbidden = [
   // The Workbench owns what a Source or a Rule means; a shared part must not (#6687).
   /(?:^|\/)tei-studio-workbench(?:\/|$)/i,
 ];
-const importPattern = /\b(?:import|export)\s+(?:[^'"`\n]*?\s+from\s*)?['"]([^'"\n]+)['"]|\bimport\s*\(\s*['"]([^'"\n]+)['"]\s*\)/g;
 const extensions = ['', '.mjs', '.js', '.ts', '.mts', '/index.mjs', '/index.js'];
-const loaders = { '.ts': 'ts', '.mts': 'ts', '.json': 'json', '.css': 'css' };
-// Type-only statements are erased before esbuild lists them; the dependency on a meaning stays.
-const typeKeyword = /\b(import)(\s+)type(?=\s*[{*]|\s+[\w$]+\s*(?:,|from\b))|\b(export)(\s+)type(?=\s*(?:\{[^}]*\}|\*(?:\s+as\s+[\w$]+)?)\s*from\b)/g;
+const kinds = { '.ts': ts.ScriptKind.TS, '.mts': ts.ScriptKind.TS, '.tsx': ts.ScriptKind.TSX };
+// A bare name is a dependency the consumer declares, or a Node builtin. Anything
+// else may be an alias that a bundler maps to a file this audit never sees.
+const manifest = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+const declared = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies });
+const isDeclared = name => name.startsWith('node:') || declared.some(dep => name === dep || name.startsWith(`${dep}/`));
 
-// esbuild parses the module, so layout, minifying, comments and joined strings do
-// not hide an import. The pattern stays for `import('x').T` in a type position.
+// The TypeScript parser reads every form of import, type-only ones included, and
+// does not take a comment or a string for one.
 function specifiersOf(source, path) {
-  const result = buildSync({
-    stdin: { contents: source.replace(typeKeyword, '$1$2$3$4'), loader: loaders[extname(path)] ?? 'js', sourcefile: path },
-    bundle: true, write: false, metafile: true, external: ['*'], format: 'esm', minify: true, logLevel: 'silent',
-    tsconfigRaw: { compilerOptions: { verbatimModuleSyntax: true } },
-  });
-  const listed = Object.values(result.metafile.inputs).flatMap(input => input.imports.map(item => item.path));
-  for (const match of source.matchAll(importPattern)) listed.push(match[1] ?? match[2]);
-  const output = result.outputFiles[0].text;
-  return { specifiers: new Set(listed), computed: /\bimport\((?!")/.test(output) };
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, kinds[extname(path)] ?? ts.ScriptKind.JS);
+  if (file.parseDiagnostics.length) throw new Error(ts.flattenDiagnosticMessageText(file.parseDiagnostics[0].messageText, ' '));
+  const specifiers = new Set(file.referencedFiles.map(reference => `./${reference.fileName}`));
+  let computed = false;
+  const take = node => {
+    if (node && ts.isStringLiteralLike(node)) specifiers.add(node.text);
+    else computed = true;
+  };
+  const walk = node => {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) take(node.moduleSpecifier);
+    else if (ts.isExternalModuleReference(node)) take(node.expression);
+    else if (ts.isImportTypeNode(node)) take(node.argument.literal);
+    else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) take(node.arguments[0]);
+    ts.forEachChild(node, walk);
+  };
+  walk(file);
+  return { specifiers, computed };
 }
 
 export function auditImportGraph(entryFiles, root) {
@@ -48,9 +59,9 @@ export function auditImportGraph(entryFiles, root) {
     visited.add(physical);
     const source = readFileSync(physical, 'utf8');
     let found;
-    try { found = specifiersOf(source, physical); }
+    try { found = /\.(json|css)$/.test(physical) ? { specifiers: [], computed: false } : specifiersOf(source, physical); }
     catch (error) {
-      errors.push(`unreadable module: ${physical}: ${error.errors?.[0]?.text ?? error.message}`);
+      errors.push(`unreadable module: ${physical}: ${error.message}`);
       return;
     }
     if (found.computed) errors.push(`computed dynamic import: ${physical}`);
@@ -61,7 +72,10 @@ export function auditImportGraph(entryFiles, root) {
       if (forbidden.some(re => re.test(specifier))) {
         errors.push(`TEI-specific dependency: ${physical} imports ${specifier}`);
       }
-      if (!specifier.startsWith('.')) continue;
+      if (!specifier.startsWith('.')) {
+        if (!isDeclared(specifier)) errors.push(`undeclared dependency: ${physical} imports ${specifier}`);
+        continue;
+      }
       const base = resolve(dirname(physical), specifier);
       const dest = extensions.map(ext => base + ext).find(candidate => existsSync(candidate));
       if (!dest) errors.push(`unresolved relative import: ${physical} imports ${specifier}`);
