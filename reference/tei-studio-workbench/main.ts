@@ -175,7 +175,9 @@ function showAccepted(result: RequiredCellAcceptance, reviewed?: RequiredCellCha
   const moved = reviewed && (saved.sourcePath !== reviewed.sourcePath || saved.sourceFingerprint !== reviewed.afterFingerprint)
     ? "受理は記録されていますが、現在のSourceはReviewした版と異なります。" : "";
   showSaveStatus(
-    `保存しました：${saved.sourcePath}（${saved.attributeId} required=${saved.required}）。` +
+    // A lookup answers for the content, not for the Accept that was sent.
+    `${reviewed ? "この内容の受理は記録されています（どの適用操作によるかは区別しません）" : "保存しました"}：` +
+    `${saved.sourcePath}（${saved.attributeId} required=${saved.required}）。` +
     `再読込したSourceの指紋 ${saved.sourceFingerprint}、Snapshot ${saved.snapshotFingerprint}。${moved}${unrecorded}`, "saved");
   // The driver of the Windows check reads these, not the prose.
   const status = element("required-save-status");
