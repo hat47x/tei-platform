@@ -45,6 +45,7 @@ const (
 	CodeTypeNotString         = "TYPE_NOT_STRING"
 	CodeIndexFrontmatterRoot  = "INDEX_FRONTMATTER_NOT_ROOT"
 	CodeFileNotUTF8           = "FILE_NOT_UTF8"
+	CodeNULByteInDocument     = "NUL_BYTE_IN_DOCUMENT"
 	CodeFileTooLarge          = "FILE_TOO_LARGE"
 	CodeBundleTooLarge        = "BUNDLE_TOO_LARGE"
 	CodeTooManyConcepts       = "TOO_MANY_CONCEPTS"

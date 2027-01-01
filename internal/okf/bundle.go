@@ -1,6 +1,7 @@
 package okf
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -213,6 +214,15 @@ func Read(root string, opts Options) (*Bundle, error) {
 				Severity: SeverityError,
 				Path:     rel,
 				Message:  "the file is not valid UTF-8; OKF v0.2 documents are UTF-8 Markdown",
+			})
+			continue
+		}
+		if nulOffset := bytes.IndexByte(raw, 0); nulOffset >= 0 {
+			addIncomplete(Diagnostic{
+				Code:     CodeNULByteInDocument,
+				Severity: SeverityError,
+				Path:     rel,
+				Message:  "the Markdown document contains a NUL byte and was not parsed",
 			})
 			continue
 		}
