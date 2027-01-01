@@ -415,7 +415,7 @@ func TestTheEntryPageLookupReadsOnlyWhatThePageDeclares(t *testing.T) {
 		t.Fatalf("unauthorized: %d, %d reads", code, reads)
 	}
 	allowed = true
-	for _, query := range []string{"lookup=app.other&d.code=C-1", "lookup=app.ref", "lookup=app.ref&d.code=", "lookup=app.ref&d.name=x", good + "&d.name=x"} {
+	for _, query := range []string{"lookup=app.other&d.code=C-1", "lookup=app.ref", "lookup=app.ref&d.code=", "lookup=app.ref&d.name=x", good + "&d.name=x", good + "&x=%ZZ", good + "&d.code=%ZZ", "lookup=%ZZ"} {
 		if code, _ := ask(query); code != http.StatusBadRequest || reads != 0 {
 			t.Fatalf("%s: %d, %d reads", query, code, reads)
 		}
@@ -426,9 +426,13 @@ func TestTheEntryPageLookupReadsOnlyWhatThePageDeclares(t *testing.T) {
 	if code, body := ask(good); code != http.StatusOK || !strings.Contains(body, `"state":"row"`) || !strings.Contains(body, `"value":"Ada"`) || strings.Contains(body, "hidden") {
 		t.Fatalf("row: %d %s", code, body)
 	}
-	result, readErr = referenceread.Result{}, driver.ContractQueryCardinalityError{}
+	result = referenceread.Result{}
 	if _, body := ask(good); !strings.Contains(body, `"state":"no-row"`) {
 		t.Fatalf("no row: %s", body)
+	}
+	readErr = driver.ContractQueryCardinalityError{Cardinality: "one"}
+	if _, body := ask(good); !strings.Contains(body, `"state":"not-loaded"`) {
+		t.Fatalf("a declared row that is missing: %s", body)
 	}
 	readErr = errors.New("connect to secret-host failed")
 	if _, body := ask(good); !strings.Contains(body, `"state":"not-loaded"`) || !strings.Contains(body, "未取得") || strings.Contains(body, "secret-host") {
