@@ -846,9 +846,11 @@ func (m ThreeElementModel) CopyDiagnostics(diags []Diagnostic) ThreeElementModel
 
 // UnusedData returns data IDs that no Function reaches.
 //
-// "Reaches" is every declared reference this package can see: a
-// Function.Operations entry, an explicit CRUDDefinition whose Function
-// resolves, a DataRelation to the element, or a CrossReference ending at it.
+// "Reaches" is every declared business reference: a Function.Operations entry,
+// an explicit CRUDDefinition whose Function resolves, a DataRelation to the
+// element, or a CrossReference ending at it. A physical ForeignKeys entry is
+// not counted: obligations and the row check deal with it (#6113), so an
+// element listed here may still be the target of a foreign key.
 // Reporting only the Function and CRUD paths made one model answer two ways:
 // a Data element that a DataRelation points at was "unused" here while
 // AnalyzeImpact listed the same relation as a dependency (#6113).

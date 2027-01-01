@@ -9,7 +9,7 @@ import (
 // Issue #6113 lists eight discrepancies (TE-MS-01..08) between the three-element
 // specification and the implementation. The design doc's findings table named only
 // one of them, so a reader could not tell which were still open. §35.1b records the
-// measured position of all eight, including the three that remain Owner decisions.
+// measured position of all eight, including those that remain Owner decisions.
 //
 // These expectations keep that status table complete and keep the "no broken
 // implementation" claim from being written without the counts that support it.
@@ -60,9 +60,8 @@ func TestDesignDocStatesTheOpenTEMSItems(t *testing.T) {
 		text string
 		why  string
 	}{
-		{"未決は2項目", "the count of Owner decisions must be stated"},
-		{"TE-MS-03", "the Presence decision must be named as open"},
-		{"TE-MS-05", "the unused-versus-dependency decision must be named as open"},
+		{"未決は1項目", "the count of Owner decisions must be stated"},
+		{"TE-MS-02 の呼び名", "the naming decision must be named as open"},
 		// The section must say what remains broken. It may state "nothing is broken"
 		// or record a specific defect that was found and fixed; both are honest,
 		// and a blanket "nothing is broken" was no longer true once
