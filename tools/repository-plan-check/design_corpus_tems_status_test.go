@@ -8,54 +8,101 @@ import (
 )
 
 // Issue #6113 lists eight discrepancies (TE-MS-01..08) between the three-element
-// specification and the implementation. The design doc's findings table named only
-// one of them, so a reader could not tell which were still open. §35.1b records the
-// measured position of all eight, including those that remain Owner decisions.
-//
-// These expectations keep that status table complete and keep the "no broken
-// implementation" claim from being written without the counts that support it.
-
-// designCorpusSection returns the part of the design doc from §33 onward.
-func designCorpusSection(t *testing.T) string {
+// specification and the implementation. §35.1b records the measured position
+// of all eight, including those that remain Owner decisions.
+func readDesignCorpus(t *testing.T) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(repositoryRoot(t), "plan", "design", "THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md"))
 	if err != nil {
 		t.Fatalf("read design doc: %v", err)
 	}
-	doc := string(raw)
-	start := strings.Index(doc, "### 33.")
-	if start < 0 {
-		t.Fatalf("the design doc has no §33")
-	}
-	return doc[start:]
+	return string(raw)
 }
 
-// Every TE-MS item appears as a ROW of the status table, not merely as a mention
-// elsewhere in the section: a dropped row must not be masked by the label appearing
-// in the "these are still open" sentence.
-func TestDesignDocRecordsEveryTEMSItem(t *testing.T) {
-	section := designCorpusSection(t)
+// temsStatusSection bounds the evidence to the specific section, not any
+// later mention of a label or diagnostic.
+func temsStatusSection(doc string) string {
+	doc = strings.ReplaceAll(doc, "\r\n", "\n")
+	_, section, ok := strings.Cut(doc, "\n### 35.1b ")
+	if !ok {
+		return ""
+	}
+	section, _, _ = strings.Cut(section, "\n### ")
+	return section
+}
 
+// temsRows reads the existing three-column table, stopping when it ends.
+// The optional final pipe is not part of the evidence cell.
+func temsRows(section string) map[string][]string {
+	_, table, ok := strings.Cut(section, "\n| 項目 | 現在地 | 実測 |\n")
+	rows := map[string][]string{}
+	if !ok {
+		return rows
+	}
+	for _, line := range strings.Split(table, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "|") {
+			break
+		}
+		cells := strings.SplitN(line, "|", 5)
+		if len(cells) < 4 {
+			continue
+		}
+		label := strings.TrimSpace(cells[1])
+		if !strings.HasPrefix(label, "**TE-MS-") {
+			continue
+		}
+		id, _, ok := strings.Cut(strings.TrimPrefix(label, "**"), "**")
+		if ok {
+			rows[id] = append(rows[id], cells[3])
+		}
+	}
+	return rows
+}
+
+func hasTEMSMeasuredEvidence(rows map[string][]string, item, evidence string) bool {
+	return len(rows[item]) == 1 && strings.Contains(rows[item][0], evidence)
+}
+
+// Every TE-MS item appears exactly once as a row of the actual status table.
+func TestDesignDocRecordsEveryTEMSItem(t *testing.T) {
+	rows := temsRows(temsStatusSection(readDesignCorpus(t)))
 	for item := 1; item <= 8; item++ {
 		label := "TE-MS-0" + string(rune('0'+item))
-		found := false
-		for _, line := range strings.Split(section, "\n") {
-			trimmed := strings.TrimSpace(line)
-			// The status table's rows begin with a bolded label.
-			if strings.HasPrefix(trimmed, "| **"+label+"**") {
-				found = true
-				break
+		if len(rows[label]) != 1 {
+			t.Errorf("the status table must have exactly one row for %s; got %d", label, len(rows[label]))
+		}
+	}
+
+	const prefix = "\n### 35.1b status\n\n| 項目 | 現在地 | 実測 |\n| --- | --- | --- |\n"
+	const other = "| **TE-MS-03** another item | status | relationId |\n"
+	const row = "| **TE-MS-04** parallel relation | status | relationId |\n"
+	const next = "\n### 35.2 next\n"
+	for _, tc := range []struct {
+		name, doc string
+		rowCount  int
+		evidence  bool
+	}{
+		{"normal", prefix + other + row + next, 1, true},
+		{"optional final pipe", prefix + other + strings.TrimSuffix(row, "|\n") + "\n" + next, 1, true},
+		{"deleted", prefix + other + next, 0, false},
+		{"moved outside section", prefix + other + next + row, 0, false},
+		{"moved outside table", prefix + other + "\nparagraph\n" + row + next, 0, false},
+		{"wrong row evidence", prefix + other + strings.Replace(row, "relationId", "wrongEvidence", 1) + next, 1, false},
+		{"duplicate", prefix + other + row + row + next, 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := temsRows(temsStatusSection(tc.doc))
+			if len(rows["TE-MS-04"]) != tc.rowCount || hasTEMSMeasuredEvidence(rows, "TE-MS-04", "relationId") != tc.evidence {
+				t.Fatalf("rows=%v, want TE-MS-04 count=%d evidence=%t", rows, tc.rowCount, tc.evidence)
 			}
-		}
-		if !found {
-			t.Errorf("the status table has no row for %s; a mention elsewhere does not record its measured position", label)
-		}
+		})
 	}
 }
 
-// The table states which items remain open, so a reader does not have to infer it.
+// The same section states which items remain open.
 func TestDesignDocStatesTheOpenTEMSItems(t *testing.T) {
-	section := designCorpusSection(t)
+	section := temsStatusSection(readDesignCorpus(t))
 
 	for _, need := range []struct {
 		text string
@@ -63,10 +110,6 @@ func TestDesignDocStatesTheOpenTEMSItems(t *testing.T) {
 	}{
 		{"未決は1項目", "the count of Owner decisions must be stated"},
 		{"TE-MS-02 の呼び名", "the naming decision must be named as open"},
-		// The section must say what remains broken. It may state "nothing is broken"
-		// or record a specific defect that was found and fixed; both are honest,
-		// and a blanket "nothing is broken" was no longer true once
-		// MANUAL_ACTIVITY_NAMES_FUNCTIONS closed a silent contradiction.
 		{"実装の穴は1件見つかり、直した", "the one defect found in implementation must be recorded as found and fixed"},
 	} {
 		if !strings.Contains(section, need.text) {
@@ -75,21 +118,20 @@ func TestDesignDocStatesTheOpenTEMSItems(t *testing.T) {
 	}
 }
 
-// The measured evidence for the satisfied items is recorded, not just the verdict.
+// Evidence belongs to the measured cell of the corresponding item, not to an
+// unrelated row or another section.
 func TestDesignDocRecordsTEMSMeasuredEvidence(t *testing.T) {
-	section := designCorpusSection(t)
-
+	rows := temsRows(temsStatusSection(readDesignCorpus(t)))
 	for _, need := range []struct {
-		text string
-		why  string
+		item, text string
 	}{
-		{"UNKNOWN_RELATION_KIND", "TE-MS-01 is shown by the emitted code"},
-		{"MODEL_LOAD_FAILED", "TE-MS-06 is shown by the refusal"},
-		{"relationId", "TE-MS-04 is shown by the declared attribute"},
-		{"unknown field", "TE-MS-03 is shown by the rejection message"},
+		{"TE-MS-01", "UNKNOWN_RELATION_KIND"},
+		{"TE-MS-06", "MODEL_LOAD_FAILED"},
+		{"TE-MS-04", "relationId"},
+		{"TE-MS-03", "unknown field"},
 	} {
-		if !strings.Contains(section, need.text) {
-			t.Errorf("the status section does not show the evidence %q (%s)", need.text, need.why)
+		if !hasTEMSMeasuredEvidence(rows, need.item, need.text) {
+			t.Errorf("%s is missing the evidence %q in its measured cell", need.item, need.text)
 		}
 	}
 }
