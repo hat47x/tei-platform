@@ -81,7 +81,7 @@ test('declared bare name does not hide a local TypeScript alias', () => {
     writeFileSync(join(root, 'shared', 'bridge.ts'), "export { x } from '@codemirror/view';");
     writeFileSync(join(root, 'node_modules/@codemirror/view/package.json'), JSON.stringify({ name: '@codemirror/view', main: 'index.js', types: 'index.d.ts' }));
     writeFileSync(join(root, 'node_modules/@codemirror/view/index.js'), 'export const x = 1;');
-    writeFileSync(join(root, 'node_modules/@codemirror/view/index.d.ts'), 'export declare const x: number;');
+    writeFileSync(join(root, 'node_modules/@codemirror/view/index.d.ts'), 'export declare const x: number; export type A = string;');
     const config = join(root, 'tsconfig.json');
     const entry = join(root, 'graph/graph.ts');
     const alias = { compilerOptions: { baseUrl: '.', paths: { '@codemirror/view': ['./tei-studio-workbench/a.ts'] } } };
@@ -99,12 +99,26 @@ test('declared bare name does not hide a local TypeScript alias', () => {
       const bundle = buildSync({ absWorkingDir: root, entryPoints: [entry], bundle: true, format: 'esm', write: false, metafile: true });
       assert.equal(Object.keys(bundle.metafile.inputs).some(forbiddenDependency), runtime, source);
     }
+    // The nearest tsconfig may inherit paths from a parent. The same
+    // declared package spelling still resolves to local forbidden Source.
+    writeFileSync(join(root, 'graph/tsconfig.json'), JSON.stringify({ extends: '../tsconfig.json' }));
+    writeFileSync(entry, "import type { A } from '@codemirror/view'; export type B = A;");
+    assert.ok(auditImportGraph(['graph/graph.ts'], root).errors.some(e => e.includes('TEI-specific dependency')));
+    // Conversely a nearer config decides its own paths; do not inherit a
+    // repository-root alias when the nearer configuration has not extended it.
+    writeFileSync(join(root, 'graph/tsconfig.json'), JSON.stringify({ compilerOptions: { baseUrl: '.' } }));
+    assert.deepEqual(auditImportGraph(['graph/graph.ts'], root).errors, []);
+    rmSync(join(root, 'graph/tsconfig.json'));
     writeFileSync(config, JSON.stringify({ compilerOptions: { baseUrl: '.' } }));
     writeFileSync(entry, "import { x } from '@codemirror/view'; console.log(x);");
     assert.deepEqual(auditImportGraph(['graph/graph.ts'], root).errors, []);
     const bundle = buildSync({ absWorkingDir: root, entryPoints: [entry], bundle: true, format: 'esm', write: false, metafile: true });
     assert.equal(Object.keys(bundle.metafile.inputs).some(forbiddenDependency), false);
     assert.ok(Object.keys(bundle.metafile.inputs).some(path => path.includes('node_modules/@codemirror/view')));
+    writeFileSync(entry, "import type { A } from '@codemirror/view'; export type B = A;");
+    assert.deepEqual(auditImportGraph(['graph/graph.ts'], root).errors, []);
+    const typeBundle = buildSync({ absWorkingDir: root, entryPoints: [entry], bundle: true, format: 'esm', write: false, metafile: true });
+    assert.equal(Object.keys(typeBundle.metafile.inputs).some(forbiddenDependency), false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
