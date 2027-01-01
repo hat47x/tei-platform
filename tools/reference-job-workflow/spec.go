@@ -783,6 +783,8 @@ func (s Spec) Warnings() []string {
 		if step.Kind == KindFanout {
 			warnings = append(warnings,
 				fmt.Sprintf("step %q runs one program per item from a data file: only the aggregate items.json is recorded as the step's observation, and per-item outputs outside the item directories are not verified", step.ID))
+			warnings = append(warnings,
+				fmt.Sprintf("step %q itemsFile is read at run time: design does not check its contents, the item count or the 1..100 bound; an unreadable or out-of-range item set fails the step at run time", step.ID))
 		}
 	}
 	if s.Schedule != nil && s.Schedule.Kind != ScheduleManual && s.RunKey.Source != RunKeyBusinessDate {
