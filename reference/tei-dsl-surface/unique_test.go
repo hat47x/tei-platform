@@ -1,6 +1,7 @@
 package dslsurface
 
 import (
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -63,5 +64,32 @@ func TestUniqueAnswersAsTheProductDoes(t *testing.T) {
 		if got.State != c.want {
 			t.Errorf("%s [%s]: got %+v, want %s", c.coverage, c.rows, got, c.want)
 		}
+	}
+}
+
+func TestUniqueComparesTheValueItself(t *testing.T) {
+	number := func(n float64) TypedValue { return TypedValue{Kind: ValueNumber, Number: n} }
+	truth := func(b bool) TypedValue { return TypedValue{Kind: ValueTruth, Truth: b} }
+	for _, c := range []struct {
+		a, b TypedValue
+		want string
+	}{
+		{truth(true), truth(false), StateSatisfied},
+		{truth(true), truth(true), StateNotSatisfied},
+		{number(0), number(math.Copysign(0, -1)), StateNotSatisfied},
+		{number(1), TypedValue{Kind: ValueText, Text: "1"}, StateSatisfied},
+	} {
+		got, err := decideUnique([]Row{{"a": c.a}, {"a": c.b}}, CoverageComplete, &RuleDecl{Target: "t", Attribute: "a"})
+		if err != nil || got.State != c.want {
+			t.Errorf("%+v %+v: got %+v %v, want %s", c.a, c.b, got, err, c.want)
+		}
+	}
+}
+
+func TestGroupsPutBothZeroSignsTogether(t *testing.T) {
+	row := func(n float64) Row { return Row{"a": {Kind: ValueNumber, Number: n}} }
+	groups, unknown, diagnostic := groupIndices([]Row{row(0), row(math.Copysign(0, -1))}, "a")
+	if diagnostic != nil || unknown != "" || len(groups) != 1 {
+		t.Errorf("groups=%v unknown=%q diagnostic=%v, want one group", groups, unknown, diagnostic)
 	}
 }

@@ -1054,6 +1054,9 @@ func groupIndices(rows []Row, attr string) ([][]int, string, *Diagnostic) {
 func groupKey(v TypedValue) string {
 	switch v.Kind {
 	case ValueNumber:
+		if v.Number == 0 {
+			return "number:0" // -0 is the same number
+		}
 		return "number:" + fmt.Sprintf("%g", v.Number)
 	case ValueTruth:
 		return fmt.Sprintf("truth:%t", v.Truth)
