@@ -4,17 +4,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 )
 
-// TestDBRealizationPlanCommandAttachesAMeasurementByItsFullIdentity checks the
-// -measurement input end to end: a declared observation is read, attached to the
-// candidate with the same target/provider/form, and reported without averaging.
-// The expected numbers are the ones written in the measurement file.
-func TestDBRealizationPlanCommandAttachesAMeasurementByItsFullIdentity(t *testing.T) {
+func writeMeasurementFixture(t *testing.T) (string, string) {
+	t.Helper()
 	root := t.TempDir()
 	writeDBRealizationFixture(t, filepath.Join(root, "tei.workspace.yaml"), "workspace: fixture\nformatVersion: 1\nsources:\n  - databases\n")
 	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "database.tei"), `database master_data {
@@ -60,6 +59,15 @@ func TestDBRealizationPlanCommandAttachesAMeasurementByItsFullIdentity(t *testin
   "measuredAt": "2026-12-09T03:00:00Z",
   "host": "ci-postgres-16"
 }`)
+	return root, measurementPath
+}
+
+// TestDBRealizationPlanCommandAttachesAMeasurementByItsFullIdentity checks the
+// -measurement input end to end: a declared observation is read, attached to the
+// candidate with the same target/provider/form, and reported without averaging.
+// The expected numbers are the ones written in the measurement file.
+func TestDBRealizationPlanCommandAttachesAMeasurementByItsFullIdentity(t *testing.T) {
+	root, measurementPath := writeMeasurementFixture(t)
 
 	outPath := filepath.Join(root, "plan.json")
 	if err := runDBRealizationPlanCommand(root, "", "", "", []string{measurementPath}, outPath); err != nil {
@@ -158,6 +166,101 @@ func TestDBRealizationPlanCommandRefusesAnInvalidMeasurement(t *testing.T) {
 				t.Fatalf("invalid measurement produced a plan or an unexpected file error: %v", err)
 			}
 		})
+	}
+}
+
+// The function call above skips argument validation; this goes through the
+// built binary, where repeating -measurement used to be refused (#8183).
+func TestDBRealizationPlanCLITakesTwoMeasurementRecords(t *testing.T) {
+	root, first := writeMeasurementFixture(t)
+	raw, err := os.ReadFile(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := filepath.Join(root, "measurement-two.json")
+	writeDBRealizationFixture(t, second, strings.Replace(string(raw), "sha256:dataset-one", "sha256:dataset-two", 1))
+	binary := buildCLIForTest(t)
+	run := func(args ...string) (string, error) {
+		out, err := exec.Command(binary, append([]string{"db-realization-plan", "-workspace", root}, args...)...).CombinedOutput()
+		return string(out), err
+	}
+
+	out, err := run("-measurement", first, "-measurement", second, "-out", filepath.Join(root, "plan.json"))
+	if err != nil {
+		t.Fatalf("two records were refused: %v\n%s", err, out)
+	}
+	plan, err := os.ReadFile(filepath.Join(root, "plan.json"))
+	if err != nil || !strings.Contains(string(plan), "sha256:dataset-one") || !strings.Contains(string(plan), "sha256:dataset-two") {
+		t.Fatalf("both records must be in the plan: %v\n%s", err, plan)
+	}
+	if out, err := run("-measurement", first, "-out", filepath.Join(root, "a.json"), "-out", filepath.Join(root, "b.json")); err == nil || !strings.Contains(out, "-out was given more than once") {
+		t.Fatalf("a repeated single-value flag: %v\n%s", err, out)
+	}
+	if out, err := run("-measurement", first, "-measurement", first); err == nil || strings.Contains(out, "given more than once") {
+		t.Fatalf("the same record twice: %v\n%s", err, out)
+	}
+}
+
+// A list flag that a command accepts is declared repeatable, unless the command
+// reads only one value of it.
+func TestAcceptedListFlagsAreRepeatable(t *testing.T) {
+	source, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := map[string]bool{}
+	for _, match := range regexp.MustCompile(`fs\.Var\(&\w+, "([\w-]+)"`).FindAllStringSubmatch(string(source), -1) {
+		list[match[1]] = true
+	}
+	if !list["measurement"] {
+		t.Fatal("no list flag found in main.go")
+	}
+	readsOne := map[string]string{"normalize-postgres-plan": "schema", "plugin-plan-recheck": "plan"}
+	for _, table := range []map[string][]string{selectedReadOnlyFlagAllowlist, sharedFlagNamesForDispatch} {
+		for command, names := range table {
+			for _, name := range names {
+				if list[name] && !repeatableFlags[command][name] && readsOne[command] != name {
+					t.Errorf("%s accepts the list flag -%s but refuses it twice", command, name)
+				}
+			}
+		}
+	}
+}
+
+// Two files about the same database or query are refused; two about different
+// ones are both read (#8183).
+func TestRepeatedObservationFilesNameDifferentSubjects(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		writeDBRealizationFixture(t, path, body)
+		return path
+	}
+	one := file("one.json", `{"database":"sales_core"}`)
+	other := file("other.json", `{"database":"billing"}`)
+	again := file("again.json", `{"database":"sales_core"}`)
+	states, err := applyStateFiles(nil, []string{one, other})
+	if err != nil || len(states) != 2 {
+		t.Fatalf("states of two databases: %d %v", len(states), err)
+	}
+	for _, paths := range [][]string{{one, again}, {again, one}, {one, one}} {
+		if _, err := applyStateFiles(nil, paths); err == nil || !strings.Contains(err.Error(), "both describe database sales_core") {
+			t.Fatalf("states %v: %v", paths, err)
+		}
+		if _, _, _, err := loadObservations(nil, paths, nil); err == nil || !strings.Contains(err.Error(), "both describe database sales_core") {
+			t.Fatalf("schemas %v: %v", paths, err)
+		}
+	}
+	if _, snapshots, _, err := loadObservations(nil, []string{one, other}, nil); err != nil || len(snapshots) != 2 {
+		t.Fatalf("schemas of two databases: %d %v", len(snapshots), err)
+	}
+	q := file("q.json", `{"query":"sales.list"}`)
+	r := file("r.json", `{"query":"sales.find"}`)
+	if analyses, _, _, err := loadObservations([]string{q, r}, nil, nil); err != nil || len(analyses) != 2 {
+		t.Fatalf("analyses of two queries: %d %v", len(analyses), err)
+	}
+	if _, _, _, err := loadObservations([]string{q, q}, nil, nil); err == nil || !strings.Contains(err.Error(), "both describe query sales.list") {
+		t.Fatalf("analyses of one query: %v", err)
 	}
 }
 
