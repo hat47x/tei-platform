@@ -2,16 +2,36 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  one:
-    strategy: {fail-fast: false, matrix: {ref: ["1744495e968c4b105e4125c42ee9176818ab06b3", "d5a4747ed7f52e7a0b680d1c77b09c45d15d59c2"]}}
+  all:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 5s --health-timeout 5s --health-retries 20
+      peer:
+        image: postgres:16
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "${{ matrix.ref }}"}
+        with: {ref: "b489a750c6b5d88bb9d0c8d049088bdcc46f4da2", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          go test -count=1 -v -run "^TestAPlannedDeclarationKeepsTheInstructionStep$" ./cmd/tei >/tmp/t 2>&1; echo "count one ${{ matrix.ref }} exit=$?"; grep -v "^=== " /tmp/t | head -60 | sed "s/^ */count one o /"
+          go build -o /tmp/tei ./cmd/tei || exit 1
+          git fetch -q origin review/02-7154-20261224
+          git show FETCH_HEAD:outcome/two.sh > /tmp/two.sh
+          bash /tmp/two.sh
+          echo "count all gofmt [$(gofmt -l cmd internal)]"; go vet ./cmd/tei ./internal/environment; echo "count all vet=$?"
+          go test -count=1 ./cmd/tei ./internal/environment ./internal/syntax ./internal/validation ./tools/repository-ci-selection ./tools/repository-architecture-check >/tmp/t 2>&1; echo "count all test exit=$?"; grep -E -- "--- FAIL|_test.go:[0-9]+:|^FAIL|^ok" /tmp/t | sed "s/^ */count all f /" | head -30
+          export TEI_TEST_POSTGRES_DSN="postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable" TEI_TEST_POSTGRES_CONFIRM_ISOLATED=tei_fixture
+          export TEI_TEST_POSTGRES_SECOND_DSN="postgres://tei:tei_integration_only@localhost:5433/tei_fixture?sslmode=disable" TEI_TEST_POSTGRES_SECOND_CONFIRM_ISOLATED=tei_fixture
+          go test -p 1 -count=1 -v -run 'TestDeclared|TestConnectionTarget|Migration' ./cmd/tei >/tmp/p 2>&1; echo "count all pg exit=$? pass=$(grep -c -- '^--- PASS' /tmp/p) skip=$(grep -c -- '^--- SKIP' /tmp/p)"; grep -E -- "--- (FAIL|SKIP)|--- PASS: TestDeclared(SameName|Reference)|_test.go:[0-9]+:" /tmp/p | sed "s/^ */count all p /" | head -30
