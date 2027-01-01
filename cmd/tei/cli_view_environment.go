@@ -192,6 +192,17 @@ func postgresPhysicalReadAllowsComplete(
 	return driver.PostgresPhysicalReadAllowsComplete(ctx, tx, world, resolution)
 }
 
+// contractQuerySource is the SQL the Contract Query selects. A callable form has
+// none here.
+func contractQuerySource(world ir.World, target realization.ContractQueryTarget, provider environment.DatabaseProvider) string {
+	for _, selected := range world.ContractQuerySQLRealizations {
+		if selected.Target == target && selected.Provider == provider {
+			return selected.Source
+		}
+	}
+	return ""
+}
+
 // destinationDeclarationFrom reports the binding's own statement about how many
 // rows its Query returns. Checked is false by construction: this entry does not
 // cross-check the statement against the parent scope, the executed Query or the
@@ -458,6 +469,17 @@ func readEnvironmentRowsWithDeciderAndTables(
 	// The qualification names the coverage itself: a missing realization or
 	// mapping is unestablished, not a partly read relation. A failed query
 	// still keeps its error contract (no rows were read to qualify).
+	restricted, err := postgresquery.RowSecurityActive(ctx, tx, contractQuerySource(world, execution.Execution.Resolution.Binding.Target, instance.Provider))
+	if err != nil {
+		return destinationRead{}, fmt.Errorf("the row security of the tables the Contract Query reads could not be verified")
+	}
+	if len(restricted) != 0 {
+		note := "row security is active in this session on " + strings.Join(restricted, ", ") + "; rows may be hidden"
+		if qualification.Reason != "" {
+			note = qualification.Reason + "; " + note
+		}
+		qualification.Reason = note
+	}
 	coverage := qualification.Coverage
 	if coverage == "" {
 		coverage = validationeval.CoveragePartial

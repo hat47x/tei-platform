@@ -250,6 +250,9 @@ go test ./cmd/tei -run '^TestRegulationGovernanceReadsRealPostgresThroughTheProd
 - 期待はSeedとモデルの表から独立に書いている。行ごとの規則の答え（形の不成立・
   `undecided`）と、`governance.regulation_applies`・
   `governance.exception_coverage` の行・答えを照合する。
+- 行レベル保護（RLS）が統制か方針の表に効いている接続では、要求roleをNULLで返し、
+  ほかの条件で不成立が確定しない限り、承認は `undecided` になる。見えない候補が
+  ありうるためで、理由は `coverageReason` に出る。
 - **評価に使う6つの真偽値は、Contract Query のSQLが現在の日付・対象・組織の入力から
   導く。** 保存列ではなく、決定表はその結果だけを読む。読めない事実はNULLとして
   返り、決定表は `undecided` を返す（falseに丸めない）。
