@@ -1379,17 +1379,18 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 		rows := ""
 		for _, tc := range []struct {
 			name, hands, state, says, adds string
+			sent                           string // the key value the page repeats back
 			cut                            bool
 			replaced                       string // what the page hears instead of the Host's answer
 		}{
 			{name: "all values", hands: full + press, state: "saved", says: "保存しました", adds: `B-1|t|2027-01-31|12.50|[ <a> & "b" ]|2027-01-30 23:15|db`},
 			{name: "nothing but the number, pressed twice", hands: `item("note_code").value="B-2";` + press + press, state: "saved", adds: " B-2|f|null|null|[as usual]|null|db"},
 			{name: "the initial value is emptied", hands: `item("note_code").value="B-3";item("memo").value="";` + press, state: "saved", adds: " B-3|f|null|null|[]|null|db"},
-			{name: "the same number again", hands: `item("note_code").value="B-2";` + press, state: "refused", says: "COMMAND_BUSINESS_DENIED"},
+			{name: "the same number again", hands: `item("note_code").value="B-2";` + press, state: "refused", says: "COMMAND_BUSINESS_DENIED", sent: "＝B-2）"},
 			{name: "no number", hands: press, state: "not-saved"},
 			{name: "a number the browser cannot read", hands: `item("note_code").value="B-3";item("weight").focus();document.execCommand("insertText",false,"1e");` + press, state: "not-saved"},
-			{name: "the answer is lost", hands: `item("note_code").value="B-4";` + press, state: "unknown", says: "送り直さず", adds: " B-4|f|null|null|[as usual]|null|db", cut: true},
-			{name: "a failure after the save began", hands: `item("note_code").value="B-5";` + press, state: "unknown", says: "送り直さず", adds: " B-5|f|null|null|[as usual]|null|db", replaced: `{"status":"rejected","code":"UNDECLARED_COMMAND_EFFECT"}`},
+			{name: "the answer is lost", hands: `item("note_code").value="B-4";` + press, state: "unknown", says: "送り直さず", sent: "＝B-4）", adds: " B-4|f|null|null|[as usual]|null|db", cut: true},
+			{name: "a failure after the save began", hands: `item("note_code").value="B-5";` + press, state: "unknown", says: "送り直さず", sent: "＝B-5）", adds: " B-5|f|null|null|[as usual]|null|db", replaced: `{"status":"rejected","code":"UNDECLARED_COMMAND_EFFECT"}`},
 		} {
 			cut, replaced = tc.cut, tc.replaced
 			command := exec.Command(browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-sandbox", "--user-data-dir="+t.TempDir(),
@@ -1399,8 +1400,10 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 				t.Fatalf("%s: the browser failed: %v", tc.name, err)
 			}
 			got := regexp.MustCompile(`(?s)<p id="create-answer"[^>]*data-state="([^"]*)"[^>]*>(.*?)</p>`).FindStringSubmatch(string(out))
-			if got == nil || got[1] != tc.state || !strings.Contains(html.UnescapeString(got[2]), tc.says) {
-				t.Fatalf("%s: the page says %q, want %s %q", tc.name, got, tc.state, tc.says)
+			if got == nil || got[1] != tc.state || !strings.Contains(html.UnescapeString(got[2]), tc.says) ||
+				!strings.Contains(html.UnescapeString(got[2]), tc.sent) ||
+				(tc.sent == "") == strings.Contains(html.UnescapeString(got[2]), "送った値") {
+				t.Fatalf("%s: the page says %q, want %s %q %q", tc.name, got, tc.state, tc.says, tc.sent)
 			}
 			rows += tc.adds
 			if now := stored(); now != rows {
