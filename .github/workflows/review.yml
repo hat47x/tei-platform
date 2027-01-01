@@ -2,20 +2,16 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  gen:
+  one:
+    strategy: {fail-fast: false, matrix: {ref: ["1744495e968c4b105e4125c42ee9176818ab06b3", "d5a4747ed7f52e7a0b680d1c77b09c45d15d59c2"]}}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "d5a4747ed7f52e7a0b680d1c77b09c45d15d59c2", fetch-depth: 0}
+        with: {ref: "${{ matrix.ref }}"}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          c=tools/repository-ci-selection/testdata/ci-selection-catalog.json
-          for m in -catalog-out "-generate -catalog-out" -catalog-out "-check -catalog-out"; do go run ./tools/repository-ci-selection $m $c >/tmp/o 2>&1; echo "count gen $m exit=$?"; tail -3 /tmp/o | sed "s/^/count gen o /"; done
-          git diff --stat | sed "s/^/count gen s /"
-          git diff | gzip -9 | base64 -w 3000 | sed "s/^/count b64 /"
-          go build ./... ; echo "count gen build=$?"; go vet ./cmd/tei ./internal/environment ./internal/syntax ./internal/validation; echo "count gen vet=$?"; echo "count gen gofmt [$(gofmt -l cmd internal)]"
-          go test -count=1 ./cmd/tei ./internal/environment ./internal/syntax ./internal/validation ./tools/repository-ci-selection ./tools/repository-architecture-check >/tmp/t 2>&1; echo "count gen test exit=$?"; grep -E -- "--- FAIL|_test.go:[0-9]+:|^FAIL|^ok" /tmp/t | sed "s/^ */count gen f /" | head -40
+          go test -count=1 -v -run "^TestAPlannedDeclarationKeepsTheInstructionStep$" ./cmd/tei >/tmp/t 2>&1; echo "count one ${{ matrix.ref }} exit=$?"; grep -v "^=== " /tmp/t | head -60 | sed "s/^ */count one o /"
