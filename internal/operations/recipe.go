@@ -18,17 +18,22 @@ const StandardRecipeSchemaVersion = "tei.operations.standard-recipes/v0"
 
 const (
 	standardRecipeRuleID      = "tei.operations.standard-recipes"
-	standardRecipeRuleVersion = "v7"
+	standardRecipeRuleVersion = "v10"
 )
 
 // standardRecipeRulePolicy is covered by the rule fingerprint. Changing how a
 // composition is read without changing this text or the version must fail
 // review: the fingerprint is what lets a consumer tell that two reports were
 // produced by the same rules.
-const standardRecipeRulePolicy = `standard-recipes/v7
+const standardRecipeRulePolicy = `standard-recipes/v10
+basis: show all read and write candidates when several paths reach a Data
 one composition per Data an Application reaches through a database alias and a persistence mapping
-operations: the kinds the standard derivation produced for that Data, read from the
-            same operation surface and never derived a second time
+operations: the kinds the operation surface reports with origin derived or overridden for
+            that Data, in kind order. A declared-only operation is NOT counted here: it is
+            design intent, reported in declarations and gaps, and counting it would make a
+            Data look carried by the standard derivation when only a declaration carries it.
+            A Data whose identity key cannot address a row carries no row operation there
+            (standard-crud/v7), so it is partial at most and nextStep names that key
 replacements: the declaration that replaced a derived operation of this Data
               (origin=overridden), copied from the operation surface. The derived
               operation stays listed: a replacement does not remove it
@@ -37,8 +42,8 @@ conflicts: two declarations competing for one operation of this Data, copied fro
 declarations: the declared Patterns that name the Data directly, the target of the
               relation they name, or the target of the capability effect they name;
               ordered by pattern kind and then by pattern ID
-state: usable when list and read are both derived, partial when only some kinds are,
-       blocked when none is
+state: usable when list and read are both carried (derived or overridden), partial when
+       only some kinds are, blocked when none is
 nextStep: the first derivation gap by operation kind rank, or none; a composition
           never receives invented advice
 unreached: every declared Pattern that this projection could not place beside a Data,
@@ -196,11 +201,14 @@ type NextDeclaration struct {
 type DataComposition struct {
 	Application string `json:"application"`
 	Data        string `json:"data"`
-	// Operations lists the derived operation kinds for this Data in kind order.
+	// Operations lists the operation kinds the surface reports as carried
+	// (origin derived or overridden) for this Data, in kind order. A declared-only
+	// operation is not counted here; it appears under Declarations and its gap.
 	// It is a view of the operation surface, not a second derivation.
 	Operations []string `json:"operations"`
-	// OperationIDs carries the derived operation IDs so a reader can go from a
-	// composition to tei operation-contract without a second lookup.
+	// OperationIDs carries the carried operation IDs so a reader can go from a
+	// composition to tei operation-contract without a second lookup. It follows
+	// the same carried set as Operations.
 	OperationIDs []string `json:"operationIds"`
 	// Declarations lists the declared Patterns that name this Data. A
 	// declaration is a design intent beside the derivation.
@@ -809,74 +817,82 @@ func deriveDataCompositions(
 		conflictsByData[conflict.Target] = append(conflictsByData[conflict.Target], conflict)
 	}
 
-	seen := map[string]struct{}{}
 	known := semanticDataIndex(world)
 	var out []DataComposition
-	aliases := append([]application.DatabaseRequirement(nil), app.Databases...)
-	sort.Slice(aliases, func(i, j int) bool { return aliases[i].Alias < aliases[j].Alias })
-	for _, alias := range aliases {
-		mappings := persistenceForDatabase(world.Persistence, alias.TargetDatabase)
-		for _, mapping := range mappings {
-			data := mapping.SemanticData
-			if _, exists := seen[string(data)]; exists {
-				continue
-			}
-			seen[string(data)] = struct{}{}
-			if _, ok := known[data]; !ok {
-				// A mapping without semantic data is reported by workspace
-				// validation; the composition does not duplicate that finding.
-				continue
-			}
-			operations := append([]Operation(nil), operationsByData[string(data)]...)
-			sort.Slice(operations, func(i, j int) bool {
-				if operationKindRank(operations[i].Kind) != operationKindRank(operations[j].Kind) {
-					return operationKindRank(operations[i].Kind) < operationKindRank(operations[j].Kind)
-				}
-				return operations[i].ID < operations[j].ID
-			})
-			composition := DataComposition{
-				Application:  string(app.ID),
-				Data:         string(data),
-				Operations:   make([]string, 0, len(operations)),
-				OperationIDs: make([]string, 0, len(operations)),
-				Declarations: append([]PatternDeclaration{}, declarations[data]...),
-				Replacements: []CompositionReplacement{},
-				Conflicts:    []CompositionConflict{},
-				Gaps:         append([]SurfaceGap{}, gapsByData[string(data)]...),
-				Basis:        "derived by the operation surface from alias " + string(alias.Alias) + " and mapping " + string(mapping.ID),
-			}
-			for _, operation := range operations {
-				composition.Operations = append(composition.Operations, operation.Kind)
-				composition.OperationIDs = append(composition.OperationIDs, operation.ID)
-				if operation.Origin == "overridden" {
-					composition.Replacements = append(composition.Replacements, CompositionReplacement{
-						Kind: operation.Kind, Pattern: operation.OverriddenBy,
-					})
-				}
-			}
-			sortReplacementKinds(composition.Replacements)
-			for _, conflict := range conflictsByData[string(data)] {
-				composition.Conflicts = append(composition.Conflicts, CompositionConflict{
-					Kind: conflict.Kind, Detail: conflict.Detail,
+	for _, g := range applicationRoutes(world, app) {
+		data := g.data
+		if _, ok := known[data]; !ok {
+			// A mapping without semantic data is reported by workspace
+			// validation; the composition does not duplicate that finding.
+			continue
+		}
+		operations := carriedOperations(operationsByData[string(data)])
+		composition := DataComposition{
+			Application:  string(app.ID),
+			Data:         string(data),
+			Operations:   make([]string, 0, len(operations)),
+			OperationIDs: make([]string, 0, len(operations)),
+			Declarations: append([]PatternDeclaration{}, declarations[data]...),
+			Replacements: []CompositionReplacement{},
+			Conflicts:    []CompositionConflict{},
+			Gaps:         append([]SurfaceGap{}, gapsByData[string(data)]...),
+			Basis:        g.basis(),
+		}
+		for _, operation := range operations {
+			composition.Operations = append(composition.Operations, operation.Kind)
+			composition.OperationIDs = append(composition.OperationIDs, operation.ID)
+			if operation.Origin == "overridden" {
+				composition.Replacements = append(composition.Replacements, CompositionReplacement{
+					Kind: operation.Kind, Pattern: operation.OverriddenBy,
 				})
 			}
-			sort.Slice(composition.Conflicts, func(i, j int) bool {
-				if composition.Conflicts[i].Kind != composition.Conflicts[j].Kind {
-					return composition.Conflicts[i].Kind < composition.Conflicts[j].Kind
-				}
-				return composition.Conflicts[i].Detail < composition.Conflicts[j].Detail
-			})
-			composition.State = compositionState(composition.Operations)
-			composition.NextStep = firstGap(composition.Gaps)
-			out = append(out, composition)
 		}
+		sortReplacementKinds(composition.Replacements)
+		for _, conflict := range conflictsByData[string(data)] {
+			composition.Conflicts = append(composition.Conflicts, CompositionConflict{
+				Kind: conflict.Kind, Detail: conflict.Detail,
+			})
+		}
+		sort.Slice(composition.Conflicts, func(i, j int) bool {
+			if composition.Conflicts[i].Kind != composition.Conflicts[j].Kind {
+				return composition.Conflicts[i].Kind < composition.Conflicts[j].Kind
+			}
+			return composition.Conflicts[i].Detail < composition.Conflicts[j].Detail
+		})
+		composition.State = compositionState(composition.Operations)
+		composition.NextStep = firstGap(composition.Gaps)
+		out = append(out, composition)
 	}
 	return out
 }
 
-// compositionState names how far the derivation already carries a Data. A Data
-// with a list but no read can be browsed but not opened one record at a time, so
-// it is partial rather than usable.
+// carriedOperations is the half of one Data's surface this projection counts as
+// carried by the standard derivation: the operations whose origin is "derived"
+// or "overridden". A declared-only operation (origin "declared") is design intent
+// reported in Declarations and Gaps, so counting it here would make a Data look
+// carried by the derivation when only a declaration carries it (W3-F1, #8608).
+// An origin outside that closed set is not carried either: an unknown origin is
+// not read as permission.
+func carriedOperations(operations []Operation) []Operation {
+	carried := make([]Operation, 0, len(operations))
+	for _, operation := range operations {
+		if operation.Carried() {
+			carried = append(carried, operation)
+		}
+	}
+	sort.Slice(carried, func(i, j int) bool {
+		if operationKindRank(carried[i].Kind) != operationKindRank(carried[j].Kind) {
+			return operationKindRank(carried[i].Kind) < operationKindRank(carried[j].Kind)
+		}
+		return carried[i].ID < carried[j].ID
+	})
+	return carried
+}
+
+// compositionState names how far the derivation already carries a Data: the
+// input is the carried half above, never a declared-only operation. A Data with
+// a list but no read can be browsed but not opened one record at a time, so it
+// is partial rather than usable.
 func compositionState(kinds []string) string {
 	has := map[string]bool{}
 	for _, kind := range kinds {

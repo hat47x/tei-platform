@@ -6,6 +6,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -28,6 +30,7 @@ type generatedMigration struct {
 	HasVerify     bool
 	ExpectCount   int64
 	HasExpect     bool
+	HasViolations bool
 	Checksum      string
 	Tables        []string
 	// TableColumns is the declared column list of each table the schema step
@@ -35,6 +38,9 @@ type generatedMigration struct {
 	// states rather than only that a table exists.
 	TableColumns  []generatedTableColumns
 	MixedDialects bool
+	// Destructive describes the statements that remove or overwrite data, or that
+	// could not be classified. It is empty when the version has none.
+	Destructive string
 }
 
 // generatedTableColumns is one table's declared columns.
@@ -57,6 +63,7 @@ var generatedMigrations = []generatedMigration{
 		HasVerify:     {{.HasVerify}},
 		ExpectCount:   {{.ExpectCount}},
 		HasExpect:     {{.HasExpect}},
+		HasViolations: {{.HasViolations}},
 		Checksum:      {{printf "%q" .Checksum}},
 		Tables:        []string{ {{- range .Tables }}{{printf "%q" .}}, {{- end }} },
 		TableColumns: []generatedTableColumns{
@@ -65,6 +72,7 @@ var generatedMigrations = []generatedMigration{
 			{{- end }}
 		},
 		MixedDialects: {{.MixedDialects}},
+		Destructive:   {{printf "%q" .Destructive}},
 	},
 	{{- end }}
 }
@@ -72,13 +80,166 @@ var generatedMigrations = []generatedMigration{
 // targetDialect is the dialect this binary's migrate can apply.
 const targetDialect = "sqlite"
 
+// modelCompared says that modelShape holds the shape the versions make, which
+// the generator found to agree with the model. modelNames are the tables and
+// columns the model names.
+const modelCompared = {{if .ModelShape}}true{{else}}false{{end}}
+
+// modelNotCompared says why the generator could not compare the versions with
+// the model, when it could not.
+const modelNotCompared = {{printf "%q" .ModelNotCompared}}
+
+const modelShapeQuery = {{printf "%q" .ModelShapeQuery}}
+
+type shapeRow struct{ table, stated, unstated, columns string }
+
+var modelShape = []shapeRow{ {{- with .ModelShape }}{{ range .Rows }}
+	{ {{- printf "%q" .Table}}, {{printf "%q" .Stated}}, {{printf "%q" .Unstated}}, {{printf "%q" .Columns -}} },{{ end }}{{ end }}
+}
+
+var modelNames = []string{ {{- with .ModelShape }}{{ range .Names }}{{printf "%q" .}}, {{ end }}{{ end -}} }
+
+// compareWithModel reads the database migrate leaves and compares it with the
+// model. It writes nothing: the versions stay applied whatever it finds. told
+// holds what differs where the model states nothing, or why no comparison was
+// made; a comparison that was not made is never reported as a match.
+func compareWithModel(ctx context.Context, db *sql.DB) (told []string, err error) {
+	if modelNotCompared != "" {
+		return []string{"the database was not compared with the model: " + modelNotCompared}, nil
+	}
+	if !modelCompared {
+		return nil, nil
+	}
+	// One read transaction: a newer binary may add a version at any moment.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("read the database to compare it with the model: %w", err)
+	}
+	defer tx.Rollback()
+	other, err := historyDiffers(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if len(other) != 0 {
+		return []string{"the database was not compared with the model: its migration history does not match this binary: " + strings.Join(other, ", ")}, nil
+	}
+	actual, err := readShape(ctx, tx)
+	if err != nil {
+		return nil, fmt.Errorf("read the database to compare it with the model: %w", err)
+	}
+
+	named := map[string]bool{}
+	for _, name := range modelNames {
+		named[name] = true
+	}
+	unnamed := func(r shapeRow) bool {
+		if !named[r.table] {
+			return true
+		}
+		return r.columns != "" && slices.ContainsFunc(strings.Split(r.columns, ","), func(c string) bool { return !named[r.table+"."+c] })
+	}
+	var differs []string
+	// Rows are matched as a set: the same foreign key declared twice constrains
+	// nothing more. A second declaration that says something else is told.
+	compare := func(from, in []shapeRow, word string) {
+		for _, r := range from {
+			i := slices.IndexFunc(in, func(o shapeRow) bool { return o.table == r.table && o.stated == r.stated })
+			line := word + " in table " + r.table + ": " + r.stated
+			switch {
+			case i < 0 && unnamed(r):
+				told = append(told, line)
+			case i < 0:
+				differs = append(differs, line)
+			case slices.Contains(in, r):
+			case word == "missing":
+				told = append(told, "differs in table "+r.table+": "+r.stated+": "+r.unstated+" is now "+in[i].unstated)
+			case slices.Contains(from, in[i]):
+				told = append(told, "also in table "+r.table+": "+r.stated+": "+r.unstated)
+			}
+		}
+	}
+	compare(modelShape, actual, "missing")
+	compare(actual, modelShape, "not in the versions")
+	if len(differs) != 0 {
+		return told, fmt.Errorf("the database does not have the tables the model states. The versions stay applied; correct the database and run migrate again:\n%s", strings.Join(differs, "\n"))
+	}
+	return told, nil
+}
+
+// historyDiffers lists where the history is not exactly the versions this
+// binary carries. The comparison follows applying them, so all must be there.
+func historyDiffers(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	var present int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, migrationHistoryTable).Scan(&present); err != nil {
+		return nil, fmt.Errorf("read migration history: %w", err)
+	}
+	applied := map[string]string{}
+	if present != 0 {
+		rows, err := tx.QueryContext(ctx, `SELECT version, checksum FROM `+migrationHistoryTable)
+		if err != nil {
+			return nil, fmt.Errorf("read migration history: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var version, checksum string
+			if err := rows.Scan(&version, &checksum); err != nil {
+				return nil, fmt.Errorf("read migration history: %w", err)
+			}
+			applied[version] = checksum
+		}
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("read migration history: %w", err)
+		}
+	}
+	var differs []string
+	for _, m := range generatedMigrations {
+		checksum, ok := applied[m.ID]
+		delete(applied, m.ID)
+		switch {
+		case !ok:
+			differs = append(differs, m.ID+" is missing")
+		case checksum != m.Checksum:
+			differs = append(differs, m.ID+" has another definition")
+		}
+	}
+	for _, version := range slices.Sorted(maps.Keys(applied)) {
+		differs = append(differs, version+" is not carried")
+	}
+	return differs, nil
+}
+
+func readShape(ctx context.Context, tx *sql.Tx) ([]shapeRow, error) {
+	rows, err := tx.QueryContext(ctx, modelShapeQuery)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []shapeRow
+	for rows.Next() {
+		var r shapeRow
+		var columns sql.NullString
+		if err := rows.Scan(&r.table, &r.stated, &r.unstated, &columns); err != nil {
+			return nil, err
+		}
+		r.columns = columns.String
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// migrationHistoryDeclarations are the columns that say how a version was
+// allowed. They came later than the table, so they take NULL, which means
+// unknown: in the rows an earlier binary wrote.
+var migrationHistoryDeclarations = []string{"exclusive", "consent_omitted"}
+
 // ensureMigrationHistory creates the history table if it is not there yet.
 func ensureMigrationHistory(ctx context.Context, db *sql.DB) error {
 	_, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+migrationHistoryTable+` (
 		version TEXT PRIMARY KEY,
 		checksum TEXT NOT NULL,
 		applied_at TEXT NOT NULL,
-		tool TEXT NOT NULL
+		tool TEXT NOT NULL,
+		`+strings.Join(migrationHistoryDeclarations, " INTEGER,\n\t\t")+` INTEGER
 	)`)
 	if err != nil {
 		return fmt.Errorf("create migration history: %w", err)
@@ -86,11 +247,15 @@ func ensureMigrationHistory(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// appliedMigrations reads what this database has applied.
+// appliedMigrations reads what this database has applied. A database without the
+// history table has applied nothing.
 func appliedMigrations(ctx context.Context, db *sql.DB) (map[string]string, error) {
 	applied := map[string]string{}
 	rows, err := db.QueryContext(ctx, `SELECT version, checksum FROM `+migrationHistoryTable)
 	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return applied, nil
+		}
 		return nil, fmt.Errorf("read migration history: %w", err)
 	}
 	defer rows.Close()
@@ -113,13 +278,7 @@ func appliedMigrations(ctx context.Context, db *sql.DB) (map[string]string, erro
 func unappliedMigrations(ctx context.Context, db *sql.DB) ([]string, error) {
 	applied, err := appliedMigrations(ctx, db)
 	if err != nil {
-		// A database without the history table has applied nothing; that is a
-		// state a caller reports, not a read failure to abort on.
-		if strings.Contains(err.Error(), "no such table") {
-			applied = map[string]string{}
-		} else {
-			return nil, err
-		}
+		return nil, err
 	}
 	var pending []string
 	for _, m := range generatedMigrations {
@@ -133,11 +292,10 @@ func unappliedMigrations(ctx context.Context, db *sql.DB) ([]string, error) {
 
 // applyMigrations applies the versions this database has not applied, and only
 // those. It records each one before moving on; a step that fails leaves no
-// history row for it.
-func applyMigrations(ctx context.Context, db *sql.DB) ([]string, error) {
-	if err := ensureMigrationHistory(ctx, db); err != nil {
-		return nil, err
-	}
+// history row for it. allowed names the versions that may remove or overwrite
+// data in this run. exclusive is the caller's word that no other program uses the
+// database: a run that starts from an empty one then needs no names.
+func applyMigrations(ctx context.Context, db *sql.DB, allowed map[string]bool, exclusive bool) ([]string, error) {
 	applied, err := appliedMigrations(ctx, db)
 	if err != nil {
 		return nil, err
@@ -145,10 +303,19 @@ func applyMigrations(ctx context.Context, db *sql.DB) ([]string, error) {
 
 	// Refuse a definition this binary cannot apply before running any step,
 	// so a mixed or foreign-dialect migration leaves the database untouched.
+	unknown := map[string]bool{}
+	for version := range applied {
+		unknown[version] = true
+	}
+	var pending []generatedMigration
 	for _, m := range generatedMigrations {
+		delete(unknown, m.ID)
 		if _, ok := applied[m.ID]; ok {
 			if recorded := recordedChecksum(applied, m.ID); recorded != m.Checksum {
 				return nil, fmt.Errorf("migration %s was applied from a different definition (%s, the binary carries %s); reconcile the difference instead of re-applying", m.ID, recorded, m.Checksum)
+			}
+			if len(pending) != 0 {
+				return nil, fmt.Errorf("migration %s is not applied, but %s, which comes after it, is; applying it now could undo what %s did. If no database has applied %s, give it a name that comes after the applied ones", pending[0].ID, m.ID, m.ID, pending[0].ID)
 			}
 			continue
 		}
@@ -158,14 +325,48 @@ func applyMigrations(ctx context.Context, db *sql.DB) ([]string, error) {
 		if m.Dialect != targetDialect {
 			return nil, fmt.Errorf("migration %s is declared for %q; this binary's migrate applies %q only", m.ID, m.Dialect, targetDialect)
 		}
+		pending = append(pending, m)
+	}
+	if len(unknown) != 0 {
+		return nil, fmt.Errorf("the database has applied migration(s) this binary does not carry: %s; use a binary built from the Source that has them", strings.Join(slices.Sorted(maps.Keys(unknown)), ", "))
+	}
+	if len(pending) == 0 {
+		return nil, nil
+	}
+	if len(applied) == 0 {
+		if err := refuseObjectsWithoutHistory(ctx, db); err != nil {
+			return nil, err
+		}
+	}
+	var unnamed []string
+	omitted := map[string]bool{}
+	for i, m := range pending {
+		// Only the first version of an empty database needs no name. Once it is
+		// committed, another program may have written rows a later one removes,
+		// unless the caller declared that there is none.
+		if len(applied)+i == 0 || m.Destructive == "" || allowed[m.ID] {
+			continue
+		}
+		if exclusive && len(applied) == 0 {
+			omitted[m.ID] = true
+			continue
+		}
+		unnamed = append(unnamed, "-allow-destructive "+m.ID+"\n"+m.Destructive)
+	}
+	if len(unnamed) != 0 {
+		note := ""
+		if exclusive {
+			note = " (-exclusive replaces the names only in a run that starts from an empty database)"
+		}
+		return nil, fmt.Errorf("nothing was applied: a version may remove or overwrite data, or cannot be classified. To run it, name it%s:\n%s", note, strings.Join(unnamed, "\n"))
+	}
+	if err := ensureMigrationHistory(ctx, db); err != nil {
+		return nil, err
 	}
 
 	var newlyApplied []string
-	for _, m := range generatedMigrations {
-		if _, ok := applied[m.ID]; ok {
-			continue
-		}
-		if err := applyOneMigration(ctx, db, m); err != nil {
+	for _, m := range pending {
+		if err := applyOneMigration(ctx, db, m, len(applied)+len(newlyApplied), exclusive, omitted[m.ID]); err != nil {
 			return newlyApplied, err
 		}
 		newlyApplied = append(newlyApplied, m.ID)
@@ -173,14 +374,67 @@ func applyMigrations(ctx context.Context, db *sql.DB) ([]string, error) {
 	return newlyApplied, nil
 }
 
+// refuseObjectsWithoutHistory refuses a database that holds tables or other
+// objects while its history is empty: nothing shows that the versions were
+// written for them.
+func refuseObjectsWithoutHistory(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) error {
+	var name string
+	err := db.QueryRowContext(ctx, `SELECT name FROM sqlite_master
+		WHERE name <> ? COLLATE NOCASE AND name NOT LIKE 'sqlite\_%' ESCAPE '\' LIMIT 1`, migrationHistoryTable).Scan(&name)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read whether the database is empty: %w", err)
+	}
+	return fmt.Errorf("the database holds %q but no migration history, so nothing shows that the versions were written for it; nothing was applied. This migrate starts from an empty database only", name)
+}
+
 // applyOneMigration runs one version's steps and records it. The history row
-// is written only after every step succeeded, inside one transaction.
-func applyOneMigration(ctx context.Context, db *sql.DB, m generatedMigration) error {
+// is written only after every step succeeded, inside one transaction. recorded is
+// how many versions the history held when this run decided to apply m. The row
+// also says whether the run was declared exclusive, and whether m ran without a
+// name because of that.
+func applyOneMigration(ctx context.Context, db *sql.DB, m generatedMigration, recorded int, exclusive, omitted bool) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin migration %s: %w", m.ID, err)
 	}
 	defer tx.Rollback()
+
+	// The checks ran outside this transaction. Take the write lock, which this
+	// UPDATE of no row does, and refuse what another program changed since then.
+	if _, err := tx.ExecContext(ctx, `UPDATE `+migrationHistoryTable+` SET version = version WHERE 0`); err != nil {
+		return fmt.Errorf("lock the database for migration %s: %w", m.ID, err)
+	}
+	var now int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM `+migrationHistoryTable).Scan(&now); err != nil {
+		return fmt.Errorf("read migration history: %w", err)
+	}
+	if now != recorded {
+		return fmt.Errorf("migration %s was not applied: the migration history changed while this migrate ran; run it again", m.ID)
+	}
+	if recorded == 0 {
+		if err := refuseObjectsWithoutHistory(ctx, tx); err != nil {
+			return err
+		}
+	}
+	// A table an earlier binary made gets the columns here, under the write lock:
+	// two runs cannot both add them, and a version that fails leaves none.
+	columns, err := declaredTableColumns(ctx, tx, migrationHistoryTable)
+	if err != nil {
+		return fmt.Errorf("read the columns of the migration history: %w", err)
+	}
+	for _, column := range migrationHistoryDeclarations {
+		if columns[column] {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE `+migrationHistoryTable+` ADD COLUMN `+column+` INTEGER`); err != nil {
+			return fmt.Errorf("add %s to the migration history: %w", column, err)
+		}
+	}
 
 	if m.HasSchema {
 		if _, err := tx.ExecContext(ctx, m.SchemaSQL); err != nil {
@@ -192,21 +446,28 @@ func applyOneMigration(ctx context.Context, db *sql.DB, m generatedMigration) er
 			return fmt.Errorf("migration %s data step: %w", m.ID, err)
 		}
 	}
-	// The verify step is the declaration's own expectation check. It runs the
-	// SQL, reads the one number the declaration's `expect <count>` names, and
-	// refuses the version when the two differ. A verify step with no declared
-	// count is refused: comparing an unstated expectation against zero is a
-	// guess the declaration did not make.
+	// The verify step is the declaration's own check. It declares one of two
+	// forms: an expected row count (`expect <count>`) or the violation-rows form,
+	// where the SQL returns the offending rows themselves and a returned row is
+	// the failure. The two ask different questions, so the declaration chooses
+	// the check; a step that declares neither is refused instead of compared
+	// against zero.
 	if m.HasVerify {
-		if !m.HasExpect {
-			return fmt.Errorf("migration %s verify step declares no `expect <count>`; write the number the check compare against", m.ID)
-		}
-		var measured int64
-		if err := tx.QueryRowContext(ctx, m.VerifySQL).Scan(&measured); err != nil {
-			return fmt.Errorf("migration %s verify step: %w", m.ID, err)
-		}
-		if measured != m.ExpectCount {
-			return fmt.Errorf("migration %s verify step measured %d, the declaration expects %d", m.ID, measured, m.ExpectCount)
+		switch {
+		case m.HasExpect:
+			var measured int64
+			if err := tx.QueryRowContext(ctx, m.VerifySQL).Scan(&measured); err != nil {
+				return fmt.Errorf("migration %s verify step: %w", m.ID, err)
+			}
+			if measured != m.ExpectCount {
+				return fmt.Errorf("migration %s verify step measured %d, the declaration expects %d", m.ID, measured, m.ExpectCount)
+			}
+		case m.HasViolations:
+			if err := checkViolationRowsT(ctx, tx, m); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("migration %s verify step declares no check; write `expect <count>` for a counted check or `violations` when a returned row is the violation", m.ID)
 		}
 	}
 	// Compare the schema the steps just made with the tables the declaration
@@ -216,8 +477,8 @@ func applyOneMigration(ctx context.Context, db *sql.DB, m generatedMigration) er
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO `+migrationHistoryTable+` (version, checksum, applied_at, tool) VALUES (?, ?, ?, ?)`,
-		m.ID, m.Checksum, time.Now().UTC().Format(time.RFC3339), "native"); err != nil {
+		`INSERT INTO `+migrationHistoryTable+` (version, checksum, applied_at, tool, `+strings.Join(migrationHistoryDeclarations, ", ")+`) VALUES (?, ?, ?, ?, ?, ?)`,
+		m.ID, m.Checksum, time.Now().UTC().Format(time.RFC3339), "native", exclusive, omitted); err != nil {
 		return fmt.Errorf("record migration %s: %w", m.ID, err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -267,7 +528,8 @@ func checkDesiredSchema(ctx context.Context, tx *sql.Tx, m generatedMigration) e
 
 // declaredTableColumns reads the column names the real table has.
 func declaredTableColumns(ctx context.Context, tx *sql.Tx, table string) (map[string]bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
+	// table_info leaves generated columns out; hidden = 1 is a virtual table's own.
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_xinfo(?) WHERE hidden <> 1`, table)
 	if err != nil {
 		return nil, err
 	}
@@ -281,6 +543,24 @@ func declaredTableColumns(ctx context.Context, tx *sql.Tx, table string) (map[st
 		columns[name] = true
 	}
 	return columns, rows.Err()
+}
+
+// checkViolationRowsT runs a violations declaration's query and fails the
+// version when it returns a row. Only the existence of a row is read: how many
+// offending rows there are does not change the answer.
+func checkViolationRowsT(ctx context.Context, tx *sql.Tx, m generatedMigration) error {
+	rows, err := tx.QueryContext(ctx, m.VerifySQL)
+	if err != nil {
+		return fmt.Errorf("migration %s verify step: %w", m.ID, err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		return fmt.Errorf("migration %s verify step returned a row, which the declaration treats as a violation", m.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("migration %s verify step: %w", m.ID, err)
+	}
+	return nil
 }
 
 // migrateHint reports whether normal operations must refuse to run because a

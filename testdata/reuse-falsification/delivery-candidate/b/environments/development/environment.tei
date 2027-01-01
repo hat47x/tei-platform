@@ -1,0 +1,10 @@
+environment development {
+    bundle tei.reference.providers ^1
+
+    database-instance crm_store.dev {
+        definition crm_store
+        provider postgres
+    }
+
+    bind fulfil_desk.store -> crm_store.dev
+}

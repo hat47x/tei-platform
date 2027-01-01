@@ -112,7 +112,7 @@ type EnvironmentPlan struct {
 }
 
 func BuildPlan(c plugin.Catalog, env environment.Environment, lock plugin.Lock) (EnvironmentPlan, error) {
-	resolved, err := c.ResolveEnvironmentWithLock(env, lock)
+	resolved, definitions, err := plugin.ResolveEnvironmentWithLockedDefinitions(c, env, lock)
 	if err != nil {
 		return EnvironmentPlan{}, err
 	}
@@ -121,15 +121,8 @@ func BuildPlan(c plugin.Catalog, env environment.Environment, lock plugin.Lock) 
 		return EnvironmentPlan{}, err
 	}
 	out := EnvironmentPlan{Environment: env.ID, PluginLockFingerprint: lockFP}
-	byID := map[string]plugin.Definition{}
-	for _, d := range c.Plugins {
-		byID[string(d.ID)+"@"+d.Version] = d
-	}
-	for _, ident := range resolved.Plugins {
-		d, ok := byID[string(ident.ID)+"@"+ident.Version]
-		if !ok {
-			return EnvironmentPlan{}, fmt.Errorf("resolved plugin %s@%s missing from catalog", ident.ID, ident.Version)
-		}
+	for i, ident := range resolved.Plugins {
+		d := definitions[i]
 		locked, ok := lockedPluginForEnvironment(lock, env.ID, ident)
 		if !ok {
 			return EnvironmentPlan{}, fmt.Errorf("resolved plugin %s@%s missing from plugin lock", ident.ID, ident.Version)

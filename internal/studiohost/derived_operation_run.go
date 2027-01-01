@@ -3,12 +3,16 @@ package studiohost
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"tei/internal/core"
 	"tei/internal/driver"
+	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/semantic/capabilityinvoke"
+	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
 
@@ -105,6 +109,14 @@ func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operation
 	if err != nil {
 		return DerivedOperationRunResponse{Failure: operationFailure(err)}
 	}
+	// The screen derived the operation from the World it just loaded; the
+	// execution service was composed from the World at startup. When those two
+	// worlds differ, the old composition would run the OLD contract under the
+	// NEW operation identity: refuse before any effect instead of reinterpreting
+	// the old screen as the new model (#8364, 12/12 addendum).
+	if failure := executionWorldMismatch(loaded, service); failure != nil {
+		return DerivedOperationRunResponse{Failure: failure}
+	}
 
 	// The binding comes from the derivation a reader already saw. Reading it
 	// here rather than accepting a caller-supplied capability is what keeps the
@@ -126,6 +138,36 @@ func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operation
 	if failure := runnableDerivedOperation(named); failure != nil {
 		return DerivedOperationRunResponse{Failure: failure}
 	}
+	if failure := refuseMalformedVersion(loaded.World, core.CanonicalID(trimmedApplication), named, inputs); failure != nil {
+		return DerivedOperationRunResponse{Failure: failure}
+	}
+	// A create whose operation form cannot be derived cannot be checked against
+	// the declaration. Do not invoke a write with inputs nobody could check:
+	// refuse it before the service sees it.
+	if named.Kind == "create" {
+		if _, formErr := operations.BuildOperationForm(loaded.World, core.CanonicalID(trimmedApplication), core.CanonicalID(named.ID)); formErr != nil {
+			return DerivedOperationRunResponse{Failure: businessRejection(
+				"OPERATION_NOT_DERIVED",
+				"the create operation form cannot be derived, so its inputs cannot be checked: "+formErr.Error(),
+			)}
+		}
+	}
+	// A create request is checked against the operation's own form before the
+	// execution service runs, so a missing input, an empty required value or a
+	// value of the wrong declared type is a business input refusal with no
+	// write attempted instead of a database constraint failure after the DML
+	// started.
+	checked, failure := validateDerivedCreateInputs(loaded.World, core.CanonicalID(trimmedApplication), core.CanonicalID(named.ID), inputs)
+	if failure != nil {
+		return DerivedOperationRunResponse{Failure: failure}
+	}
+	inputs = checked
+	if failure := refuseUnstatedReads(loaded.World, core.CanonicalID(trimmedApplication), named, inputs); failure != nil {
+		return DerivedOperationRunResponse{Failure: failure}
+	}
+	if failure := refuseEmptiedRequired(loaded.World, named, inputs); failure != nil {
+		return DerivedOperationRunResponse{Failure: failure}
+	}
 
 	result, err := service.Invoke(
 		context.Background(),
@@ -137,7 +179,7 @@ func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operation
 		// The service could not complete the invocation. Whether anything was
 		// applied is not decidable from here, so the failure says the effect is
 		// unknown instead of claiming nothing ran.
-		return DerivedOperationRunResponse{Failure: executionFailureFor(err)}
+		return DerivedOperationRunResponse{Failure: executionFailureFor(err, standardWriteProven(service))}
 	}
 	// The outcome word is the contract's, checked by capabilityinvoke. Passing
 	// it through unchanged is what lets a screen show the declared result
@@ -193,6 +235,100 @@ func runnableDerivedOperation(operation *operations.Operation) *Failure {
 	return nil
 }
 
+// refuseMalformedVersion refuses a stated row version that no int64 column can
+// hold, or that the written mapping has no version to compare with. It answers
+// before the service is invoked, so it can say nothing was written; an error the
+// service returns proves no such thing and stays unknown.
+func refuseMalformedVersion(world ir.World, application core.CanonicalID, operation *operations.Operation, inputs map[string]any) *Failure {
+	const name = operations.DeclaredUpdateExpectedVersionField
+	// An explicit null states no version, as an omitted one does.
+	stated := inputs[name]
+	if stated == nil || (operation.Kind != "update" && operation.Kind != "save_collection") {
+		return nil
+	}
+	form, err := operations.BuildOperationForm(world, application, core.CanonicalID(operation.ID))
+	if err != nil {
+		return nil // the writer answers for an operation without a form
+	}
+	if !slices.ContainsFunc(form.ReadPreconditions, func(p operations.ReadPrecondition) bool { return p.Name == name }) {
+		return businessRejection("INVALID_ARGUMENT", fmt.Sprintf(
+			"この操作が書くデータは版を宣言していないので、%s（読んだときの版）を比べられません。何も書き込んでいません", name))
+	}
+	text, ok := stated.(string)
+	if !ok {
+		return nil // the writer reads a value that is not text
+	}
+	if _, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64); err != nil {
+		return businessRejection("INVALID_ARGUMENT", fmt.Sprintf(
+			"%s（読んだときの版）は整数で入力してください。何も書き込んでいません", name))
+	}
+	return nil
+}
+
+// refuseUnstatedReads refuses an update that names a value to write without the
+// value the caller read for it. The writer refuses it too, but an error from the
+// service cannot say that nothing was written; here it can.
+func refuseUnstatedReads(world ir.World, application core.CanonicalID, operation *operations.Operation, inputs map[string]any) *Failure {
+	if operation.Kind != "update" {
+		return nil
+	}
+	// A written mapping that declares a version needs no read values. Another
+	// database mapping the same data is not written and must not ask for them.
+	form, err := operations.BuildOperationForm(world, application, core.CanonicalID(operation.ID))
+	if err == nil && slices.ContainsFunc(form.ReadPreconditions, func(p operations.ReadPrecondition) bool {
+		return p.Name == operations.DeclaredUpdateExpectedVersionField
+	}) {
+		return nil
+	}
+	for _, mapping := range world.Persistence {
+		if string(mapping.SemanticData) != operation.Target {
+			continue
+		}
+		var written []core.CanonicalID
+		for _, column := range mapping.Columns {
+			if _, named := inputs[string(column.Attribute)]; named && !slices.Contains(mapping.PrimaryKey, column.Attribute) {
+				written = append(written, column.Attribute)
+			}
+		}
+		missing := operations.UnstatedReads(mapping, written, func(attribute core.CanonicalID) bool {
+			_, stated := inputs["expected:"+string(attribute)]
+			return stated
+		})
+		if len(missing) > 0 {
+			return businessRejection("PRECONDITION_REQUIRED", fmt.Sprintf(
+				"%s を読んだときの値がありません。読んだ値を expected:%s に入れてください（値がなかったときはnull）。何も書き込んでいません", missing[0], missing[0]))
+		}
+	}
+	return nil
+}
+
+// refuseEmptiedRequired refuses an update that empties an item declared required,
+// as a create does. A row that already holds no value can still be saved as read.
+func refuseEmptiedRequired(world ir.World, operation *operations.Operation, inputs map[string]any) *Failure {
+	if operation.Kind != "update" {
+		return nil
+	}
+	for _, namespace := range world.Semantics {
+		for _, data := range namespace.Data {
+			if string(data.ID) != operation.Target {
+				continue
+			}
+			for _, attribute := range data.Attributes {
+				value, named := inputs[string(attribute.ID)]
+				if !attribute.Required || !named || (value != nil && value != "") {
+					continue
+				}
+				if read, stated := inputs["expected:"+string(attribute.ID)]; stated && read == value {
+					continue
+				}
+				return businessRejection("INVALID_COMMAND_INPUT", fmt.Sprintf(
+					"%s は必須です。空にはできません。何も書き込んでいません", attribute.ID))
+			}
+		}
+	}
+	return nil
+}
+
 func quoteOrigin(origin string) string {
 	if origin == "" {
 		return "not a derived operation"
@@ -201,10 +337,16 @@ func quoteOrigin(origin string) string {
 }
 
 // executionFailureFor exists so the classification of this entrance's failures
-// is written once. The code is technical: the service started the work and
-// could not say how it ended.
-func executionFailureFor(err error) *Failure {
-	failure := &Failure{
+// is written once. When the Host has proven that the service is the standard
+// write composition with nothing wrapped around it, the error's existing
+// failure contract is read by the same helper the Command boundary uses. With
+// no proof (including a wrapper that embeds a standard service), the fixed
+// unknown answer is kept: a wrapper may already have written rows.
+func executionFailureFor(err error, proven bool) *Failure {
+	if proven {
+		return commandFailure(derivedOperationExecutionFailureCode, "derived-operation", err.Error(), err)
+	}
+	return &Failure{
 		Code:          derivedOperationExecutionFailureCode,
 		Stage:         "derived-operation",
 		Message:       err.Error(),
@@ -212,7 +354,6 @@ func executionFailureFor(err error) *Failure {
 		Retryable:     "lookup_first",
 		EffectUnknown: true,
 	}
-	return failure
 }
 
 // executionFor resolves the write service for one trusted root.
@@ -267,6 +408,38 @@ func stringMapToAny(values map[string]any) map[string]any {
 type DriverExecutionService struct {
 	Resolver driver.Resolver
 	Adapters driver.BindingAdapterResolver
+	// WorldFingerprint is the World the adapters were composed from
+	// (operations.WorkspaceProjectionFingerprints' world half). An entrance
+	// compares it with the World it loaded for this request; empty means the
+	// host did not state one, and no comparison is possible.
+	WorldFingerprint string
+	// StandardWriteProvenance is non-empty only when writeentry composed this
+	// service directly from the standard adapters, with no wrapper between the
+	// adapters and this entrance. The builder sets the value; empty means the
+	// Host did not say so. The Studio entrance reads an error's failure contract
+	// only when the concrete service is this type and names this proof.
+	StandardWriteProvenance string
+}
+
+// StandardWriteProof is the value writeentry puts in
+// DriverExecutionService.StandardWriteProvenance when it composed the standard
+// adapters without a wrapper. It is not a security token; it is the statement
+// that the entrance is allowed to read the failure contract carried by errors.
+const StandardWriteProof = "writeentry/standardadapter/unwrapped"
+
+// standardWriteProven reports that the service is the concrete standard
+// composition that names the proof. A wrapper type that embeds
+// DriverExecutionService is not this type, so it cannot make its own errors
+// look like a standard adapter's by inheriting a method or a field.
+func standardWriteProven(service ExecutionService) bool {
+	switch s := service.(type) {
+	case DriverExecutionService:
+		return s.StandardWriteProvenance == StandardWriteProof
+	case *DriverExecutionService:
+		return s != nil && s.StandardWriteProvenance == StandardWriteProof
+	default:
+		return false
+	}
 }
 
 // Invoke runs the capability through driver.Resolver.InvokeCapability.
@@ -292,4 +465,54 @@ func (s DriverExecutionService) StoredDigest(ctx context.Context, capability cor
 		return "", fmt.Errorf("the composed adapter resolver cannot read detail-set digests")
 	}
 	return resolver.StoredDigest(ctx, capability, parentKey)
+}
+
+// ExecutionWorldIdentity is what an execution service implements when it can
+// state the World it was composed from. The entrances compare that identity
+// with the World they load for a request: a difference means the running
+// composition and the displayed model are different revisions, which is refused
+// before any effect. A service that cannot state its World (for example a Host
+// assembled by hand) is not comparable; that limit is the Host's, and the
+// entrances keep working as before.
+type ExecutionWorldIdentity interface {
+	ExecutionWorldFingerprint() string
+}
+
+// ExecutionWorldFingerprint states the World this service was composed from.
+func (s DriverExecutionService) ExecutionWorldFingerprint() string {
+	return s.WorldFingerprint
+}
+
+// executionWorldMismatch compares the request's loaded World with the World the
+// service was composed from, using the existing projection fingerprint
+// (operations.WorkspaceProjectionFingerprints) rather than a new version scheme.
+// It returns nil when the service states no identity or the worlds agree.
+//
+// The check is a fresh read compared with the startup composition: it narrows
+// the window in which a workspace edit runs an old contract, but it is NOT an
+// atomic guarantee. A process that reads, passes the check, and then writes can
+// still race a filesystem edit; the limit is stated in the design record.
+func executionWorldMismatch(loaded workspace.Result, service ExecutionService) *Failure {
+	identity, ok := service.(ExecutionWorldIdentity)
+	if !ok {
+		return nil
+	}
+	wanted := identity.ExecutionWorldFingerprint()
+	if wanted == "" {
+		return nil
+	}
+	// The World fingerprint is the world half of the existing projection pair;
+	// the source index is not needed for it, so an empty index is passed and the
+	// world half is used.
+	current, _, err := operations.WorkspaceProjectionFingerprints(loaded.World, sourceindex.Index{})
+	if err != nil {
+		return operationFailure(fmt.Errorf("fingerprint the loaded world: %w", err))
+	}
+	if current == wanted {
+		return nil
+	}
+	return businessRejection(
+		"EXECUTION_WORLD_MISMATCH",
+		"the model this request was derived from differs from the world the write service was composed from; nothing ran. Reload the workspace (restart the write service) and read the operation and digest again - the old screen is not reinterpreted as the new model",
+	)
 }

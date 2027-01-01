@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 
 	"tei/internal/core"
 	"tei/internal/semantic"
@@ -46,4 +47,40 @@ func ruleNotAskedReason(rule semantic.Validation, data semantic.Data, relation s
 		)
 	}
 	return ""
+}
+
+// verifyViewRuleInputOwners is a refusal-only preflight for an applicable
+// single-record operator. The pattern owns the set of declared items a record
+// may supply; whether its Query actually fetched any of them is a later result.
+//
+// The dependency projection is used here only to recognize a well-formed
+// reference that this Data cannot supply. The reader does not use it as a
+// read plan or as a replacement for Workspace validation. Other declaration,
+// signature and implementation errors keep their existing paths.
+func verifyViewRuleInputOwners(rules []semantic.Validation, operators []semantic.Operator, data semantic.Data, relation semantic.Relation, kind string) error {
+ruleLoop:
+	for _, rule := range rules {
+		if rule.Kind != semantic.ValidationOperator || rule.Relation != "" || len(rule.Inputs) == 0 ||
+			ruleNotAskedReason(rule, data, relation, kind) != "" {
+			continue
+		}
+		reads, err := semantic.ProjectRuleDirectReads(rule, operators)
+		if err != nil {
+			continue // not an ownership finding
+		}
+		for _, input := range reads.Inputs {
+			if input.OfEachRow {
+				continue ruleLoop
+			}
+		}
+		for _, input := range reads.Inputs[1:] {
+			if input.Attribute != "" && !slices.ContainsFunc(data.Attributes, func(attribute semantic.Attribute) bool {
+				return attribute.ID == input.Attribute
+			}) {
+				return fmt.Errorf("rule %s reads operator %s input %q from %s, which is not an item of %s; use a column of the same record or a constant",
+					rule.ID, rule.Operator, input.Name, input.Attribute, data.ID)
+			}
+		}
+	}
+	return nil
 }

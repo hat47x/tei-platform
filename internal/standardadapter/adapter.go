@@ -24,8 +24,8 @@
 //     refused, so a typo cannot silently write a value the model never declared.
 //   - It does not add concurrency control the contract did not derive. An
 //     expected-state update is expressed as a WHERE condition on the current
-//     value, because that is what `concurrency: expected-state` means; a version
-//     column is a second method the model has not asked for.
+//     value, because that is what `concurrency: expected-state` means. A version
+//     is compared and advanced only when the mapping declares one (version.go).
 //   - It does not grant authority. A successful write here is an implementation
 //     result; Meaning acceptance and Grant stay with their owners.
 package standardadapter
@@ -36,14 +36,18 @@ import (
 	"errors"
 	"fmt"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"slices"
 	"strings"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/database/sqlgen"
 	postgresdialect "tei/internal/database/sqlgen/postgres"
+	"tei/internal/detaildigest"
+	"tei/internal/failure"
 	"tei/internal/ir"
 	"tei/internal/operations"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 )
@@ -347,11 +351,25 @@ func (a *Adapter) mappingFor(data core.CanonicalID) (persistence.Mapping, error)
 // input actually carries, in mapping order, so the statement does not depend on
 // map iteration order.
 func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, mapping persistence.Mapping, values map[string]any, words Outcomes) (capabilityinvoke.BusinessResult, error) {
+	// A row inserted under a key this adapter cannot address would be written under a different identity (#8563).
+	if err := requirePrimaryKeyIdentity(a.World, mapping); err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	version, err := versionColumnOf(mapping)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
 	columns := make([]string, 0, len(mapping.Columns))
 	args := make([]string, 0, len(mapping.Columns))
 	bound := make(map[string]any, len(mapping.Columns))
 	for _, column := range mapping.Columns {
 		value, ok := values[string(column.Attribute)]
+		if column.Column == version {
+			if ok {
+				return capabilityinvoke.BusinessResult{}, versionAsValueError(mapping)
+			}
+			value, ok = firstVersion, true
+		}
 		if !ok {
 			// A column the caller did not supply is left to the database's
 			// default. A required column with no value is the schema's
@@ -383,7 +401,7 @@ func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, m
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("build insert for %s: %w", mapping.Table, err)
 	}
-	if _, err := a.exec(ctx, statement); err != nil {
+	if _, err := a.exec(ctx, statement, mapping, nil, bound); err != nil {
 		if a.Dialect.IsUniqueViolation(err) {
 			// A duplicate key is a declared business outcome, not a failure:
 			// the operation completed and refused the second row.
@@ -402,10 +420,11 @@ func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, m
 
 // update changes the named columns of the row the business key identifies.
 //
-// The WHERE clause carries the primary key, and - when the input states an
-// expected current value - that value too, so a stale caller sees zero affected
-// rows instead of overwriting a change it never read. That is the contract's
-// `concurrency: expected-state` expressed as SQL rather than assumed.
+// The WHERE clause carries the primary key and the value the caller read for
+// each column it changes, so a stale caller sees zero affected rows instead of
+// overwriting a change it never read. That is the contract's
+// `concurrency: expected-state` expressed as SQL rather than assumed. An input
+// that leaves such a value out is refused, unless the mapping declares a version.
 //
 // WHAT IT MAY CHANGE is not "every column the caller sent". The operation contract
 // derives an updateScope, and P-1127-02 requires the update to use only the
@@ -421,14 +440,19 @@ func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, m
 // refuses to express. So when no scope is derived this adapter refuses the update
 // instead of inferring one from the input.
 func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, mapping persistence.Mapping, values map[string]any, words Outcomes) (capabilityinvoke.BusinessResult, error) {
-	scope, err := a.updateScopeForCapability(declaration.ID)
+	// Before the scope: an ambiguous key derives no update operation, and "no
+	// scope" would hide that reason.
+	if err := requirePrimaryKeyIdentity(a.World, mapping); err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	scope, err := a.updateScopeForCapability(declaration.ID, mapping.SemanticData)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
 	if scope == nil || !scope.Derived {
 		reason := "the operation contract derives no writable scope"
 		if scope != nil && scope.Reason != "" {
-			reason = scope.Reason
+			reason += ": " + scope.Reason
 		}
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf(
 			"capability %s updates %s, but %s; this adapter will not infer a write scope from the caller's input",
@@ -439,10 +463,23 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		allowed[attribute] = true
 	}
 
+	version, err := versionColumnOf(mapping)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	if err := refuseUncomparedVersion(mapping, values); err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
 	assignments := map[string]any{}
+	var changed []persistence.ColumnMapping
+	var written []core.CanonicalID
 	where, err := a.keyConditions(mapping, values)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
+	}
+	key := slices.Clone(where)
+	if _, named := values[string(mapping.VersionAttribute)]; version != "" && named {
+		return capabilityinvoke.BusinessResult{}, versionAsValueError(mapping)
 	}
 	for _, column := range mapping.Columns {
 		value, ok := values[string(column.Attribute)]
@@ -462,7 +499,14 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 				"update of %s names %s, which the derived update scope does not include (scope: %s)",
 				mapping.SemanticData, column.Attribute, scopeAttributesText(scope.Attributes))
 		}
+		// The contract does not offer an immutable attribute as an input, so naming
+		// one is refused without reading the stored value.
+		if declaredImmutable(a.World, mapping.SemanticData, column.Attribute) {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s names %s, which is declared immutable", mapping.SemanticData, column.Attribute)
+		}
 		assignments[column.Column] = value
+		changed = append(changed, column)
+		written = append(written, column.Attribute)
 	}
 	for attribute, value := range values {
 		if !isExpectedStateName(attribute) {
@@ -472,10 +516,32 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		if !ok {
 			return capabilityinvoke.BusinessResult{}, fmt.Errorf("expected state names %s, which mapping %s does not store", attribute, mapping.ID)
 		}
+		if value == nil {
+			// The caller read no value; "= NULL" would never match that row.
+			where = append(where, sqlgen.Condition{Column: column, Operator: "IS NULL"})
+			continue
+		}
 		where = append(where, sqlgen.Condition{Column: column, Operator: "=", Value: value})
 	}
 	if len(assignments) == 0 {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s names no column to change", mapping.SemanticData)
+	}
+	if missing := operations.UnstatedReads(mapping, written, func(attribute core.CanonicalID) bool {
+		_, stated := values[expectedStateName+string(attribute)]
+		return stated
+	}); len(missing) > 0 {
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s does not state the value read for %s; name it as %s<attribute>, with null for no value",
+			mapping.SemanticData, scopeAttributesText(missing), expectedStateName)
+	}
+	if version != "" {
+		// The WHERE clause pins the stored version to the one the caller read, so
+		// that value plus one is the stored value plus one.
+		read, err := statedVersion(mapping, values)
+		if err != nil {
+			return capabilityinvoke.BusinessResult{}, err
+		}
+		where = append(where, sqlgen.Condition{Column: version, Operator: "=", Value: read})
+		assignments[version] = read + 1
 	}
 
 	// BOTH outcome words are checked BEFORE the write runs. The adapter can
@@ -492,11 +558,24 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		return capabilityinvoke.BusinessResult{}, err
 	}
 
+	if version != "" {
+		held, err := a.rowHolds(ctx, mapping.Table, changed, assignments, where)
+		if err != nil {
+			return capabilityinvoke.BusinessResult{}, err
+		}
+		if held {
+			return capabilityinvoke.BusinessResult{
+				Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
+				Outcome: updatedWord, Payload: map[string]any{"table": mapping.Table, "affected": int64(0)},
+			}, nil
+		}
+	}
+
 	statement, err := a.Dialect.Update(ctx, sqlgen.UpdateOptions{Table: mapping.Table, Assignments: assignments, Where: where})
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("build update for %s: %w", mapping.Table, err)
 	}
-	affected, err := a.exec(ctx, statement)
+	affected, err := a.exec(ctx, statement, mapping, key, assignments)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
@@ -515,6 +594,54 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 	}, nil
 }
 
+// rowHolds reports whether the row the conditions name already stores every value
+// of the update. Such an update is answered without a write, so the version stays
+// and nobody else's read becomes stale. It needs no lock: the conditions carry the
+// version, and a writer that comes later is judged by its own statement.
+func (a *Adapter) rowHolds(ctx context.Context, table string, changed []persistence.ColumnMapping, sent map[string]any, where []sqlgen.Condition) (bool, error) {
+	names := make([]string, len(changed))
+	columns := make([]detaildigest.Column, len(changed))
+	values := make([]any, len(changed))
+	for i, column := range changed {
+		names[i], columns[i], values[i] = column.Column, digestColumnOf(column), sent[column.Column]
+	}
+	conditions := make([]string, 0, len(where))
+	args := make([]any, 0, len(where))
+	for _, condition := range where {
+		if condition.Operator == "IS NULL" || condition.Operator == "IS NOT NULL" {
+			conditions = append(conditions, condition.Column+" "+condition.Operator)
+			continue
+		}
+		placeholder, err := placeholderAt(a.Dialect, len(args)+1)
+		if err != nil {
+			return false, err
+		}
+		conditions = append(conditions, condition.Column+" "+condition.Operator+" "+placeholder)
+		args = append(args, condition.Value)
+	}
+	held, err := detaildigest.RowHolds(ctx, a.Writer, table+" WHERE "+strings.Join(conditions, " AND "), names, columns, values, args...)
+	if err != nil {
+		return false, fmt.Errorf("compare the update with the stored row of %s: %w", table, err)
+	}
+	return held, nil
+}
+
+func declaredImmutable(world ir.World, data, attribute core.CanonicalID) bool {
+	for _, namespace := range world.Semantics {
+		for _, candidate := range namespace.Data {
+			if candidate.ID != data {
+				continue
+			}
+			for _, declared := range candidate.Attributes {
+				if declared.ID == attribute {
+					return declared.Immutable
+				}
+			}
+		}
+	}
+	return false
+}
+
 // updateScopeForCapability finds the operation contract bound to this capability
 // and returns its derived update scope.
 //
@@ -526,12 +653,25 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 // NARROWEST derived scope across all operations bound to the capability: a write
 // that satisfies the strictest caller cannot widen another caller's contract.
 //
-// A capability bound to no operation returns a scope with Derived=false, so the
-// caller refuses rather than inventing one.
-func (a *Adapter) updateScopeForCapability(capability core.CanonicalID) (*operations.UpdateScope, error) {
+// A capability bound to no operation returns nil. One whose operations all
+// derive no scope, or any of whose bound operations has no buildable contract
+// (ambiguous even if another operation derives a scope), returns a scope with Derived=false whose Reason says why
+// (including a contract that could not be built), so the caller refuses with
+// the real cause rather than inventing a scope.
+func (a *Adapter) updateScopeForCapability(capability, data core.CanonicalID) (*operations.UpdateScope, error) {
 	var narrowest *operations.UpdateScope
+	var reasons []string
+	unbuildable := false
 	for _, app := range a.World.Applications {
 		surface := operations.DeriveOperationSurface(a.World, string(app.ID))
+		// A suppressed update has no operation to visit below. Do not let a
+		// successful contract in another application hide that refusal (#8872).
+		for _, gap := range surface.Gaps {
+			if gap.Kind == "update" && gap.Target == string(data) && gap.Reason == "conflict" {
+				unbuildable = true
+				reasons = append(reasons, fmt.Sprintf("operation %s.update.%s: %s", app.ID, data, gap.Detail))
+			}
+		}
 		for i := range surface.Operations {
 			operation := surface.Operations[i]
 			if operation.Binding != string(capability) {
@@ -540,16 +680,26 @@ func (a *Adapter) updateScopeForCapability(capability core.CanonicalID) (*operat
 			contract, err := operations.BuildOperationContract(a.World, app.ID, core.CanonicalID(operation.ID))
 			if err != nil {
 				// A contract that cannot be built is not a licence to write: the
-				// scope is unknown, and an unknown scope is treated as none.
+				// scope is unknown, and an unknown scope is treated as none. The
+				// error is kept so the refusal can name it, and it makes the whole
+				// capability ambiguous even when another operation derives a scope.
+				unbuildable = true
+				reasons = append(reasons, fmt.Sprintf("operation %s: %v", operation.ID, err))
 				continue
 			}
 			if contract.UpdateScope == nil || !contract.UpdateScope.Derived {
+				if contract.UpdateScope != nil && contract.UpdateScope.Reason != "" {
+					reasons = append(reasons, fmt.Sprintf("operation %s: %s", operation.ID, contract.UpdateScope.Reason))
+				}
 				continue
 			}
 			if narrowest == nil || len(contract.UpdateScope.Attributes) < len(narrowest.Attributes) {
 				narrowest = contract.UpdateScope
 			}
 		}
+	}
+	if (narrowest == nil || unbuildable) && len(reasons) > 0 {
+		return &operations.UpdateScope{Reason: strings.Join(reasons, "; ")}, nil
 	}
 	return narrowest, nil
 }
@@ -564,6 +714,47 @@ func scopeAttributesText(attributes []core.CanonicalID) string {
 		names = append(names, string(attribute))
 	}
 	return strings.Join(names, ", ")
+}
+
+// UnsupportedKeyError refuses a write whose identifying key this adapter cannot
+// execute. It only addresses a row by the physical primary key, and replacing
+// the contract's key with that would write under a different identity (#8563).
+type UnsupportedKeyError struct{ Message string }
+
+func (e *UnsupportedKeyError) Error() string                  { return e.FailureCode() + ": " + e.Message }
+func (e *UnsupportedKeyError) FailureCode() string            { return "unsupported" }
+func (e *UnsupportedKeyError) FailureMessage() string         { return e.Message }
+func (e *UnsupportedKeyError) FailureCause() error            { return nil }
+func (e *UnsupportedKeyError) Kind() failure.Kind             { return failure.BusinessRejection }
+func (e *UnsupportedKeyError) Retryable() failure.RetryPolicy { return failure.NotRetryable }
+func (e *UnsupportedKeyError) HasEffectUnknown() bool         { return false }
+
+var _ failure.Failure = (*UnsupportedKeyError)(nil)
+
+// requirePrimaryKeyIdentity refuses a mapping whose contract key
+// (operations.RecordKey) is not its physical primary key.
+func requirePrimaryKeyIdentity(world ir.World, mapping persistence.Mapping) error {
+	data := semantic.Data{ID: mapping.SemanticData}
+	for _, namespace := range world.Semantics {
+		for _, candidate := range namespace.Data {
+			if candidate.ID == mapping.SemanticData {
+				data = candidate
+			}
+		}
+	}
+	key, err := operations.RecordKey(data, mapping)
+	if err != nil {
+		return &UnsupportedKeyError{Message: err.Error()}
+	}
+	primary := slices.Clone(mapping.PrimaryKey)
+	slices.Sort(key)
+	slices.Sort(primary)
+	if !slices.Equal(key, primary) {
+		return &UnsupportedKeyError{Message: fmt.Sprintf(
+			"%s is identified by (%s), which is not the primary key (%s) of mapping %s",
+			data.ID, joinIDs(key), joinIDs(primary), mapping.ID)}
+	}
+	return nil
 }
 
 // keyConditions builds the WHERE clause from the mapping's primary key.
@@ -588,26 +779,44 @@ func (a *Adapter) keyConditions(mapping persistence.Mapping, values map[string]a
 
 // exec runs one statement in its own transaction and reports how many rows it
 // changed. The transaction is per call: the adapter does not hold a connection
-// across calls and does not touch a second Data.
-func (a *Adapter) exec(ctx context.Context, statement sqlgen.SQL) (int64, error) {
+// across calls and does not write a second Data. It first locks the header of a
+// detail row whose set is compared; key is empty for a row that is created.
+func (a *Adapter) exec(ctx context.Context, statement sqlgen.SQL, mapping persistence.Mapping, key []sqlgen.Condition, written map[string]any) (int64, error) {
 	tx, err := a.Writer.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("begin write transaction: %w", err)
 	}
 	defer tx.Rollback()
+	// SQLite has no row lock; its one writer at a time is the serialization.
+	if _, locks := a.Dialect.(rowLockingDialect); locks {
+		row := saveunit.DetailRowWrite{
+			World: worldSemantics(a.World.Semantics), Mapping: mapping, MappingFor: a.mappingFor,
+			Placeholder: func(n int) (string, error) { return placeholderAt(a.Dialect, n) }, Written: written,
+		}
+		for _, condition := range key {
+			row.Key = append(row.Key, saveunit.ColumnValue{Column: condition.Column, Value: condition.Value})
+		}
+		if err := saveunit.LockGuardedHeaders(ctx, tx, row); err != nil {
+			return 0, fmt.Errorf("lock the header of the row in %s: %w", mapping.Table, err)
+		}
+	}
 	result, err := tx.ExecContext(ctx, statement.Statement, statement.Args...)
 	if err != nil {
-		return 0, fmt.Errorf("execute write on %s: %w", statement.Statement, err)
+		return 0, fmt.Errorf("execute write on %s: %w", statement.Statement, failureAtStatement(err))
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
 		return 0, fmt.Errorf("read affected rows: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit write: %w", err)
+		return 0, fmt.Errorf("commit write: %w", failureAtCommit(err))
 	}
 	return affected, nil
 }
+
+type worldSemantics []semantic.Namespace
+
+func (w worldSemantics) Semantics() []semantic.Namespace { return w }
 
 func columnForAttribute(mapping persistence.Mapping, attribute core.CanonicalID) (string, bool) {
 	for _, column := range mapping.Columns {
@@ -616,6 +825,18 @@ func columnForAttribute(mapping persistence.Mapping, attribute core.CanonicalID)
 		}
 	}
 	return "", false
+}
+
+// columnMappingForAttribute returns the whole declared column, not only its
+// physical name, for code that also needs the storage type (key binding and
+// canonicalization).
+func columnMappingForAttribute(mapping persistence.Mapping, attribute core.CanonicalID) (persistence.ColumnMapping, bool) {
+	for _, column := range mapping.Columns {
+		if column.Attribute == attribute {
+			return column, true
+		}
+	}
+	return persistence.ColumnMapping{}, false
 }
 
 func isPrimaryKey(mapping persistence.Mapping, attribute core.CanonicalID) bool {

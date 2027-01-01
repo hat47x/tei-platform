@@ -59,6 +59,17 @@ export function resolveServerOptions(
 }
 
 /**
+ * The bytes to write at one place of a rename plan. It differs per place: a
+ * usage keeps its qualifier, so the plan's `to` must never be written instead.
+ */
+export function replacementFor(occurrence: { uri: string; replacement?: string }): string {
+  if (!occurrence.replacement) {
+    throw new Error(`the rename plan has no replacement for a place in ${occurrence.uri}`);
+  }
+  return occurrence.replacement;
+}
+
+/**
  * Convert a VS Code document position to the server's byte-based position.
  *
  * The server declares `positionEncoding: "utf-8"`, so a conforming client sends

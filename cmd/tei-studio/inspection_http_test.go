@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -29,6 +30,151 @@ func TestInspectionHTTPRequiresExplicitLocalCredential(t *testing.T) {
 			t.Fatalf("invalid bearer token %q was accepted", token)
 		}
 	}
+}
+
+func TestInspectionHTTPDecisions(t *testing.T) {
+	root := filepath.Join("..", "..", "examples", "decision-table")
+	empty := t.TempDir()
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if rel == filepath.FromSlash("semantic/sales/shipping-band.tei.md") {
+			return nil
+		}
+		dest := filepath.Join(empty, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(dest, 0755)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(dest, data, 0644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := studiohost.NewReadOnly([]string{root, empty})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := newInspectionHTTPService(host, testInspectionToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(method, path, auth, origin string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", auth)
+		req.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		svc.ServeHTTP(w, req)
+		if w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Vary") != "Authorization" {
+			t.Fatalf("headers: %v", w.Header())
+		}
+		return w
+	}
+	auth := "Bearer " + testInspectionToken
+	path := inspectionHTTPRoute + "?workspace=workspace-1&projection=decisions"
+	t.Run("example", func(t *testing.T) {
+		w := request("GET", path, auth, "")
+		if w.Code != 200 || w.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+			t.Fatalf("response: %d %s", w.Code, w.Body)
+		}
+		var got studiohost.DecisionProjectionResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if !got.OK || got.Value == nil || got.Failure != nil || len(got.Value.Decisions) != 1 {
+			t.Fatalf("response: %+v", got)
+		}
+		d := got.Value.Decisions[0]
+		if d.Operator != "sales.shipping_band" || d.File != "semantic/sales/shipping-band.tei.md" || d.HitPolicy != "unique" || !reflect.DeepEqual(d.Inputs, []studiohost.DecisionProjectionInput{{Name: "purchase_amount", Type: "number"}}) || !reflect.DeepEqual(d.Rows, []studiohost.DecisionProjectionRow{{Row: 1, Conditions: []string{"0 ..< 10000"}, Answer: "500"}, {Row: 2, Conditions: []string{"10000 ..< 50000"}, Answer: "300"}, {Row: 3, Conditions: []string{"50000 .."}, Answer: "0"}}) {
+			t.Fatalf("unexpected table: %+v", d)
+		}
+		if !strings.Contains(d.Page, "# sales.shipping_band") || !strings.Contains(got.Value.Graph, "d0 --> i0") {
+			t.Fatalf("page or graph missing: %+v", got.Value)
+		}
+		if direct := host.InspectDecisions("workspace-1"); !reflect.DeepEqual(got, direct) {
+			t.Fatalf("HTTP=%+v direct=%+v", got, direct)
+		}
+	})
+	t.Run("empty", func(t *testing.T) {
+		w := request("GET", inspectionHTTPRoute+"?workspace=workspace-2&projection=decisions", auth, "")
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"decisions":[]`) || !strings.Contains(w.Body.String(), "flowchart LR") {
+			t.Fatalf("empty: %d %s", w.Code, w.Body)
+		}
+	})
+	t.Run("unlisted", func(t *testing.T) {
+		oneHost, err := studiohost.NewReadOnly([]string{root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		oneService, err := newInspectionHTTPService(oneHost, testInspectionToken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{"workspace-2", "no_such_workspace"} {
+			req := httptest.NewRequest("GET", inspectionHTTPRoute+"?workspace="+id+"&projection=decisions", nil)
+			req.Header.Set("Authorization", auth)
+			w := httptest.NewRecorder()
+			oneService.ServeHTTP(w, req)
+			if w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Vary") != "Authorization" {
+				t.Fatalf("headers: %v", w.Header())
+			}
+			var raw map[string]json.RawMessage
+			if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+				t.Fatal(err)
+			}
+			var got studiohost.DecisionProjectionResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if _, exists := raw["value"]; w.Code != 403 || exists || got.OK || got.Failure == nil || got.Failure.Code != "WORKSPACE_NOT_ALLOWED" || got.Failure.Message != "inspection rejected" {
+				t.Fatalf("denial: %d %s", w.Code, w.Body)
+			}
+		}
+	})
+	for _, tc := range []struct {
+		name, method, path, auth, origin string
+		status                           int
+	}{
+		{"missing token", "GET", path, "", "", 401}, {"bad token", "GET", path, "Bearer bad", "", 401},
+		{"origin", "GET", path, "", "null", 403}, {"post precedence", "POST", path, "", "null", 405},
+		{"unknown path", "GET", "/other", auth, "", 404},
+		{"missing", "GET", inspectionHTTPRoute + "?workspace=workspace-1", auth, "", 400},
+		{"empty", "GET", inspectionHTTPRoute + "?workspace=&projection=decisions", auth, "", 400},
+		{"duplicate", "GET", path + "&projection=decisions", auth, "", 400},
+		{"extra", "GET", path + "&extra=x", auth, "", 400},
+		{"mixed", "GET", path + "&kind=x&subject=y", auth, "", 400},
+		{"unknown selector", "GET", inspectionHTTPRoute + "?workspace=workspace-1&projection=other", auth, "", 400},
+		{"malformed", "GET", path + "&bad=%zz", auth, "", 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := request(tc.method, tc.path, tc.auth, tc.origin)
+			if w.Code != tc.status {
+				t.Fatalf("status=%d body=%s", w.Code, w.Body)
+			}
+			if tc.status == 405 && w.Header().Get("Allow") != "GET" {
+				t.Fatal("missing Allow")
+			}
+		})
+	}
+	t.Run("stripped", func(t *testing.T) {
+		req := httptest.NewRequest("GET", "/?workspace=workspace-1&projection=decisions", nil)
+		req.URL.Path = ""
+		req.Header.Set("Authorization", auth)
+		w := httptest.NewRecorder()
+		svc.ServeHTTP(w, req)
+		if w.Code != 200 {
+			t.Fatalf("stripped: %d %s", w.Code, w.Body)
+		}
+	})
 }
 
 func TestInspectionHTTPProjectsOnlyAuthorizedReadOnlyInspection(t *testing.T) {

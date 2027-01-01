@@ -185,7 +185,7 @@ var attributeFacetKeys = []string{
 	"derivation",
 	"selectionRange",
 	"checks",
-	"relatedUpdates",
+	"onDelete",
 	"reasonCode",
 	"reasonCodes",
 }

@@ -9,7 +9,9 @@
 package inputrecord
 
 import (
+	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -41,6 +43,9 @@ type Options struct {
 	// External inputs read outside the checkout, such as the target
 	// contract or the authoring binding.
 	ExternalInputs []record.ExternalInput
+	// ObserveSelectedAuthoring records the selected source's authoring
+	// contract, not the query/record Reader of the generated application.
+	ObserveSelectedAuthoring bool
 	// Kind names the kind of the design element. It defaults to
 	// "semantic-validation", the only kind this package currently serves;
 	// another kind is refused rather than guessed, so a caller that lowers
@@ -104,6 +109,27 @@ func FromLoadWithObservation(loaded workspace.Result, opts Options) (record.Inpu
 		}
 		input.Rules = observation.Rules
 	}
+	if opts.ObserveSelectedAuthoring {
+		input.ExternalInputs = append([]record.ExternalInput(nil), input.ExternalInputs...)
+		selected := make(map[string]bool, len(observation.Rules))
+		for _, rule := range observation.Rules {
+			selected[rule.ArtifactPath] = true
+		}
+		for _, read := range loaded.AuthoringSources {
+			if !selected[read.Path] {
+				continue
+			}
+			binding, err := json.Marshal(read.Language)
+			if err != nil {
+				return record.InputRecord{}, WorkspaceObservation{}, err
+			}
+			input.ExternalInputs = append(input.ExternalInputs, record.ExternalInput{
+				ID:      "authoring-binding:" + read.Language.LanguageID + ":" + read.Language.ImplementationID + ":" + read.Path,
+				Version: read.Language.ContractVersion,
+				Digest:  record.Fingerprint(binding),
+			})
+		}
+	}
 	validated, err := record.NewInputRecord(input)
 	if err != nil {
 		return record.InputRecord{}, WorkspaceObservation{}, err
@@ -162,7 +188,10 @@ func ObserveRules(loaded workspace.Result, root string, ids []string) (Workspace
 
 func pinRule(loaded workspace.Result, index sourceindex.Index, id string) (record.SourcePin, error) {
 	subject := sourceindex.Subject{Kind: "semantic-validation", ID: id}
-	refs := index.ReferencesFor(subject)
+	// A decision table can name the rule too; only its definition is pinned.
+	refs := slices.DeleteFunc(index.ReferencesFor(subject), func(ref sourceindex.Reference) bool {
+		return ref.Role == sourceindex.RoleUsage
+	})
 	if len(refs) != 1 {
 		return record.SourcePin{}, fmt.Errorf("input record needs exactly one Source definition for %s, found %d", id, len(refs))
 	}

@@ -50,6 +50,7 @@ type Client = {
   inspectSubject(id: string, kind: string, subject: string): Promise<Reply>;
   observeXead(id: string, relativePath: string): Promise<Reply>;
   viewRecipes(id: string, applicationID: string): Promise<Reply>;
+  viewRecipesWorkspace(id: string): Promise<Reply>;
   settingsDesignView(id: string): Promise<Reply>;
 };
 const element = <T extends HTMLElement>(id: string) =>
@@ -63,6 +64,7 @@ let client: Client | null = null,
   entries: Entry[] = [],
   selected: Subject | null = null,
   catalogSnapshot: Catalog | null = null;
+let shownWorkspace = "";
 let workspaceEpoch = 0,
   inspectionEpoch = 0,
   disposed = false;
@@ -87,6 +89,7 @@ let requiredPreviewContext: RequiredPreviewContext | null = null;
 // the fingerprints the Host returned, and the context they were made in.
 let saveClient: ReturnType<typeof createSourceSaveClient> | null = null;
 let reviewedChange: { context: RequiredPreviewContext; change: RequiredCellChange } | null = null;
+let acceptInFlight = false;
 // An Accept whose outcome is unknown survives a workspace switch: the only
 // allowed next step is to look it up, never to send it again.
 let unknownAccept: { workspaceID: string; candidateFingerprint: string } | null = null;
@@ -105,6 +108,12 @@ function clearRequiredReview() {
   const review = element<HTMLElement>("required-review");
   review.hidden = true;
   review.textContent = "";
+}
+// Accept is offered only for a Review on screen, and never while a save waits for its answer.
+function syncAcceptButton() {
+  const change = reviewedChange?.change;
+  element<HTMLButtonElement>("accept-required").disabled =
+    !change || !change.acceptable || change.writerGrant !== "granted" || acceptInFlight || unknownAccept !== null;
 }
 function showSaveStatus(text: string, state: string) {
   const status = element("required-save-status");
@@ -140,8 +149,12 @@ async function reviewRequired() {
     `${change.sourcePath}: ${change.before} → ${change.after}（Provider ${change.providerId}）\n` +
     `書込許可: ${change.writerGrant}\n\n${change.reviewText}`;
   review.hidden = false;
+  syncAcceptButton();
+  if (acceptInFlight) {
+    showSaveStatus("Reviewを表示しています。前の保存の返事を待っています。", "pending");
+    return;
+  }
   const ready = change.acceptable && change.writerGrant === "granted" && !unknownAccept;
-  element<HTMLButtonElement>("accept-required").disabled = !ready;
   showSaveStatus(ready
     ? "Reviewを表示しています。内容を確認して「受理して保存」を押すと、元の定義資産へ保存します。"
     : "このReviewは保存できません（受理不可、書込許可なし、または結果不明の保存があります）。", ready ? "reviewed" : "refused");
@@ -154,43 +167,58 @@ function showAccepted(result: RequiredCellAcceptance) {
   status.dataset.savedSourceFingerprint = saved.sourceFingerprint;
   status.dataset.savedSnapshotFingerprint = saved.snapshotFingerprint;
   status.dataset.decisionRecord = result.decisionRecord ?? "";
+  const unrecorded = result.warnings?.includes("DECISION_RECORD_FAILED")
+    ? "ただし受理の記録を残せませんでした。" : "";
   showSaveStatus(
     `保存しました：${saved.sourcePath}（${saved.attributeId} required=${saved.required}）。` +
-    `再読込したSourceの指紋 ${saved.sourceFingerprint}、Snapshot ${saved.snapshotFingerprint}。`, "saved");
+    `再読込したSourceの指紋 ${saved.sourceFingerprint}、Snapshot ${saved.snapshotFingerprint}。${unrecorded}`, "saved");
+}
+// The saved World changed; every projection of the old one is stale. Another
+// Workspace chosen meanwhile is left as it is.
+async function reloadAfterSave(workspaceID: string) {
+  if (workspace.value === workspaceID) await loadWorkspace();
+  else syncAcceptButton();
 }
 async function acceptRequired() {
   const reviewed = reviewedChange;
-  if (!reviewed || !saveClient || unknownAccept) return;
+  if (!reviewed || !saveClient || unknownAccept || acceptInFlight) return;
   element<HTMLButtonElement>("accept-required").disabled = true;
   showSaveStatus("Shared Acceptanceで受理しています。", "pending");
   const { workspaceId, candidateFingerprint, reviewFingerprint } = reviewed.change;
+  acceptInFlight = true;
   const reply = await saveClient.accept(workspaceId, candidateFingerprint, reviewFingerprint);
-  reviewedChange = null;
+  acceptInFlight = false;
+  // The user may have asked for another Review while the save ran; keep that one.
+  if (reviewedChange === reviewed) reviewedChange = null;
   if (reply.ok && reply.value?.state === "accepted" && reply.value.saved) {
     showAccepted(reply.value);
-    // The World changed; every projection of the old one is stale.
-    await loadWorkspace();
+    await reloadAfterSave(workspaceId);
     return;
   }
   if (reply.failure?.effectUnknown || reply.failure?.retryable === "lookup_first") {
     unknownAccept = { workspaceID: workspaceId, candidateFingerprint };
     element("lookup-required").hidden = false;
   }
-  showSaveStatus("保存できません：" + describeFailure(reply.failure), unknownAccept ? "unknown" : "refused");
+  syncAcceptButton();
+  showSaveStatus((unknownAccept ? "保存できたか分かりません：" : "保存できません：") + describeFailure(reply.failure), unknownAccept ? "unknown" : "refused");
 }
 async function lookupRequired() {
   const pending = unknownAccept;
   if (!pending || !saveClient) return;
   const reply = await saveClient.lookup(pending.workspaceID, pending.candidateFingerprint);
+  // A duplicate lookup may answer after this one was settled and a newer save became unknown.
+  if (unknownAccept !== pending) return;
   if (!reply.ok || !reply.value) {
-    showSaveStatus("照会できません：" + describeFailure(reply.failure), "unknown");
+    const next = reply.failure?.code === "REQUIRED_CELL_ACCEPT_OUTCOME_UNKNOWN"
+      ? " 受理が実行中でなければ、定義ファイルを確かめてから、Studioを起動し直してください。" : "";
+    showSaveStatus("照会できません：" + describeFailure(reply.failure) + next, "unknown");
     return;
   }
   if (reply.value.state === "accepted" && reply.value.saved) {
     unknownAccept = null;
     element("lookup-required").hidden = true;
     showAccepted(reply.value);
-    await loadWorkspace();
+    await reloadAfterSave(pending.workspaceID);
     return;
   }
   unknownAccept = null;
@@ -372,12 +400,13 @@ async function viewRecipes() {
     element("recipes-status").textContent = "作業領域を選択してから読み込んでください。";
     return;
   }
-  if (!application) {
-    element("recipes-status").textContent = "Application ID を入力してください。";
-    return;
-  }
-  element("recipes-status").textContent = "読み込み中…";
-  await responses.run("recipes", () => client!.viewRecipes(id, application), (reply) => {
+  // An empty application asks for the whole Workspace: the CLI's reading when
+  // `-application` is omitted. The two reads are different contracts, and the
+  // report states which scope it answered.
+  const scope = application ? `Application ${application}` : "Workspace 全体";
+  element("recipes-status").textContent = `${scope}を読み込み中…`;
+  await responses.run("recipes", () =>
+    application ? client!.viewRecipes(id, application) : client!.viewRecipesWorkspace(id), (reply) => {
     renderRecipes(unwrap(reply));
   }, (error) => {
     result.replaceChildren();
@@ -391,7 +420,10 @@ function renderRecipes(raw: unknown) {
   result.replaceChildren();
   const summaryLine = document.createElement("p");
   summaryLine.className = "hint";
-  summaryLine.textContent = `規則 ${view.rule} · 構成 ${view.compositions.length} 件（usable ${view.summary.usable} 件） · 未解決 ${view.unreached.length} 件 · 書くべき宣言 ${view.proposals.length} 件`;
+  const scopeLine = view.application
+    ? `範囲 Application ${view.application}`
+    : `範囲 Workspace 全体（${view.summary.applications} Application）`;
+  summaryLine.textContent = `${scopeLine} · 規則 ${view.rule} · 構成 ${view.compositions.length} 件（usable ${view.summary.usable} 件） · 未解決 ${view.unreached.length} 件 · 書くべき宣言 ${view.proposals.length} 件`;
   const boundary = document.createElement("p");
   boundary.className = "hint";
   boundary.textContent = "state は導出の読みであって実行許可ではありません。rank は被覆順であって業務優先ではありません。順位の数はこの報告の範囲内の数です。";
@@ -399,7 +431,8 @@ function renderRecipes(raw: unknown) {
   compositionList.className = "recipes-compositions";
   for (const composition of view.compositions) {
     const item = document.createElement("li");
-    item.textContent = `${composition.data} · ${composition.state} · 操作 ${composition.operations.join(",")}`;
+    const owner = composition.application ? composition.application + " / " : "";
+    item.textContent = `${owner}${composition.data} · ${composition.state} · 操作 ${composition.operations.join(",")}`;
     // The declaration's reach beside the derivation, copied from the rule's
     // readings: replacements keep the derived row, conflicts are carried and
     // never chosen, gaps name what the rule reads, and the nextStep is the one
@@ -437,12 +470,22 @@ function renderRecipes(raw: unknown) {
   proposalList.className = "recipes-proposals";
   for (const proposal of view.proposals) {
     const item = document.createElement("li");
+    const reaches = proposal.applications.length > 1
+      ? `（${proposal.applications.join(", ")}）`
+      : "";
     item.textContent = `rank ${proposal.rank} · ${proposal.kind} ${proposal.subject}` +
       (proposal.where ? `（${proposal.where}）` : "") +
-      ` · 解消 ${proposal.clears.length} 件 · ${proposal.basis}`;
+      ` · 解消 ${proposal.clears.length} 件${reaches} · ${proposal.basis}`;
     proposalList.append(item);
   }
-  result.append(summaryLine, boundary, compositionList, unreachedList, proposalList);
+  if (view.problems.length) {
+    const problemLine = document.createElement("p");
+    problemLine.className = "hint";
+    problemLine.textContent = "報告の問題: " + view.problems.join(" · ");
+    result.append(summaryLine, boundary, problemLine, compositionList, unreachedList, proposalList);
+  } else {
+    result.append(summaryLine, boundary, compositionList, unreachedList, proposalList);
+  }
 }
 async function observeXead() {
   if (disposed) return;
@@ -794,6 +837,9 @@ async function loadWorkspace() {
   if (!client || !workspace.value || disposed) return;
   const context = ++workspaceEpoch,
     id = workspace.value;
+  // A reload of the same workspace keeps the selection the user made.
+  const keep = id === shownWorkspace ? selected : null;
+  shownWorkspace = id;
   clearRequiredPreview();
   responses.reset();
   pinState = invalidatePin(pinState);
@@ -829,6 +875,7 @@ async function loadWorkspace() {
   element("revision").textContent = catalog.modelRevision;
   renderList();
   const initial =
+    entries.find((e) => keep !== null && subjectKey(e.subject) === subjectKey(keep)) ??
     entries.find(
       (e) =>
         e.subject.kind === "semantic-data" && e.subject.id === "sales.order",

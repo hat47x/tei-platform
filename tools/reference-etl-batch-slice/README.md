@@ -50,7 +50,7 @@
 
 読取った行は、Workspaceが`etl.order_row`に宣言した`validation ... positive`を、`internal/semantic/validationeval`の三値評価（`satisfied` / `not-satisfied` / 未決）で通します。ruleはこのパッケージが再宣言せず、Workspaceの宣言をそのまま読みます。
 
-- **宣言されたruleだけを評価する。** 行スコープの種別は読取行に三値で適用します。**`relation-unique`（relationスコープ）も評価する**（[PR #7538](https://github.com/tei-platform/pull/7538)）：Readが`ObserveAttribute`で名指された属性の値を、行を除外する前に観測して保持し（読取が自分の理由で拒否した行もrelationには現れるため）、`Coverage`（読取自身のCompletenessから写す）＋`Keys`で`validationeval.Decide`に渡します。答えは`run.json`の`relationQuality`欄に、行スコープの`quality`とは別の欄で持ちます。
+- **宣言されたruleだけを評価する。** 行スコープの種別は読取行に三値で適用します。**`relation-unique`（relationスコープ）も評価する**（[PR #7538](https://github.com/hat47x/tei-platform/pull/7538)）：Readが`ObserveAttribute`で名指された属性の値を、行を除外する前に観測して保持し（読取が自分の理由で拒否した行もrelationには現れるため）、`Coverage`（読取自身のCompletenessから写す）＋`Keys`で`validationeval.Decide`に渡します。答えは`run.json`の`relationQuality`欄に、行スコープの`quality`とは別の欄で持ちます。
   - relationスコープの答えが`not-satisfied`／`undecided`のときも要約を公開しません（行スコープの拒否と同じ規律）。
   - **半端に判定しない。** 解決しないrelation、観測されていない属性のruleは`unchecked`に理由（`relation-does-not-resolve-to-this-data`、`attribute-not-observed-by-this-read`）を名指しします。
   - **部分読取・NULL・未読は`undecided`に区別されます。** 切り詰められた読取は`relation-partially-read`、NULLキーは`relation-key-null`、未読行のキーは`relation-key-not-fetched`。全部を保証できないrelationを`satisfied`と読みません。
@@ -173,7 +173,7 @@ go test ./tools/reference-etl-batch-slice -count=1
 
 - REST/OData・メッセージからの取得（`#1656`/`#2542`）。実DB読取は**実装済み**（上の「実データベース読取」の節）で、実PostgreSQL DSNゲート試験は`.github/workflows/tei-etl-quality-postgres-ci.yml`がCIで実行する
 - ストリーミング・差分・増分（設計§5の比較のみ）。チャンクは**有資格merge（N-03）が部品として実装済み**（試験だけ。`Run`は方式を選ばない——チャンク取得源が無いため）
-- 再開・回復の**残り**（W7、`#4411`）：**`-resume-journal`による級つきの再開判定は実装済み**（`-resume`がjournalの最終記録と版を照合し、不一致は`CHECKPOINT_*`の条件つきで拒否する。実装は`journal.go`と`resume.go`、CLIの`tei batch -resume`）。**判定の精度（#4411受入の(1)）：** 必須の版（plan/source revision）は片側だけでも両側空欄でも一致扱いにしない。journalが運ばない入力digest・出力世代は両側が値を持つときだけ比較し、比べられない条件は`ResumeDecision.NotCompared`として名指す（「出力が不要」と「出力を観測していない」を区別する。revision列の形は`#1130`の担当）。**回復規則との接続：** journalの記録が`runlog.Record.Unresolved`（効果が適用されたか分からないまま終わった操作）を持つとき、判定は級の宣言に関わらず`unresolved-steps`で拒否しlookup firstを要求する——`internal/execution.RunPlan`の回復規則の耐久状態を、この判定が迂回しない。入口からの再開はfencingの証明がない限り`attempt-fence`で拒否され、出力・journalともに何も書かない（`#4194` W8）。**残るのは失敗回復の照会（Receipt lookup）と外部Effectの委任（W8、`#4194`）**
+- 再開・回復の**残り**（W7、`#4411`）：**`-resume-journal`による級つきの再開判定は実装済み**（`-resume`がjournalの最終記録と版を照合し、不一致は`CHECKPOINT_*`の条件つきで拒否する。実装は`journal.go`と`resume.go`、CLIの`tei batch -resume`）。**判定の精度（#4411受入の(1)）：** 必須の版（plan/source revision）は片側だけでも両側空欄でも一致扱いにしない。journalが運ばない入力digest・出力世代は両側が値を持つときだけ比較し、比べられない条件は`ResumeDecision.NotCompared`として名指す（「出力が不要」と「出力を観測していない」を区別する。revision列の形は`#1130`の担当）。**回復規則との接続：** journalの記録が`runlog.Record.Unresolved`（効果が適用されたか分からないまま終わった操作）を持つとき、判定は級の宣言に関わらず`unresolved-steps`で拒否しlookup firstを要求する——`internal/execution.RunPlan`の回復規則の耐久状態を、この判定が迂回しない。入口からの再開はfencingの証明がない限り`attempt-fence`で拒否され、出力・journalともに何も書かない（`#4194` W8）。**失敗回復の照会（Receipt lookup）は実行経路へ接続済み：** journalの記録が`unresolved`を持つとき、Runは`DecideResumeWithLookup`を通り、呼出し側が`Request.EffectLookup`で供給した観測で未解決ステップを解決する。観測が`applied`／`not-applied`なら再開は進み（EffectReportedとして`run.json`の`resumeEffectState`に残る）、`unknown`は丸めず拒否する（N-07）。観測を供給しない場合は従来どおり`unresolved-steps`で拒否する。非冪等外部作用とCommit結果不明の照会は外部のreceipt（`#1174`）であり、このsliceは観測を持たない——**残るのは外部Effectの委任（W8、`#4194`）と外部receiptの正本化（`#1174`）**
 - EKI・既存Hostへの委任（W8、`#4194`）
 - CLIサブコマンド名の正式採用（O-02はOwner判断。候補名`batch`は`acceptedCommands`へ入れない）
 - Consumerによる実読取・Pin・複数memberの原子的公開（`#2604`）

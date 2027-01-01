@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"tei/internal/application"
@@ -84,8 +85,12 @@ func TestKeyedRestrictBlocksMatchingLine(t *testing.T) {
 	executor := ReferenceDataExecutor{World: keyedPolicyWorld("restrict"), Store: store}
 	seedOrder(t, store, "ORD-1")
 	createLine(t, executor, "ORD-1")
-	if _, err := executor.Execute(context.Background(), request()); err == nil {
+	_, err := executor.Execute(context.Background(), request())
+	if err == nil {
 		t.Fatal("matching line did not restrict delete")
+	}
+	if want := "sales.line.order restricts delete of sales.order order=ORD-1: referenced by sales.line line_order=ORD-1"; !strings.Contains(err.Error(), want) {
+		t.Fatalf("error=%q, want it to contain %q", err, want)
 	}
 	if len(store.Records("sales.line")) != 1 {
 		t.Fatal("restricted delete removed the line")

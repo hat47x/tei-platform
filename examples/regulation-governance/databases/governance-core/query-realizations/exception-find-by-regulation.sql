@@ -4,7 +4,9 @@
 -- 記録ではない。このSQLは事実を読むだけで、義務が掛かるか・例外が覆うかは
 -- 決めない。判断は Workspace の決定表が行う。
 --
--- 読めない事実は NULL として返し、決定表には undecided を渡す。
+-- 承認の事実と期間の事実は、ここでは計算しない。決定表の derives が名指す規則が、
+-- この行の値から導く。読めない事実は NULL として返し、決定表には undecided を渡す。
+-- 申請者・承認者・承認roleの空文字は、記録の読み方と同じく「値が無い」に揃える。
 SELECT
     e.exception_id,
     e.clause_id,
@@ -13,23 +15,12 @@ SELECT
     e.valid_to,
     e.approved_on,
     e.revoked_on,
-    e.requested_by,
-    e.approved_by,
-    e.approver_role,
-    (e.approved_on IS NOT NULL
-     AND e.approved_by IS NOT NULL
-     AND e.requested_by IS NOT NULL
-     AND e.approved_by <> e.requested_by
-     AND e.approver_role IS NOT NULL
-     AND ctl.approval_role = e.approver_role
-     AND e.valid_from IS NOT NULL
-     AND e.approved_on <= e.valid_from
-     AND (e.revoked_on IS NULL
-          OR (e.revoked_on >= e.approved_on AND e.revoked_on > CAST(:as_of AS date)))
-     AND e.approved_on <= CAST(:as_of AS date)) AS exception_granted,
-    CASE WHEN e.valid_from IS NULL OR e.valid_to IS NULL THEN NULL
-         ELSE CAST(:as_of AS date) BETWEEN e.valid_from AND e.valid_to
-    END AS exception_in_period,
+    NULLIF(e.requested_by, '') AS requested_by,
+    NULLIF(e.approved_by, '') AS approved_by,
+    NULLIF(e.approver_role, '') AS approver_role,
+    -- 条項に結び付く統制が要求する役割。候補が無ければ NULL になる。
+    ctl.approval_role AS required_role,
+    CAST(:as_of AS date) AS evaluated_on,
     (e.scope_ref = :scope_ref) AS exception_scope_matches,
     (c.target_kind = :subject_kind) AS subject_kind_matches,
     (c.org_unit = '*' OR c.org_unit = :org_unit) AS org_unit_matches,
@@ -40,7 +31,13 @@ SELECT
 FROM public.governance_exceptions e
 JOIN public.governance_clauses c ON c.clause_id = e.clause_id
 JOIN public.governance_regulations r ON r.regulation_id = e.regulation_id
-JOIN public.governance_policies p ON p.clause_id = e.clause_id
-JOIN public.governance_controls ctl ON ctl.policy_id = p.policy_id
+-- Keep an exception even when there is no candidate control. Join the
+-- policy/control pairs first, so a policy without controls cannot manufacture
+-- an extra row when another policy does have a control. Multiple actual
+-- controls still reach the existing duplicate-key refusal.
+LEFT JOIN (
+    public.governance_policies p
+    JOIN public.governance_controls ctl ON ctl.policy_id = p.policy_id
+) ON p.clause_id = e.clause_id
 WHERE e.regulation_id = :regulation_id
 ORDER BY e.exception_id

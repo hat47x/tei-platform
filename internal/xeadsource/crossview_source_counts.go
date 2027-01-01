@@ -71,6 +71,10 @@ func validateCrossViewSourceCounts(p CrossViewProjection) error {
 			functionIOByAction[owner]++
 		case "function-table-operation":
 			ioTableCount++
+		case "source-element":
+			if len(unresolved.SourceTokens) != 2 {
+				return fmt.Errorf("cross-view source accounting has malformed unrecognized element evidence")
+			}
 		}
 	}
 
@@ -117,6 +121,8 @@ func crossViewUnresolvedRelationMatches(code, relation string) bool {
 		"iotable-operation-marker-unsupported",
 		"iotable-operation-missing":
 		return relation == "function-table-operation"
+	case "source-element-unrecognized":
+		return relation == "source-element"
 	default:
 		return false
 	}

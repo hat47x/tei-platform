@@ -1,0 +1,5 @@
+:show types
+:show operators
+:show rules
+:show roles
+:digest all

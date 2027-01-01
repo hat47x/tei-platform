@@ -1,4 +1,6 @@
-# install-or-enable の設計——導入・有効化を読み取り専用の計画として閉じる（2026-12-09）
+# install-or-enable の旧設計案（historical proposal、2026-12-09）
+
+> **現行契約ではありません。** #7155 PR2では`plugin-plan`から`install`とIncoming/trustを除き、パッケージ適格性の問いを`plugin-package-adoption`へ集約します。`enable`はplan語彙に残りますが、既選択対象は理由なしのno-opです。Plan/CLI schemaはそれぞれv1へ上げ、previewの適用・Source編集・Lock発行はこの文書の範囲外です。
 
 Issue: [#2044](https://github.com/hat47x/tei-platform/issues/2044)・[#5877](https://github.com/hat47x/tei-platform/issues/5877)・[#6055](https://github.com/hat47x/tei-platform/issues/6055)
 

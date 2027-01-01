@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"go/format"
+	"go/scanner"
+	"go/token"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,7 +18,7 @@ import (
 // The SQL is carried verbatim from the Workspace, not rewritten here: the
 // Workspace owns it, and a generator that edited SQL would be a second author
 // of the query. The parameters the SQL declares are passed as the query's
-// arguments in the order the declaration lists them.
+// arguments in the order the SQL first names them, not the declaration order.
 //
 // The connection string is read from the environment at startup, never
 // embedded: a generated file that held a password would be a secret in a
@@ -36,6 +38,10 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	b.WriteString("\t\"database/sql\"\n")
 	b.WriteString("\t\"fmt\"\n")
 	b.WriteString("\t\"os\"\n")
+	if readerHasInputInitials(&reader) {
+		b.WriteString("\t\"strconv\"\n")
+	}
+	b.WriteString("\t\"strings\"\n")
 	b.WriteString("\t\"time\"\n")
 	b.WriteString("\n")
 	b.WriteString("\t_ \"github.com/jackc/pgx/v5/stdlib\"\n")
@@ -56,7 +62,7 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	}
 	b.WriteString("// readerQuery is the Workspace's declared SQL, with its :name placeholders\n")
 	b.WriteString("// already bound to PostgreSQL's $1, $2, ... by the generator.\n")
-	fmt.Fprintf(&b, "const readerQuery = %s\n\n", quote(bound))
+	fmt.Fprintf(&b, "const readerQuery = %s\n\n", quote(bound.SQL))
 
 	// The connection variable, named so a reader of the program can see what
 	// it has to set, and the reader identity for diagnostics.
@@ -72,8 +78,10 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	fmt.Fprintf(&b, "// readerDatabase is the Database definition this reader belongs to.\n")
 	fmt.Fprintf(&b, "const readerDatabase = %s\n\n", quote(string(reader.Database)))
 
-	// Inputs: the query's parameters in declaration order.
-	b.WriteString("// readerInputs names the parameters the SQL takes, in the order it takes them.\n")
+	// Inputs: the query's parameters in declaration order, which the screen
+	// shows. The placeholders are numbered in the order the SQL first names
+	// them, so the arguments follow their own list.
+	b.WriteString("// readerInputs names the parameters the SQL takes, in declaration order.\n")
 	b.WriteString("var readerInputs = []string{")
 	for i, input := range reader.Inputs {
 		if i > 0 {
@@ -82,6 +90,81 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 		b.WriteString(quote(input.Parameter))
 	}
 	b.WriteString("}\n\n")
+	b.WriteString("// readerArguments names the same parameters in placeholder order ($1, $2, ...).\n")
+	b.WriteString("var readerArguments = []string{")
+	for i, name := range bound.ParameterNames {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(quote(name))
+	}
+	b.WriteString("}\n\n")
+
+	if readerHasInputInitials(&reader) {
+		// The screen's initial date comes from two existing environment-owned
+		// Settings. The generated server reads their process-environment
+		// spelling once at startup, before it opens its listener. This is the
+		// minimal generated counterpart of the settingstartup presence/type
+		// check; the Query and its SQL comparison are untouched.
+		b.WriteString("// readerInputInitial is one screen input whose unsearched-form date is\n")
+		b.WriteString("// derived from two environment Settings. A submitted input always wins.\n")
+		b.WriteString("type readerInputInitial struct {\n")
+		b.WriteString("\tParameter            string\n")
+		b.WriteString("\tDateSetting          string\n")
+		b.WriteString("\tDateEnv              string\n")
+		b.WriteString("\tSubtractDaysSetting  string\n")
+		b.WriteString("\tSubtractDaysEnv      string\n")
+		b.WriteString("}\n\n")
+		b.WriteString("// readerInputInitials is the generated screen's explicit setting reference.\n")
+		b.WriteString("var readerInputInitials = []readerInputInitial{\n")
+		for _, input := range reader.Inputs {
+			if input.Initial == nil {
+				continue
+			}
+			fmt.Fprintf(&b, "\t{Parameter: %s, DateSetting: %s, DateEnv: %s, SubtractDaysSetting: %s, SubtractDaysEnv: %s},\n",
+				quote(input.Parameter),
+				quote(input.Initial.DateSetting),
+				quote(settingEnvironmentVariable(input.Initial.DateSetting)),
+				quote(input.Initial.SubtractDaysSetting),
+				quote(settingEnvironmentVariable(input.Initial.SubtractDaysSetting)))
+		}
+		b.WriteString("}\n\n")
+		b.WriteString("// readerInitialValues is filled once by loadReaderInitialValues at server start.\n")
+		b.WriteString("var readerInitialValues = map[string]string{}\n\n")
+		b.WriteString("// loadReaderInitialValues reads the two required deployment settings once and\n")
+		b.WriteString("// derives each initial date. It does not read a clock, a database date, or a\n")
+		b.WriteString("// request. A malformed or missing setting refuses to start the server.\n")
+		b.WriteString("func loadReaderInitialValues() error {\n")
+		b.WriteString("\treaderInitialValues = map[string]string{}\n")
+		b.WriteString("\tfor _, initial := range readerInputInitials {\n")
+		b.WriteString("\t\tdateText, stated := os.LookupEnv(initial.DateEnv)\n")
+		b.WriteString("\t\tif !stated {\n")
+		b.WriteString("\t\t\treturn fmt.Errorf(\"reader %s needs environment setting %s in %s for the initial %s\", readerID, initial.DateSetting, initial.DateEnv, initial.Parameter)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tdate, err := time.Parse(\"2006-01-02\", strings.TrimSpace(dateText))\n")
+		b.WriteString("\t\tif err != nil {\n")
+		b.WriteString("\t\t\treturn fmt.Errorf(\"environment setting %s in %s is not a std.date\", initial.DateSetting, initial.DateEnv)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tdaysText, stated := os.LookupEnv(initial.SubtractDaysEnv)\n")
+		b.WriteString("\t\tif !stated {\n")
+		b.WriteString("\t\t\treturn fmt.Errorf(\"reader %s needs environment setting %s in %s for the initial %s\", readerID, initial.SubtractDaysSetting, initial.SubtractDaysEnv, initial.Parameter)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tdays, err := strconv.ParseInt(strings.TrimSpace(daysText), 10, 64)\n")
+		b.WriteString("\t\tif err != nil {\n")
+		b.WriteString("\t\t\treturn fmt.Errorf(\"environment setting %s in %s is not a std.integer\", initial.SubtractDaysSetting, initial.SubtractDaysEnv)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tif days < 0 || days > 3660000 {\n")
+		b.WriteString("\t\t\treturn fmt.Errorf(\"environment setting %s in %s is outside the supported date offset range\", initial.SubtractDaysSetting, initial.SubtractDaysEnv)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tdate = date.AddDate(0, 0, -int(days))\n")
+		b.WriteString("\t\tif date.Year() < 1 || date.Year() > 9999 {\n")
+		b.WriteString("\t\t\treturn fmt.Errorf(\"environment setting %s in %s moves the initial date outside YYYY-MM-DD\", initial.DateSetting, initial.DateEnv)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\treaderInitialValues[initial.Parameter] = date.Format(\"2006-01-02\")\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn nil\n")
+		b.WriteString("}\n\n")
+	}
 
 	// Columns: result column name and the Attribute it holds.
 	b.WriteString("// readerColumns maps each result column onto the Attribute it holds.\n")
@@ -90,6 +173,12 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	sort.Slice(columns, func(i, j int) bool { return columns[i].Column < columns[j].Column })
 	for _, column := range columns {
 		fmt.Fprintf(&b, "\t{Column: %s, Attribute: %s},\n", quote(column.Column), quote(string(column.Attribute)))
+	}
+	b.WriteString("}\n\n")
+	b.WriteString("// readerKeyAttributes names the declared business identity, not the row position.\n")
+	b.WriteString("var readerKeyAttributes = []string{")
+	for _, key := range reader.KeyAttributes {
+		fmt.Fprintf(&b, "%s,", quote(string(key)))
 	}
 	b.WriteString("}\n\n")
 
@@ -104,6 +193,63 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 			b.WriteString(", ")
 		}
 		b.WriteString(quote(id))
+	}
+	b.WriteString("}\n\n")
+
+	// The coverage qualification the generator resolved. The generated
+	// program cannot import TEI, so the decision travels as constants and the
+	// physical checks below repeat the same conditions in the read
+	// transaction. A reader with no qualification reports partial and says why.
+	coverageComplete := false
+	coverageStatus := "partial"
+	coverageBasis, coverageReason := "", "the generated reader carries no coverage qualification"
+	if reader.Coverage != nil {
+		coverageComplete = reader.Coverage.Complete
+		coverageBasis = reader.Coverage.Basis
+		coverageReason = reader.Coverage.Reason
+		if reader.Coverage.Status != "" {
+			coverageStatus = reader.Coverage.Status
+		}
+		if coverageComplete {
+			coverageStatus, coverageReason = "complete", ""
+		}
+	}
+	b.WriteString("// readerCoverageStatus is the three-valued coverage the generator resolved:\n")
+	b.WriteString("// the same word `tei view` reports. Only a complete read can support an\n")
+	b.WriteString("// answer that requires every row; a partial read covers only a part, and an unestablished read\n")
+	b.WriteString("// established neither a query nor a mapping. The generated program still\n")
+	b.WriteString("// re-checks the physical table in the read transaction before claiming complete.\n")
+	fmt.Fprintf(&b, "const readerCoverageStatus = %s\n\n", quote(coverageStatus))
+	b.WriteString("// resolved: true only when the declared SQL was matched to the relation's\n")
+	b.WriteString("// storage by the same authority `tei view` uses. The generated program\n")
+	b.WriteString("// still re-checks the physical table in the read transaction.\n")
+	fmt.Fprintf(&b, "const readerCoverageComplete = %t\n\n", coverageComplete)
+	b.WriteString("// readerCoverageBasis says what the declared SQL was matched against.\n")
+	fmt.Fprintf(&b, "const readerCoverageBasis = %s\n\n", quote(coverageBasis))
+	b.WriteString("// readerCoverageReason says why the generated read is partial.\n")
+	fmt.Fprintf(&b, "const readerCoverageReason = %s\n\n", quote(coverageReason))
+	// The physical facts the read transaction re-checks. They are the same
+	// conditions `tei view` verifies: a plain table with no inherited rows and
+	// no row-level security, whose columns are the ones the mapping declares.
+	// They are emitted even when the qualification is partial, so the generated
+	// file keeps one shape; the checks are then simply not reached.
+	physicalSchema, physicalTable := "", ""
+	var physicalColumns []string
+	if coverageComplete {
+		physicalSchema, physicalTable = reader.Coverage.PhysicalSchema, reader.Coverage.PhysicalTable
+		physicalColumns = reader.Coverage.DeclaredColumns
+	}
+	b.WriteString("// readerPhysicalSchema and readerPhysicalTable name the table the read is\n")
+	b.WriteString("// expected to come from.\n")
+	fmt.Fprintf(&b, "const readerPhysicalSchema = %s\n\n", quote(physicalSchema))
+	fmt.Fprintf(&b, "const readerPhysicalTable = %s\n\n", quote(physicalTable))
+	b.WriteString("// readerPhysicalColumns are the persistence columns the table must hold.\n")
+	b.WriteString("var readerPhysicalColumns = []string{")
+	for i, column := range physicalColumns {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(quote(column))
 	}
 	b.WriteString("}\n\n")
 
@@ -160,45 +306,79 @@ func readerDatabaseName() string {
 	return os.Getenv("TEI_TARGET_PG_DATABASE")
 }
 
-func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable map[string]bool) ([]readerRow, error) {
+// readerRead is one read: the rows the declared SQL returned and the coverage
+// this read can claim.
+type readerRead struct {
+	Rows     []readerRow
+	Coverage string
+	Why      string
+}
+
+func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable map[string]bool) (readerRead, error) {
 	// The declared SQL already carries PostgreSQL's positional placeholders:
 	// the generator bound them with the product's own binder. Here the
 	// arguments are placed in the order the placeholders take them, which is
-	// the order the declaration lists its inputs.
-	args := make([]any, 0, len(readerInputs))
-	for _, parameter := range readerInputs {
+	// the order of readerArguments.
+	args := make([]any, 0, len(readerArguments))
+	for _, parameter := range readerArguments {
 		value, present := values[parameter]
-		if !present || value == nil {
+		// A blank optional field is an omitted condition: the screen always
+		// sends every field, and "" is not a value of a date or a number.
+		if !present || value == nil || (nullable[parameter] && value == "") {
 			if !nullable[parameter] {
-				return nil, fmt.Errorf("reader %s needs the input %q", readerID, parameter)
+				return readerRead{}, fmt.Errorf("reader %s needs the input %q", readerID, parameter)
 			}
 			args = append(args, nil)
 			continue
 		}
 		args = append(args, value)
 	}
-	rows, err := db.QueryContext(ctx, readerQuery, args...)
+	// One read-only, repeatable-read transaction: the rows and the physical
+	// qualification see one snapshot, so a later query cannot qualify a read
+	// from a different moment.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return nil, fmt.Errorf("reader %s could not read the database: %w", readerID, err)
+		return readerRead{}, fmt.Errorf("reader %s could not open a read-only transaction: %w", readerID, err)
 	}
-	defer rows.Close()
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, readerQuery, args...)
+	if err != nil {
+		return readerRead{}, fmt.Errorf("reader %s could not read the database: %w", readerID, err)
+	}
 	columns, err := rows.Columns()
 	if err != nil {
-		return nil, fmt.Errorf("reader %s could not read the result columns: %w", readerID, err)
+		return readerRead{}, fmt.Errorf("reader %s could not read the result columns: %w", readerID, err)
 	}
-	// The query's result must carry every column the declaration maps. A
-	// query whose shape no longer matches the declaration would put a value
-	// in the wrong Attribute, so it is refused rather than read.
+	columnTypes, err := rows.ColumnTypes()
+	if err != nil {
+		rows.Close()
+		return readerRead{}, fmt.Errorf("reader %s could not read the result column types: %w", readerID, err)
+	}
+	// The query's result must carry every column the declaration maps, exactly
+	// once. A query whose shape no longer matches the declaration would put a
+	// value in the wrong Attribute, so it is refused rather than read; a query
+	// that returns a declared column twice is refused for the same reason, because
+	// the read then cannot say which of the two values the declaration means.
 	position := make(map[string]int, len(columns))
+	occurrences := make(map[string]int, len(columns))
 	for i, name := range columns {
 		position[name] = i
+		occurrences[name]++
 	}
 	for _, column := range readerColumns {
-		if _, ok := position[column.Column]; !ok {
-			return nil, fmt.Errorf("reader %s: the query does not return the declared column %q", readerID, column.Column)
+		switch occurrences[column.Column] {
+		case 0:
+			rows.Close()
+			return readerRead{}, fmt.Errorf("reader %s: the query does not return the declared column %q", readerID, column.Column)
+		case 1:
+		default:
+			rows.Close()
+			return readerRead{}, fmt.Errorf("reader %s: the query returns the declared column %q %d times, so the read cannot say which value the declaration means",
+				readerID, column.Column, occurrences[column.Column])
 		}
 	}
 	var out []readerRow
+	seenKeys := make(map[string]struct{})
 	for rows.Next() {
 		cells := make([]any, len(columns))
 		destinations := make([]any, len(columns))
@@ -206,7 +386,8 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 			destinations[i] = &cells[i]
 		}
 		if err := rows.Scan(destinations...); err != nil {
-			return nil, fmt.Errorf("reader %s could not read a row: %w", readerID, err)
+			rows.Close()
+			return readerRead{}, fmt.Errorf("reader %s could not read a row: %w", readerID, err)
 		}
 		row := readerRow{}
 		for _, column := range readerColumns {
@@ -216,16 +397,111 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 				continue
 			}
 			text := formatCell(cell)
+			// The driver pads a char(n) value with blanks the database does not
+			// compare or measure. varchar and text keep theirs: they are data.
+			if columnTypes[position[column.Column]].DatabaseTypeName() == "BPCHAR" {
+				text = strings.TrimRight(text, " ")
+			}
 			row[column.Attribute] = &text
+		}
+		if len(readerKeyAttributes) != 0 {
+			var key strings.Builder
+			for _, attribute := range readerKeyAttributes {
+				value, present := row[attribute]
+				if !present || value == nil {
+					rows.Close()
+					return readerRead{}, fmt.Errorf("reader %s: result row %d has no value for declared detail key attribute %q", readerID, len(out)+1, attribute)
+				}
+				// Length framing keeps distinct composite keys distinct even
+				// when the values contain separators or empty strings.
+				fmt.Fprintf(&key, "%d:%s", len(*value), *value)
+			}
+			identity := key.String()
+			if _, repeated := seenKeys[identity]; repeated {
+				rows.Close()
+				return readerRead{}, fmt.Errorf("reader %s: result row %d repeats a declared detail key", readerID, len(out)+1)
+			}
+			seenKeys[identity] = struct{}{}
 		}
 		out = append(out, row)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("reader %s stopped mid-read: %w", readerID, err)
+		rows.Close()
+		return readerRead{}, fmt.Errorf("reader %s stopped mid-read: %w", readerID, err)
 	}
-	return out, nil
+	// The rows are consumed; release the statement before the catalog query
+	// below runs in the same transaction.
+	rows.Close()
+
+	// The generated statement starts from the word the generator resolved. A
+	// complete qualification is only claimed when this transaction also
+	// verifies the physical table; when it does not, the read is partial (a
+	// part was read), never "complete". An unestablished qualification stays
+	// unestablished: nothing said how the rows are stored.
+	reading := readerRead{Rows: out, Coverage: "partial", Why: readerCoverageReason}
+	if readerCoverageStatus == "unestablished" {
+		reading.Coverage = "unestablished"
+	}
+	if readerCoverageComplete {
+		if ok, why := readerPhysicalReadQualifies(ctx, tx); ok {
+			reading.Coverage = "complete"
+			reading.Why = readerCoverageBasis
+		} else {
+			reading.Coverage = "partial"
+			reading.Why = why
+		}
+	}
+	if reading.Why != "" {
+		reading.Why += "; this page does not claim the list is complete, that the rows are current, or that anyone accepted the answers"
+	}
+	return reading, nil
 }
 
+// readerPhysicalReadQualifies re-checks, in the same read-only transaction as
+// the rows, that the declared table is a plain table without inherited rows or
+// row-level security and holds the declared columns. It repeats the conditions
+// the product CLI verifies; any uncertainty keeps the read partial.
+func readerPhysicalReadQualifies(ctx context.Context, tx *sql.Tx) (bool, string) {
+	var kind string
+	var rlsEnabled, rlsForced, hasChildren bool
+	err := tx.QueryRowContext(ctx, "SELECT c.relkind::text, c.relrowsecurity, c.relforcerowsecurity, c.relhassubclass FROM pg_catalog.pg_class AS c JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = $2", readerPhysicalSchema, readerPhysicalTable).
+		Scan(&kind, &rlsEnabled, &rlsForced, &hasChildren)
+	if err != nil {
+		return false, "the physical PostgreSQL table could not be verified"
+	}
+	if kind != "r" || hasChildren {
+		return false, "the physical PostgreSQL source is not a plain table without inherited rows"
+	}
+	if rlsEnabled || rlsForced {
+		return false, "the PostgreSQL table enables row-level security and may hide relation rows"
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT a.attname::text FROM pg_catalog.pg_attribute AS a JOIN pg_catalog.pg_class AS c ON c.oid = a.attrelid JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum", readerPhysicalSchema, readerPhysicalTable)
+	if err != nil {
+		return false, "the physical PostgreSQL table columns could not be verified"
+	}
+	defer rows.Close()
+	present := map[string]bool{}
+	for rows.Next() {
+		var column string
+		if err := rows.Scan(&column); err != nil {
+			return false, "the physical PostgreSQL table columns could not be verified"
+		}
+		present[column] = true
+	}
+	if err := rows.Err(); err != nil {
+		return false, "the physical PostgreSQL table columns could not be verified"
+	}
+	var missing []string
+	for _, column := range readerPhysicalColumns {
+		if !present[column] {
+			missing = append(missing, column)
+		}
+	}
+	if len(missing) != 0 {
+		return false, "the PostgreSQL table does not hold the declared column(s) " + strings.Join(missing, ", ")
+	}
+	return true, ""
+}
 // formatCell renders one SQL value as the text a Rule's reader parses. The
 // generated Rules already decide what a value of their type can carry, so
 // this only turns the driver's value into text; it does not round, normalise
@@ -254,6 +530,11 @@ func recordOf(row readerRow) record {
 	return out
 }
 `)
+	if reader.Guard != nil {
+		if err := addGuardedHeaderRead(&b, *reader.Guard); err != nil {
+			return nil, err
+		}
+	}
 	return formatSource(&b)
 }
 
@@ -285,13 +566,104 @@ func formatSource(b *bytes.Buffer) ([]byte, error) {
 	return formatted, nil
 }
 
+// renameGeneratedIdentifiers renames only Go identifier tokens. The SQL is a
+// string literal and is left byte-for-byte unchanged. A second reader can
+// therefore reuse the same generator with its own namespace instead of a
+// second copy of the reader rules.
+func renameGeneratedIdentifiers(source []byte, names map[string]string) ([]byte, error) {
+	fset := token.NewFileSet()
+	file := fset.AddFile("generated.go", fset.Base(), len(source))
+	var scan scanner.Scanner
+	scan.Init(file, source, nil, scanner.ScanComments)
+	type edit struct {
+		start, end int
+		text       string
+	}
+	var edits []edit
+	for {
+		pos, tok, lit := scan.Scan()
+		if tok == token.EOF {
+			break
+		}
+		if tok != token.IDENT {
+			continue
+		}
+		replacement, ok := names[lit]
+		if !ok {
+			continue
+		}
+		offset := file.Offset(pos)
+		edits = append(edits, edit{start: offset, end: offset + len(lit), text: replacement})
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start > edits[j].start })
+	out := append([]byte(nil), source...)
+	for _, edit := range edits {
+		out = append(out[:edit.start], append([]byte(edit.text), out[edit.end:]...)...)
+	}
+	formatted, err := format.Source(out)
+	if err != nil {
+		return nil, fmt.Errorf("renamed generated Go is invalid: %w\n%s", err, out)
+	}
+	return formatted, nil
+}
+
+// readerIdentifierNames are the top-level names a generated reader file
+// declares. A second reader gets every one of them under its own prefix.
+var readerIdentifierNames = []string{
+	"readerQuery", "readerDSNEnv", "readerID", "readerDatabase", "readerInputs", "readerArguments",
+	"readerInputInitial", "readerInputInitials", "readerInitialValues", "loadReaderInitialValues",
+	"readerColumns", "readerKeyAttributes", "readerRules", "readerCoverageStatus",
+	"readerCoverageComplete", "readerCoverageBasis", "readerCoverageReason",
+	"readerPhysicalSchema", "readerPhysicalTable", "readerPhysicalColumns",
+	"readerColumn", "readerRow", "readerRead", "openReader", "readerDatabaseName",
+	"readRows", "readerPhysicalReadQualifies", "formatCell", "recordOf",
+	"readGuardedHeader", "guardedArguments",
+}
+
+// screenIdentifierNames are the top-level names the generated screen and
+// identity files declare. A second screen gets every one of them under its own
+// prefix.
+var screenIdentifierNames = []string{
+	"screenData", "screenInput", "screenValue", "screenRowReason", "screenRelation",
+	"screenRow", "screenAnswer", "screenAttributes", "screenProjectionAttributes", "screenRules",
+	"screenRelationRules", "screenKeyAttributes", "screenTemplateSource",
+	"screenOperationField", "screenOperationSpec", "screenOperationControl", "screenOperationForm",
+	"screenOperations", "screenOperationFormsFor", "screenGuardedOperations", "screenGuardedFormsFor", "screenRecoveryFor", "screenRecoveryWriterFor",
+	"screenGuardedKey", "screenGuardedAttributes",
+	"screenTemplate", "screenPage", "identityValue", "identityRow",
+	"identityResult", "identityHandler",
+}
+
+// detailIdentifierMap renames the reader, screen and identity declarations into
+// the detail namespace. Only Go identifiers are renamed; SQL and template text
+// stay unchanged.
+func detailIdentifierMap() map[string]string {
+	names := map[string]string{}
+	for _, list := range [][]string{readerIdentifierNames, screenIdentifierNames} {
+		for _, name := range list {
+			names[name] = "detail" + strings.ToUpper(name[:1]) + name[1:]
+		}
+	}
+	return names
+}
+
+// detailReaderSource emits the second reader file with a detail prefix so its
+// declarations neither collide with nor reuse the primary reader's symbols.
+func detailReaderSource(reader Reader, rules []Rule) ([]byte, error) {
+	source, err := readerSource(reader, rules)
+	if err != nil {
+		return nil, err
+	}
+	return renameGeneratedIdentifiers(source, detailIdentifierMap())
+}
+
 // bindDeclaredSQL rewrites the Workspace's SQL into PostgreSQL's positional
 // placeholders, using the product's own binder.
 //
 // The binder refuses SQL that uses a parameter it was not given, so a
 // declaration whose inputs do not cover its placeholders is reported here
 // rather than at run time in the generated application.
-func bindDeclaredSQL(reader Reader) (string, error) {
+func bindDeclaredSQL(reader Reader) (postgres.BoundQuery, error) {
 	parameters := map[string]any{}
 	for _, input := range reader.Inputs {
 		// A placeholder value stands in for every input: the binder only
@@ -301,7 +673,7 @@ func bindDeclaredSQL(reader Reader) (string, error) {
 	}
 	bound, err := postgres.BindNamedParameters(reader.Source, parameters)
 	if err != nil {
-		return "", fmt.Errorf("reader %s declares SQL the product cannot bind: %w", reader.ID, err)
+		return postgres.BoundQuery{}, fmt.Errorf("reader %s declares SQL the product cannot bind: %w", reader.ID, err)
 	}
-	return bound.SQL, nil
+	return bound, nil
 }

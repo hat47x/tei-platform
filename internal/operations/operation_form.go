@@ -43,6 +43,15 @@ type OperationForm struct {
 	// UpdateScope is carried unchanged from the contract so a screen cannot
 	// present an editable form for an update whose scope was never derived.
 	UpdateScope *UpdateScope `json:"updateScope,omitempty"`
+	// FixedInputs are carried from the contract. They are values the server
+	// binds from a transition declaration, not caller choices; the matching
+	// fields below are read-only and carry FixedValue.
+	FixedInputs []FixedInput `json:"fixedInputs,omitempty"`
+	// ReadPreconditions names the displayed-read inputs the API also reserves:
+	// expectedVersion and expected. They are values the caller read before the
+	// update, not new writable choices; readPreconditionsFor names which fields
+	// the expected object carries and whether the API requires it.
+	ReadPreconditions []ReadPrecondition `json:"readPreconditions,omitempty"`
 	// DetailSet is carried unchanged from the contract so a screen cannot present
 	// a multi-level save as detail-guarded when the contract states no guard.
 	DetailSet *DetailSetContract `json:"detailSet,omitempty"`
@@ -62,10 +71,21 @@ type FormField struct {
 	Label     string           `json:"label"`
 	Type      core.CanonicalID `json:"type,omitempty"`
 	Control   string           `json:"control"`
-	Required  bool             `json:"required"`
-	ReadOnly  bool             `json:"readOnly,omitempty"`
-	Key       bool             `json:"key,omitempty"`
-	Values    []string         `json:"values,omitempty"`
+	// Required on a create says the value cannot be empty. It comes from the
+	// attribute or business-key source of the attribute contract, not from the
+	// operation input: the request schema requires every create input to be
+	// sent, but an input the operation alone names may be sent empty (an empty
+	// date or number of a create is stored as NULL; an empty text stays empty).
+	// The API's required array states presence; this flag states the value.
+	Required bool `json:"required"`
+	ReadOnly bool `json:"readOnly,omitempty"`
+	// FixedValue is the server-bound value of a transition input. When set,
+	// ReadOnly is true and the caller cannot choose the value.
+	FixedValue string   `json:"fixedValue,omitempty"`
+	Key        bool     `json:"key,omitempty"`
+	Values     []string `json:"values,omitempty"`
+	// Typing is the TypingPattern of a create's input.
+	Typing string `json:"typing,omitempty"`
 	// Role carries the contract's role when it is not a plain attribute. A
 	// detail-set field is a set of rows, so a screen must not render it as a
 	// scalar control.
@@ -99,13 +119,13 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 	if err != nil {
 		return OperationForm{}, err
 	}
-	return formForContract(world, contract), nil
+	return formForContract(world, applicationID, contract), nil
 }
 
 // formForContract is the body BuildOperationForm runs once the contract is
 // derived. It is shared with the dialogue channel so both projections read the
 // same contract value instead of deriving the surface twice.
-func formForContract(world ir.World, contract OperationContract) OperationForm {
+func formForContract(world ir.World, applicationID core.CanonicalID, contract OperationContract) OperationForm {
 	labels, values, types := attributeLabelsAndValues(world)
 	// The declared type of each field resolves to the primitive it denotes, so
 	// an alias gets the same control as the primitive it names. This is the
@@ -132,6 +152,8 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 		BusinessKey:          keyNames,
 		Binding:              contract.Binding,
 		UpdateScope:          contract.UpdateScope,
+		FixedInputs:          append([]FixedInput(nil), contract.FixedInputs...),
+		ReadPreconditions:    readPreconditionsFor(world, applicationID, contract),
 		DetailSet:            contract.DetailSet,
 		RelatedUpdateEffects: relatedEffects,
 		AuthorityLimits: []string{
@@ -144,6 +166,10 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 	keyed := map[core.CanonicalID]bool{}
 	for _, field := range contract.BusinessKey {
 		keyed[field.Attribute] = true
+	}
+	fixedByAttribute := map[core.CanonicalID]FixedInput{}
+	for _, fixed := range contract.FixedInputs {
+		fixedByAttribute[fixed.Attribute] = fixed
 	}
 	emit := func(field FormField) {
 		for _, existing := range out.Fields {
@@ -159,20 +185,32 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 			continue
 		}
 		facet, hasFacet := facets[input.Attribute]
+		required := input.Required
+		if contract.Kind == "create" && hasFacet {
+			required = requiredValueSources(facet.Required.Sources)
+		}
 		field := FormField{
 			Attribute: input.Attribute,
 			Name:      name,
 			Label:     labels[input.Attribute],
 			Type:      input.Type,
 			Control:   controlFor(input.Type, declared),
-			Required:  input.Required,
+			Required:  required,
 			Key:       keyed[input.Attribute],
 			Values:    values[input.Type],
+		}
+		if contract.Kind == "create" {
+			primitive, _ := primitiveOf(input.Type, declared)
+			field.Typing = TypingPattern(primitive, InputColumn(world, input.Attribute, input.Storage, input.Column))
 		}
 		if hasFacet {
 			carried := facet
 			field.AttributeContract = &carried
 			field.ReadOnly = readOnlyForFacet(facet, contract.Kind)
+		}
+		if fixed, ok := fixedByAttribute[input.Attribute]; ok {
+			field.ReadOnly = true
+			field.FixedValue = fixed.Value
 		}
 		// A detail set is a set of rows, not a scalar. Its control says so, and
 		// its label falls back to the reader-facing name of the relation so the
@@ -222,6 +260,13 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 				field.AttributeContract = &carried
 				field.ReadOnly = readOnlyForFacet(facet, contract.Kind)
 			}
+			// A transition state is written by the server, not chosen by the
+			// caller. It stays visible with the declared target value, but the
+			// screen must not offer it as an editable input.
+			if fixed, ok := fixedByAttribute[attributeID]; ok {
+				field.ReadOnly = true
+				field.FixedValue = fixed.Value
+			}
 			emit(field)
 		}
 	}
@@ -239,6 +284,15 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 			Kind:    rule.Kind,
 			Message: fmt.Sprintf("%s [%s]", rule.ID, rule.Kind),
 		})
+	}
+	if routeRunsOnHost(world, applicationID, contract) {
+		for _, gap := range rowInputGaps(world, contract) {
+			out.Messages = append(out.Messages, FormMessage{
+				Rule:    core.CanonicalID(contract.Binding),
+				Kind:    gap.Reason,
+				Message: gap.Subject + ": " + gap.Detail,
+			})
+		}
 	}
 	sort.Slice(out.Fields, func(i, j int) bool { return out.Fields[i].Name < out.Fields[j].Name })
 	sort.Slice(out.Actions, func(i, j int) bool { return out.Actions[i].Outcome < out.Actions[j].Outcome })
@@ -304,7 +358,12 @@ func controlFor(typeRef core.CanonicalID, declared map[core.CanonicalID]semantic
 	case "std.date":
 		return "date"
 	case "std.datetime":
-		return "datetime-local"
+		// A moment is an instant WITH a zone. `datetime-local` cannot state a
+		// zone, so the field would send a zone-less wall clock that the canonical
+		// moment refuses (the zone would have to be guessed). The text control
+		// takes the RFC3339 text with its offset, and a text without an offset is
+		// refused by name instead of being read in the server's zone.
+		return "text"
 	case "std.time":
 		return "time"
 	case "std.integer", "std.decimal", "std.money":
@@ -314,28 +373,30 @@ func controlFor(typeRef core.CanonicalID, declared map[core.CanonicalID]semantic
 	}
 }
 
-// attributeLabelsAndValues reads the display labels and the declared value
-// vocabulary once per World.
+// attributeLabelsAndValues reads the display labels and the value vocabulary each
+// declared type allows. The vocabulary is read through semantic.EffectiveTypeValues,
+// so an alias without its own values shows the vocabulary it inherits instead of
+// looking like a type with no allowed values.
 func attributeLabelsAndValues(world ir.World) (map[core.CanonicalID]string, map[core.CanonicalID][]string, map[core.CanonicalID]core.CanonicalID) {
 	labels := map[core.CanonicalID]string{}
 	values := map[core.CanonicalID][]string{}
-	types := map[core.CanonicalID]core.CanonicalID{}
+	attributeTypes := map[core.CanonicalID]core.CanonicalID{}
 	for _, namespace := range world.Semantics {
 		for _, data := range namespace.Data {
 			labels[data.ID] = labelForData(data)
 			for _, attribute := range data.Attributes {
 				labels[attribute.ID] = labelOf(attribute)
-				types[attribute.ID] = attribute.TypeRef
+				attributeTypes[attribute.ID] = attribute.TypeRef
 			}
-		}
-		for _, typeDef := range namespace.Types {
-			if len(typeDef.Values) == 0 {
-				continue
-			}
-			values[typeDef.ID] = append([]string(nil), typeDef.Values...)
 		}
 	}
-	return labels, values, types
+	types := semantic.TypeIndex(world.Semantics)
+	for id := range types {
+		if declared, ok := semantic.EffectiveTypeValues(types, id); ok {
+			values[id] = declared
+		}
+	}
+	return labels, values, attributeTypes
 }
 
 // attributeType is the declared type of one attribute, or empty when the

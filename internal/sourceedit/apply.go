@@ -1,6 +1,7 @@
 package sourceedit
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,6 +43,10 @@ const (
 	// already changed are put back before this reason is returned; the detail
 	// says whether the undo succeeded, and names the files it could not undo.
 	ApplyReasonWriteFailed = "write_failed"
+	// ApplyReasonNoReplacement means an occurrence carries no replacement text.
+	// The apply writes what the plan says and never a guess, so a plan that does
+	// not say what goes there is refused.
+	ApplyReasonNoReplacement = "no_replacement"
 )
 
 // artifactOnDisk resolves one Workspace-relative Source path under the root
@@ -101,6 +106,15 @@ func ApplyRename(plan RenamePlan, root string) error {
 		}
 	}
 
+	for _, occurrence := range plan.Occurrences {
+		if occurrence.Replacement == "" || occurrence.Replacement == occurrence.Text {
+			return &ApplyError{
+				Reason: ApplyReasonNoReplacement,
+				Detail: fmt.Sprintf("%s: the occurrence of %q at [%d,%d) has no new spelling", occurrence.ArtifactPath, occurrence.Text, occurrence.Start, occurrence.End),
+			}
+		}
+	}
+
 	// Group the occurrences by artifact, so each file is read once.
 	byArtifact := map[string][]RenameOccurrence{}
 	for _, occurrence := range plan.Occurrences {
@@ -156,7 +170,7 @@ func ApplyRename(plan RenamePlan, root string) error {
 					Detail: fmt.Sprintf("%s: bytes at [%d,%d) are %q, the plan recorded %q", artifact, occurrence.Start, occurrence.End, string(data[occurrence.Start:occurrence.End]), occurrence.Text),
 				}
 			}
-			data = append(data[:occurrence.Start], append([]byte(plan.To), data[occurrence.End:]...)...)
+			data = append(data[:occurrence.Start], append([]byte(occurrence.Replacement), data[occurrence.End:]...)...)
 		}
 		rewrites[artifact] = data
 	}
@@ -176,7 +190,9 @@ func ApplyRename(plan RenamePlan, root string) error {
 			return &ApplyError{Reason: ApplyReasonWriteFailed, Detail: detail}
 		}
 		if err := os.WriteFile(path, rewrites[artifact], 0o644); err != nil {
-			detail := restoreWritten(root, written, originals, fmt.Sprintf("write %s: %v", artifact, err))
+			// This write may have cut the file short before it failed, so the
+			// file itself is part of the undo.
+			detail := restoreWritten(root, append(written, artifact), originals, fmt.Sprintf("write %s: %v", artifact, err))
 			return &ApplyError{Reason: ApplyReasonWriteFailed, Detail: detail}
 		}
 		written = append(written, artifact)
@@ -196,6 +212,11 @@ func restoreWritten(root string, written []string, originals map[string][]byte, 
 			stuck = append(stuck, artifact)
 			continue
 		}
+		// A write that never opened its file left it alone; there is nothing
+		// to undo, and writing again would fail for the same reason.
+		if current, err := os.ReadFile(path); err == nil && bytes.Equal(current, originals[artifact]) {
+			continue
+		}
 		if err := os.WriteFile(path, originals[artifact], 0o644); err != nil {
 			stuck = append(stuck, artifact)
 			continue
@@ -204,7 +225,7 @@ func restoreWritten(root string, written []string, originals map[string][]byte, 
 	if len(stuck) == 0 {
 		return fmt.Sprintf("%s; the writes before the failure were undone, every file is as it was", cause)
 	}
-	return fmt.Sprintf("%s; the undo failed for %s, which still hold the new spelling and must be looked at",
+	return fmt.Sprintf("%s; the undo failed for %s, which may hold the new spelling or be cut short and must be looked at",
 		cause, strings.Join(stuck, ", "))
 }
 

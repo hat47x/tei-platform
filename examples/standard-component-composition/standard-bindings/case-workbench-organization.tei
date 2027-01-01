@@ -1,0 +1,9 @@
+bind standard-component tei.std.organization v1.0.0 {
+    application case_workbench
+    item person.personId -> org.person.person_id
+    item person.name -> org.person.name
+    item assignment.personId -> org.assignment.person_id
+    item assignment.roleCode -> org.assignment.role_code
+    item assignment.validFrom -> org.assignment.valid_from
+    item principal.subjectId of tei.std.login/subject.subjectId
+}

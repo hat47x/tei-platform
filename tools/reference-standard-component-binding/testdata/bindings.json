@@ -1,0 +1,69 @@
+[
+  {
+    "application": "case_workbench",
+    "component": "tei.std.login",
+    "version": "1.0.0",
+    "items": [
+      {"group": "principal", "item": "principalId", "attribute": "auth.principal.principal_id"},
+      {"group": "principal", "item": "displayName", "attribute": "auth.principal.display_name"},
+      {"group": "credential", "item": "principalId", "attribute": "auth.credential.principal_id"},
+      {"group": "credential", "item": "secret", "attribute": "auth.credential.secret"},
+      {"group": "session", "item": "sessionId", "attribute": "auth.session.session_id"},
+      {"group": "session", "item": "principalId", "attribute": "auth.session.principal_id"},
+      {"group": "session", "item": "startedAt", "attribute": "auth.session.started_at"}
+    ],
+    "context": [
+      {"name": "database-alias", "value": "main"},
+      {"name": "clock", "value": "clock.utc"}
+    ]
+  },
+  {
+    "application": "case_workbench",
+    "component": "tei.std.organization",
+    "version": "1.0.0",
+    "items": [
+      {"group": "person", "item": "personId", "attribute": "org.person.person_id"},
+      {"group": "person", "item": "name", "attribute": "org.person.name"},
+      {"group": "assignment", "item": "personId", "attribute": "org.assignment.person_id"},
+      {"group": "assignment", "item": "roleCode", "attribute": "org.assignment.role_code"},
+      {"group": "assignment", "item": "validFrom", "attribute": "org.assignment.valid_from"},
+      {"group": "assignment", "item": "validTo", "attribute": "org.assignment.valid_to"}
+    ],
+    "context": []
+  },
+  {
+    "application": "case_workbench",
+    "component": "tei.std.workflow",
+    "version": "1.0.0",
+    "items": [
+      {"group": "case", "item": "caseId", "attribute": "workflow.case.case_id"},
+      {"group": "case", "item": "state", "attribute": "workflow.case.state"},
+      {"group": "case", "item": "assignee", "attribute": "workflow.case.assignee"},
+      {"group": "transition", "item": "caseId", "attribute": "workflow.transition.case_id"},
+      {"group": "transition", "item": "action", "attribute": "workflow.transition.action"},
+      {"group": "transition", "item": "occurredAt", "attribute": "workflow.transition.occurred_at"}
+    ],
+    "context": [
+      {"name": "principal", "value": "session.principal"}
+    ]
+  },
+  {
+    "application": "case_workbench",
+    "component": "tei.std.job",
+    "version": "1.0.0",
+    "items": [
+      {"group": "job", "item": "jobId", "attribute": "job.job.job_id"},
+      {"group": "job", "item": "kind", "attribute": "job.job.kind"},
+      {"group": "job", "item": "payload", "attribute": "job.job.payload"},
+      {"group": "schedule", "item": "jobId", "attribute": "job.schedule.job_id"},
+      {"group": "schedule", "item": "dueAt", "attribute": "job.schedule.due_at"},
+      {"group": "outcome", "item": "jobId", "attribute": "job.outcome.job_id"},
+      {"group": "outcome", "item": "state", "attribute": "job.outcome.state"},
+      {"group": "outcome", "item": "finishedAt", "attribute": "job.outcome.finished_at"}
+    ],
+    "context": [
+      {"name": "database-alias", "value": "scheduler"},
+      {"name": "clock", "value": "clock.utc"}
+    ]
+  }
+]

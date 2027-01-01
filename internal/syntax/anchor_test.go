@@ -97,6 +97,24 @@ func TestContractQueryDeclarationAnchorSkipsPrecedingQueriesAndLegacyNameOnlyQue
 	assertAnchorText(t, src, second, "find_by_customer")
 }
 
+// The anchor reader must accept every signature the parser accepts, or the
+// Workspace loads and the generation that indexes its sources fails.
+func TestContractQueryDeclarationAnchorSkipsAnOptionalInput(t *testing.T) {
+	src := `contract sales_core.order v4.1 {
+    query find_open {
+        input from type std.date
+        input to type std.date optional
+        result sales.order many
+    }
+    query find_by_id
+}`
+	for _, name := range []string{"find_open", "find_by_id"} {
+		if _, err := syntax.ContractQueryDeclarationAnchor(src, name); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestContractQueryDeclarationAnchorRejectsUnknownQueryName(t *testing.T) {
 	src := `contract master_data.customer v2.4 {
     query find_by_id {

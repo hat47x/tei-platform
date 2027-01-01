@@ -254,3 +254,151 @@ func TestANumberImplementationCannotImplementADayOperator(t *testing.T) {
 		t.Fatal("a number implementation was accepted for a day operator")
 	}
 }
+
+// The selected strict comparison must not answer from a date that was absent
+// or not read. The boundary day is not an artificial open cutoff.
+func TestSelectedStrictDayComparisonPreservesReadingStates(t *testing.T) {
+	contract := notBeforeContract()
+	contract.ID, contract.Symbol = "sales.before", "before"
+	contract.Inputs[1].Name = "cutoff"
+	rule := notBeforeRule()
+	rule.Operator = contract.ID
+	rule.Inputs[0].Name = "cutoff"
+	for _, tc := range []struct {
+		name, value, cutoff string
+		want                validationeval.Result
+		reason              validationeval.UndecidedReason
+		about               core.CanonicalID
+	}{
+		{"before", "2026-03-31", "2026-04-01", validationeval.ResultSatisfied, "", ""},
+		{"equal", "2026-04-01", "2026-04-01", validationeval.ResultNotSatisfied, "", ""},
+		{"after", "2026-04-02", "2026-04-01", validationeval.ResultNotSatisfied, "", ""},
+		{"last calendar day", "9999-12-31", "9999-12-31", validationeval.ResultNotSatisfied, "", ""},
+		{"null subject", none, early, "", validationeval.UndecidedValueNull, rule.Attribute},
+		{"unread subject", unread, early, "", validationeval.UndecidedValueNotFetched, rule.Attribute},
+		{"null cutoff", early, none, "", validationeval.UndecidedValueNull, "sales.order_line.deadline_at"},
+		{"unread cutoff", early, unread, "", validationeval.UndecidedValueNotFetched, "sales.order_line.deadline_at"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			implementations, err := validationeval.ResolveImplementations(
+				[]validationeval.ImplementationSelection{{Operator: contract.ID, Implementation: "tei.day.before"}},
+				validationeval.BuiltinImplementations(),
+				func(validationeval.ImplementationCall) { calls++ },
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := &dayOperatorSource{
+				readings: map[string]validationeval.DateReading{
+					"sales.order_line.shipped_at":  dateReading(tc.value),
+					"sales.order_line.deadline_at": dateReading(tc.cutoff),
+				},
+				attempts: map[string]string{
+					"sales.order_line.shipped_at":  "read-1",
+					"sales.order_line.deadline_at": "read-1",
+				},
+			}
+			got, err := validationeval.Decide(rule, source, validationeval.Operators{
+				Declared:        []semantic.Operator{contract},
+				Implementations: implementations,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Result != tc.want {
+				t.Fatalf("result=%q, want %q", got.Result, tc.want)
+			}
+			if tc.reason == "" {
+				if got.Undecided != nil || calls != 1 {
+					t.Fatalf("decision=%+v calls=%d, want one comparison", got, calls)
+				}
+				return
+			}
+			if got.Undecided == nil || got.Undecided.Reason != tc.reason || got.Undecided.Attribute != tc.about || calls != 0 {
+				t.Fatalf("decision=%+v calls=%d, want %s at %s without comparison", got, calls, tc.reason, tc.about)
+			}
+		})
+	}
+}
+
+func TestConditionalStrictDayComparison(t *testing.T) {
+	contract := notBeforeContract()
+	contract.ID, contract.Symbol = "sales.before", "before"
+	contract.Inputs[1].Name = "cutoff"
+	rule := notBeforeRule()
+	rule.Operator = contract.ID
+	rule.Inputs[0].Name = "cutoff"
+	rule.Inputs[0].IfPresent = true
+	states := []string{"0001-01-01", "2026-11-01", "9999-12-31", none, unread}
+	for _, value := range states {
+		for _, cutoff := range states {
+			t.Run(value+"/"+cutoff, func(t *testing.T) {
+				calls := 0
+				impls, err := validationeval.ResolveImplementations(
+					[]validationeval.ImplementationSelection{{Operator: contract.ID, Implementation: "tei.day.before"}},
+					validationeval.BuiltinImplementations(), func(validationeval.ImplementationCall) { calls++ },
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+				source := &dateSource{dates: map[core.CanonicalID]validationeval.DateReading{
+					rule.Attribute:                 dateReading(value),
+					"sales.order_line.deadline_at": dateReading(cutoff),
+				}}
+				got, err := validationeval.Decide(rule, source, validationeval.Operators{
+					Declared: []semantic.Operator{contract}, Implementations: impls,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var want validationeval.Result
+				var reason validationeval.UndecidedReason
+				var about core.CanonicalID
+				wantCalls := 0
+				switch {
+				case cutoff == none:
+					want = validationeval.ResultSatisfied
+				case value == unread:
+					reason, about = validationeval.UndecidedValueNotFetched, rule.Attribute
+				case cutoff == unread:
+					reason, about = validationeval.UndecidedValueNotFetched, "sales.order_line.deadline_at"
+				case value == none:
+					reason, about = validationeval.UndecidedValueNull, rule.Attribute
+				default:
+					wantCalls = 1
+					want = validationeval.ResultNotSatisfied
+					if value < cutoff {
+						want = validationeval.ResultSatisfied
+					}
+				}
+				if got.Result != want || calls != wantCalls || len(source.calls) != 2 {
+					t.Fatalf("decision=%+v calls=%d reads=%v, want %q calls=%d and two reads", got, calls, source.calls, want, wantCalls)
+				}
+				if reason == "" {
+					if got.Undecided != nil {
+						t.Fatalf("unexpected undecided: %+v", got.Undecided)
+					}
+				} else if got.Undecided == nil || got.Undecided.Reason != reason || got.Undecided.Attribute != about {
+					t.Fatalf("undecided=%+v, want %s at %s", got.Undecided, reason, about)
+				}
+			})
+		}
+	}
+	// An unread subject must not hide a failure reading the conditional cutoff.
+	source := &dateSource{dates: map[core.CanonicalID]validationeval.DateReading{
+		rule.Attribute: dateReading(unread),
+	}}
+	impls, err := validationeval.ResolveImplementations(
+		[]validationeval.ImplementationSelection{{Operator: contract.ID, Implementation: "tei.day.before"}},
+		validationeval.BuiltinImplementations(), nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := validationeval.Decide(rule, source, validationeval.Operators{
+		Declared: []semantic.Operator{contract}, Implementations: impls,
+	}); err == nil {
+		t.Fatal("conditional binding hid a cutoff read failure")
+	}
+}

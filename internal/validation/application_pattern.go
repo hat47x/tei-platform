@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"slices"
 	"strings"
 
 	"sort"
@@ -28,6 +29,7 @@ type applicationPatternRelationRef struct {
 	Source      core.CanonicalID
 	Target      core.CanonicalID
 	Cardinality semantic.Cardinality
+	Keys        []semantic.RelationKey
 }
 
 type applicationPatternRef struct {
@@ -81,6 +83,7 @@ func validateApplicationPatterns(w ir.World) []Diagnostic {
 					Source:      data.ID,
 					Target:      relation.Target,
 					Cardinality: relation.Cardinality,
+					Keys:        relation.Keys,
 				}
 			}
 		}
@@ -357,17 +360,59 @@ func validateApplicationPatterns(w ir.World) []Diagnostic {
 	return out
 }
 
+// routeTemplateSentinel stands where a `{name}` segment sits during route
+// comparison. A literal segment cannot contain it, so a template and a literal
+// stay different routes while two templates of the same shape compare equal.
+const routeTemplateSentinel = "\x00param"
+
+// routeComparisonShape is the route as a router would match it, with every
+// `{name}` replaced by one sentinel.
+//
+// The parameter NAME is not part of the address: `/orders/{id}/accept` and
+// `/orders/{order_id}/accept` are reached by the same request. Comparing the
+// declared text made them two routes, so two commands could claim one address
+// and both would be published (design §U13 named the normalisation as a
+// remaining task; this closes it).
+//
+// A literal and a template remain distinct: `/orders/latest` and
+// `/orders/{id}` are different addresses, and the sentinel keeps them apart.
+// The sentinel is also kept out of the published document: the declared route
+// travels to `paths` verbatim, because a document that rewrote an author's
+// path would break path invariance.
+func routeComparisonShape(route string) string {
+	var b strings.Builder
+	for i := 0; i < len(route); i++ {
+		if route[i] != '{' {
+			b.WriteByte(route[i])
+			continue
+		}
+		end := strings.IndexByte(route[i+1:], '}')
+		if end < 0 {
+			// A `{` the author did not close is a literal character: refusing to
+			// guess what a half-written template means keeps the comparison
+			// from merging two routes over a typo.
+			b.WriteByte(route[i])
+			continue
+		}
+		b.WriteString(routeTemplateSentinel)
+		i += end + 1
+	}
+	return b.String()
+}
+
 // duplicateBindingRoutes reports a route+method pair that two interaction
 // commands in the same application bind. Two commands claiming the same caller
 // address would both look published, and a reader could not tell which one the
-// route reaches.
+// route reaches. The comparison is by route shape, so parameter names do not
+// disguise one address as two.
 func duplicateBindingRoutes(w ir.World) []Diagnostic {
 	type routeKey struct {
 		application core.CanonicalID
-		route       string
+		shape       string
 		method      string
 	}
 	owner := map[routeKey]core.CanonicalID{}
+	declared := map[routeKey]string{}
 	var out []Diagnostic
 	for _, app := range w.Applications {
 		for _, pattern := range app.Patterns {
@@ -376,20 +421,28 @@ func duplicateBindingRoutes(w ir.World) []Diagnostic {
 			}
 			for _, command := range pattern.Interaction.Commands {
 				for _, binding := range command.Bindings {
-					key := routeKey{application: app.ID, route: binding.Route, method: binding.Method}
-					if first, exists := owner[key]; exists && first != pattern.ID {
+					shape := routeComparisonShape(binding.Route)
+					key := routeKey{application: app.ID, shape: shape, method: binding.Method}
+					first, exists := owner[key]
+					if exists && first != pattern.ID {
+						// The message names both declared spellings, so an author
+						// sees why two differently written routes collide.
 						out = append(out, errFor(
 							subject.Subject{Kind: "application-pattern", ID: string(pattern.ID)},
 							"APPLICATION_PATTERN_INTERACTION_BINDING_ROUTE_DUPLICATE",
-							"pattern %s binds %s %s that pattern %s in application %s already binds",
+							"pattern %s binds %s %s that pattern %s in application %s already binds as %s; the parameter names differ, but a router reaches one address",
 							pattern.ID,
 							binding.Method,
 							binding.Route,
 							first,
 							app.ID,
+							declared[key],
 						))
-					} else if !exists {
+						continue
+					}
+					if !exists {
 						owner[key] = pattern.ID
+						declared[key] = binding.Route
 					}
 				}
 			}
@@ -697,6 +750,18 @@ func validateRecordPatternInteraction(
 
 	dataAttributes := semanticDataAttributes[pattern.Data]
 	seen := map[core.CanonicalID]struct{}{}
+	outputItems := map[core.CanonicalID]bool{}
+	// どのlookupのキーも相手の行を選ぶ値で、別のlookupの出力先にもできない。
+	selects := map[core.CanonicalID]bool{}
+	for _, item := range pattern.Interaction.Items {
+		if item.Lookup == nil {
+			continue
+		}
+		selects[item.Attribute] = true
+		for _, key := range semanticRelations[patterns[item.Lookup.Pattern].Pattern.Relation].Keys {
+			selects[key.SourceAttribute] = true
+		}
+	}
 	for _, item := range pattern.Interaction.Items {
 		if _, exists := seen[item.Attribute]; exists {
 			out = append(out, errFor(
@@ -806,6 +871,25 @@ func validateRecordPatternInteraction(
 				targetType,
 			))
 		}
+		// 型が同じだけでは選択キーにならない。Relationが明示したkey対応
+		// （source→target）があるなら、lookupはその対応の一つでなければならない。
+		// 対応は主キーに限らず、Relationが宣言した別のキー（代替キー）も通す。
+		// keylessなRelationはkey対応を宣言していないので、ここでは制限しない
+		// （既存のkeyless lookupを壊さず、何を選択キーとするかは未決のまま残す）。
+		if len(relation.Keys) > 0 && !relationDeclaresKeyPair(relation.Keys, item.Attribute, item.Lookup.TargetAttribute) {
+			out = append(out, errFor(
+				patternSubject,
+				"APPLICATION_PATTERN_INTERACTION_LOOKUP_NOT_RELATION_KEY",
+				"record pattern %s interaction item %s looks up %s, but relation %s declares no key mapping %s to %s; a same-typed attribute is not a selection key",
+				pattern.ID,
+				item.Attribute,
+				item.Lookup.TargetAttribute,
+				ref.Pattern.Relation,
+				item.Attribute,
+				item.Lookup.TargetAttribute,
+			))
+		}
+		out = append(out, validateLookupOutputs(patternSubject, pattern, item, relation, selects, dataAttributes, targetAttributes, outputItems)...)
 	}
 
 	usedSemantics := map[core.CanonicalID]bool{}
@@ -1399,6 +1483,9 @@ func validateBrowseFilters(
 				out = append(out, errFor(patternSubject, "APPLICATION_PATTERN_FILTER_OPERATOR_UNSUPPORTED", "browse pattern %s filter %s uses unsupported operator %s", pattern.ID, filter.Attribute, operator))
 			}
 		}
+		if filter.Initial != nil && filter.Parameter == "" {
+			out = append(out, errFor(patternSubject, "APPLICATION_PATTERN_FILTER_INITIAL_REQUIRES_PARAMETER", "browse pattern %s filter %s declares an initial value without the parameter that owns it", pattern.ID, filter.Attribute))
+		}
 		if filter.Parameter != "" {
 			inputs := queryInputs[pattern.Query]
 			parameterType, ok := inputs[filter.Parameter]
@@ -1437,6 +1524,65 @@ func validateBrowseSorts(
 			out = append(out, errFor(patternSubject, "APPLICATION_PATTERN_SORT_DUPLICATE", "browse pattern %s declares sort %s more than once", pattern.ID, sort.Attribute))
 		}
 		seen[sort.Attribute] = true
+	}
+	return out
+}
+
+// relationDeclaresKeyPairは、Relationが明示したkey対応にsource→targetの組があるかを返す。
+func relationDeclaresKeyPair(keys []semantic.RelationKey, source, target core.CanonicalID) bool {
+	for _, key := range keys {
+		if key.SourceAttribute == source && key.TargetAttribute == target {
+			return true
+		}
+	}
+	return false
+}
+
+// validateLookupOutputsは、lookupが選んだ一行から写す対応を検査する。
+// filledは、Pattern全体で既に写す先になった項目で、二つの出どころを断るために使う。
+func validateLookupOutputs(
+	patternSubject subject.Subject,
+	pattern application.Pattern,
+	item application.InteractionItem,
+	relation applicationPatternRelationRef,
+	selects map[core.CanonicalID]bool,
+	dataAttributes, targetAttributes map[core.CanonicalID]core.CanonicalID,
+	filled map[core.CanonicalID]bool,
+) []Diagnostic {
+	var out []Diagnostic
+	if len(item.Lookup.Outputs) == 0 {
+		return nil
+	}
+	refuse := func(code, format string, args ...any) {
+		out = append(out, errFor(patternSubject, code,
+			"record pattern %s interaction item %s "+format, append([]any{pattern.ID, item.Attribute}, args...)...))
+	}
+	if len(relation.Keys) == 0 {
+		refuse("APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_KEYLESS", "copies values through lookup pattern %s, but its relation declares no key; the selected row cannot be identified", item.Lookup.Pattern)
+		return out
+	}
+	for _, output := range item.Lookup.Outputs {
+		sourceType, ok := targetAttributes[output.SourceAttribute]
+		if !ok {
+			refuse("APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_SOURCE_UNKNOWN", "copies %s, which is not an attribute of lookup target %s", output.SourceAttribute, relation.Target)
+			continue
+		}
+		index := slices.IndexFunc(pattern.Interaction.Items, func(i application.InteractionItem) bool { return i.Attribute == output.Item })
+		if index < 0 {
+			refuse("APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_UNKNOWN", "copies %s to %s, which is not an interaction item of the pattern", output.SourceAttribute, output.Item)
+			continue
+		}
+		if selects[output.Item] {
+			refuse("APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_IS_SELECTION", "copies %s to %s, which selects a referenced row itself", output.SourceAttribute, output.Item)
+			continue
+		}
+		if itemType, known := dataAttributes[output.Item]; known && itemType != sourceType {
+			refuse("APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_TYPE_MISMATCH", "copies %s of type %s to %s of type %s", output.SourceAttribute, sourceType, output.Item, itemType)
+		}
+		if filled[output.Item] {
+			refuse("APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_DUPLICATE", "copies %s to %s, which already receives another lookup output", output.SourceAttribute, output.Item)
+		}
+		filled[output.Item] = true
 	}
 	return out
 }

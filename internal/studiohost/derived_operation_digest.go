@@ -102,8 +102,9 @@ func (h *ReadOnly) StoredDerivedDigest(workspaceID, applicationID, operationID, 
 	}
 	trimmedApplication := strings.TrimSpace(applicationID)
 	trimmedOperation := strings.TrimSpace(operationID)
-	trimmedKey := strings.TrimSpace(parentKey)
-	if trimmedApplication == "" || trimmedOperation == "" || trimmedKey == "" {
+	// Reject a blank key, but do not normalize a nonblank identifier before
+	// the adapter can apply its declared storage type.
+	if trimmedApplication == "" || trimmedOperation == "" || strings.TrimSpace(parentKey) == "" {
 		return DigestResponse{Failure: businessRejection(
 			"INVALID_ARGUMENT",
 			"reading a detail-set digest requires the application ID, the operation ID, and the parent key value",
@@ -112,6 +113,12 @@ func (h *ReadOnly) StoredDerivedDigest(workspaceID, applicationID, operationID, 
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		return DigestResponse{Failure: operationFailure(err)}
+	}
+	// A digest read from a newer model must not be adopted by the old screen
+	// (#8364, 12/12 addendum): the same World-identity refusal as the run
+	// entrance, answered before the resolver is asked.
+	if failure := executionWorldMismatch(loaded, service); failure != nil {
+		return DigestResponse{Failure: failure}
 	}
 	surface := operations.DeriveOperationSurface(loaded.World, trimmedApplication)
 	var named *operations.Operation
@@ -133,7 +140,7 @@ func (h *ReadOnly) StoredDerivedDigest(workspaceID, applicationID, operationID, 
 			"the derived operation declares no execution binding; no capability is wired to it",
 		)}
 	}
-	digest, err := resolver.StoredDigest(context.Background(), core.CanonicalID(named.Binding), trimmedKey)
+	digest, err := resolver.StoredDigest(context.Background(), core.CanonicalID(named.Binding), parentKey)
 	if err != nil {
 		return DigestResponse{Failure: businessRejection(
 			"DIGEST_UNREADABLE",

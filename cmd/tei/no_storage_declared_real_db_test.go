@@ -90,7 +90,7 @@ func TestAStorageEntryWithNoComponentsIsRefusedAtParse(t *testing.T) {
 	}
 }
 
-// TestAMissingStorageDeclarationIsAPartialRead fixes the second spelling, which
+// TestAMissingStorageDeclarationIsUnestablished fixes the second spelling, which
 // the first probe of this test mis-forecast: the read is **not** stopped at
 // execution. With no storage declaration the Workspace validates, the Query
 // still runs, and the coverage qualifier reports `does not say how ... is
@@ -99,7 +99,7 @@ func TestAStorageEntryWithNoComponentsIsRefusedAtParse(t *testing.T) {
 // The earlier forecast came from running the CLI by hand, where the environment
 // lacked the resources a read needs and every read failed at execution. Going
 // through noOverlapFixture (which supplies them) showed the qualifier is reached.
-func TestAMissingStorageDeclarationIsAPartialRead(t *testing.T) {
+func TestAMissingStorageDeclarationIsUnestablished(t *testing.T) {
 	binary, dsn := noOverlapFixture(t)
 	root := noOverlapNoStorageWorkspace(t)
 	// Nothing says how the relation is stored, and validate accepts that.
@@ -116,8 +116,8 @@ func TestAMissingStorageDeclarationIsAPartialRead(t *testing.T) {
 	}
 	read := report.Result
 	// The qualifier is reached and names the missing storage as the reason.
-	if read.Coverage != "partial" {
-		t.Fatalf("coverage=%q, want partial: nothing says how the relation is stored", read.Coverage)
+	if read.Coverage != "unestablished" {
+		t.Fatalf("coverage=%q, want unestablished: nothing says how the relation is stored", read.Coverage)
 	}
 	if !strings.Contains(got.stdout, "does not say how") {
 		t.Fatalf("the reason does not name the missing storage:\n%s", got.stdout)
@@ -127,5 +127,30 @@ func TestAMissingStorageDeclarationIsAPartialRead(t *testing.T) {
 	if answer := read.PerRelation[noOverlapRuleID]; answer != "not-satisfied" {
 		t.Fatalf("%s=%q, want not-satisfied: the rows were read and their periods share April",
 			noOverlapRuleID, answer)
+	}
+
+	// The generated application reads the same rows through the same declared
+	// SQL, so it must report the same word. Before the coverage word travelled
+	// to the generated reader, it could only say `partial`, which claims a part
+	// of the relation was read while nothing said how the relation is stored.
+	application := buildNoOverlapApplication(t, root,
+		"sales_core/sales_core.order_line/find_by_order/sql/postgres",
+		noOverlapRuleID)
+	server := startGeneratedServer(t, application, dsn)
+	defer server.stop()
+	body := fetchRelationAnswers(t, server, "1200")
+	if body.Coverage != "unestablished" {
+		t.Fatalf("generated coverage=%q, want unestablished (the view reports %q)", body.Coverage, read.Coverage)
+	}
+	if !strings.Contains(body.Why, "does not say how") {
+		t.Fatalf("the generated reason does not name the missing storage: %q", body.Why)
+	}
+	if body.Answers[noOverlapRuleID] != "not-satisfied" {
+		t.Fatalf("generated %s=%q, want not-satisfied: the same rows were read",
+			noOverlapRuleID, body.Answers[noOverlapRuleID])
+	}
+	page := server.get(t, "/?order_id=1200")
+	if !strings.Contains(page, "coverage: unestablished") {
+		t.Fatalf("the generated screen does not state the unestablished coverage:\n%s", page)
 	}
 }

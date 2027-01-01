@@ -10,6 +10,7 @@ import (
 	"tei/internal/operations"
 	"tei/internal/opstimeline"
 	"tei/internal/scenariotest"
+	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
@@ -76,6 +77,9 @@ const (
 	// CheckUnresolvedReport: a step names a report pattern no compared
 	// Workspace declares.
 	CheckUnresolvedReport = "unresolved-report"
+	// CheckReportComparisonUnestablished: the manual has no comparable
+	// application, so a report reference was not resolved at all.
+	CheckReportComparisonUnestablished = "report-comparison-unestablished"
 	// CheckReportWithoutTemplate: the step names a declared pattern, but that
 	// pattern declares no print template, so the media the step issues is not
 	// declared (the manual has a procedure, the design has no media).
@@ -89,6 +93,9 @@ const (
 	// Workspace is named by no manual step. It is a candidate point for adding
 	// a procedure, not a defect verdict about the manual.
 	CheckGovernanceDecisionGap = "governance-decision-gap"
+	// CheckGovernanceComparisonUnestablished: a governance declaration cannot
+	// serve as a version-bound citation when either read has no identity.
+	CheckGovernanceComparisonUnestablished = "governance-comparison-unestablished"
 	// CheckManualGap: an operation of the application appears in no manual step.
 	// It is a navigation observation, not a defect verdict: the operation may be
 	// operated elsewhere.
@@ -124,6 +131,10 @@ type Check struct {
 	Subject   string    `json:"subject"`
 	Detail    string    `json:"detail"`
 	Line      int       `json:"line,omitempty"`
+
+	// ComparisonCoverage is unestablished when the step was outside the
+	// report comparison scope; it is not a runtime or inventory observation.
+	ComparisonCoverage semantic.Coverage `json:"comparisonCoverage,omitempty"`
 }
 
 // Candidate is one specification-discovery proposal, derived from what a manual
@@ -258,6 +269,10 @@ type Report struct {
 	Diagnostics     []Diagnostic   `json:"diagnostics"`
 	NotEvaluated    []NotEvaluated `json:"notEvaluated"`
 	AuthorityLimits []string       `json:"authorityLimits"`
+
+	// GovernanceVersionCoverage describes only the two read identities, not
+	// regulation records, clause bindings or runtime observations.
+	GovernanceVersionCoverage semantic.Coverage `json:"governanceVersionCoverage"`
 }
 
 // Design is everything the comparison reads from the Workspace, gathered once
@@ -423,6 +438,54 @@ func declaredOutcomes(world ir.World, applicationID, operationID string) []strin
 	return out
 }
 
+// governanceVersionCoverage is about identification of the compared reads,
+// not completeness of their contents. Both identities are required.
+func governanceVersionCoverage(reading Reading, design Design) semantic.Coverage {
+	if len(reading.Manuals) == 0 || reading.Revision == "" || design.Governance == nil ||
+		design.Governance.WorldFingerprint == "" || design.Governance.SourceIndexFingerprint == "" ||
+		design.Governance.ModelRevision == "" {
+		return semantic.CoverageUnestablished
+	}
+	return semantic.CoverageComplete
+}
+
+// governanceStepUsesRead keeps ordinary Workspace rules independent of the
+// optional governance read. Decisions use the governance Workspace by contract.
+func governanceStepUsesRead(design Design, step Step) bool {
+	return step.Action.Kind == ActionDecision ||
+		(step.Action.Kind == ActionRule && design.governanceRules[step.Action.Target] && !design.validations[step.Action.Target])
+}
+
+const governanceVersionMissingDetail = "the manual revision or governance Workspace identity is missing; the governance comparison is not established"
+
+// governanceStepRefusal is shared by Compare and BuildContext. Keep the
+// published not-read decision code without interpreting an unread Workspace
+// as an absent declaration.
+func governanceStepRefusal(design Design, step Step, coverage semantic.Coverage) (string, string) {
+	if coverage != semantic.CoverageUnestablished || !governanceStepUsesRead(design, step) {
+		return "", ""
+	}
+	if design.Governance == nil && step.Action.Kind == ActionDecision {
+		return CheckUnresolvedDecision, "a decision table reference was not resolved because no governance Workspace was read; decision tables are unknown rather than absent; pass -governance-workspace to read the decision tables"
+	}
+	return CheckGovernanceComparisonUnestablished, governanceVersionMissingDetail
+}
+
+// governanceProseRefused uses the same subject lookup on the same Design,
+// with the optional governance read excluded. A prose reference that already
+// resolves in the primary Workspace is not made unavailable by missing
+// governance identity. No second subject index is constructed.
+func governanceProseRefused(design Design, mention ProseMention, coverage semantic.Coverage) bool {
+	if coverage != semantic.CoverageUnestablished || !proseReferenceDeclared(design, mention) {
+		return false
+	}
+	primary := design
+	primary.Governance = nil
+	primary.governanceRules = nil
+	primary.governanceDecisions = nil
+	return !proseReferenceDeclared(primary, mention)
+}
+
 // Check compares one manual reading with one Workspace reading.
 func Compare(reading Reading, design Design) Report {
 	report := Report{
@@ -437,6 +500,7 @@ func Compare(reading Reading, design Design) Report {
 		NotEvaluated:    reportNotEvaluated(),
 		AuthorityLimits: reportAuthorityLimits(),
 	}
+	report.GovernanceVersionCoverage = governanceVersionCoverage(reading, design)
 	applicationIDs := make([]string, 0, len(design.applications))
 	for id := range design.applications {
 		applicationIDs = append(applicationIDs, id)
@@ -482,8 +546,15 @@ func Compare(reading Reading, design Design) Report {
 			// reads, not against the manual application, so they are checked even
 			// when the manual declares no application. Operation and query
 			// references need the application surface and are checked only when
-			// it was found.
-			if applicationID != "" || step.Action.Kind == ActionRule || step.Action.Kind == ActionDecision {
+			// it was found. Report references also enter checkStep without an
+			// application, to state that their comparison is unestablished.
+			if code, detail := governanceStepRefusal(design, step, report.GovernanceVersionCoverage); code != "" {
+				report.Checks = append(report.Checks, Check{
+					Direction: DirectionManualToDesign, Code: code, ManualID: manual.ID,
+					Procedure: step.Procedure, StepID: step.ID, Subject: step.Action.Target,
+					Detail: detail, Line: step.Line, ComparisonCoverage: semantic.CoverageUnestablished,
+				})
+			} else if applicationID != "" || step.Action.Kind == ActionRule || step.Action.Kind == ActionDecision || isReportAction(step.Action.Kind) {
 				report.Checks = append(report.Checks, checkStep(design, manual, step)...)
 			}
 			if candidate, ok := candidateForStep(design, manual, step); ok {
@@ -511,6 +582,14 @@ func Compare(reading Reading, design Design) Report {
 			generatedByApplication[applicationID] = append(generatedByApplication[applicationID], generated)
 		}
 		for _, mention := range manual.ProseMentions {
+			if governanceProseRefused(design, mention, report.GovernanceVersionCoverage) {
+				report.Checks = append(report.Checks, Check{
+					Direction: DirectionManualToDesign, Code: CheckGovernanceComparisonUnestablished, ManualID: manual.ID,
+					Procedure: mention.Procedure, Subject: mention.Reference, Detail: governanceVersionMissingDetail,
+					Line: mention.Line, ComparisonCoverage: semantic.CoverageUnestablished,
+				})
+				continue
+			}
 			report.Checks = append(report.Checks, checkProseMention(design, manual, mention)...)
 		}
 	}
@@ -635,7 +714,7 @@ func Compare(reading Reading, design Design) Report {
 	// surface. With no manual read there is no manual side to compare, so the
 	// inventory is not run and that is stated.
 	if design.Governance != nil {
-		if len(reading.Manuals) > 0 {
+		if report.GovernanceVersionCoverage == semantic.CoverageComplete {
 			referenced := map[string]bool{}
 			for _, manual := range reading.Manuals {
 				for _, step := range manual.Steps {
@@ -658,10 +737,14 @@ func Compare(reading Reading, design Design) Report {
 		} else {
 			report.NotEvaluated = append(report.NotEvaluated, NotEvaluated{
 				Code:   "governance-inventory-not-run",
-				Detail: "no manual was read, so the decision-table inventory (which manual names which decision) was not run",
+				Detail: "the two read identities are not established, so the decision-table inventory was not run",
 			})
 		}
 		report.Governance = design.Governance
+		report.NotEvaluated = append(report.NotEvaluated, NotEvaluated{
+			Code:   "governance-clause-records-not-read",
+			Detail: "Workspace declarations do not identify the version and clause of an actual regulation record; those records and bindings were not read",
+		})
 	} else {
 		report.NotEvaluated = append(report.NotEvaluated, NotEvaluated{
 			Code:   "governance-workspace-not-read",
@@ -695,14 +778,14 @@ func Compare(reading Reading, design Design) Report {
 		}
 	}
 	for _, manual := range reading.Manuals {
-		if manual.Application == "" || !design.applications[manual.Application] {
-			// A manual whose application is missing or unknown cannot resolve
-			// its report steps (checkStep does not run for them), so it must
-			// not mark a medium as covered either. The same contract as the
-			// manual-to-design checks, on both sides.
-			continue
-		}
 		for _, step := range manual.Steps {
+			if !isReportAction(step.Action.Kind) {
+				continue
+			}
+			_, code, _ := resolveReportStep(design, manual, step)
+			if code != "" {
+				continue
+			}
 			declaration, declared := reportCoverage[step.Action.Target]
 			if !declared {
 				continue
@@ -843,13 +926,12 @@ func checkStep(design Design, manual Manual, step Step) []Check {
 			})
 		}
 	case ActionReportIssue, ActionReportReissue, ActionReportCorrect:
-		pattern, found := patternByID(design, step.Action.Target)
-		if !found {
-			add(CheckUnresolvedReport, "no application declares a pattern of this id")
-			return checks
-		}
-		if pattern.PrintTemplate == "" {
-			add(CheckReportWithoutTemplate, "the pattern "+string(pattern.ID)+" declares no print-template, so the report media this step issues is not declared")
+		_, code, detail := resolveReportStep(design, manual, step)
+		if code != "" {
+			add(code, detail)
+			if code == CheckReportComparisonUnestablished {
+				checks[len(checks)-1].ComparisonCoverage = semantic.CoverageUnestablished
+			}
 		}
 	case ActionDecision:
 		if design.Governance == nil {
@@ -942,6 +1024,34 @@ func operationEffects(design Design, applicationID, operationID string) []string
 		}
 	}
 	return nil
+}
+
+func isReportAction(kind ActionKind) bool {
+	switch kind {
+	case ActionReportIssue, ActionReportReissue, ActionReportCorrect:
+		return true
+	}
+	return false
+}
+
+// resolveReportStep is the shared comparison for checks, media coverage and
+// AI citations. A missing application is not a negative lookup of a pattern.
+// Once the manual is comparable, the existing Workspace-wide lookup applies.
+func resolveReportStep(design Design, manual Manual, step Step) (application.Pattern, string, string) {
+	if manual.Application == "" {
+		return application.Pattern{}, CheckReportComparisonUnestablished, "the manual declares no application, so this report step was not compared"
+	}
+	if !design.applications[manual.Application] {
+		return application.Pattern{}, CheckReportComparisonUnestablished, "the manual declares an unknown application, so this report step was not compared"
+	}
+	pattern, found := patternByID(design, step.Action.Target)
+	if !found {
+		return application.Pattern{}, CheckUnresolvedReport, "no application declares a pattern of this id"
+	}
+	if pattern.PrintTemplate == "" {
+		return pattern, CheckReportWithoutTemplate, "the pattern " + string(pattern.ID) + " declares no print-template, so the report media this step issues is not declared"
+	}
+	return pattern, "", ""
 }
 
 // patternByID resolves a pattern ID across every application of the compared

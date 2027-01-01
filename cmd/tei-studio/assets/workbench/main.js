@@ -18750,6 +18750,7 @@ var names = Object.freeze({
   validate: "main.StudioBridge.ValidateWorkspace",
   inspect: "main.StudioBridge.InspectSubject",
   viewRecipes: "main.StudioBridge.ViewRecipes",
+  viewRecipesWorkspace: "main.StudioBridge.ViewRecipesWorkspace",
   inspectAtSnapshot: "main.StudioBridge.InspectSubjectAtSnapshot",
   observeXead: "main.StudioBridge.ObserveXead",
   graphProjection: "main.StudioBridge.GraphProjection",
@@ -18785,6 +18786,9 @@ function createReadOnlyClient(callByName) {
     // The standard-recipe status reads one derivation; its rank is a coverage
     // order and never a business priority or an execution grant.
     viewRecipes: (workspaceID, applicationID) => call("viewRecipes", workspaceID, applicationID),
+    // The whole-Workspace read is the CLI's reading when no application is
+    // named. Its counts cover every application, which the basis states.
+    viewRecipesWorkspace: (workspaceID) => call("viewRecipesWorkspace", workspaceID),
     // A snapshot match only requalifies a read; it is never a Writer Grant.
     inspectSubjectAtSnapshot: (workspaceID, kind, subjectID, expectedSnapshotFingerprint) => call("inspectAtSnapshot", workspaceID, kind, subjectID, expectedSnapshotFingerprint),
     observeXead: (workspaceID, relativePath2) => call("observeXead", workspaceID, relativePath2),
@@ -19018,6 +19022,7 @@ function readRecipesReport(raw) {
     if (nextStep !== null && (typeof nextStep.kind !== "string" || !nextStep.kind || typeof nextStep.reason !== "string"))
       throw Error("INVALID_RECIPES_RESPONSE");
     return {
+      application: typeof composition.application === "string" ? composition.application : "",
       data: typeof composition.data === "string" ? composition.data : "",
       state,
       operations,
@@ -19031,6 +19036,17 @@ function readRecipesReport(raw) {
       }
     };
   });
+  const problems = [];
+  {
+    const seen = /* @__PURE__ */ new Map();
+    for (const composition of compositions) {
+      const key2 = composition.application + "|" + composition.data;
+      seen.set(key2, (seen.get(key2) ?? 0) + 1);
+    }
+    for (const [key2, count] of seen) {
+      if (count > 1) problems.push("DUPLICATE_COMPOSITION:" + key2);
+    }
+  }
   const unreached = (Array.isArray(value.unreached) ? value.unreached : []).map((raw2) => {
     const entry = record3(raw2);
     const reason = typeof entry.reason === "string" ? entry.reason : "";
@@ -19061,6 +19077,10 @@ function readRecipesReport(raw) {
       subject: typeof proposal.subject === "string" ? proposal.subject : "",
       where: typeof proposal.where === "string" ? proposal.where : "",
       clears: Array.isArray(proposal.clears) ? proposal.clears.filter((entry) => typeof entry === "string") : [],
+      // The applications whose report this declaration would change. A
+      // workspace-wide read uses this to show that one declaration reaches
+      // more than one application.
+      applications: Array.isArray(proposal.applications) ? proposal.applications.filter((entry) => typeof entry === "string") : [],
       basis
     };
   });
@@ -19071,7 +19091,11 @@ function readRecipesReport(raw) {
     compositions,
     unreached,
     proposals,
-    summary: { usable: typeof summary.usable === "number" ? summary.usable : 0 }
+    summary: {
+      applications: typeof summary.applications === "number" ? summary.applications : 0,
+      usable: typeof summary.usable === "number" ? summary.usable : 0
+    },
+    problems
   };
 }
 function readXeadObservation(raw) {
@@ -19496,6 +19520,11 @@ var SOURCE_SAVE_CALLS = Object.freeze({
   accept: "main.StudioBridge.AcceptRequiredCellChange",
   lookup: "main.StudioBridge.LookupRequiredCellChange"
 });
+var RETRY_POLICIES = ["retryable", "not_retryable", "lookup_first"];
+var SAVED_TEXT = ["dataId", "attributeId", "sourcePath", "sourceFingerprint", "modelRevision", "snapshotFingerprint"];
+function savedIn(saved, workspaceID) {
+  return !!saved && saved.workspaceId === workspaceID && typeof saved.required === "boolean" && SAVED_TEXT.every((key2) => typeof saved[key2] === "string" && saved[key2] !== "");
+}
 function envelope(result) {
   const r = result;
   if (r === null || typeof r !== "object" || typeof r.ok !== "boolean" || r.ok && !Object.hasOwn(r, "value") || !r.ok && (!r.failure || typeof r.failure.code !== "string"))
@@ -19511,10 +19540,16 @@ function createSourceSaveClient(callByName) {
       return { ok: false, failure: { code: "HOST_TRANSPORT_FAILURE", message: "Wails service is unavailable", effectUnknown: true } };
     }
   }
+  async function outcome(recorded, name2, workspaceID, candidate, ...rest) {
+    const reply = await call(name2, workspaceID, candidate, ...rest);
+    const value = reply.value;
+    const answered = reply.ok ? value?.candidateFingerprint === candidate && (value.state === "accepted" && savedIn(value.saved, workspaceID) || recorded && value.state === "not-recorded") : reply.failure?.effectUnknown === true || RETRY_POLICIES.includes(reply.failure?.retryable ?? "");
+    return answered ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host answered neither saved nor refused", effectUnknown: true } };
+  }
   return Object.freeze({
     plan: (workspaceID, dataID, attributeID, snapshot, required) => call(SOURCE_SAVE_CALLS.plan, workspaceID, dataID, attributeID, snapshot, required),
-    accept: (workspaceID, candidateFingerprint, reviewFingerprint) => call(SOURCE_SAVE_CALLS.accept, workspaceID, candidateFingerprint, reviewFingerprint),
-    lookup: (workspaceID, candidateFingerprint) => call(SOURCE_SAVE_CALLS.lookup, workspaceID, candidateFingerprint)
+    accept: (workspaceID, candidateFingerprint, reviewFingerprint) => outcome(false, SOURCE_SAVE_CALLS.accept, workspaceID, candidateFingerprint, reviewFingerprint),
+    lookup: (workspaceID, candidateFingerprint) => outcome(true, SOURCE_SAVE_CALLS.lookup, workspaceID, candidateFingerprint)
   });
 }
 function requiredChangeTarget(catalog, selected2) {
@@ -19553,6 +19588,7 @@ var client = null;
 var entries = [];
 var selected = null;
 var catalogSnapshot = null;
+var shownWorkspace = "";
 var workspaceEpoch = 0;
 var inspectionEpoch = 0;
 var disposed = false;
@@ -19565,6 +19601,7 @@ var commandContext = 0;
 var requiredPreviewContext = null;
 var saveClient = null;
 var reviewedChange = null;
+var acceptInFlight = false;
 var unknownAccept = null;
 function currentRequiredContext() {
   const current = requiredPreviewContext;
@@ -19577,6 +19614,10 @@ function clearRequiredReview() {
   const review = element("required-review");
   review.hidden = true;
   review.textContent = "";
+}
+function syncAcceptButton() {
+  const change = reviewedChange?.change;
+  element("accept-required").disabled = !change || !change.acceptable || change.writerGrant !== "granted" || acceptInFlight || unknownAccept !== null;
 }
 function showSaveStatus(text, state) {
   const status = element("required-save-status");
@@ -19613,8 +19654,12 @@ async function reviewRequired() {
 
 ${change.reviewText}`;
   review.hidden = false;
+  syncAcceptButton();
+  if (acceptInFlight) {
+    showSaveStatus("Review\u3092\u8868\u793A\u3057\u3066\u3044\u307E\u3059\u3002\u524D\u306E\u4FDD\u5B58\u306E\u8FD4\u4E8B\u3092\u5F85\u3063\u3066\u3044\u307E\u3059\u3002", "pending");
+    return;
+  }
   const ready = change.acceptable && change.writerGrant === "granted" && !unknownAccept;
-  element("accept-required").disabled = !ready;
   showSaveStatus(ready ? "Review\u3092\u8868\u793A\u3057\u3066\u3044\u307E\u3059\u3002\u5185\u5BB9\u3092\u78BA\u8A8D\u3057\u3066\u300C\u53D7\u7406\u3057\u3066\u4FDD\u5B58\u300D\u3092\u62BC\u3059\u3068\u3001\u5143\u306E\u5B9A\u7FA9\u8CC7\u7523\u3078\u4FDD\u5B58\u3057\u307E\u3059\u3002" : "\u3053\u306EReview\u306F\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\uFF08\u53D7\u7406\u4E0D\u53EF\u3001\u66F8\u8FBC\u8A31\u53EF\u306A\u3057\u3001\u307E\u305F\u306F\u7D50\u679C\u4E0D\u660E\u306E\u4FDD\u5B58\u304C\u3042\u308A\u307E\u3059\uFF09\u3002", ready ? "reviewed" : "refused");
 }
 function showAccepted(result) {
@@ -19624,43 +19669,53 @@ function showAccepted(result) {
   status.dataset.savedSourceFingerprint = saved.sourceFingerprint;
   status.dataset.savedSnapshotFingerprint = saved.snapshotFingerprint;
   status.dataset.decisionRecord = result.decisionRecord ?? "";
+  const unrecorded = result.warnings?.includes("DECISION_RECORD_FAILED") ? "\u305F\u3060\u3057\u53D7\u7406\u306E\u8A18\u9332\u3092\u6B8B\u305B\u307E\u305B\u3093\u3067\u3057\u305F\u3002" : "";
   showSaveStatus(
-    `\u4FDD\u5B58\u3057\u307E\u3057\u305F\uFF1A${saved.sourcePath}\uFF08${saved.attributeId} required=${saved.required}\uFF09\u3002\u518D\u8AAD\u8FBC\u3057\u305FSource\u306E\u6307\u7D0B ${saved.sourceFingerprint}\u3001Snapshot ${saved.snapshotFingerprint}\u3002`,
+    `\u4FDD\u5B58\u3057\u307E\u3057\u305F\uFF1A${saved.sourcePath}\uFF08${saved.attributeId} required=${saved.required}\uFF09\u3002\u518D\u8AAD\u8FBC\u3057\u305FSource\u306E\u6307\u7D0B ${saved.sourceFingerprint}\u3001Snapshot ${saved.snapshotFingerprint}\u3002${unrecorded}`,
     "saved"
   );
 }
+async function reloadAfterSave(workspaceID) {
+  if (workspace.value === workspaceID) await loadWorkspace();
+  else syncAcceptButton();
+}
 async function acceptRequired() {
   const reviewed = reviewedChange;
-  if (!reviewed || !saveClient || unknownAccept) return;
+  if (!reviewed || !saveClient || unknownAccept || acceptInFlight) return;
   element("accept-required").disabled = true;
   showSaveStatus("Shared Acceptance\u3067\u53D7\u7406\u3057\u3066\u3044\u307E\u3059\u3002", "pending");
   const { workspaceId, candidateFingerprint, reviewFingerprint } = reviewed.change;
+  acceptInFlight = true;
   const reply = await saveClient.accept(workspaceId, candidateFingerprint, reviewFingerprint);
-  reviewedChange = null;
+  acceptInFlight = false;
+  if (reviewedChange === reviewed) reviewedChange = null;
   if (reply.ok && reply.value?.state === "accepted" && reply.value.saved) {
     showAccepted(reply.value);
-    await loadWorkspace();
+    await reloadAfterSave(workspaceId);
     return;
   }
   if (reply.failure?.effectUnknown || reply.failure?.retryable === "lookup_first") {
     unknownAccept = { workspaceID: workspaceId, candidateFingerprint };
     element("lookup-required").hidden = false;
   }
-  showSaveStatus("\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\uFF1A" + describeFailure(reply.failure), unknownAccept ? "unknown" : "refused");
+  syncAcceptButton();
+  showSaveStatus((unknownAccept ? "\u4FDD\u5B58\u3067\u304D\u305F\u304B\u5206\u304B\u308A\u307E\u305B\u3093\uFF1A" : "\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\uFF1A") + describeFailure(reply.failure), unknownAccept ? "unknown" : "refused");
 }
 async function lookupRequired() {
   const pending = unknownAccept;
   if (!pending || !saveClient) return;
   const reply = await saveClient.lookup(pending.workspaceID, pending.candidateFingerprint);
+  if (unknownAccept !== pending) return;
   if (!reply.ok || !reply.value) {
-    showSaveStatus("\u7167\u4F1A\u3067\u304D\u307E\u305B\u3093\uFF1A" + describeFailure(reply.failure), "unknown");
+    const next = reply.failure?.code === "REQUIRED_CELL_ACCEPT_OUTCOME_UNKNOWN" ? " \u53D7\u7406\u304C\u5B9F\u884C\u4E2D\u3067\u306A\u3051\u308C\u3070\u3001\u5B9A\u7FA9\u30D5\u30A1\u30A4\u30EB\u3092\u78BA\u304B\u3081\u3066\u304B\u3089\u3001Studio\u3092\u8D77\u52D5\u3057\u76F4\u3057\u3066\u304F\u3060\u3055\u3044\u3002" : "";
+    showSaveStatus("\u7167\u4F1A\u3067\u304D\u307E\u305B\u3093\uFF1A" + describeFailure(reply.failure) + next, "unknown");
     return;
   }
   if (reply.value.state === "accepted" && reply.value.saved) {
     unknownAccept = null;
     element("lookup-required").hidden = true;
     showAccepted(reply.value);
-    await loadWorkspace();
+    await reloadAfterSave(pending.workspaceID);
     return;
   }
   unknownAccept = null;
@@ -19837,12 +19892,9 @@ async function viewRecipes() {
     element("recipes-status").textContent = "\u4F5C\u696D\u9818\u57DF\u3092\u9078\u629E\u3057\u3066\u304B\u3089\u8AAD\u307F\u8FBC\u3093\u3067\u304F\u3060\u3055\u3044\u3002";
     return;
   }
-  if (!application) {
-    element("recipes-status").textContent = "Application ID \u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002";
-    return;
-  }
-  element("recipes-status").textContent = "\u8AAD\u307F\u8FBC\u307F\u4E2D\u2026";
-  await responses.run("recipes", () => client.viewRecipes(id, application), (reply) => {
+  const scope = application ? `Application ${application}` : "Workspace \u5168\u4F53";
+  element("recipes-status").textContent = `${scope}\u3092\u8AAD\u307F\u8FBC\u307F\u4E2D\u2026`;
+  await responses.run("recipes", () => application ? client.viewRecipes(id, application) : client.viewRecipesWorkspace(id), (reply) => {
     renderRecipes(unwrap(reply));
   }, (error) => {
     result.replaceChildren();
@@ -19854,7 +19906,8 @@ function renderRecipes(raw) {
   result.replaceChildren();
   const summaryLine = document.createElement("p");
   summaryLine.className = "hint";
-  summaryLine.textContent = `\u898F\u5247 ${view.rule} \xB7 \u69CB\u6210 ${view.compositions.length} \u4EF6\uFF08usable ${view.summary.usable} \u4EF6\uFF09 \xB7 \u672A\u89E3\u6C7A ${view.unreached.length} \u4EF6 \xB7 \u66F8\u304F\u3079\u304D\u5BA3\u8A00 ${view.proposals.length} \u4EF6`;
+  const scopeLine = view.application ? `\u7BC4\u56F2 Application ${view.application}` : `\u7BC4\u56F2 Workspace \u5168\u4F53\uFF08${view.summary.applications} Application\uFF09`;
+  summaryLine.textContent = `${scopeLine} \xB7 \u898F\u5247 ${view.rule} \xB7 \u69CB\u6210 ${view.compositions.length} \u4EF6\uFF08usable ${view.summary.usable} \u4EF6\uFF09 \xB7 \u672A\u89E3\u6C7A ${view.unreached.length} \u4EF6 \xB7 \u66F8\u304F\u3079\u304D\u5BA3\u8A00 ${view.proposals.length} \u4EF6`;
   const boundary = document.createElement("p");
   boundary.className = "hint";
   boundary.textContent = "state \u306F\u5C0E\u51FA\u306E\u8AAD\u307F\u3067\u3042\u3063\u3066\u5B9F\u884C\u8A31\u53EF\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002rank \u306F\u88AB\u8986\u9806\u3067\u3042\u3063\u3066\u696D\u52D9\u512A\u5148\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002\u9806\u4F4D\u306E\u6570\u306F\u3053\u306E\u5831\u544A\u306E\u7BC4\u56F2\u5185\u306E\u6570\u3067\u3059\u3002";
@@ -19862,7 +19915,8 @@ function renderRecipes(raw) {
   compositionList.className = "recipes-compositions";
   for (const composition of view.compositions) {
     const item = document.createElement("li");
-    item.textContent = `${composition.data} \xB7 ${composition.state} \xB7 \u64CD\u4F5C ${composition.operations.join(",")}`;
+    const owner = composition.application ? composition.application + " / " : "";
+    item.textContent = `${owner}${composition.data} \xB7 ${composition.state} \xB7 \u64CD\u4F5C ${composition.operations.join(",")}`;
     const details = [];
     for (const replacement of composition.replacements) {
       details.push(`\u7F6E\u63DB: ${replacement.kind} \u2190 ${replacement.pattern}\uFF08\u5C0E\u51FA\u884C\u306F\u6B8B\u308B\uFF09`);
@@ -19895,10 +19949,18 @@ function renderRecipes(raw) {
   proposalList.className = "recipes-proposals";
   for (const proposal of view.proposals) {
     const item = document.createElement("li");
-    item.textContent = `rank ${proposal.rank} \xB7 ${proposal.kind} ${proposal.subject}` + (proposal.where ? `\uFF08${proposal.where}\uFF09` : "") + ` \xB7 \u89E3\u6D88 ${proposal.clears.length} \u4EF6 \xB7 ${proposal.basis}`;
+    const reaches = proposal.applications.length > 1 ? `\uFF08${proposal.applications.join(", ")}\uFF09` : "";
+    item.textContent = `rank ${proposal.rank} \xB7 ${proposal.kind} ${proposal.subject}` + (proposal.where ? `\uFF08${proposal.where}\uFF09` : "") + ` \xB7 \u89E3\u6D88 ${proposal.clears.length} \u4EF6${reaches} \xB7 ${proposal.basis}`;
     proposalList.append(item);
   }
-  result.append(summaryLine, boundary, compositionList, unreachedList, proposalList);
+  if (view.problems.length) {
+    const problemLine = document.createElement("p");
+    problemLine.className = "hint";
+    problemLine.textContent = "\u5831\u544A\u306E\u554F\u984C: " + view.problems.join(" \xB7 ");
+    result.append(summaryLine, boundary, problemLine, compositionList, unreachedList, proposalList);
+  } else {
+    result.append(summaryLine, boundary, compositionList, unreachedList, proposalList);
+  }
 }
 async function observeXead() {
   if (disposed) return;
@@ -20209,6 +20271,8 @@ async function validate(signal) {
 async function loadWorkspace() {
   if (!client || !workspace.value || disposed) return;
   const context = ++workspaceEpoch, id = workspace.value;
+  const keep = id === shownWorkspace ? selected : null;
+  shownWorkspace = id;
   clearRequiredPreview();
   responses.reset();
   pinState = invalidatePin(pinState);
@@ -20247,7 +20311,7 @@ async function loadWorkspace() {
   entries = catalog.entries;
   element("revision").textContent = catalog.modelRevision;
   renderList();
-  const initial = entries.find(
+  const initial = entries.find((e) => keep !== null && subjectKey(e.subject) === subjectKey(keep)) ?? entries.find(
     (e) => e.subject.kind === "semantic-data" && e.subject.id === "sales.order"
   ) ?? entries[0];
   if (initial) {

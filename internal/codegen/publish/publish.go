@@ -62,6 +62,13 @@ type Outcome struct {
 	// ReplacedEdited is true when Replace was set and the previous
 	// generation had been changed after it was written.
 	ReplacedEdited bool
+	// Previous is true when the output directory already held a published
+	// generation. A plan reports it so a caller can tell a first publication
+	// from a change to one.
+	Previous bool
+	// HostAware is true when the generation was placed into a Host directory
+	// that may hold files the generation does not manage.
+	HostAware bool
 }
 
 // ErrEdited marks a refusal to replace a generation whose files were changed
@@ -70,6 +77,8 @@ var ErrEdited = errors.New("published generation was changed after it was writte
 
 // ErrUnowned marks a refusal to write into a directory that exists without a
 // manifest, so Publish cannot tell whether its contents are a generation's.
+// The refusal names its remedy: a first generation writes into a directory that
+// does not exist yet, or one with valid records from a previous generation.
 var ErrUnowned = errors.New("output directory holds no generation manifest")
 
 // Publish writes gen into dir.
@@ -87,73 +96,36 @@ var ErrUnowned = errors.New("output directory holds no generation manifest")
 // generation that must not keep a stale member publishes into a new directory
 // instead (#5774).
 func Publish(dir string, gen Generation) (Outcome, error) {
-	dir = filepath.Clean(dir)
-	if dir == "" || dir == "." {
-		return Outcome{}, fmt.Errorf("publish needs an output directory")
-	}
-	if err := validateGeneration(gen); err != nil {
-		return Outcome{}, err
-	}
-	inputDigest, err := gen.Input.ManifestInput()
-	if err != nil {
-		return Outcome{}, fmt.Errorf("input record: %w", err)
-	}
-	current := record.NewManifest(inputDigest, gen.Files, gen.Writer, "")
-	if err := current.Validate(); err != nil {
-		return Outcome{}, fmt.Errorf("manifest of the generation: %w", err)
-	}
-	inputJSON, err := gen.Input.Bytes()
+	prepared, err := prepare(dir, gen, false)
 	if err != nil {
 		return Outcome{}, err
 	}
-	manifestJSON, err := jsonMarshalManifest(current)
-	if err != nil {
-		return Outcome{}, err
-	}
+	return writeGeneration(dir, prepared)
+}
 
-	var outcome Outcome
-	previous, _, exists, err := readPrevious(dir)
-	if err != nil {
-		return Outcome{}, err
-	}
-	if exists {
-		if err := previous.Verify(reader(dir)); err != nil {
-			if !gen.Replace {
-				return Outcome{}, fmt.Errorf("%w: %v", ErrEdited, err)
-			}
-			outcome.ReplacedEdited = true
-		}
-		diff, err := record.CompareManifests(previous, current)
-		if err != nil {
-			return Outcome{}, err
-		}
-		outcome.Diff = diff
-	} else if err := os.MkdirAll(dir, 0o755); err != nil {
-		return Outcome{}, err
-	}
-
+// writeGeneration writes the checked generation and its two records.
+//
+// It is the write half Publish and Place share; the difference between them is
+// the decision prepare made, not how the files are written.
+func writeGeneration(dir string, prepared prepared) (Outcome, error) {
 	// The manifest goes last, so a directory interrupted mid-publish still
 	// carries the previous manifest and the next publish reports the half
 	// written files as changed.
-	writes := make([]record.FileContent, 0, len(gen.Files)+2)
-	writes = append(writes, gen.Files...)
+	writes := make([]record.FileContent, 0, len(prepared.Files)+2)
+	writes = append(writes, prepared.Files...)
 	writes = append(writes,
-		record.FileContent{Path: InputRecordName, Content: inputJSON},
-		record.FileContent{Path: ManifestName, Content: manifestJSON},
+		record.FileContent{Path: InputRecordName, Content: prepared.InputJSON},
+		record.FileContent{Path: ManifestName, Content: prepared.ManifestJSON},
 	)
-	if err := writeAll(dir, writes); err != nil {
+	if !prepared.Previous {
+		if err := os.MkdirAll(filepath.Clean(dir), 0o755); err != nil {
+			return Outcome{}, err
+		}
+	}
+	if err := writeAll(filepath.Clean(dir), writes); err != nil {
 		return Outcome{}, err
 	}
-	outcome.Manifest = current
-	outcome.ManifestDigest = record.Fingerprint(manifestJSON)
-	return outcome, nil
-}
-
-// ReadPrevious returns the records of a directory published earlier. exists is
-// false when the directory itself does not exist. A directory that exists
-// without a manifest is an error wrapping ErrUnowned.
-func ReadPrevious(dir string) (manifest record.Manifest, input record.InputRecord, exists bool, err error) {
-	return readPrevious(dir)
+	return outcomeOf(prepared), nil
 }
 
 func validateGeneration(gen Generation) error {
@@ -182,7 +154,10 @@ func validateGeneration(gen Generation) error {
 	return nil
 }
 
-func readPrevious(dir string) (record.Manifest, record.InputRecord, bool, error) {
+// ReadPrevious returns the records of a directory published earlier. exists is
+// false when the directory does not exist. A directory without a manifest
+// returns an error wrapping ErrUnowned.
+func ReadPrevious(dir string) (record.Manifest, record.InputRecord, bool, error) {
 	info, err := os.Stat(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -193,44 +168,60 @@ func readPrevious(dir string) (record.Manifest, record.InputRecord, bool, error)
 	if !info.IsDir() {
 		return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("output path %s is not a directory", dir)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, ManifestName))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return record.Manifest{}, record.InputRecord{}, false, err
+	}
+	defer root.Close()
+	manifest, input, err := readPreviousRoot(root, dir)
+	return manifest, input, err == nil, err
+}
+
+func readPreviousRoot(root *os.Root, dir string) (record.Manifest, record.InputRecord, error) {
+	raw, err := root.ReadFile(ManifestName)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%w: %s", ErrUnowned, dir)
+			// The caller is told what to do, not only what is missing: a first
+			// generation needs a directory that does not exist yet, or one that
+			// has valid records from a previous generation. Naming only the missing
+			// file leaves a first-time caller guessing which of the two it has.
+			return record.Manifest{}, record.InputRecord{},
+				fmt.Errorf("%w: %s; name an output directory that does not exist yet, or reuse an output directory with valid records from a previous generation (including %s); do not create a manifest by hand",
+					ErrUnowned, dir, ManifestName)
 		}
-		return record.Manifest{}, record.InputRecord{}, false, err
+		return record.Manifest{}, record.InputRecord{}, err
 	}
 	var manifest record.Manifest
 	if err := unmarshalStrict(raw, &manifest); err != nil {
-		return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s: %w", ManifestName, dir, err)
+		return record.Manifest{}, record.InputRecord{}, fmt.Errorf("%s in %s: %w", ManifestName, dir, err)
 	}
 	if err := manifest.Validate(); err != nil {
-		return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s: %w", ManifestName, dir, err)
+		return record.Manifest{}, record.InputRecord{}, fmt.Errorf("%s in %s: %w", ManifestName, dir, err)
 	}
 	var input record.InputRecord
-	rawInput, err := os.ReadFile(filepath.Join(dir, InputRecordName))
+	rawInput, err := root.ReadFile(InputRecordName)
 	switch {
 	case err == nil:
 		if err := unmarshalStrict(rawInput, &input); err != nil {
-			return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s: %w", InputRecordName, dir, err)
+			return record.Manifest{}, record.InputRecord{}, fmt.Errorf("%s in %s: %w", InputRecordName, dir, err)
 		}
 		if err := input.Validate(); err != nil {
-			return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s: %w", InputRecordName, dir, err)
+			return record.Manifest{}, record.InputRecord{}, fmt.Errorf("%s in %s: %w", InputRecordName, dir, err)
 		}
 		if manifest.Input != record.DigestHex(rawInput) {
-			return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s does not name the input record beside it", ManifestName, dir)
+			return record.Manifest{}, record.InputRecord{}, fmt.Errorf("%s in %s does not name the input record beside it", ManifestName, dir)
 		}
 	case os.IsNotExist(err):
 		if manifest.Input != "" {
-			return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s names a missing input record: %w", ManifestName, dir, err)
+			return record.Manifest{}, record.InputRecord{}, fmt.Errorf("%s in %s names a missing input record: %w", ManifestName, dir, err)
 		}
 		// A generation written before the input record existed. Verify
 		// still works; the caller learns that the record is missing from
 		// the zero value.
 	default:
-		return record.Manifest{}, record.InputRecord{}, false, err
+		return record.Manifest{}, record.InputRecord{}, err
 	}
-	return manifest, input, true, nil
+	return manifest, input, nil
 }
 
 // unmarshalStrict reads exactly one record and refuses unknown fields.
@@ -274,7 +265,13 @@ func writeAll(dir string, files []record.FileContent) error {
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(target, file.Content, 0o644); err != nil {
+		mode := os.FileMode(0o644)
+		if file.Executable {
+			// A published program is run from the generation directory as-is, so
+			// the file carries the execute permission on the hosts that check it.
+			mode = 0o755
+		}
+		if err := os.WriteFile(target, file.Content, mode); err != nil {
 			return err
 		}
 	}

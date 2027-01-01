@@ -229,3 +229,58 @@ func TestParseMigrationRefusesAnUnknownDataDeclaration(t *testing.T) {
 		t.Fatalf("the refusal does not name the word: %v", err)
 	}
 }
+
+// A person can write an instruction step by hand: prose the caller must act on,
+// carrying no provider and no SQL. The grammar reads it as an instruction step,
+// not as a schema step that lost its SQL.
+func TestParseMigrationKeepsAHandWrittenInstruction(t *testing.T) {
+	src := `migration 20261213_010 {
+        database sales_core
+        recovery forward-fix
+        schema sql postgres {
+            CREATE TABLE "public"."probe" ("id" text NOT NULL)
+        }
+        instruction {
+            re-introspect database and compare with desired physical schema
+        }
+    }`
+	definition, err := syntax.NewParser(src).ParseMigration()
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(definition.Steps) != 2 {
+		t.Fatalf("steps=%d, want schema and instruction", len(definition.Steps))
+	}
+	instruction := definition.Steps[1]
+	if instruction.Kind != migration.StepInstruction {
+		t.Fatalf("step 2 kind=%q, want instruction", instruction.Kind)
+	}
+	if instruction.SQL != nil {
+		t.Fatalf("an instruction parsed carrying SQL: %#v", instruction.SQL)
+	}
+	if instruction.Description != "re-introspect database and compare with desired physical schema" {
+		t.Fatalf("the prose reads back as %q", instruction.Description)
+	}
+}
+
+// An instruction block with no prose is a step that says nothing; the parser
+// carries it as empty rather than inventing text, and the declaration renderer
+// refuses it by name.
+func TestParseMigrationKeepsAnEmptyInstructionEmpty(t *testing.T) {
+	src := `migration 20261213_011 {
+        database sales_core
+        recovery forward-fix
+        instruction {
+        }
+    }`
+	definition, err := syntax.NewParser(src).ParseMigration()
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(definition.Steps) != 1 || definition.Steps[0].Kind != migration.StepInstruction {
+		t.Fatalf("steps=%#v", definition.Steps)
+	}
+	if definition.Steps[0].Description != "" {
+		t.Fatalf("an empty instruction carries prose %q", definition.Steps[0].Description)
+	}
+}

@@ -51,3 +51,44 @@ func IsTextType(types map[core.CanonicalID]Type, id core.CanonicalID) bool {
 func IsTruthType(types map[core.CanonicalID]Type, id core.CanonicalID) bool {
 	return followAlias(types, id, "std.boolean")
 }
+
+// TypeIndex maps every declared type of the namespaces by canonical ID. A
+// duplicate ID keeps the first declaration: the validator reports the duplicate
+// separately, so this index neither hides it nor picks a winner.
+func TypeIndex(namespaces []Namespace) map[core.CanonicalID]Type {
+	out := map[core.CanonicalID]Type{}
+	for _, namespace := range namespaces {
+		for _, typ := range namespace.Types {
+			if _, exists := out[typ.ID]; exists {
+				continue
+			}
+			out[typ.ID] = typ
+		}
+	}
+	return out
+}
+
+// EffectiveTypeValues returns the value vocabulary the declared type states. A
+// type that states values states its own; an alias that states none inherits
+// the vocabulary of the type it is declared from, walking the alias chain. The
+// second result is false when no type on the chain states a nonempty vocabulary.
+// An empty Values slice is treated as unstated; this reader does not represent
+// an explicitly empty allowed set.
+func EffectiveTypeValues(types map[core.CanonicalID]Type, id core.CanonicalID) ([]string, bool) {
+	seen := map[core.CanonicalID]bool{}
+	for id != "" && !seen[id] {
+		seen[id] = true
+		typ, known := types[id]
+		if !known {
+			return nil, false
+		}
+		if len(typ.Values) > 0 {
+			return append([]string(nil), typ.Values...), true
+		}
+		if typ.Kind != TypeAlias {
+			return nil, false
+		}
+		id = typ.Underlying
+	}
+	return nil, false
+}

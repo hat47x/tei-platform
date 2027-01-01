@@ -49,6 +49,10 @@ const dayNotAfterDocument = "```tei\n" +
 	"  takes value: date\n" +
 	"  takes cutoff: date\n" +
 	"\n" +
+	"operator sales.shipped_before_april:\n" +
+	"  takes value: date\n" +
+	"  takes cutoff: date\n" +
+	"\n" +
 	"operator sales.every_shipped_not_after_april:\n" +
 	"  takes value: date of each row\n" +
 	"  takes cutoff: date\n" +
@@ -61,6 +65,9 @@ const dayNotAfterDocument = "```tei\n" +
 	"\n" +
 	"rule sales.order_line.shipped_not_after_april:\n" +
 	"  sales.order_line.shipped_on is sales.shipped_not_after_april cutoff: 2026-04-01\n" +
+	"\n" +
+	"rule sales.order_line.shipped_before_april:\n" +
+	"  sales.order_line.shipped_on is sales.shipped_before_april cutoff: 2026-04-01\n" +
 	"\n" +
 	"rule sales.order.lines.every_shipped_not_after_april:\n" +
 	"  sales.order_line.shipped_on is sales.every_shipped_not_after_april cutoff: 2026-04-01 per sales.order.lines\n" +
@@ -144,6 +151,7 @@ func dayNotAfterWorkspace(t *testing.T) string {
 	addAuthoringManifestSections(t, manifest, "languages:\n  - tei.authoring/v1\n"+
 		"implementations:\n"+
 		"  - operator: sales.shipped_not_after_april\n    use: tei.day.not-after\n"+
+		"  - operator: sales.shipped_before_april\n    use: tei.day.before\n"+
 		"  - operator: sales.every_shipped_not_after_april\n    use: tei.day.every-not-after\n"+
 		"  - operator: sales.some_shipped_after_april\n    use: tei.day.some-after\n")
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-day-not-after.tei.md"),
@@ -159,6 +167,7 @@ func dayNotAfterWorkspace(t *testing.T) string {
 	edited := replaceOnce(t, string(appContent), anchor,
 		anchor+
 			"    uses validation sales.order_line.shipped_not_after_april\n"+
+			"    uses validation sales.order_line.shipped_before_april\n"+
 			"    uses validation sales.order.lines.every_shipped_not_after_april\n"+
 			"    uses validation sales.order.lines.some_shipped_after_april\n")
 	if err := os.WriteFile(application, []byte(edited), 0o644); err != nil {
@@ -167,8 +176,8 @@ func dayNotAfterWorkspace(t *testing.T) string {
 	return root
 }
 
-// TestTheDayNotAfterImplementationsDecideRealPostgresRows decides both new
-// implementations on rows real PostgreSQL returned.
+// TestTheDayNotAfterImplementationsDecideRealPostgresRows decides inclusive
+// and strict day comparisons on rows real PostgreSQL returned.
 func TestTheDayNotAfterImplementationsDecideRealPostgresRows(t *testing.T) {
 	binary, dsn := dayNotAfterFixture(t)
 	root := dayNotAfterWorkspace(t)
@@ -179,6 +188,7 @@ func TestTheDayNotAfterImplementationsDecideRealPostgresRows(t *testing.T) {
 
 	const (
 		oneRecord = "sales.order_line.shipped_not_after_april"
+		strict    = "sales.order_line.shipped_before_april"
 		rowRule   = "sales.order.lines.every_shipped_not_after_april"
 		someRule  = "sales.order.lines.some_shipped_after_april"
 	)
@@ -187,6 +197,7 @@ func TestTheDayNotAfterImplementationsDecideRealPostgresRows(t *testing.T) {
 		order     string
 		rows      int
 		perRow    map[string]string
+		before    map[string]string
 		relation  string
 		someAfter string
 		why       string
@@ -201,6 +212,7 @@ func TestTheDayNotAfterImplementationsDecideRealPostgresRows(t *testing.T) {
 				"2": "not-satisfied",
 				"3": "not-satisfied",
 			},
+			before: map[string]string{"1": "satisfied", "2": "not-satisfied", "3": "not-satisfied"},
 			// Two of the three rows are past their cut-off, so the relation
 			// refutes the rule even though one row holds.
 			relation:  "not-satisfied",
@@ -212,6 +224,7 @@ func TestTheDayNotAfterImplementationsDecideRealPostgresRows(t *testing.T) {
 			order:     "2002",
 			rows:      2,
 			perRow:    map[string]string{"4": "satisfied", "5": "satisfied"},
+			before:    map[string]string{"4": "not-satisfied", "5": "satisfied"},
 			relation:  "satisfied",
 			someAfter: "not-satisfied",
 			why:       "2026-04-01 is on the cut-off (inclusive) and 2026-03-15 is before it, so no row is a witness",
@@ -248,6 +261,13 @@ func TestTheDayNotAfterImplementationsDecideRealPostgresRows(t *testing.T) {
 				if answer := rows[oneRecord]; answer != want {
 					t.Fatalf("order %s row %s %s=%q, independently expected %q (%s)",
 						tc.order, key, oneRecord, answer, want, tc.why)
+				}
+			}
+			// The same actual dates distinguish the strict and inclusive rules:
+			// row 4 is on the cutoff, so only the inclusive rule holds.
+			for key, want := range tc.before {
+				if answer := read.PerRow[key][strict]; answer != want {
+					t.Fatalf("order %s row %s %s=%q, independently expected %q", tc.order, key, strict, answer, want)
 				}
 			}
 			answer, present := read.PerRelation[rowRule]

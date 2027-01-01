@@ -66,7 +66,7 @@ func TestLoadReportsAMisspelledSourceRoot(t *testing.T) {
 	}
 	var warned bool
 	for _, finding := range loaded.SourceRootFindings {
-		if finding.Root == "semantics" && finding.Severity == "warning" {
+		if finding.Root == "semantics" && finding.File == "" && finding.Severity == "warning" {
 			warned = true
 		}
 	}

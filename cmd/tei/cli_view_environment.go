@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
-
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/decisiontable"
@@ -83,17 +81,22 @@ type destinationDeclaration struct {
 // It is not evidence on its own: Declaration.Checked says whether this read
 // confirmed it, and the qualification above is what decides Coverage.
 type destinationRead struct {
-	Application          core.CanonicalID             `json:"application"`
-	Pattern              core.CanonicalID             `json:"pattern"`
-	Environment          core.CanonicalID             `json:"environment"`
-	Relation             core.CanonicalID             `json:"relation"`
-	KeyAttributes        []core.CanonicalID           `json:"keyAttributes"`
-	Coverage             string                       `json:"coverage"`
-	CoverageDeclared     string                       `json:"coverageDeclared"`
-	CoverageBasis        string                       `json:"coverageBasis,omitempty"`
-	CoverageReason       string                       `json:"coverageReason,omitempty"`
-	Declaration          *destinationDeclaration      `json:"declaration,omitempty"`
-	Rows                 []destinationRow             `json:"rows"`
+	Application      core.CanonicalID        `json:"application"`
+	Pattern          core.CanonicalID        `json:"pattern"`
+	Environment      core.CanonicalID        `json:"environment"`
+	Relation         core.CanonicalID        `json:"relation"`
+	KeyAttributes    []core.CanonicalID      `json:"keyAttributes"`
+	Coverage         string                  `json:"coverage"`
+	CoverageDeclared string                  `json:"coverageDeclared"`
+	CoverageBasis    string                  `json:"coverageBasis,omitempty"`
+	CoverageReason   string                  `json:"coverageReason,omitempty"`
+	Declaration      *destinationDeclaration `json:"declaration,omitempty"`
+	Rows             []destinationRow        `json:"rows"`
+	// RowCount is how many rows this read returned. It states the same number
+	// as len(Rows) for a caller that reads the JSON without counting, so a
+	// first run against a database that never received the seed shows 0
+	// instead of an empty array the caller has to notice.
+	RowCount             int                          `json:"rowCount"`
 	PerRow               map[string]map[string]string `json:"perRow"`
 	PerRelation          map[string]string            `json:"perRelation"`
 	PerRowUndecided      map[string]map[string]string `json:"perRowUndecided,omitempty"`
@@ -145,7 +148,13 @@ type destinationDecisionInput struct {
 	// Name is the input name the table's header states.
 	Name string `json:"name"`
 	// Item is the Data item the rows carry the value in.
-	Item core.CanonicalID `json:"item"`
+	Item core.CanonicalID `json:"item,omitempty"`
+	// DerivedFrom are the rules the table derives the value from (`derives`).
+	// An input has an item or these rules, never both.
+	DerivedFrom []core.CanonicalID `json:"derivedFrom,omitempty"`
+	// DerivationNotUsed is why the read took the value from Item although the
+	// table declares rules to derive it from.
+	DerivationNotUsed string `json:"derivationNotUsed,omitempty"`
 }
 
 // destinationDecisionAnswer is what one decision made of one row.
@@ -161,6 +170,9 @@ type destinationDecisionAnswer struct {
 	Rows    []int    `json:"rows,omitempty"`
 	Missing []string `json:"missing,omitempty"`
 	Unread  []string `json:"unread,omitempty"`
+	// Derived are the inputs derived from this row, as `tei decide -record`
+	// reports them, so an undecided input names the rule that left it open.
+	Derived []decisionDerivedReport `json:"derived,omitempty"`
 }
 
 // postgresPhysicalReadAllowsComplete verifies that the physical table used by
@@ -334,7 +346,7 @@ func readEnvironmentRowsWithDeciderAndTables(
 		}
 	}
 	if selected == nil {
-		return destinationRead{}, fmt.Errorf("environment %s is not declared", envID)
+		return destinationRead{}, environmentNotDeclared(world, envID)
 	}
 	var instanceID core.CanonicalID
 	for _, binding := range selected.Bindings {
@@ -366,6 +378,13 @@ func readEnvironmentRowsWithDeciderAndTables(
 	operators := validationeval.Operators{
 		Declared:        resolver.Operators(),
 		Implementations: implementations,
+	}
+	rules, err := resolver.ResolveApplicationValidations(appID)
+	if err != nil {
+		return destinationRead{}, err
+	}
+	if err := verifyViewRuleInputOwners(rules, operators.Declared, prepared.Relation.Target, prepared.Relation.Relation, "header-detail"); err != nil {
+		return destinationRead{}, err
 	}
 	dsn := os.Getenv("TEI_VIEW_PG_DSN")
 	if dsn == "" {
@@ -431,11 +450,17 @@ func readEnvironmentRowsWithDeciderAndTables(
 			qualification.Complete = false
 			qualification.Basis = ""
 			qualification.Reason = reason
+			// The rows were read, but this transaction could not see every
+			// row: that is partial, not the absence of a query or mapping.
+			qualification.Coverage = validationeval.CoveragePartial
 		}
 	}
-	coverage := validationeval.CoveragePartial
-	if qualification.Complete {
-		coverage = validationeval.CoverageComplete
+	// The qualification names the coverage itself: a missing realization or
+	// mapping is unestablished, not a partly read relation. A failed query
+	// still keeps its error contract (no rows were read to qualify).
+	coverage := qualification.Coverage
+	if coverage == "" {
+		coverage = validationeval.CoveragePartial
 	}
 	// The declaration was reported before the Query ran, because a
 	// self-contradictory or wrong-Relation statement must stop the read before
@@ -453,10 +478,6 @@ func readEnvironmentRowsWithDeciderAndTables(
 	if err != nil {
 		return destinationRead{}, err
 	}
-	rules, err := resolver.ResolveApplicationValidations(appID)
-	if err != nil {
-		return destinationRead{}, err
-	}
 
 	result := destinationRead{
 		Application:      appID,
@@ -469,9 +490,16 @@ func readEnvironmentRowsWithDeciderAndTables(
 		CoverageBasis:    qualification.Basis,
 		CoverageReason:   qualification.Reason,
 		Declaration:      declaration,
-		Rows:             make([]destinationRow, 0, len(execution.Execution.Result.Rows)),
-		PerRow:           map[string]map[string]string{},
-		PerRelation:      map[string]string{},
+		// RowCount names how many rows this read returned, so a caller that
+		// reads only the JSON can tell "the order has no lines" from "the read
+		// returned nothing at all". The rows array already carries the same
+		// number as its length; this field states it without the caller having
+		// to count, which is what a first run against a database that never
+		// received the seed needs to see.
+		RowCount:    len(execution.Execution.Result.Rows),
+		Rows:        make([]destinationRow, 0, len(execution.Execution.Result.Rows)),
+		PerRow:      map[string]map[string]string{},
+		PerRelation: map[string]string{},
 	}
 	ids := make([]string, 0, len(execution.Execution.Result.Rows))
 	for _, row := range execution.Execution.Result.Rows {
@@ -566,7 +594,7 @@ func readEnvironmentRowsWithDeciderAndTables(
 //
 // Naming which of the two it is keeps a reader from waiting for an answer that
 // another read will never produce.
-func decisionNotAppliedReason(target core.CanonicalID, table workspace.DecisionTable, unresolved string) string {
+func decisionNotAppliedReason(target core.CanonicalID, table workspace.DecisionTable, unresolved string, notUsed map[string]string) string {
 	for _, after := range table.After {
 		if after.Takes == unresolved {
 			return fmt.Sprintf(
@@ -575,10 +603,14 @@ func decisionNotAppliedReason(target core.CanonicalID, table workspace.DecisionT
 			)
 		}
 	}
-	return fmt.Sprintf(
+	reason := fmt.Sprintf(
 		"the rows of %s do not carry the input %s, so this decision was not applied to them",
 		target, unresolved,
 	)
+	if notUsed[unresolved] != "" {
+		reason += "; it was not derived either: " + notUsed[unresolved]
+	}
+	return reason
 }
 
 // applyViewOrderedTable applies a table that states an order, together with the
@@ -609,6 +641,10 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 	if err := collectViewPredecessors(loaded, table, map[string]bool{string(table.Operator): true}, &predecessorTables); err != nil {
 		return false, err
 	}
+	derivedValues, derivedReports, notUsed, err := viewDerivedInputs(loaded, detail, table, fed)
+	if err != nil {
+		return false, err
+	}
 	placeholders := viewPlaceholderItems(loaded.World, detail)
 	itemOf := map[string]core.CanonicalID{}
 	for _, input := range table.Inputs {
@@ -631,6 +667,9 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 			itemOf[input.Name] = placeholder
 			continue
 		}
+		if _, isDerived := derivedValues[input.Name]; isDerived {
+			continue
+		}
 		item, ok := viewDecisionItem(loaded.World, detail, input.Name)
 		if !ok {
 			// An input that is neither fed nor carried by the rows: the table is
@@ -640,7 +679,7 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 				Operator: string(table.Operator),
 				File:     table.File,
 				Input:    input.Name,
-				Reason:   decisionNotAppliedReason(detail.TargetData(), table, input.Name),
+				Reason:   decisionNotAppliedReason(detail.TargetData(), table, input.Name, notUsed),
 			})
 			return false, nil
 		}
@@ -669,7 +708,7 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 			To:   after.Takes,
 		})
 	}
-	read, err := detail.ApplyOrderedDecision(table.AsDecisionTable(), predecessorTables, itemOf, predecessorItems, bindings)
+	read, err := detail.ApplyOrderedDecision(table.AsDecisionTable(), predecessorTables, itemOf, derivedValues, predecessorItems, bindings)
 	if err != nil {
 		return false, fmt.Errorf("decision %s could not be applied after its predecessors: %w", table.Operator, err)
 	}
@@ -679,7 +718,7 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 		HitPolicy: string(table.HitPolicy),
 	}
 	for _, input := range table.Inputs {
-		entry.Inputs = append(entry.Inputs, destinationDecisionInput{Name: input.Name, Item: itemOf[input.Name]})
+		entry.Inputs = append(entry.Inputs, viewDecisionInputOf(detail, table, input.Name, itemOf, notUsed))
 	}
 	result.DecisionTables = append(result.DecisionTables, entry)
 	if result.DecisionPerRow == nil {
@@ -701,6 +740,7 @@ func applyViewOrderedTable(loaded workspace.Result, detail *validationread.Detai
 			Rows:    inference.Rows,
 			Missing: inference.Missing,
 			Unread:  inference.Unread,
+			Derived: derivedReports[rowRead.Row],
 		}
 	}
 	return true, nil
@@ -814,9 +854,16 @@ func applyViewDecisionTables(loaded workspace.Result, detail *validationread.Det
 			}
 			continue
 		}
+		derivedValues, derivedReports, notUsed, err := viewDerivedInputs(loaded, detail, table, nil)
+		if err != nil {
+			return err
+		}
 		itemOf := map[string]core.CanonicalID{}
 		unresolved := ""
 		for _, input := range table.Inputs {
+			if _, isDerived := derivedValues[input.Name]; isDerived {
+				continue
+			}
 			item, ok := viewDecisionItem(loaded.World, detail, input.Name)
 			if !ok {
 				unresolved = input.Name
@@ -835,7 +882,7 @@ func applyViewDecisionTables(loaded workspace.Result, detail *validationread.Det
 			// earlier decision (ﾂｧ78) is not a row item at all, and no amount of
 			// reading the rows will supply it; an input of another Data may be
 			// supplied by a read of that Data.
-			reason := decisionNotAppliedReason(detail.TargetData(), table, unresolved)
+			reason := decisionNotAppliedReason(detail.TargetData(), table, unresolved, notUsed)
 			result.DecisionNotApplied = append(result.DecisionNotApplied, destinationDecisionNotApplied{
 				Operator: string(table.Operator),
 				File:     table.File,
@@ -844,7 +891,7 @@ func applyViewDecisionTables(loaded workspace.Result, detail *validationread.Det
 			})
 			continue
 		}
-		read, err := detail.ApplyDecision(table.AsDecisionTable(), itemOf)
+		read, err := detail.ApplyDecision(table.AsDecisionTable(), itemOf, derivedValues)
 		if err != nil {
 			return fmt.Errorf("decision %s could not be applied to the rows: %w", table.Operator, err)
 		}
@@ -854,10 +901,7 @@ func applyViewDecisionTables(loaded workspace.Result, detail *validationread.Det
 			HitPolicy: string(table.HitPolicy),
 		}
 		for _, input := range table.Inputs {
-			entry.Inputs = append(entry.Inputs, destinationDecisionInput{
-				Name: input.Name,
-				Item: itemOf[input.Name],
-			})
+			entry.Inputs = append(entry.Inputs, viewDecisionInputOf(detail, table, input.Name, itemOf, notUsed))
 		}
 		result.DecisionTables = append(result.DecisionTables, entry)
 		if result.DecisionPerRow == nil {
@@ -879,10 +923,171 @@ func applyViewDecisionTables(loaded workspace.Result, detail *validationread.Det
 				Rows:    inference.Rows,
 				Missing: inference.Missing,
 				Unread:  inference.Unread,
+				Derived: derivedReports[rowRead.Row],
 			}
 		}
 	}
 	return nil
+}
+
+// viewDerivedInputs derives the inputs a table declares with `derives` from each
+// row, using the derivation `tei decide -record` uses.
+//
+// A value of the same name never stands in for the rules: what they cannot
+// decide stays undecided, including rules that need more than the row. Two kinds
+// stay with the caller, and the third result says why: an input fed by an earlier
+// decision, and one whose rules need more than the row and that no item of the
+// rows is named after, so the table is left as not about these rows.
+//
+// Which source an input has follows from the columns the Query returns, not from
+// their values: the result mapping refuses a read that lacks a mapped column.
+//
+// The Query may return the input and everything the rules read. The two then have
+// to agree: a row where they differ is undecided, because nothing here says which
+// of them holds the condition the other lacks.
+//
+// The values are per input, one per row; the reports are one list per row.
+func viewDerivedInputs(loaded workspace.Result, detail *validationread.Detail, table workspace.DecisionTable, fed map[string]core.CanonicalID) (map[string][]decisiontable.DecisionInputValue, [][]decisionDerivedReport, map[string]string, error) {
+	values := map[string][]decisiontable.DecisionInputValue{}
+	reports := make([][]decisionDerivedReport, detail.Len())
+	notUsed := map[string]string{}
+	stated := map[string]core.CanonicalID{}
+	derivations := table.Derivations
+	table.Derivations = nil
+	for _, derivation := range derivations {
+		if from, isFed := fed[derivation.Input]; isFed {
+			notUsed[derivation.Input] = fmt.Sprintf("the earlier decision %s supplies it", from)
+			continue
+		}
+		item, hasItem := viewDecisionItem(loaded.World, detail, derivation.Input)
+		beyond := viewRulesBeyondRow(loaded.World, detail, derivation.Rules)
+		if beyond != "" && !hasItem {
+			notUsed[derivation.Input] = beyond
+			continue
+		}
+		values[derivation.Input] = make([]decisiontable.DecisionInputValue, detail.Len())
+		if beyond != "" {
+			for index := range reports {
+				values[derivation.Input][index] = decisiontable.DecisionInputValue{State: decisiontable.DecisionValueNotFetched}
+				reports[index] = append(reports[index], decisionDerivedReport{
+					Input:     derivation.Input,
+					Rules:     decisionDerivedRuleNames(derivation.Rules),
+					Undecided: beyond,
+				})
+			}
+			continue
+		}
+		if hasItem && viewReadReturned(detail, item) {
+			stated[derivation.Input] = item
+		}
+		table.Derivations = append(table.Derivations, derivation)
+	}
+	if len(table.Derivations) == 0 {
+		return values, reports, notUsed, nil
+	}
+	for index := range reports {
+		row, err := detail.Row(index)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		_, derived, err := workspace.DeriveInputsFrom(loaded, table, row)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("decision %s, row %d: %w", table.Operator, index, err)
+		}
+		for _, input := range derived {
+			if item, isStated := stated[input.Input]; isStated && input.Value != "" {
+				held, err := row.ReadTruth(item)
+				if err != nil {
+					return nil, nil, nil, fmt.Errorf("decision %s, row %d, input %s: %w", table.Operator, index, input.Input, err)
+				}
+				carried := "NULL"
+				if held.State == validationeval.ValuePresent {
+					carried = strconv.FormatBool(held.Value)
+				}
+				if carried != input.Value {
+					input.Undecided = fmt.Sprintf("its rules derive %s, but the Query returns %s in %s", input.Value, carried, item)
+					input.Value = ""
+				}
+			}
+			value := decisiontable.DecisionInputValue{State: decisiontable.DecisionValueNotFetched}
+			if input.Value != "" {
+				value = decisiontable.DecisionInputValue{State: decisiontable.DecisionValuePresent, Truth: input.Value == "true"}
+			}
+			values[input.Input][index] = value
+			reports[index] = append(reports[index], decisionDerivedReport{
+				Input:     input.Input,
+				Rules:     decisionDerivedRuleNames(input.Rules),
+				Value:     input.Value,
+				Undecided: input.Undecided,
+			})
+		}
+	}
+	return values, reports, notUsed, nil
+}
+
+// viewReadReturned reports whether the read returned an item for every row. An
+// item the Data declares but the Query did not return is held and not returned.
+func viewReadReturned(detail *validationread.Detail, item core.CanonicalID) bool {
+	for index := range detail.Len() {
+		row, err := detail.Row(index)
+		if err != nil {
+			return false
+		}
+		if reading, err := row.ReadPresence(item); err != nil || reading.State == validationeval.ValueNotFetched {
+			return false
+		}
+	}
+	return true
+}
+
+// viewRulesBeyondRow says why the rules need more than one row of these, or
+// returns "" when one row is all they read.
+func viewRulesBeyondRow(world ir.World, detail *validationread.Detail, ruleIDs []core.CanonicalID) string {
+	rules := map[core.CanonicalID]semantic.Validation{}
+	var operators []semantic.Operator
+	for _, namespace := range world.Semantics {
+		for _, rule := range namespace.Validations {
+			rules[rule.ID] = rule
+		}
+		operators = append(operators, namespace.Operators...)
+	}
+	for _, id := range ruleIDs {
+		reads, err := semantic.ProjectRuleDirectReads(rules[id], operators)
+		if err != nil {
+			return fmt.Sprintf("what rule %s reads is not established: %v", id, err)
+		}
+		if reads.Relation != "" {
+			return fmt.Sprintf("rule %s reads every row of %s", id, reads.Relation)
+		}
+		items := []core.CanonicalID{reads.Attribute, reads.Compared}
+		for _, input := range reads.Inputs {
+			if input.OfEachRow {
+				return fmt.Sprintf("rule %s reads %s of every row", id, input.Attribute)
+			}
+			items = append(items, input.Attribute)
+		}
+		for _, item := range items {
+			if item != "" && !detail.HoldsItem(item) {
+				return fmt.Sprintf("rule %s reads %s, which is not an item of %s", id, item, detail.TargetData())
+			}
+		}
+	}
+	return ""
+}
+
+// viewDecisionInputOf states the one source an applied input was read from. A
+// read of no row used no source for an input the table derives: which columns
+// the Query returns is seen on the rows.
+func viewDecisionInputOf(detail *validationread.Detail, table workspace.DecisionTable, name string, itemOf map[string]core.CanonicalID, notUsed map[string]string) destinationDecisionInput {
+	if item, held := itemOf[name]; held {
+		return destinationDecisionInput{Name: name, Item: item, DerivationNotUsed: notUsed[name]}
+	}
+	for _, derivation := range table.Derivations {
+		if derivation.Input == name && detail.Len() != 0 {
+			return destinationDecisionInput{Name: name, DerivedFrom: derivation.Rules}
+		}
+	}
+	return destinationDecisionInput{Name: name}
 }
 
 // viewDecisionItem finds the Data item of the rows a decision input names.

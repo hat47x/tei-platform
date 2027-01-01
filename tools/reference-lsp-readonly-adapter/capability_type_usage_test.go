@@ -138,7 +138,7 @@ func TestRenamePlanForTheDataIncludesTheCapabilityTokens(t *testing.T) {
 	params := mustJSON(t, map[string]any{
 		"textDocument": map[string]any{"uri": uri},
 		"position":     map[string]any{"line": line, "character": character + 2},
-		"newName":      "warehouse.picked",
+		"newName":      "Picked",
 	})
 	result, err := s.rename(params)
 	if err != nil {
@@ -191,7 +191,7 @@ func TestRenameFromTheCapabilityTokenReachesTheData(t *testing.T) {
 	params := mustJSON(t, map[string]any{
 		"textDocument": map[string]any{"uri": uri},
 		"position":     map[string]any{"line": line, "character": character + 5},
-		"newName":      "warehouse.picked",
+		"newName":      "Picked",
 	})
 	result, err := s.rename(params)
 	if err != nil {

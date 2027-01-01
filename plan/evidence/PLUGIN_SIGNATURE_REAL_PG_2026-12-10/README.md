@@ -1,4 +1,6 @@
-# Publisher署名・導入経路を実使い捨てPostgreSQLの読みと並べて通す（2026-12-10）
+# Publisher署名・当時の導入Plan経路を実PostgreSQL読みと並べた観測（2026-12-10）
+
+> Historical CLI evidence from before #7155 Plan v1. `raw/07-plan-install.json` and the README’s install-plan reference describe that old result contract; raw JSON is retained as historical evidence, not as a current fixture.
 
 - 対象: 設計 [PLUGIN_SIGNATURE_VERIFY_2026-12-08.md](../../design/PLUGIN_SIGNATURE_VERIFY_2026-12-08.md)・[PLUGIN_TRUST_DIRECTORY_2026-12-09.md](../../design/PLUGIN_TRUST_DIRECTORY_2026-12-09.md)・[PLUGIN_REVOCATION_2026-12-10.md](../../design/PLUGIN_REVOCATION_2026-12-10.md) が定める経路
 - 位置づけ: **実環境での往復証跡**。前の証跡（[PLUGIN_SIGNATURE_INSTALL_2026-12-09](../PLUGIN_SIGNATURE_INSTALL_2026-12-09/README.md)・[PLUGIN_TRUST_REVOCATION_2026-12-10](../PLUGIN_TRUST_REVOCATION_2026-12-10/README.md)）はローカルの実CLI観測だった。この証跡は、**実PostgreSQLの使い捨てデータベースから行を読む経路と同じWorkspace・同じCLIバイナリで**、署名・鍵台帳・失効一覧・導入計画を通す

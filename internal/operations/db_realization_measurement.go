@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -57,6 +58,9 @@ type DBRealizationMeasurement struct {
 	// an external routine or its dependencies.
 	ContractSignature      string `json:"contractSignature,omitempty"`
 	DeclarationFingerprint string `json:"declarationFingerprint,omitempty"`
+	// InputFingerprint identifies the typed inputs bound to the measured run.
+	// Empty means they were not identified, and such a record compares with none.
+	InputFingerprint string `json:"inputFingerprint,omitempty"`
 
 	SampleCount     int    `json:"sampleCount"`
 	P50Microseconds int64  `json:"p50Microseconds"`
@@ -168,20 +172,37 @@ func ReadDBRealizationMeasurementsFromBytes(blobs [][]byte) ([]DBRealizationMeas
 
 func readDBRealizationMeasurements(blobs [][]byte, sources []string) ([]DBRealizationMeasurement, error) {
 	var out []DBRealizationMeasurement
-	seen := map[string]string{}
+	seen := map[[4]string]string{}
 	for i, encoded := range blobs {
 		source := sources[i]
 		decoder := json.NewDecoder(bytes.NewReader(encoded))
 		decoder.DisallowUnknownFields()
 		var measurement DBRealizationMeasurement
-		if err := decoder.Decode(&measurement); err != nil {
+		// A missing or null percentile is not a measured zero. Preserve
+		// the existing value fields for typed producers and consumers, and
+		// check presence at the JSON intake shared by both schema versions.
+		wire := struct {
+			*DBRealizationMeasurement
+			P50 *int64 `json:"p50Microseconds"`
+			P95 *int64 `json:"p95Microseconds"`
+		}{DBRealizationMeasurement: &measurement}
+		if err := decoder.Decode(&wire); err != nil {
 			return nil, fmt.Errorf("measurement %s is not a valid measurement record: %w", source, err)
 		}
+		if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+			return nil, fmt.Errorf("measurement %s must contain exactly one JSON record", source)
+		}
+		if wire.P50 == nil || wire.P95 == nil {
+			return nil, fmt.Errorf("measurement %s requires non-null p50Microseconds and p95Microseconds", source)
+		}
+		measurement.P50Microseconds = *wire.P50
+		measurement.P95Microseconds = *wire.P95
 		if err := ValidateDBRealizationMeasurement(measurement); err != nil {
 			return nil, fmt.Errorf("measurement %s: %w", source, err)
 		}
 		identity := measurement.Binding().Identity()
-		condition := identity + "|" + measurement.DatasetDigest + "|" + measurement.WorkloadDigest + "|" + measurement.ExpectedDigest
+		// An array, not a joined string: a digest may contain any separator.
+		condition := [4]string{identity, measurement.DatasetDigest, measurement.WorkloadDigest, measurement.ExpectedDigest}
 		if previous, exists := seen[condition]; exists {
 			return nil, fmt.Errorf(
 				"measurement %s and %s declare the same identity and the same dataset/workload/Expected for %s; two identical conditions are ambiguous",
@@ -200,12 +221,15 @@ func readDBRealizationMeasurements(blobs [][]byte, sources []string) ([]DBRealiz
 func ValidateDBRealizationMeasurement(m DBRealizationMeasurement) error {
 	switch m.SchemaVersion {
 	case DBRealizationMeasurementSchemaVersion:
-		if m.ContractSignature != "" || m.DeclarationFingerprint != "" {
+		if m.ContractSignature != "" || m.DeclarationFingerprint != "" || m.InputFingerprint != "" {
 			return fmt.Errorf("v0 measurement cannot carry declaration attribution")
 		}
 	case DBRealizationRevisionMeasurementSchemaVersion:
 		if !validMeasurementFingerprint(m.ContractSignature) || !validMeasurementFingerprint(m.DeclarationFingerprint) {
 			return fmt.Errorf("v1 measurement requires sha256 contractSignature and declarationFingerprint")
+		}
+		if m.InputFingerprint != "" && !validMeasurementFingerprint(m.InputFingerprint) {
+			return fmt.Errorf("inputFingerprint must be sha256 when present")
 		}
 	default:
 		return fmt.Errorf("unsupported measurement schemaVersion %q", m.SchemaVersion)

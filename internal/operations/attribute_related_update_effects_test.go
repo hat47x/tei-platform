@@ -128,8 +128,8 @@ func TestTheStockLedgerDeclaresRelatedUpdateEffects(t *testing.T) {
 	// The effects are an operation-level facet: per-attribute facets still carry
 	// only the relation's on-delete state, never an effect list.
 	for _, facet := range contract.AttributeContract.Attributes {
-		if facet.RelatedUpdates.State == attributeFacetDeclared && len(facet.RelatedUpdates.Relations) == 0 {
-			t.Fatalf("facet %s states related updates without a relation: %+v", facet.Attribute, facet.RelatedUpdates)
+		if facet.OnDelete.State == attributeFacetDeclared && len(facet.OnDelete.Relations) == 0 {
+			t.Fatalf("facet %s states related updates without a relation: %+v", facet.Attribute, facet.OnDelete)
 		}
 	}
 }

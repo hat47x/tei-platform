@@ -1,0 +1,5 @@
+{
+  "schema": "tei.codegen.generator-manifest/draft.1",
+  "id": "customer-line-amount",
+  "protocol": "tei.codegen.generator-process/draft.1"
+}

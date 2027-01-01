@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/database/sqlgen"
 	"tei/internal/failure"
 	"tei/internal/semantic"
 )
@@ -53,7 +54,22 @@ type EntityChange struct {
 	// concurrent change is a business conflict rather than a silent overwrite.
 	// An empty map means the caller stated no expectation; the store must not
 	// read that as "match anything is fine" and must not invent a comparison.
+	// A server-bound scope may also name a relation source attribute that the
+	// mapping resolves to one declared relation-storage support column; that
+	// value is compared in the same UPDATE by its physical column.
 	ExpectedState map[core.CanonicalID]string
+	// ExpectedNullState names attributes the caller read as SQL NULL. The
+	// distinction matters for a precondition such as "the payment instruction
+	// is still absent": an empty string is a value and must not match NULL.
+	ExpectedNullState map[core.CanonicalID]bool
+	// ExpectedVersion is the business version the caller read before this
+	// update. A persistence mapping that declares a version column must receive
+	// it, compare it in the same UPDATE condition, and advance the column in the
+	// same statement. Nil means the caller stated no version; that is not "any
+	// version matches" for a Data that declares one.
+	// A delete of such a Data must state it too, and is compared in the same
+	// DELETE condition.
+	ExpectedVersion *string
 }
 
 // RelationChange describes an edge that must be applied with the parent.
@@ -64,6 +80,14 @@ type RelationChange struct {
 	Key      string
 	Fields   PatchSet
 	Children []EntityChange
+	// ExpectedDetailDigest is the detail-set digest the caller read before this
+	// change. A store that can compare it inside the same transaction refuses the
+	// change when the stored set differs, so a concurrent change to the detail
+	// set is a business conflict rather than a silent replacement.
+	// An empty string means the caller stated no expectation; a declared
+	// detailGuard digest must then be refused by the caller side, not satisfied
+	// by assuming the empty digest matches anything.
+	ExpectedDetailDigest string
 }
 
 // SaveUnit is the root of a model-driven save request.
@@ -75,6 +99,34 @@ type SaveUnit struct {
 	Generation  int
 	Changes     []EntityChange
 	Hooks       HookPlan
+	// OperationID is the operation identity this save carries. A capability that
+	// declares `receipt required` needs one: a caller that retries the same
+	// operation must be recognisable, and a confirmed-result record must say
+	// which operation it confirms.
+	// An empty value means the unit carries no identity; a store that could
+	// record a receipt but is asked for none must not invent one.
+	OperationID string
+}
+
+// SaveReceipt is the confirmed-result record of one committed save unit: the
+// operation identity plus what was applied. It is written after Commit
+// succeeded, so a record that exists means the commit happened.
+type SaveReceipt struct {
+	OperationID string
+	Owner       string
+	Generation  int
+	Application core.CanonicalID
+	Pattern     core.CanonicalID
+	Applied     []AppliedChange
+}
+
+// ReceiptRecorder is the optional capability a store needs in order to honour a
+// declared `receipt required`. The Saver asks for it BEFORE applying the unit, so
+// a store that cannot record a receipt refuses with no effect; a record that
+// fails after Commit is reported as an unknown effect, because the rows are
+// already stored and only the record is missing.
+type ReceiptRecorder interface {
+	RecordReceipt(ctx context.Context, receipt SaveReceipt) error
 }
 
 // HookPlan declares pre/post/validation hooks around a save unit.
@@ -128,6 +180,28 @@ type Store interface {
 	ReadSnapshot(keys []EntityKey) (StoreSnapshot, error)
 	ApplyChanges(ctx context.Context, unit *SaveUnit, tx Transaction) (StoreSnapshot, []AppliedChange, error)
 	Release()
+}
+
+// DetailSetRef names one detail set: the relation, the child Data it targets,
+// and the parent row whose children the set holds.
+type DetailSetRef struct {
+	Relation  core.CanonicalID
+	Target    core.CanonicalID
+	Parent    core.CanonicalID
+	ParentKey string
+}
+
+// DetailDigestReader is the optional capability a store needs in order to honour
+// a declared detailGuard digest. It reads the current digest of one detail set
+// inside the caller's transaction, so the comparison and the write happen in
+// one transaction. Which concurrent writers that keeps out is the store's to say
+// (PostgresStore.DetailDigest: those that lock the parent row).
+//
+// A store that does not implement this capability cannot honour the guard. The
+// Saver refuses a change that states an expected digest rather than applying it
+// unguarded: a declared guard that is silently dropped is worse than a refusal.
+type DetailDigestReader interface {
+	DetailDigest(ctx context.Context, ref DetailSetRef, tx Transaction) (string, error)
 }
 
 // Transaction is a provider-neutral transaction boundary.
@@ -510,6 +584,52 @@ func (s *Saver) Save(ctx context.Context, unit *SaveUnit) (*SaveResult, error) {
 	return last, lastErr
 }
 
+// checkDetailDigests compares every stated detail-set digest with the stored one
+// inside the caller's transaction. A mismatch is a business conflict with no
+// effect; a store without the capability is a refusal, because a declared guard
+// that cannot be honoured must not be dropped.
+func (s *Saver) checkDetailDigests(ctx context.Context, unit *SaveUnit, tx Transaction) error {
+	var reader DetailDigestReader
+	for _, change := range unit.Changes {
+		for _, relation := range change.Relations {
+			if relation.ExpectedDetailDigest == "" {
+				continue
+			}
+			if reader == nil {
+				detailed, ok := s.Store.(DetailDigestReader)
+				if !ok {
+					return &SaveError{
+						Code:    "SAVE_DETAIL_DIGEST_UNSUPPORTED",
+						Message: fmt.Sprintf("the change states a detail-set digest for relation %s, but the store cannot read one; the declared guard is not dropped silently", relation.Relation),
+					}
+				}
+				reader = detailed
+			}
+			current, err := reader.DetailDigest(ctx, DetailSetRef{
+				Relation:  relation.Relation,
+				Target:    relation.Target,
+				Parent:    change.Data,
+				ParentKey: change.Key,
+			}, tx)
+			var refused *SaveError
+			if errors.As(err, &refused) {
+				return refused // a missing header is not a failed read
+			}
+			if err != nil {
+				return &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+			}
+			if current != relation.ExpectedDetailDigest {
+				return &SaveError{
+					Code: "SAVE_DETAIL_DIGEST_CONFLICT",
+					Message: fmt.Sprintf("the detail set %s of %s %s changed after the caller read it; re-read the set and retry",
+						relation.Relation, change.Data, change.Key),
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Saver) attemptSave(ctx context.Context, unit *SaveUnit, plan *PlanResult, world SemanticWorld) (*SaveResult, error) {
 	snapshot, err := snapshotKeys(plan.Order, s.Store)
 	if err != nil {
@@ -526,6 +646,30 @@ func (s *Saver) attemptSave(ctx context.Context, unit *SaveUnit, plan *PlanResul
 		before = unit.Hooks.BeforeSave
 	}
 	if err := runHooks(ctx, before, HookInput{Application: unit.Application, Pattern: unit.Pattern, World: world, Unit: unit, Snapshot: snapshot}); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, err
+	}
+
+	// A unit that carries an operation identity needs a recorder. The check sits
+	// before any write: a store that cannot record the confirmed result must
+	// refuse while the refusal still has no effect, not after the rows are stored.
+	var recorder ReceiptRecorder
+	if unit.OperationID != "" {
+		detailed, ok := s.Store.(ReceiptRecorder)
+		if !ok {
+			_ = tx.Rollback(ctx)
+			return nil, &SaveError{
+				Code:    "SAVE_RECEIPT_UNSUPPORTED",
+				Message: "the save carries an operation identity, but the store cannot record a confirmed result; the declared receipt is not dropped silently",
+			}
+		}
+		recorder = detailed
+	}
+
+	// A change that states the detail-set digest it read is compared here, inside
+	// the same transaction that applies the change. A store that cannot read the
+	// digest refuses instead of applying the change unguarded.
+	if err := s.checkDetailDigests(ctx, unit, tx); err != nil {
 		_ = tx.Rollback(ctx)
 		return nil, err
 	}
@@ -554,7 +698,31 @@ func (s *Saver) attemptSave(ctx context.Context, unit *SaveUnit, plan *PlanResul
 
 	if err := tx.Commit(ctx); err != nil {
 		_ = tx.Rollback(ctx)
+		// Only the database's own answer proves the rollback. A transaction that
+		// says its effect is unknown keeps that, whatever error it wraps.
+		if sqlgen.RefusedAtCommit(err) && !failure.EffectMayBeUnknown(err) {
+			return NewSaveResultBuilder().BuildPtr(), classifyPostgresRefusal(err)
+		}
 		return NewSaveResultBuilder().BuildPtr(), &SaveError{Code: "SAVE_TRANSACTION_COMMIT_FAILED", Message: err.Error(), Cause: err, EffectUnknown: true}
+	}
+
+	// The rows are committed at this point. If the confirmed-result record
+	// cannot be written, the effect is unknown rather than absent: a caller must
+	// look the operation up instead of retrying it blind.
+	if recorder != nil {
+		if err := recorder.RecordReceipt(ctx, SaveReceipt{
+			OperationID: unit.OperationID,
+			Owner:       unit.Owner,
+			Generation:  unit.Generation,
+			Application: unit.Application,
+			Pattern:     unit.Pattern,
+			Applied:     applied,
+		}); err != nil {
+			// Report what was applied, so a caller can see the rows are stored
+			// even though the record is missing.
+			return NewSaveResultBuilder().WithApplied(applied).WithCommitted().BuildPtr(),
+				&SaveError{Code: "SAVE_RECEIPT_FAILED", Message: err.Error(), Cause: err, EffectUnknown: true}
+		}
 	}
 
 	after := s.AfterHooks
@@ -633,15 +801,10 @@ func hookCode(id string) string {
 	return upper
 }
 
+// A save whose outcome is unknown is not transient: saving again may write twice.
 func isTransientSaveError(err error) bool {
 	var saveErr *SaveError
-	if errors.As(err, &saveErr) {
-		switch saveErr.Code {
-		case "SAVE_TRANSACTION_COMMIT_FAILED", "SAVE_PROVIDER_TRANSIENT":
-			return true
-		}
-	}
-	return false
+	return errors.As(err, &saveErr) && saveErr.Retryable() == failure.Retryable
 }
 
 func toPersistenceState(method string) PersistenceState {
@@ -990,7 +1153,8 @@ func WithUnitOfWork(uow UnitOfWorkTx) SaverOption {
 	return func(s *Saver) { s.UnitOfWork = uow }
 }
 
-// WithMaxAttempts sets retry attempts.
+// WithMaxAttempts sets how often a transient failure is tried. A save whose
+// outcome is unknown is never repeated.
 func WithMaxAttempts(n int) SaverOption {
 	return func(s *Saver) { s.MaxAttempts = n }
 }

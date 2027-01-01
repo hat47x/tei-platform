@@ -415,3 +415,15 @@ func TestRowsAreNotCompleteUnlessTheCallerSaysSo(t *testing.T) {
 		t.Fatalf("got=%+v err=%v", got, err)
 	}
 }
+
+// An unestablished coverage is a statement the reader may make about its rows:
+// it means the range was not established, so a rule over all rows is undecided.
+// Refusing the word would turn a known gap into a read error.
+func TestUnestablishedCoverageIsAnAcceptedStatement(t *testing.T) {
+	detail, err := validationread.NewDetail(testSemantics, membersRelation, membershipData, nil, validationeval.CoverageUnestablished)
+	if err != nil {
+		t.Fatalf("an unestablished coverage was refused: %v", err)
+	}
+	_ = detail
+
+}

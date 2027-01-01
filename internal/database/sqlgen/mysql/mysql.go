@@ -27,6 +27,14 @@ func (d *Dialect) PhysicalType(storage sqlgen.StorageType) (string, error) {
 	case sqlgen.StorageText:
 		return "TEXT", nil
 	case sqlgen.StorageDateTimeTZ:
+		// MySQL's DATETIME carries no zone, so this type holds a wall clock and
+		// not an instant. The moment canonical form is UTC with a fixed
+		// six-digit fraction and a trailing Z (#8981), and a zone-less column
+		// cannot state it without a UTC-storage convention this project has not
+		// measured. This repository has no MySQL provider (only PostgreSQL,
+		// SQLite and Oracle implement a realization), so this dialect generates
+		// DDL only and makes no realization claim for a moment: nothing here
+		// says the instant is preserved.
 		return "DATETIME(6)", nil
 	case sqlgen.StorageDate:
 		// A calendar day has no time of day, so MySQL's DATE keeps it exact.
@@ -54,6 +62,12 @@ func (d *Dialect) CanStore(storage sqlgen.StorageType) bool {
 	default:
 		return false
 	}
+}
+
+// ParentRowLockStatement is the collection adapter's optional parent-row lock.
+// InnoDB's FOR UPDATE serializes the digest compare and replacement (#8362).
+func (d *Dialect) ParentRowLockStatement(table, column string, placeholder int) (string, bool) {
+	return fmt.Sprintf("SELECT %s FROM %s WHERE %s = ? FOR UPDATE", column, table, column), true
 }
 
 // PlaceholderStyle returns the MySQL placeholder style (?).

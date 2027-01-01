@@ -48,38 +48,56 @@ func orgCaseResolvedStep(calls *[]string) execution.StepFunc {
 	}
 }
 
-// OC-RP-01: the product runner cannot infer missing *required* checks
-// from one supplied check. The first execution below is a deliberate
-// unsafe-caller negative, not an authorized transfer. The second shows
-// the stop behavior when the owner/Host check is explicitly supplied.
+// OC-RP-01: explicitly missing observations stop an unattended runner.
+// A caller that omits a required check entirely remains responsible for
+// coverage; the runner cannot infer which checks the caller should supply.
 func TestOrgCaseRunPlanDoesNotInferMissingHostGrantCheck(t *testing.T) {
 	plan := orgCasePlan("organization.case.transfer")
-	journal := &orgCaseJournal{}
-	var calls []string
-	periodOnly := execution.CombinePreconditions(func(core.CanonicalID) string { return "" }, nil)
-	_, results, err := execution.RunPlan(context.Background(), plan, []string{"CASE-C1"}, journal, orgCaseResolvedStep(&calls), periodOnly)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(calls) != 1 || len(results) != 1 || results[0].Status != "resolved" ||
-		journal.lastStatus(t) != runlog.Completed {
-		t.Fatalf("partial coverage still ran a toy Step; calls=%v results=%+v journal=%+v", calls, results, journal.records)
-	}
-	// This completion does not imply that the missing Host check was done.
-	// A different run key and a real caller-supplied required check now stop
-	// before the step could run.
-	denyHost := func(core.CanonicalID) string { return "no current Host Grant for Case C1" }
-	guards := execution.CombinePreconditions(periodOnly, denyHost)
-	blockedJournal := &orgCaseJournal{}
-	var blockedCalls []string
-	_, blocked, err := execution.RunPlan(context.Background(), plan, []string{"CASE-C2"}, blockedJournal, orgCaseResolvedStep(&blockedCalls), guards)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(blockedCalls) != 0 || len(blocked) != 1 || blocked[0].Status != "blocked" ||
-		!strings.Contains(blocked[0].Detail, "Host Grant") || blockedJournal.lastStatus(t) != runlog.Blocked {
-		t.Fatalf("explicit Host check should block toy step: calls=%v results=%+v", blockedCalls, blocked)
-	}
+	periodOnly := func(core.CanonicalID) string { return "" }
+
+	t.Run("explicitly-missing-host-check", func(t *testing.T) {
+		journal := &orgCaseJournal{}
+		var calls []string
+		guards := execution.CombinePreconditions(periodOnly, nil)
+		_, results, err := execution.RunPlan(context.Background(), plan, []string{"CASE-C1"}, journal, orgCaseResolvedStep(&calls), guards)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != 0 || len(results) != 1 || results[0].Status != "blocked" ||
+			results[0].Detail != "no precondition check is configured" || journal.lastStatus(t) != runlog.Blocked {
+			t.Fatalf("explicitly missing check must stop: calls=%v results=%+v journal=%+v", calls, results, journal.records)
+		}
+	})
+
+	t.Run("caller-omits-required-check", func(t *testing.T) {
+		journal := &orgCaseJournal{}
+		var calls []string
+		// This deliberately incomplete caller proves no Host authorization.
+		guards := execution.CombinePreconditions(periodOnly)
+		_, results, err := execution.RunPlan(context.Background(), plan, []string{"CASE-C1"}, journal, orgCaseResolvedStep(&calls), guards)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != 1 || len(results) != 1 || results[0].Status != "resolved" ||
+			journal.lastStatus(t) != runlog.Completed {
+			t.Fatalf("runner cannot infer an omitted check: calls=%v results=%+v journal=%+v", calls, results, journal.records)
+		}
+	})
+
+	t.Run("explicit-host-denial", func(t *testing.T) {
+		denyHost := func(core.CanonicalID) string { return "no current Host Grant for Case C1" }
+		guards := execution.CombinePreconditions(periodOnly, denyHost)
+		journal := &orgCaseJournal{}
+		var calls []string
+		_, results, err := execution.RunPlan(context.Background(), plan, []string{"CASE-C2"}, journal, orgCaseResolvedStep(&calls), guards)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != 0 || len(results) != 1 || results[0].Status != "blocked" ||
+			!strings.Contains(results[0].Detail, "Host Grant") || journal.lastStatus(t) != runlog.Blocked {
+			t.Fatalf("explicit Host check should block toy step: calls=%v results=%+v", calls, results)
+		}
+	})
 }
 
 type orgCaseObserver struct{ calls int }

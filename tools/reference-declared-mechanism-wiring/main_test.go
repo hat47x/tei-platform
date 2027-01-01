@@ -82,6 +82,32 @@ func TestTheCallGraphReachesTheWiredMechanisms(t *testing.T) {
 // summary table lists as unwired (§1, 現在地の一覧); when one gets wired, this
 // test fails and the audit document and docs/status.md have to be updated with
 // the new wiring.
+// TestTheCallGraphReachesAMethodCalledOnAPackageConstructedValue pins the
+// shape that made the graph under-report: `syntax.NewParser(src).ParseX()` and
+// `reconcile.Build(...).WithCompatibility(...)` call a method on the value a
+// function of an IMPORTED package returned. Without attributing the method to
+// that package, the method name was looked up in the caller's package instead
+// and a live declaration was reported unreached (#8810 reported
+// internal/syntax.ParseStandardComponent that way although
+// internal/workspace/loader.go called it; the sibling shape was #8663's
+// `app.PlanWithOptions(...)`).
+func TestTheCallGraphReachesAMethodCalledOnAPackageConstructedValue(t *testing.T) {
+	findings := measured(t)
+	for _, want := range []string{
+		// internal/workspace/loader.go: `syntax.NewParser(...).ParseApplicationPackage()`
+		"internal/syntax.ParseApplicationPackage",
+		// internal/workspace/loader.go: `syntax.NewParser(...).ParseBundle()`
+		"internal/syntax.ParseBundle",
+		// cmd/tei/main.go: `reconcile.Build(...).WithCompatibility(...)`
+		"internal/database/reconcile.WithCompatibility",
+	} {
+		if containsFinding(findings, want) {
+			t.Errorf("%s is reported as not reached, but a method call on a value built by an imported package's function calls it; "+
+				"the call graph must attribute `pkg.NewX(...).Method(...)` to pkg", want)
+		}
+	}
+}
+
 func TestTheCallGraphDoesNotReachTheKnownUnwiredFunctions(t *testing.T) {
 	findings := measured(t)
 	for _, want := range []string{

@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"tei/internal/database/sqlgen"
 	"tei/internal/environment"
 )
 
@@ -20,23 +22,28 @@ const (
 	MigrationLockTimeoutDuration = 5 * time.Second
 )
 
-// PrepareFunc evaluates the version against the history observed under the lock.
-type PrepareFunc func(ctx context.Context, tx *sql.Tx, history HistorySnapshot) error
+// DeclaredApplyPolicy carries consent for this invocation's one version.
+// Schema and history checks always run inside the lock.
+type DeclaredApplyPolicy struct {
+	AllowDestructive bool
+	// Recorded, when set, receives the history row once it is committed.
+	Recorded *AppliedMigration
+}
 
 // ApplyDeclaredStepsInLockedTransaction applies a declared migration in one
 // transaction that also takes the history table's advisory lock and re-reads
 // the history inside the lock (ADR-0049, decision 4).
 //
 // The order inside the transaction is the order the ADR fixes: the lock
-// timeout, then the lock, then the history re-read, then the caller's
-// preparation — the drift check a based-on carries — then the statements and
+// timeout, then the lock, then the history re-read, then the destructive-operation and drift checks,
+// then the statements and
 // the history record, then the commit. A concurrent apply of the same database
 // holds the lock until its transaction ends; this one waits up to the lock
 // timeout, and inside the lock it sees the history that apply wrote.
 //
 // When Commit fails, reconcile the version through a new connection.
 // A healthy connection in the pool says nothing about the original commit.
-func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Definition, declarations []Definition, conn *sql.DB, dsn, expectedDatabase string, prepare PrepareFunc) error {
+func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Definition, declarations []Definition, conn *sql.DB, dsn, expectedDatabase string, policy DeclaredApplyPolicy) error {
 	if strings.TrimSpace(definition.ID) == "" {
 		return fmt.Errorf("declared migration apply needs a migration ID")
 	}
@@ -60,7 +67,8 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 	}
 
 	// A direct caller must not be able to end the transaction through authored SQL.
-	if _, err := DestructiveStatements(environment.ProviderPostgres, definition.ID, steps); err != nil {
+	offending, err := DestructiveStatements(environment.ProviderPostgres, definition.ID, steps)
+	if err != nil {
 		return err
 	}
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -104,11 +112,9 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		_ = tx.Rollback()
 		return err
 	}
-	if prepare != nil {
-		if err := prepare(ctx, tx, history); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
+	if err := checkDeclaredApplyPolicy(ctx, tx, definition, declarations, history, offending, policy); err != nil {
+		_ = tx.Rollback()
+		return err
 	}
 	for i, step := range definition.Steps {
 		if step.SQL == nil {
@@ -158,7 +164,15 @@ func ApplyDeclaredStepsInLockedTransaction(ctx context.Context, definition Defin
 		return fmt.Errorf("declared migration %s: %w", definition.ID, err)
 	}
 	if err := tx.Commit(); err != nil {
-		return committedOrLost(ctx, entry, dsn, expectedDatabase)
+		if sqlgen.RefusedAtCommit(err) {
+			return fmt.Errorf("declared migration %s was rolled back at commit: %w", definition.ID, err)
+		}
+		if err := committedOrLost(ctx, entry, dsn, expectedDatabase); err != nil {
+			return err
+		}
+	}
+	if policy.Recorded != nil {
+		*policy.Recorded = entry
 	}
 	return nil
 }
@@ -181,7 +195,7 @@ func checkPendingDeclaration(def Definition, declarations []Definition, history 
 		if err := ValidatePostgresVerifySteps(def); err != nil {
 			return fmt.Errorf("%w: %w", ErrDeclarationRefused, err)
 		}
-		return nil
+		return refuseUnreconciledHistory(def, declarations, history)
 	case RepoApplied:
 		if strings.TrimSpace(state.AppliedChecksum) == "" {
 			return fmt.Errorf("%w: migration %s has no recorded checksum; reconcile its history before proceeding", ErrDeclarationRefused, def.ID)
@@ -192,6 +206,45 @@ func checkPendingDeclaration(def Definition, declarations []Definition, history 
 	default:
 		return fmt.Errorf("%w: migration %s has history state %s; reconcile its history before proceeding", ErrDeclarationRefused, def.ID, state.State)
 	}
+}
+
+// refuseUnreconciledHistory refuses to add a version to a history that this
+// Workspace cannot account for: a version it does not declare, one that changed
+// after it ran, a failed one, or one without a checksum to compare (ADR-0049,
+// decision 2). The named version may depend on what those versions did.
+func refuseUnreconciledHistory(def Definition, declarations []Definition, history HistorySnapshot) error {
+	comparison, err := CompareHistory(def.Database, declarations, history)
+	if err != nil {
+		return err
+	}
+	var found []string
+	declare, reconcile := "", ""
+	for _, entry := range comparison.Entries {
+		reason := ""
+		switch {
+		case entry.State == RepoOrphanApplied:
+			reason = "this Workspace does not declare it"
+		case entry.State == RepoDiverged:
+			reason = "its declaration changed after it ran"
+		case entry.State == RepoFailed:
+			reason = "it is recorded as failed"
+		case entry.State == RepoApplied && strings.TrimSpace(entry.AppliedChecksum) == "":
+			reason = "it is recorded without a checksum"
+		default:
+			continue
+		}
+		if entry.State == RepoOrphanApplied || entry.State == RepoDiverged {
+			declare = ". Use a Workspace that declares the undeclared or changed versions as they ran, or apply to another database"
+		} else {
+			reconcile = ". Reconcile the history of the failed or unverifiable versions before proceeding"
+		}
+		found = append(found, fmt.Sprintf("%s (%s)", entry.ID, reason))
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: the migration history of %s does not match this Workspace, so version %s was not applied: %s%s%s",
+		ErrDeclarationRefused, def.Database, def.ID, strings.Join(found, ", "), declare, reconcile)
 }
 
 // checkAppliedParents follows only explicit dependencies. A parent's successful
@@ -273,6 +326,10 @@ func checkConnectedDatabase(ctx context.Context, tx *sql.Tx, expected string) er
 // Read committed gives the history query a fresh snapshot after lock acquisition,
 // even when the server defaults to repeatable read. Do not expose connection
 // errors here: they can contain credentials or other DSN details.
+//
+// The new connection may reach another server under the same database name. Only
+// the row this transaction wrote shows that it committed, and only the server it
+// ran on can show that it did not.
 func committedOrLost(ctx context.Context, entry AppliedMigration, dsn, expectedDatabase string) error {
 	unknown := func(reason string) error {
 		return fmt.Errorf("declared migration %s: %w (%s); reconcile history before retrying", entry.ID, ErrCommitOutcomeUnknown, reason)
@@ -302,14 +359,15 @@ func committedOrLost(ctx context.Context, entry AppliedMigration, dsn, expectedD
 	if err != nil {
 		return unknown("cannot read history")
 	}
-	for _, recorded := range history.Entries {
-		if recorded.ID != entry.ID {
-			continue
-		}
-		if recorded.State == AppliedSucceeded && recorded.Checksum == entry.Checksum && recorded.Tool == entry.Tool {
-			return nil
-		}
-		return unknown("history does not match the expected successful version")
+	if slices.Contains(history.Entries, entry) {
+		return nil
+	}
+	if slices.ContainsFunc(history.Entries, func(recorded AppliedMigration) bool { return recorded.ID == entry.ID }) {
+		return unknown("the history row of this version is not the one this apply wrote")
+	}
+	server, err := ConnectionServerIdentity(ctx, tx)
+	if err != nil || server == "" || server != entry.ServerIdentity {
+		return unknown("cannot verify that the history is on the server this apply ran on")
 	}
 	return fmt.Errorf("declared migration %s: commit failed; no version recorded under the history lock", entry.ID)
 }

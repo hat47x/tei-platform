@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -62,7 +63,7 @@ func (m *messageScreenStore) LookupText(sheet, message core.CanonicalID, languag
 }
 
 // Approved implements the review-state read, so the surface's own read half
-// matches what internal/messageresolve consults.
+// matches what the artifact's own resolver (messageresolve) consults.
 func (m *messageScreenStore) Approved(sheet, message core.CanonicalID, language string) (bool, bool, error) {
 	approved, ok := m.approved[string(message)+"@"+language]
 	return approved, ok, nil
@@ -199,5 +200,155 @@ func TestMessageTextScreenWithoutAStoreIsReadOnly(t *testing.T) {
 	}
 	if strings.Contains(recorder.Body.String(), "<form") {
 		t.Fatal("the read-only surface rendered a form")
+	}
+}
+
+// failingMessageScreenStore is the in-memory store with a read or a save that
+// fails after the store may already have acted.
+type failingMessageScreenStore struct {
+	*messageScreenStore
+	readFails, saveFails bool
+}
+
+func (m failingMessageScreenStore) LookupText(sheet, message core.CanonicalID, language string) (string, bool, error) {
+	if m.readFails {
+		return "", false, errors.New("secret-dsn")
+	}
+	return m.messageScreenStore.LookupText(sheet, message, language)
+}
+
+func (m failingMessageScreenStore) SaveText(sheet, message core.CanonicalID, language string, text string) error {
+	if err := m.messageScreenStore.SaveText(sheet, message, language, text); err != nil || !m.saveFails {
+		return err
+	}
+	return errors.New("secret-dsn")
+}
+
+// A text that could not be read is not replaced by the design's text in an
+// editable field, and a save whose answer is an error is not called unsaved.
+func TestMessageTextScreenKeepsUnreadAndUnknownApart(t *testing.T) {
+	save := url.Values{
+		"sheet":    {"sales.messages"},
+		"message":  {"sales.out_of_stock"},
+		"language": {"ja"},
+		"text":     {"在庫が{shortage}個しか足りませんでした"},
+		"action":   {"save"},
+	}
+	for _, tc := range []struct {
+		name                 string
+		readFails, saveFails bool
+		method               string
+		status, saves        int
+		want                 string
+		editable             bool
+	}{
+		{"unsaved", false, false, http.MethodGet, http.StatusOK, 0, "設計の本文", true},
+		{"read-failed", true, false, http.MethodGet, http.StatusServiceUnavailable, 0, "現在の本文を読み取れませんでした", false},
+		{"saved-then-read-failed", true, false, http.MethodPost, http.StatusOK, 1, "保存しました", false},
+		{"save-error", false, true, http.MethodPost, http.StatusInternalServerError, 1, "保存の結果を確認できませんでした", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := failingMessageScreenStore{
+				messageScreenStore: &messageScreenStore{texts: map[string]string{}, approved: map[string]bool{}},
+				readFails:          tc.readFails,
+				saveFails:          tc.saveFails,
+			}
+			server := &webTargetServer{}
+			withMessageDeclarations(messageScreenTables())(server)
+			withDelegatedTextStore(store)(server)
+			withMessageTextStore(store)(server)
+			request := httptest.NewRequest(tc.method,
+				"/messages/maintenance?sheet=sales.messages&message=sales.out_of_stock", strings.NewReader(save.Encode()))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			recorder := httptest.NewRecorder()
+			server.handleMessageTextMaintenance(recorder, request)
+			body := recorder.Body.String()
+			if recorder.Code != tc.status || store.saves != tc.saves || !strings.Contains(body, tc.want) {
+				t.Fatalf("status=%d saves=%d body=%s", recorder.Code, store.saves, body)
+			}
+			if strings.Contains(body, "<textarea") != tc.editable || strings.Contains(body, "secret-dsn") {
+				t.Fatalf("body=%s", body)
+			}
+		})
+	}
+}
+
+// approveFailingStore answers Approve with an error, before or after recording it.
+type approveFailingStore struct {
+	*messageScreenStore
+	recorded bool
+}
+
+func (m approveFailingStore) Approve(sheet, message core.CanonicalID, language string) error {
+	if m.recorded {
+		_ = m.messageScreenStore.Approve(sheet, message, language)
+	}
+	return errors.New("secret-dsn")
+}
+
+// The answer to a failed approval is the same whether the store recorded it:
+// the result is not known, and the surface claims neither.
+func TestMessageTextScreenDoesNotSettleAFailedApproval(t *testing.T) {
+	approve := url.Values{
+		"sheet":    {"sales.messages"},
+		"message":  {"sales.out_of_stock"},
+		"language": {"ja"},
+		"action":   {"approve"},
+	}
+	for _, recorded := range []bool{false, true} {
+		store := approveFailingStore{
+			messageScreenStore: &messageScreenStore{texts: map[string]string{}, approved: map[string]bool{}},
+			recorded:           recorded,
+		}
+		server := &webTargetServer{}
+		withMessageDeclarations(messageScreenTables())(server)
+		withDelegatedTextStore(store)(server)
+		withMessageTextStore(store)(server)
+		request := httptest.NewRequest(http.MethodPost, "/messages/maintenance", strings.NewReader(approve.Encode()))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		recorder := httptest.NewRecorder()
+		server.handleMessageTextMaintenance(recorder, request)
+		body := recorder.Body.String()
+		if recorder.Code != http.StatusInternalServerError || !strings.Contains(body, "承認の結果を確認できませんでした") ||
+			strings.Contains(body, "承認しました") || strings.Contains(body, "secret-dsn") || strings.Contains(body, "<form") {
+			t.Fatalf("recorded=%v status=%d body=%s", recorded, recorder.Code, body)
+		}
+		if store.approved["sales.out_of_stock@ja"] != recorded {
+			t.Fatalf("recorded=%v approved=%v", recorded, store.approved)
+		}
+	}
+}
+
+// A posted request can name what the page offers no form for. It reaches no
+// write.
+func TestMessageTextScreenRefusesWhatItDoesNotOffer(t *testing.T) {
+	for _, tc := range []struct{ name, sheet, message, language, action string }{
+		{"approve-fixed", "sales.messages", "sales.out_of_stock", "en", "approve"},
+		{"approve-unknown-sheet", "sales.other", "sales.out_of_stock", "ja", "approve"},
+		{"approve-unknown-message", "sales.messages", "sales.unknown", "ja", "approve"},
+		{"approve-unknown-language", "sales.messages", "sales.out_of_stock", "de", "approve"},
+		{"unknown-action", "sales.messages", "sales.out_of_stock", "ja", "typo"},
+		{"no-action", "sales.messages", "sales.out_of_stock", "ja", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &messageScreenStore{texts: map[string]string{}, approved: map[string]bool{}}
+			server := messageScreenServer(t, store)
+			form := url.Values{
+				"sheet":    {tc.sheet},
+				"message":  {tc.message},
+				"language": {tc.language},
+				"text":     {"在庫が{shortage}個しか足りませんでした"},
+				"action":   {tc.action},
+			}
+			request := httptest.NewRequest(http.MethodPost, "/messages/maintenance", strings.NewReader(form.Encode()))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			recorder := httptest.NewRecorder()
+			server.handleMessageTextMaintenance(recorder, request)
+			body := recorder.Body.String()
+			if recorder.Code != http.StatusOK || store.saves != 0 || len(store.approved) != 0 ||
+				strings.Contains(body, "保存しました") || strings.Contains(body, "承認しました") {
+				t.Fatalf("status=%d saves=%d approved=%v body=%s", recorder.Code, store.saves, store.approved, body)
+			}
+		})
 	}
 }

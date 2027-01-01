@@ -199,6 +199,9 @@ func Preflight(model *Model, packet Packet, change Change) (PreflightReport, err
 		if exception.ApprovedBy == "" {
 			problem("EXCEPTION_APPROVAL_UNNAMED", subject, "the exception states no approver")
 		}
+		if exception.RequestedBy == "" {
+			problem("EXCEPTION_REQUESTER_UNNAMED", subject, "the exception states no requester")
+		}
 		if exception.ValidFrom != "" && exception.ValidTo != "" && exception.ValidFrom > exception.ValidTo {
 			problem("EXCEPTION_PERIOD_INVALID", subject, "the exception starts after it ends")
 		}

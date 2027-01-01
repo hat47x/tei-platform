@@ -51,31 +51,52 @@ func (f Failure) FailureMessage() string { return f.Message }
 // underlying error.
 func (f Failure) FailureCause() error { return nil }
 
-// Kind classifies the business meaning of the failure.
+// Kind classifies the business meaning of the failure. A reason the Command
+// boundary reported keeps the meaning that boundary gives it.
 func (f Failure) Kind() failure.Kind {
 	switch f.Code {
 	case "UNAUTHENTICATED", "FORBIDDEN", "STALE_REVISION":
 		return failure.BusinessRejection
+	case "COMMAND_PARTIAL_SUCCESS":
+		return failure.PartialSuccess
 	default:
-		return failure.TechnicalFailure
+		return (&command.ExecutionError{Code: f.Code}).Kind()
 	}
 }
 
 // Retryable reports whether the caller may safely retry the same operation
 // identity after this failure.
 func (f Failure) Retryable() failure.RetryPolicy {
-	switch f.Code {
-	case "UNAUTHENTICATED", "FORBIDDEN", "STALE_REVISION":
-		return failure.NotRetryable
-	default:
-		return failure.NotRetryable
+	if f.HasEffectUnknown() {
+		return failure.LookupFirst
 	}
+	return (&command.ExecutionError{Code: f.Code}).Retryable()
 }
 
 // HasEffectUnknown reports whether the failure may have left partial effects
-// applied. Adapter transport failures are clean refusals with no side effects,
-// so this is always false.
-func (f Failure) HasEffectUnknown() bool { return false }
+// applied: the Command boundary said so, it gave no reason at all, or its answer
+// did not arrive in a readable form.
+func (f Failure) HasEffectUnknown() bool {
+	switch f.Code {
+	case "COMMAND_EFFECT_UNKNOWN", "COMMAND_PARTIAL_SUCCESS", "COMMAND_FAILED", codeAnswerLost:
+		return true
+	}
+	return false
+}
+
+// codeAnswerLost says that no readable answer came back. The operation may have
+// run, so it is not a refusal.
+const codeAnswerLost = "TRANSPORT_ERROR"
+
+func answerLost(message string) Result {
+	return Result{Failure: &Failure{Code: codeAnswerLost, Message: message}}
+}
+
+// notSent answers for a request the client refused before sending any of it, with
+// the code the HTTP route gives a request it cannot read.
+func notSent(err error) (Result, error) {
+	return Result{Failure: &Failure{Code: "INVALID_REQUEST", Message: err.Error()}}, err
+}
 
 // Result is the typed operation result shared by the adapters.
 type Result struct {
@@ -86,6 +107,16 @@ type Result struct {
 
 // OK reports whether the operation produced a business outcome.
 func (r Result) OK() bool { return r.Failure == nil }
+
+// answers reports whether a decoded result is one Core gives to this request: a
+// success on the requested revision, or a failure that names its code and says
+// nothing about success. The outcome of a success may be empty.
+func (r Result) answers(request Request) bool {
+	if r.Failure != nil {
+		return r.Failure.Code != "" && r.Outcome == "" && r.Revision == ""
+	}
+	return r.Revision != "" && r.Revision == request.Revision
+}
 
 // Core is the transport-independent Command boundary. The adapters differ only
 // in how they deliver a verified Principal and a Request to this function.
@@ -129,6 +160,9 @@ func (c Core) Invoke(ctx context.Context, principal Principal, request Request) 
 		Inputs:      request.Inputs,
 	})
 	if err != nil {
+		if code, message, ok := command.ReportedFailure(err); ok {
+			return Result{Failure: &Failure{Code: code, Message: message}}
+		}
 		return Result{Failure: &Failure{Code: "COMMAND_FAILED", Message: err.Error()}}
 	}
 	outcome := ""

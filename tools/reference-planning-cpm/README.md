@@ -62,6 +62,87 @@ go run ./tools/reference-planning-cpm/cmd/tei-planning-cpm \
 
 `TIME_UNIT_MISSING`・`TASK_ID_EMPTY`・`DUPLICATE_TASK`・`DURATION_MISSING`・`DURATION_NEGATIVE`・`DURATION_OVERFLOW`・`DEPENDENCY_EMPTY`・`DEPENDENCY_ENDPOINT_UNKNOWN`・`SELF_DEPENDENCY`・`DUPLICATE_DEPENDENCY`・`CYCLE_IN_DEPENDENCIES`（構成員を `cycleMembers` として構造化して名指し、詳細文に `A -> B -> D -> A` の形で並べる）・`WBS_TASK_UNKNOWN`・`WBS_PARENT_UNKNOWN`・`WBS_PARENT_IS_SELF`・`RESOURCE_TASK_UNKNOWN`・`RESOURCE_NAME_EMPTY`・`RESOURCE_NAME_DUPLICATED`・`RESOURCE_TASK_DUPLICATED`・`RESOURCE_TASK_EMPTY`
 
+## 振る舞い仕様（README駆動BDD）
+
+この節は、計画の計算が**手計算の独立Expectedと一致したときだけ `computed` を出し、循環を完了0で埋めない**ことを、実行可能な例で固定する。方法と限界は[README駆動BDD](../../docs/readme-driven-bdd.md)を参照する。次のコマンドで検査する。
+
+```bash
+go run ./tools/readme-bdd -readme tools/reference-planning-cpm/README.md
+```
+
+| 制約ID | 業務上の制約 | 独立Expectedの由来 |
+| --- | --- | --- |
+| P1 | base fixture の日程が手計算（完了8、クリティカルA・C・D）と一致する | README「何を確かめたか」の手計算と `plan/fixtures/planning-cpm/base-expected.json`（2026-12-14に実測） |
+| P2 | 期待との照合結果を `matched`/`total` で報告し、一致を日程の答えと混同しない | `comparison` の既存契約と実測（2026-12-14: `status=ok`、`matched=1`、`total=1`） |
+| P3 | 循環は `rejected` として名指し、完了欄を0で埋めない | `cycle-expected.json` と既存の拒否契約（2026-12-14実測: `CYCLE_IN_DEPENDENCIES`、完了欄なし、終了コード0） |
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "P1-base-schedule",
+  "constraint": "P1",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./tools/reference-planning-cpm/cmd/tei-planning-cpm", "-input", "plan/fixtures/planning-cpm/base.json", "-expected", "plan/fixtures/planning-cpm/base-expected.json"],
+  "timeoutSeconds": 120,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "verdict": "computed",
+      "completion": 8,
+      "criticalTasks": ["A", "C", "D"],
+      "tasks": [
+        {"id": "A", "earliestStart": 0, "earliestFinish": 2, "slack": 0, "critical": true},
+        {"id": "B", "earliestStart": 2, "earliestFinish": 5, "slack": 1, "critical": false},
+        {"id": "C", "earliestStart": 2, "earliestFinish": 6, "slack": 0, "critical": true},
+        {"id": "D", "earliestStart": 6, "earliestFinish": 8, "slack": 0, "critical": true}
+      ]
+    }
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "P2-comparison-reported",
+  "constraint": "P2",
+  "kind": "boundary",
+  "cwd": ".",
+  "argv": ["go", "run", "./tools/reference-planning-cpm/cmd/tei-planning-cpm", "-input", "plan/fixtures/planning-cpm/base.json", "-expected", "plan/fixtures/planning-cpm/base-expected.json"],
+  "timeoutSeconds": 120,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "comparison": {"status": "ok", "matched": 1, "total": 1}
+    }
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "P3-cycle-is-not-zero",
+  "constraint": "P3",
+  "kind": "error",
+  "cwd": ".",
+  "argv": ["go", "run", "./tools/reference-planning-cpm/cmd/tei-planning-cpm", "-input", "plan/fixtures/planning-cpm/cycle.json", "-expected", "plan/fixtures/planning-cpm/cycle-expected.json"],
+  "timeoutSeconds": 120,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "verdict": "rejected",
+      "tasks": [],
+      "diagnostics": [
+        {"code": "CYCLE_IN_DEPENDENCIES", "cycleMembers": ["A", "B", "D"]}
+      ]
+    },
+    "stdoutNotContains": ["\"completion\""]
+  }
+}
+```
+
 ## していないこと
 
 - 暦（稼働日・休日）の反映。日程の値は宣言された単位の整数であり、暦を入れると答えが変わるので、**未実装**として区別します（設計文書 §16.2「暦の休日や時刻帯の意味は、時間単位だけの例を通した後に追加する」）。

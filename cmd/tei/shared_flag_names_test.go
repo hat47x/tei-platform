@@ -303,7 +303,9 @@ func discoveryCatalogueNames() map[string]bool {
 func ownFlagSetHelpCommands() map[string]bool {
 	return map[string]bool{
 		"commands":                               true, // usage line only; no arguments by contract
+		"ael":                                    true, // aelCheckFlagSet / aelVerifyFlagSet
 		"business-procedure":                     true, // businessProcedureFlagSet
+		"collection-save":                        true, // collectionSaveFlagSet
 		"db-introspect":                          true, // dedicated branch
 		"decide":                                 true, // catalogued; dedicated branch
 		"decisions":                              true, // catalogued; dedicated branch
@@ -328,6 +330,7 @@ func ownFlagSetHelpCommands() map[string]bool {
 		"model":                                  true, // model * subcommands parse their own FlagSets
 		"okf-bundle":                             true, // catalogued
 		"operations-timeline":                    true, // operationsTimelineFlagSet
+		"relation-query":                         true, // runRelationQueryCommand uses its own FlagSet
 		"recipes":                                true, // catalogued
 		"scenario":                               true, // scenario's own FlagSet per action
 		"self-build":                             true, // selfBuildHelpFlags

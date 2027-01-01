@@ -1,0 +1,8 @@
+application portal {
+    uses semantic auth
+
+    database portal {
+        target portal_core
+        access read-write
+    }
+}

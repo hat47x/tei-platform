@@ -84,7 +84,7 @@ func TestSaveMessageTextRefusesAFixedColumn(t *testing.T) {
 	}
 }
 
-// Approval flips the review state, so internal/messageresolve substitutes the
+// Approval flips the review state, so tools/reference-first-web-target/messageresolve substitutes the
 // operator's text for the design's.
 func TestApproveMessageTextFlipsTheReviewState(t *testing.T) {
 	store := &messageMemoryStore{texts: map[string]string{}, approved: map[string]bool{}}
@@ -94,8 +94,12 @@ func TestApproveMessageTextFlipsTheReviewState(t *testing.T) {
 	if store.approved["sales.out_of_stock@ja"] {
 		t.Fatal("the save landed approved")
 	}
-	if err := ApproveMessageText(store, "sales.messages", "sales.out_of_stock", "ja"); err != nil {
-		t.Fatalf("approve: %v", err)
+	if refusal, err := ApproveMessageText(messageTextTables(), store, "sales.messages", "sales.out_of_stock", "ja"); refusal != nil || err != nil {
+		t.Fatalf("approve: %v %v", refusal, err)
+	}
+	// A column the design did not delegate is refused before the store.
+	if refusal, err := ApproveMessageText(messageTextTables(), store, "sales.messages", "sales.out_of_stock", "en"); refusal == nil || err != nil || store.approved["sales.out_of_stock@en"] {
+		t.Fatalf("approve fixed column: %v %v", refusal, err)
 	}
 	if !store.approved["sales.out_of_stock@ja"] {
 		t.Fatal("the approval did not flip the state")

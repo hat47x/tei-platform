@@ -41,7 +41,7 @@ code{font-size:.85rem}
 <h1>{{.Title}} <small>({{.Operation}})</small></h1>
 <p class="meta">kind: {{.Kind}} / target: {{.Target}} / effect: {{.Effect}}{{if .UpdateScope}}{{if not .UpdateScope.Derived}} / update scope: 未導出（{{.UpdateScope.Reason}}）{{end}}{{end}}</p>
 <form>
-{{range .Fields}}{{if eq .Control "detail-set"}}<div class="entry"><label><span>{{.Label}}</span><textarea name="{{.Name}}" rows="4"{{if .Required}} required{{end}}{{if .ReadOnly}} readonly{{end}}></textarea></label><small>明細の集合（{{.Type}}）</small></div>{{else}}<label><span>{{.Label}}</span>{{if .Values}}<select name="{{.Name}}"{{if .Required}} required{{end}}{{if .ReadOnly}} disabled{{end}}{{if .Key}} title="業務キー"{{end}}><option value="" selected{{if .Required}} disabled{{end}}>未選択</option>{{range .Values}}<option value="{{.}}">{{.}}</option>{{end}}</select>{{else}}<input name="{{.Name}}" type="{{.Control}}"{{if .Required}} required{{end}}{{if .ReadOnly}}{{if eq .Control "checkbox"}} disabled{{else}} readonly{{end}}{{end}}{{if .Key}} title="業務キー"{{end}}>{{end}}</label>{{end}}
+{{range .Fields}}{{if eq .Control "detail-set"}}<div class="entry"><label><span>{{.Label}}</span><textarea name="{{.Name}}" rows="4"{{if .Required}} required{{end}}{{if .ReadOnly}} readonly{{end}}></textarea></label><small>明細の集合（{{.Type}}）</small></div>{{else}}<label><span>{{.Label}}</span>{{if .Values}}<select name="{{.Name}}"{{if .Required}} required{{end}}{{if .ReadOnly}} disabled{{end}}{{if .Key}} title="業務キー"{{end}}><option value="" selected{{if .Required}} disabled{{end}}>未選択</option>{{range .Values}}<option value="{{.}}">{{.}}</option>{{end}}</select>{{else}}<input name="{{.Name}}" type="{{.Control}}"{{if and .Required (ne .Control "checkbox")}} required{{end}}{{if .ReadOnly}}{{if eq .Control "checkbox"}} disabled{{else}} readonly{{end}}{{end}}{{if .Key}} title="業務キー"{{end}}>{{end}}</label>{{end}}
 {{end}}
 </form>
 <div class="note">この画面は操作契約から導出した表示です。保存・権限・確定結果は操作の契約と Provider が決め、画面は実行権限を持ちません。</div>
@@ -49,6 +49,7 @@ code{font-size:.85rem}
 {{if .Actions}}<section><h2>確定結果</h2><ul>{{range .Actions}}<li><code>{{.Outcome}}</code> — {{.Message}}</li>{{end}}</ul></section>{{end}}
 {{if .Messages}}<section><h2>規則</h2><ul>{{range .Messages}}<li><code>{{.Rule}}</code> [{{.Kind}}]</li>{{end}}</ul></section>{{end}}
 {{if .BusinessKey}}<section><h2>業務キー</h2><ul>{{range .BusinessKey}}<li><code>{{.}}</code></li>{{end}}</ul></section>{{end}}
+{{if .ReadPreconditions}}<section><h2>読み取り前提（表示行から供給）</h2><ul>{{range .ReadPreconditions}}<li><code>{{.Name}}</code> [{{.Role}}]{{if .Required}} 必須{{end}}{{if .Attribute}} / <code>{{.Attribute}}</code>{{end}}{{if .Fields}} / <code>{{range $i, $name := .Fields}}{{if $i}}, {{end}}{{$name}}{{end}}</code>{{end}}</li>{{end}}</ul></section>{{end}}
 </body>
 </html>
 `))

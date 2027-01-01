@@ -113,21 +113,13 @@ func runDBIntrospectSemantic(ctx context.Context, providerName, dsn string, out 
 func observeForIntrospect(ctx context.Context, providerName, dsn string) (environment.DatabaseProvider, physical.SchemaSnapshot, error) {
 	pid := environment.DatabaseProvider(strings.ToLower(strings.TrimSpace(providerName)))
 	if !pid.Known() || pid == environment.ProviderGeneric {
-		return "", physical.SchemaSnapshot{}, fmt.Errorf("unsupported database provider %q", pid)
+		return "", physical.SchemaSnapshot{}, fmt.Errorf("%s", unsupportedDatabaseProviderMessage(string(pid)))
 	}
 	if strings.TrimSpace(dsn) == "" {
 		return "", physical.SchemaSnapshot{}, errors.New("database DSN is required")
 	}
-	switch pid {
-	case environment.ProviderPostgres:
-		snapshot, err := introspectPostgres(ctx, dsn)
-		return pid, snapshot, err
-	case environment.ProviderSQLite:
-		snapshot, err := introspectSQLite(ctx, dsn)
-		return pid, snapshot, err
-	default:
-		return "", physical.SchemaSnapshot{}, fmt.Errorf("introspection is not implemented for provider %q", pid)
-	}
+	snapshot, err := introspectFor(ctx, pid, dsn, "")
+	return pid, snapshot, err
 }
 
 // writeIndentedJSON writes one JSON document the way the other CLI commands

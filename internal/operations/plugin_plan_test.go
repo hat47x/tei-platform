@@ -3,6 +3,7 @@ package operations
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"tei/internal/core"
@@ -56,9 +57,6 @@ func codesOf(plan Plan) map[string]bool {
 	for _, c := range plan.Conflicts {
 		got[c.Code] = true
 	}
-	for _, code := range VerifyPlan(plan) {
-		got[code] = true
-	}
 	return got
 }
 
@@ -100,19 +98,17 @@ func TestPluginPlanPM201RequiredDependencyClosure(t *testing.T) {
 	if !hasPlanReason(plan, PlanReasonDependentMustBeStopped) {
 		t.Fatalf("a dependent must be named as a reason: %+v", plan.Reasons)
 	}
-	// Nothing was applied: the candidates are a proposal, not a state change.
+	// The preview is not a state change; editing and lock issuance remain explicit.
 	if plan.Digest == "" {
 		t.Fatal("a plan must carry a digest")
 	}
 }
 
-// PM2-02: TEI has no optional-dependency declaration, so the plan flags it as
-// not modelled, never adds an optional dependent to the candidates, and never
-// claims an optional feature was lost.
-func TestPluginPlanPM202OptionalDependencyNotModelled(t *testing.T) {
+// Pinned independent expectation: disabling b removes only its selected ID;
+// optional capability provider state is reported by the separate diagnostic
+// projection, not guessed by this selection preview.
+func TestPluginPlanDisablingLeavesUnrelatedSelectedPluginAlone(t *testing.T) {
 	b := pbuiltin(t, "b")
-	// x is active and shares no required edge with b: it is the shape an
-	// optional dependent would take, and it must not become a candidate.
 	x := plugin.Definition{ID: pcid(t, "x"), Version: "1.0.0", Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin}, Provides: []plugin.Capability{pdbProvider(t, "feature.x", environment.ProviderPostgres)}}
 	env := penv(t, "development", "b", "x")
 	plan, err := PluginPlan(PluginPlanInput{
@@ -124,12 +120,6 @@ func TestPluginPlanPM202OptionalDependencyNotModelled(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("PluginPlan: %v", err)
-	}
-	if !plan.OptionalDependencyNotModelled {
-		t.Fatal("optionalDependencyNotModelled must be true")
-	}
-	if len(plan.OptionalFeaturesLost) != 0 {
-		t.Fatalf("optionalFeaturesLost must be empty, got %v", plan.OptionalFeaturesLost)
 	}
 	if got := plan.Candidates; len(got) != 1 || got[0] != "b" {
 		t.Fatalf("candidates=%v, want [b] only (no optional dependent)", got)
@@ -468,12 +458,141 @@ func TestPluginPlanUpdateLockForAnotherEnvironment(t *testing.T) {
 
 // Two providers of one contract are a conflict, named distinctly from a
 // duplicate declaration.
+func TestPluginPlanRestartRequirementUsesExactResolvedVersion(t *testing.T) {
+	builtin := pbuiltin(t, "tei.plan.runtime")
+	process := builtin
+	process.Version = "2.0.0"
+	process.Runtime = plugin.Runtime{Kind: plugin.RuntimeProcess, Command: "worker"}
+
+	for _, tc := range []struct {
+		major       int
+		wantRestart bool
+	}{
+		{major: 1, wantRestart: true},
+		{major: 2, wantRestart: false},
+	} {
+		for _, definitions := range [][]plugin.Definition{{builtin, process}, {process, builtin}} {
+			env := environment.Environment{ID: pcid(t, "development"), Plugins: []environment.ExtensionRequirement{{ID: builtin.ID, CompatibleMajor: tc.major}}}
+			plan, err := PluginPlan(PluginPlanInput{
+				Plugins: definitions, Environments: []environment.Environment{env},
+				Environment: env.ID, Action: PlanActionDisable, Plugin: builtin.ID,
+			})
+			if err != nil {
+				t.Fatalf("major %d, definitions %v: %v", tc.major, []string{definitions[0].Version, definitions[1].Version}, err)
+			}
+			if got := len(plan.RestartRequired) == 1 && plan.RestartRequired[0] == string(builtin.ID); got != tc.wantRestart {
+				t.Fatalf("major %d, definitions %v: restartRequired=%v, want builtin=%t", tc.major, []string{definitions[0].Version, definitions[1].Version}, plan.RestartRequired, tc.wantRestart)
+			}
+		}
+	}
+}
+
+func TestPluginPlanRestartRequirementIsConservativeWhenSelectionDoesNotResolve(t *testing.T) {
+	builtin := pbuiltin(t, "tei.plan.unresolved_builtin")
+	broken := pbuiltin(t, "tei.plan.unresolved_broken", preq(t, "tei.plan.missing", 1))
+	env := penv(t, "development", "tei.plan.unresolved_builtin", "tei.plan.unresolved_broken")
+	plan, err := PluginPlan(PluginPlanInput{
+		Plugins: []plugin.Definition{builtin, broken}, Environments: []environment.Environment{env},
+		Environment: env.ID, Action: PlanActionDisable, Plugin: builtin.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Candidates) != 1 || plan.Candidates[0] != string(builtin.ID) {
+		t.Fatalf("literal-row fallback should still name the disable candidate: %+v", plan)
+	}
+	if len(plan.RestartRequired) != 1 || plan.RestartRequired[0] != string(builtin.ID) {
+		t.Fatalf("unresolved selection must conservatively retain the builtin restart requirement: %v", plan.RestartRequired)
+	}
+}
+
+func TestPluginPlanRestartRequirementIsOrderIndependentAcrossUnresolvedDefinitions(t *testing.T) {
+	builtin := pbuiltin(t, "tei.plan.unresolved_runtime")
+	process := builtin
+	process.Version = "2.0.0"
+	process.Runtime = plugin.Runtime{Kind: plugin.RuntimeProcess, Command: "worker"}
+	broken := pbuiltin(t, "tei.plan.unresolved_broken", preq(t, "tei.plan.missing", 1))
+	env := penv(t, "development", "tei.plan.unresolved_runtime", "tei.plan.unresolved_broken")
+	for _, definitions := range [][]plugin.Definition{{builtin, process, broken}, {process, broken, builtin}} {
+		plan, err := PluginPlan(PluginPlanInput{
+			Plugins: definitions, Environments: []environment.Environment{env},
+			Environment: env.ID, Action: PlanActionDisable, Plugin: builtin.ID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.RestartRequired) != 1 || plan.RestartRequired[0] != string(builtin.ID) {
+			t.Fatalf("an unresolved multi-version identity with any builtin version must request restart independent of catalog order: %v", plan.RestartRequired)
+		}
+	}
+}
+
+func TestPluginPlanUpdateRestartRequirementUsesTargetLockVersion(t *testing.T) {
+	builtin := pbuiltin(t, "tei.plan.update_runtime")
+	process := builtin
+	process.Version = "2.0.0"
+	process.Runtime = plugin.Runtime{Kind: plugin.RuntimeProcess, Command: "worker"}
+	env := penv(t, "development", "tei.plan.update_runtime")
+
+	for _, tc := range []struct {
+		current     plugin.Definition
+		target      plugin.Definition
+		wantRestart bool
+	}{
+		{current: builtin, target: process, wantRestart: false},
+		{current: process, target: builtin, wantRestart: true},
+	} {
+		currentLock := updateLock(t, "development", plugin.LockedPlugin{
+			ID: tc.current.ID, Version: tc.current.Version, Fingerprint: plugin.DefinitionFingerprint(tc.current),
+		})
+		targetLock := updateLock(t, "development", plugin.LockedPlugin{
+			ID: tc.target.ID, Version: tc.target.Version, Fingerprint: plugin.DefinitionFingerprint(tc.target),
+		})
+		for _, definitions := range [][]plugin.Definition{{builtin, process}, {process, builtin}} {
+			plan, err := PluginPlan(PluginPlanInput{
+				Plugins: definitions, Environments: []environment.Environment{env},
+				Environment: env.ID, Action: PlanActionUpdate, Plugin: builtin.ID,
+				Lock: &currentLock, TargetLock: &targetLock,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.Diff == nil || !plan.Diff.VersionChanged {
+				t.Fatalf("update must compare exact current and target pins: %+v", plan.Diff)
+			}
+			got := len(plan.RestartRequired) == 1 && plan.RestartRequired[0] == string(builtin.ID)
+			if got != tc.wantRestart {
+				t.Fatalf("target runtime %s: restartRequired=%v, want builtin=%t", tc.target.Runtime.Kind, plan.RestartRequired, tc.wantRestart)
+			}
+		}
+	}
+}
+
+func TestPluginPlanTargetLockIsIgnoredOutsideUpdate(t *testing.T) {
+	p := pbuiltin(t, "p")
+	env := penv(t, "development", "p")
+	unused := updateLock(t, "development", plugin.LockedPlugin{ID: pcid(t, "p"), Version: "1.0.0", Fingerprint: "unused"})
+	plan, err := PluginPlan(PluginPlanInput{
+		Plugins: []plugin.Definition{p}, Environments: []environment.Environment{env},
+		Environment: env.ID, Action: PlanActionDisable, Plugin: p.ID, TargetLock: &unused,
+	})
+	if err != nil {
+		t.Fatalf("disable with an irrelevant target lock: %v", err)
+	}
+	if plan.Snapshot.TargetLockFingerprint != "" {
+		t.Fatalf("non-update actions must not snapshot an unused target lock: %+v", plan.Snapshot)
+	}
+}
+
 func TestPluginPlanMultipleProvidersConflict(t *testing.T) {
 	one := plugin.Definition{ID: pcid(t, "one"), Version: "1.0.0", Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin}, Provides: []plugin.Capability{pdbProvider(t, "database.x", environment.ProviderPostgres)}}
 	two := plugin.Definition{ID: pcid(t, "two"), Version: "1.0.0", Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin}, Provides: []plugin.Capability{pdbProvider(t, "database.x", environment.ProviderPostgres)}}
-	env := penv(t, "development", "one", "two")
+	// A plugin that requires the capability makes the resolver refuse this
+	// selection. The plan still has to name the two providers.
+	user := plugin.Definition{ID: pcid(t, "user"), Version: "1.0.0", Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin}, RequiresCapabilities: []plugin.CapabilityRequirement{{Kind: plugin.CapabilityDatabaseProvider, ID: pcid(t, "database.x")}}}
+	env := penv(t, "development", "one", "two", "user")
 	plan, err := PluginPlan(PluginPlanInput{
-		Plugins:      []plugin.Definition{one, two},
+		Plugins:      []plugin.Definition{one, two, user},
 		Environments: []environment.Environment{env},
 		Environment:  pcid(t, "development"),
 		Action:       PlanActionDisable,
@@ -490,6 +609,49 @@ func TestPluginPlanMultipleProvidersConflict(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("want a multiple-providers conflict, got %+v", plan.Conflicts)
+	}
+}
+
+// The provider of a required capability cannot be stopped alone, and enabling it
+// is the way out of a selection that lacks it.
+func TestPluginPlanFollowsRequiredCapabilities(t *testing.T) {
+	provider := plugin.Definition{ID: pcid(t, "provider"), Version: "1.0.0", Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin}, Provides: []plugin.Capability{pdbProvider(t, "database.x", environment.ProviderPostgres)}}
+	user := plugin.Definition{ID: pcid(t, "user"), Version: "1.0.0", Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin}, RequiresCapabilities: []plugin.CapabilityRequirement{{Kind: plugin.CapabilityDatabaseProvider, ID: pcid(t, "database.x")}}}
+	other := plugin.Definition{ID: pcid(t, "other"), Version: "1.0.0", Runtime: plugin.Runtime{Kind: plugin.RuntimeBuiltin}}
+	plan := func(action string, target plugin.Definition, selected ...string) Plan {
+		t.Helper()
+		got, err := PluginPlan(PluginPlanInput{
+			Plugins:      []plugin.Definition{provider, user, other},
+			Environments: []environment.Environment{penv(t, "development", selected...)},
+			Environment:  pcid(t, "development"), Action: action, Plugin: target.ID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	stop := plan(PlanActionDisable, provider, "user", "provider")
+	if strings.Join(stop.Candidates, ",") != "provider,user" || !stop.ConfirmationRequired {
+		t.Fatalf("stopping the only provider: %+v", stop)
+	}
+	// Another unmet need refuses the selection, not this relation.
+	user.RequiresCapabilities = append(user.RequiresCapabilities, plugin.CapabilityRequirement{Kind: plugin.CapabilityDatabaseProvider, ID: pcid(t, "database.y")})
+	stop = plan(PlanActionDisable, provider, "user", "provider")
+	if strings.Join(stop.Candidates, ",") != "provider,user" {
+		t.Fatalf("stopping a provider in a refused selection: %+v", stop)
+	}
+	user.RequiresCapabilities = user.RequiresCapabilities[:1]
+	add := plan(PlanActionEnable, provider, "user")
+	if len(add.Reasons) != 0 || strings.Join(add.Candidates, ",") != "provider" || strings.Join(add.Unchanged, ",") != "user" ||
+		len(add.OptionalFeaturesGained) != 1 {
+		t.Fatalf("enabling the missing provider: %+v", add)
+	}
+	if got := plan(PlanActionEnable, other, "user"); len(got.Reasons) == 0 || len(got.Candidates) != 0 {
+		t.Fatalf("enabling a plugin that does not meet the need: %+v", got)
+	}
+	if got := plan(PlanActionEnable, user, "user"); len(got.Reasons) == 0 || len(got.Unchanged) != 0 {
+		t.Fatalf("a refused selection must not look like a no-op: %+v", got)
 	}
 }
 
@@ -521,38 +683,6 @@ func TestPluginPlanDigestChangesWithCandidates(t *testing.T) {
 	tampered.Candidates = append([]string{"b"}, "a")
 	if planDigest(tampered) == base.Digest {
 		t.Fatal("changing a candidate must change the digest")
-	}
-}
-
-// A plan whose content no longer matches its digest is rejected as tampered.
-func TestPluginPlanTamperedIsRejected(t *testing.T) {
-	b := pbuiltin(t, "b")
-	env := penv(t, "development", "b")
-	plan, err := PluginPlan(PluginPlanInput{
-		Plugins: []plugin.Definition{b}, Environments: []environment.Environment{env},
-		Environment: pcid(t, "development"), Action: PlanActionDisable, Plugin: pcid(t, "b"),
-	})
-	if err != nil {
-		t.Fatalf("PluginPlan: %v", err)
-	}
-	if got := VerifyPlan(plan); len(got) != 0 {
-		t.Fatalf("a fresh plan must verify, got %v", got)
-	}
-	// Round-trip through JSON, then tamper a candidate while keeping the digest.
-	raw, err := json.Marshal(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var loaded Plan
-	if err := json.Unmarshal(raw, &loaded); err != nil {
-		t.Fatal(err)
-	}
-	if got := VerifyPlan(loaded); len(got) != 0 {
-		t.Fatalf("a round-tripped plan must verify, got %v", got)
-	}
-	loaded.Candidates = []string{"b", "smuggled"}
-	if got := VerifyPlan(loaded); len(got) != 1 || got[0] != PlanReasonPlanTampered {
-		t.Fatalf("a tampered plan must be rejected with plan-tampered, got %v", got)
 	}
 }
 
@@ -647,21 +777,11 @@ func TestPluginPlanEveryReasonCodeIsProduced(t *testing.T) {
 	tgt := updateLock(t, "development", plugin.LockedPlugin{ID: pcid(t, "p"), Version: "1.0.0", Fingerprint: plugin.DefinitionFingerprint(p1)})
 	collect(t, PluginPlanInput{Plugins: []plugin.Definition{p1}, Environments: []environment.Environment{penv(t, "development", "p")}, Environment: pcid(t, "development"), Action: PlanActionUpdate, Plugin: pcid(t, "p"), Lock: &other, TargetLock: &tgt})
 
-	// plan-tampered: a fresh plan verifies, a tampered one does not.
-	fresh, err := PluginPlan(PluginPlanInput{Plugins: []plugin.Definition{pbuiltin(t, "b")}, Environments: []environment.Environment{penv(t, "development", "b")}, Environment: pcid(t, "development"), Action: PlanActionDisable, Plugin: pcid(t, "b")})
-	if err != nil {
-		t.Fatalf("PluginPlan: %v", err)
-	}
-	fresh.Candidates = append(fresh.Candidates, "smuggled")
-	for _, code := range VerifyPlan(fresh) {
-		got[code] = true
-	}
-
 	for _, code := range []string{
 		PlanReasonPluginNotDeclared, PlanReasonEnvNotSelected, PlanReasonVersionUnsupported,
 		PlanReasonDependencyCycle, PlanReasonDependencyUnresolved, PlanReasonContractIncompatible,
 		PlanReasonContractMismatch, PlanReasonLockNotProvided, PlanReasonSourceFingerprintMismatch,
-		PlanReasonDependentMustBeStopped, PlanReasonIrreversibleOperation, PlanReasonPlanTampered,
+		PlanReasonDependentMustBeStopped, PlanReasonIrreversibleOperation,
 	} {
 		if !got[code] {
 			t.Errorf("reason code %q is not produced by any input above", code)

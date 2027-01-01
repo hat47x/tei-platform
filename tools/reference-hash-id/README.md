@@ -4,6 +4,26 @@
 
 設計: [可変長・可変文字集合の内容導出ID](../../plan/design/HASH_DERIVED_ID_SCHEME_DESIGN_2026-11.md)。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [Scope](#scope)
+- [他レーンとの設計統合（採用前）](#他レーンとの設計統合採用前)
+- [同じIDを再現できても、以前の受理結果は再利用できるとは限らない](#同じidを再現できても以前の受理結果は再利用できるとは限らない)
+- [Schemeの機械可読な固定形式（PoC v1）](#schemeの機械可読な固定形式poc-v1)
+- [可逆表現の復号（追加Reference）](#可逆表現の復号追加reference)
+- [Target制約と割当境界（追加Reference）](#target制約と割当境界追加reference)
+- [SQLite実Targetの限定回帰](#sqlite実targetの限定回帰)
+- [型付きTypeScriptと標準cSHAKE検査](#型付きtypescriptと標準cshake検査)
+- [Source Read Claimの非権威的な比較（P0接続候補）](#source-read-claimの非権威的な比較p0接続候補)
+- [既存TEI Source Indexとの局所照合（P0 Reference、2026-11-07）](#既存tei-source-indexとの局所照合p0-reference2026-11-07)
+- [最初のHeadless Consumer：read-only `hashid-probe`（W4候補）](#最初のheadless-consumerread-only-hashid-probew4候補)
+- [P0から実Source Reader／実Consumerへ進める条件（2026-11-09）](#p0から実source-reader実consumerへ進める条件2026-11-09)
+- [試験](#試験)
+- [振る舞い仕様（README駆動BDD）](#振る舞い仕様readme駆動bdd)
+- [停止条件](#停止条件)
+
 ## Scope
 
 - `Scheme` は `schemeId`、`purpose`、`scope`、`inputKind`、`canonicalization`、`algorithm`、`mode`、出力長・表記規則を明示する。
@@ -148,6 +168,87 @@ scheme := hashid.Scheme{
 }
 result, err := hashid.Derive(scheme, []byte("source bytes"))
 // result.Text is not an authority or a stable semantic identity.
+```
+
+## 振る舞い仕様（README駆動BDD）
+
+この節は、`hashid-probe` が返すIDと拒否の振る舞いを、実行可能な例と独立Expectedで固定する。方法と限界は[README駆動BDD](../../docs/readme-driven-bdd.md)を参照する。次のコマンドで検査する。
+
+```bash
+go run ./tools/readme-bdd -readme tools/reference-hash-id/README.md
+```
+
+| 制約ID | 業務上の制約 | 独立Expectedの由来 |
+| --- | --- | --- |
+| H1 | 同じ入力・Subject・Target Snapshotから同じID文字列を返す | README§「最初のHeadless Consumer」に固定した `590268890628724110017033` とSource/TargetのSHA-256 |
+| H2 | 呼出し側が固定したSourceのSHA-256が一致しなければ成功と読まない | 既存の拒否契約（2026-12-14実測: `source pin` の不一致で非0） |
+| H3 | この結果は保存・権限・意味受理ではない | READMEが記す `authority=none`・`storageWrite=false` |
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "H1-pinned-document",
+  "constraint": "H1",
+  "kind": "normal",
+  "cwd": ".",
+  "argv": ["go", "run", "./tools/reference-hash-id/cmd/hashid-probe", "-scheme", "tools/reference-hash-id/examples/decimal24.scheme.json", "-input", "tools/reference-hash-id/examples/input.raw", "-subject", "example:record-one", "-target-probe", "tools/reference-hash-id/examples/decimal24.target-probe.json", "-expected-source-sha256", "a53b0563c14046eb542a3aa0eeeb7b3d502a935477b474fbe78d81bf33fb93c4", "-expected-target-sha256", "7c920c2b4aa575b1e700d62e991ef3c7d3f4b6b32960d561d95048a1c33b3b72", "-expected-population", "1000000", "-max-collision-probability", "1e-6"],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "status": "caller-pinned-budget-snapshot-preflight-only",
+      "authority": "none",
+      "storageWrite": false,
+      "subject": "example:record-one",
+      "sourceSHA256": "a53b0563c14046eb542a3aa0eeeb7b3d502a935477b474fbe78d81bf33fb93c4",
+      "hashIdText": "590268890628724110017033",
+      "targetSnapshotSHA256": "7c920c2b4aa575b1e700d62e991ef3c7d3f4b6b32960d561d95048a1c33b3b72",
+      "callerPinsMatched": true,
+      "collisionBudget": {
+        "expectedPopulation": 1000000,
+        "maximumCollisionProbability": 0.000001,
+        "policySource": "caller-declared-unverified"
+      }
+    }
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "H2-wrong-source-pin",
+  "constraint": "H2",
+  "kind": "error",
+  "cwd": ".",
+  "argv": ["go", "run", "./tools/reference-hash-id/cmd/hashid-probe", "-scheme", "tools/reference-hash-id/examples/decimal24.scheme.json", "-input", "tools/reference-hash-id/examples/input.raw", "-subject", "example:record-one", "-target-probe", "tools/reference-hash-id/examples/decimal24.target-probe.json", "-expected-source-sha256", "0000000000000000000000000000000000000000000000000000000000000000", "-expected-target-sha256", "7c920c2b4aa575b1e700d62e991ef3c7d3f4b6b32960d561d95048a1c33b3b72", "-expected-population", "1000000", "-max-collision-probability", "1e-6"],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitNonZero": true,
+    "stdoutEmpty": true,
+    "stderrContains": ["source pin", "does not match"]
+  }
+}
+```
+
+```tei-readme-bdd
+{
+  "format": "tei.readme-bdd/v0",
+  "caseId": "H3-authority-none",
+  "constraint": "H3",
+  "kind": "boundary",
+  "cwd": ".",
+  "argv": ["go", "run", "./tools/reference-hash-id/cmd/hashid-probe", "-scheme", "tools/reference-hash-id/examples/decimal24.scheme.json", "-input", "tools/reference-hash-id/examples/input.raw", "-subject", "example:record-one", "-target-probe", "tools/reference-hash-id/examples/decimal24.target-probe.json", "-expected-source-sha256", "a53b0563c14046eb542a3aa0eeeb7b3d502a935477b474fbe78d81bf33fb93c4", "-expected-target-sha256", "7c920c2b4aa575b1e700d62e991ef3c7d3f4b6b32960d561d95048a1c33b3b72", "-expected-population", "1000000", "-max-collision-probability", "1e-6"],
+  "timeoutSeconds": 180,
+  "expect": {
+    "exitCode": 0,
+    "stdoutJSONSubset": {
+      "authority": "none",
+      "storageWrite": false,
+      "callerPinsMatched": true
+    }
+  }
+}
 ```
 
 ## 停止条件

@@ -109,6 +109,30 @@ func TestCoverageReportsMissingRuns(t *testing.T) {
 	}
 }
 
+func TestCoverageRejectsDuplicateRunIndexWithThreeFiles(t *testing.T) {
+	plan := loadTestPlan(t)
+	dir := t.TempDir()
+	task := plan.Tasks[0]
+	for _, method := range []string{"conventional", "lowcode", "tei"} {
+		for index := 1; index <= 3; index++ {
+			run := validRun(method, index, 60)
+			run.TaskID = task.ID
+			writeRun(t, dir, run)
+		}
+	}
+	// Three filenames are insufficient when two contain the same runIndex.
+	raw, err := os.ReadFile(filepath.Join(dir, task.ID+"-tei-1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, task.ID+"-tei-3.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CoverageOf(plan, dir); err == nil || err.Error() != "task add-master method tei has duplicate runIndex 1" {
+		t.Fatalf("expected duplicate run refusal, got %v", err)
+	}
+}
+
 func TestCoverageRejectsUnknownTask(t *testing.T) {
 	plan := loadTestPlan(t)
 	dir := t.TempDir()

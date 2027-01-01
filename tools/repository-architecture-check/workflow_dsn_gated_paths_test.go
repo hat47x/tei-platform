@@ -89,7 +89,16 @@ func workflowPathsEntries(text string) (entries []string, hasFilter bool) {
 				entries = append(entries, filepath.ToSlash(m[1]))
 				continue
 			}
-			if strings.TrimSpace(lines[j]) == "" {
+			inner := strings.TrimSpace(lines[j])
+			if inner == "" {
+				continue
+			}
+			// A comment inside the list is not the end of the list. Two
+			// workflows explain why `cmd/tei/**` is in the filter with a
+			// comment placed before that entry; stopping at the comment read
+			// only the entries above it and reported the package's own tests
+			// as unreachable although the filter covered them.
+			if strings.HasPrefix(inner, "#") {
 				continue
 			}
 			break
@@ -121,6 +130,11 @@ func TestDSNGatedTestsAreInThePathsFilterOfTheWorkflowThatNamesThem(t *testing.T
 	packages := []string{
 		filepath.Join(root, "cmd", "tei"),
 		filepath.Join(root, "internal", "driver", "validationread"),
+		// Organization eligibility gates the shipped execution runner, so a
+		// DSN-gated test added there must be covered by the workflow's paths
+		// filter too: without this entry a change to only that file would not
+		// start the workflow, and the -run entry would never be consulted.
+		filepath.Join(root, "internal", "execution"),
 	}
 
 	type workflowShape struct {

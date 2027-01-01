@@ -86,6 +86,9 @@ func TestRowScopedDecisionTable(t *testing.T) {
 		// settle `some row holds`, because unread rows may still hold a
 		// witness.
 		{name: "refutation, partial, confirms", coverage: validationeval.CoveragePartial, partialWrite: validationeval.PartialWriteWitness, answer: validationeval.TriNo, wantWhy: validationeval.UndecidedRelationPartiallyRead},
+		{name: "counterexample, unestablished, no refutation", coverage: validationeval.CoverageUnestablished, answer: validationeval.TriNo, wantWhy: validationeval.UndecidedRelationPartiallyRead},
+		{name: "counterexample, unestablished, refutes", coverage: validationeval.CoverageUnestablished, partialWrite: validationeval.PartialWriteRefutation, answer: validationeval.TriNo, want: validationeval.ResultNotSatisfied},
+		{name: "witness, unestablished, no confirmation", coverage: validationeval.CoverageUnestablished, partialWrite: validationeval.PartialWriteNone, answer: validationeval.TriYes, wantWhy: validationeval.UndecidedRelationPartiallyRead},
 		{name: "refutation, partial, no confirmation", coverage: validationeval.CoveragePartial, partialWrite: validationeval.PartialWriteNone, answer: validationeval.TriNo, wantWhy: validationeval.UndecidedRelationPartiallyRead},
 		{name: "refutation, complete, confirms", coverage: validationeval.CoverageComplete, partialWrite: validationeval.PartialWriteWitness, answer: validationeval.TriNo, want: validationeval.ResultNotSatisfied},
 		{name: "refutation, complete, no confirmation", coverage: validationeval.CoverageComplete, partialWrite: validationeval.PartialWriteNone, answer: validationeval.TriNo, want: validationeval.ResultNotSatisfied},

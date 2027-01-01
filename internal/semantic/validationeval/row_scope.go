@@ -237,7 +237,7 @@ func partialWriteOf(contract semantic.Operator) (PartialWrite, error) {
 // to account for every row, so a reason inside the rows is dropped for the
 // answer that settles the rule and reported for the rest.
 func decideRowScoped(rule semantic.Validation, coverage Coverage, partialWrite PartialWrite, answer Tri, rowReason *Undecided) (Decision, error) {
-	if coverage != CoverageComplete && coverage != CoveragePartial {
+	if !knownCoverage(coverage) {
 		return Decision{}, fmt.Errorf("semantic validation %s: the reader reports relation %s with the unknown coverage %q", rule.ID, rule.Relation, coverage)
 	}
 	if !partialWrite.Valid() {

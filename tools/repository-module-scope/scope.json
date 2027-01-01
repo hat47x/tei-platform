@@ -22,6 +22,11 @@
       "path": "tools/reference-plugin-registry",
       "verify": true,
       "reason": "a plugin-side module that declares no dependency on the product module; verifying it here shows a plugin is checkable without being linked into tei."
+    },
+    {
+      "path": "ael/fixtures/undeclared",
+      "verify": true,
+      "reason": "AEL negative BDD fixture deliberately has its own module and one unowned package. Verify its Go source separately; the README-driven BDD checks that AEL rejects the architecture."
     }
   ]
 }

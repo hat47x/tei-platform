@@ -31,7 +31,7 @@ func TestDeclaredReceiptRequirementIsSatisfiedByTheReceiptRoute(t *testing.T) {
 	ensureTables(t, writer, world)
 	seedCoursesAndEnrollments(t, writer)
 
-	contract, err := operations.BuildOperationContract(world, "roster", "roster.save_collection.school.course")
+	contract, err := operations.BuildOperationContract(worldWithOneCollectionCapability(world), "roster", "roster.save_collection.school.course")
 	if err != nil {
 		t.Fatalf("build the collection contract: %v", err)
 	}
@@ -179,16 +179,19 @@ func TestStaleDetailDigestConflictsBeforeAnyWriteFixesTheOwnerComparison(t *test
 
 	world, resolver := loadWorld(t)
 	_ = resolver
-	contract, err := operations.BuildOperationContract(world, "roster", "roster.save_collection.school.course")
+	contract, err := operations.BuildOperationContract(worldWithOneCollectionCapability(world), "roster", "roster.save_collection.school.course")
 	if err != nil {
 		t.Fatalf("build the collection contract: %v", err)
 	}
 	shape := contractInputsOf(contract)
 
-	// The suite shares one database, so this test owns its detail set: reset it
-	// to a known two-row set before reading the digest.
+	// The suite shares one database, so this test owns its header and detail set:
+	// reset both to known rows before reading the digest. A student has at most one
+	// enrollment over all courses, so another course's rows would refuse these.
 	if _, err := pool.Exec(ctx,
-		`DELETE FROM public.school_enrollments WHERE course_id=1;
+		`INSERT INTO public.school_courses (course_id, course_name) VALUES (1, 'Algebra')
+		   ON CONFLICT (course_id) DO UPDATE SET course_name = EXCLUDED.course_name;
+		 DELETE FROM public.school_enrollments;
 		 INSERT INTO public.school_enrollments (enrollment_id, course_id, student_id, grade, status) VALUES
 		   (801, 1, 101, '70.0', 'graded'),
 		   (802, 1, 102, '80.0', 'graded')`); err != nil {
@@ -206,8 +209,7 @@ func TestStaleDetailDigestConflictsBeforeAnyWriteFixesTheOwnerComparison(t *test
 		t.Fatalf("concurrent detail change: %v", err)
 	}
 
-	// The suite shares one database, so the header's current name is whatever an
-	// earlier test left there. The expected state is what is present now.
+	// The expected state is the header name that is present now.
 	var currentName string
 	if err := reader.QueryRow(`SELECT course_name FROM public.school_courses WHERE course_id=1`).Scan(&currentName); err != nil {
 		t.Fatalf("read the current header name: %v", err)

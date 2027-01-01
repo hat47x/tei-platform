@@ -82,9 +82,15 @@ func TestNodeAttributeEditIsPreservedAtOperationGrain(t *testing.T) {
 
 // Edge IDが運ばれる付替えは、edgeの同一性が保存されるのでeligible。
 func TestReParentWithEdgeIDIsEligible(t *testing.T) {
+	// The contract describes one edge, not the node that displays it.
 	c := graphOperationCase("re-parent-with-edge-id", "re-parent", true, false, func(c *Case) {
+		c.Structure.Facets.Grain = "edge"
+		c.Representation.Facets.Grain = "edge"
 		c.Mapping.Identity = IdentityColumn{Kind: "1:1", ClaimedPreserved: true,
 			Evidence: []string{"the edge id travels with the displayed edge"}}
+		c.Mapping.Multiset = MultisetColumn{Fanout: 1, ClaimedPreserved: true,
+			Evidence: []string{"the operation addresses one edge"}}
+		c.Mapping.Order = Claim{ClaimedPreserved: true, Evidence: []string{"no sibling order is edited"}}
 		c.Mapping.Grain = GrainColumn{SourceGrain: "edge", TargetGrain: "edge",
 			ClaimedPreserved: true, Evidence: []string{"same edge grain"}}
 	})
@@ -94,6 +100,17 @@ func TestReParentWithEdgeIDIsEligible(t *testing.T) {
 	}
 	if result.Inverse != InverseEligible {
 		t.Fatalf("inverse=%q", result.Inverse)
+	}
+
+	// Keep the operation and the declared grain fixed. Two source edges
+	// collapsed to one tree slot do not preserve the edge occurrence.
+	// This is a contract-level contrast, not a runtime ID lookup.
+	c.ID = "re-parent-without-edge-identity"
+	c.Mapping.Identity = IdentityColumn{Kind: "N:1", ClaimedPreserved: false}
+	result = runOne(c)
+	assertLoss(t, result, LossOccurrenceIdentity)
+	if result.Inverse != InverseIneligible {
+		t.Fatalf("inverse=%q; collapsed edge identity must not permit re-parent", result.Inverse)
 	}
 }
 

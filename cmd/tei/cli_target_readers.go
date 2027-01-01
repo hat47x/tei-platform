@@ -42,6 +42,11 @@ type targetReaderSummary struct {
 	Inputs []targetReaderInput `json:"inputs"`
 	// Attributes are the Attributes the reader fills, sorted.
 	Attributes []string `json:"attributes"`
+	// KeyAttributes are the Attributes the persistence mapping names as the
+	// row's business key, when this read fills every one of them. The display
+	// position is not a key, and this list never invents a key the read cannot
+	// supply.
+	KeyAttributes []string `json:"keyAttributes,omitempty"`
 	// SQL is the declared SQL, so a caller can see what the reader reads.
 	SQL string `json:"sql"`
 }
@@ -126,6 +131,9 @@ func runTargetReadersCommand(args []string, out io.Writer) (int, error) {
 		}
 		for _, attribute := range reader.Attributes() {
 			summary.Attributes = append(summary.Attributes, string(attribute))
+		}
+		for _, key := range reader.KeyAttributes {
+			summary.KeyAttributes = append(summary.KeyAttributes, string(key))
 		}
 		result.Readers = append(result.Readers, summary)
 	}

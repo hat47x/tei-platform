@@ -223,14 +223,14 @@ func TestAdoptDedupesCandidatesAndIsOrderIndependent(t *testing.T) {
 func TestAdoptRefusesConflictingSourcePin(t *testing.T) {
 	observation := observationFixture(t, "cloudformation", "existing/cloudformation/legacy.template.json")
 	conflicting := observation
+	conflicting.Assets = append([]Asset{}, observation.Assets...)
 	conflicting.Assets = append(conflicting.Assets, Asset{ID: "extra", Type: "extra"})
-	_, err := Adopt([]Observation{observation, conflicting}, "aws")
-	refusal, ok := err.(*Refusal)
-	// The content check runs first: a different asset set under one pin is
-	// both a count conflict and a content conflict, and the content refusal
-	// names the same fact without implying a first-wins choice.
-	if !ok || (refusal.Code != "ADOPT_OBSERVATION_CONFLICTING_PIN" && refusal.Code != "ADOPT_OBSERVATION_CONTENT_CONFLICT") {
-		t.Fatalf("refusal = %#v", err)
+	for _, inputs := range [][]Observation{{observation, conflicting}, {conflicting, observation}} {
+		_, err := Adopt(inputs, "aws")
+		refusal, ok := err.(*Refusal)
+		if !ok || refusal.Code != "ADOPT_OBSERVATION_CONFLICTING_PIN" {
+			t.Fatalf("refusal = %#v", err)
+		}
 	}
 }
 

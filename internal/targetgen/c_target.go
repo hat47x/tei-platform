@@ -95,12 +95,50 @@ func GenerateC(opts Options) (CApplication, error) {
 type CPublishOptions struct {
 	Replace bool
 	Atomic  bool
+	// Place writes the bundle into a Host directory that may already hold files
+	// the bundle does not manage. It cannot be combined with Atomic: replacing
+	// the whole Host directory would throw the Host away.
+	Place bool
 	// SourceInventory emits a separate, versioned inventory in the publication.
 	SourceInventory bool
 }
 
 // PublishOptions keeps the C path on the record discipline the Go path walks.
 func (app CApplication) PublishOptions(dir string, opts CPublishOptions) (publish.Outcome, error) {
+	files, err := app.cFiles(opts)
+	if err != nil {
+		return publish.Outcome{}, err
+	}
+	gen := app.cGeneration(opts, files)
+	if opts.Atomic {
+		if opts.Place {
+			return publish.Outcome{}, fmt.Errorf("a placement cannot replace the whole Host directory")
+		}
+		return publish.PublishAtomically(dir, gen)
+	}
+	if opts.Place {
+		return publish.Place(dir, gen)
+	}
+	return publish.Publish(dir, gen)
+}
+
+// PlanOptions reports what PublishOptions would write, without writing anything.
+// It is the read-only half of the C path: the same bundle, the same records and
+// the same publication decision, with no file written and no build performed.
+func (app CApplication) PlanOptions(dir string, opts CPublishOptions) (publish.Outcome, error) {
+	files, err := app.cFiles(opts)
+	if err != nil {
+		return publish.Outcome{}, err
+	}
+	gen := app.cGeneration(opts, files)
+	if opts.Place {
+		return publish.PlanPlace(dir, gen)
+	}
+	return publish.Plan(dir, gen)
+}
+
+// cFiles assembles the bundle's members and the records the options ask for.
+func (app CApplication) cFiles(opts CPublishOptions) ([]record.FileContent, error) {
 	files := app.Files
 	if app.Input.Lock != "" || opts.SourceInventory {
 		files = slices.Clone(files)
@@ -123,14 +161,14 @@ func (app CApplication) PublishOptions(dir string, opts CPublishOptions) (publis
 		}
 		raw, err := json.Marshal(settings)
 		if err != nil {
-			return publish.Outcome{}, fmt.Errorf("encode C replay settings: %w", err)
+			return nil, fmt.Errorf("encode C replay settings: %w", err)
 		}
 		files = append(files, record.FileContent{Path: "c-replay-settings.json", Content: append(raw, '\n')})
 	}
 	if opts.SourceInventory {
 		origin := app.sourceObservation
 		if len(origin.SourceArtifacts) == 0 || origin.SourceRevision != app.Input.SourceRevision || origin.Workspace != app.Input.Workspace {
-			return publish.Outcome{}, fmt.Errorf("C Source inventory does not match the generation input record")
+			return nil, fmt.Errorf("C Source inventory does not match the generation input record")
 		}
 		inventory := struct {
 			Schema          string                 `json:"schema"`
@@ -139,13 +177,14 @@ func (app CApplication) PublishOptions(dir string, opts CPublishOptions) (publis
 		}{"tei.codegen.source-inventory/draft.1", origin.SourceRevision, origin.SourceArtifacts}
 		raw, err := json.Marshal(inventory)
 		if err != nil {
-			return publish.Outcome{}, fmt.Errorf("encode C Source inventory: %w", err)
+			return nil, fmt.Errorf("encode C Source inventory: %w", err)
 		}
 		files = append(files, record.FileContent{Path: "source-inventory.json", Content: append(raw, '\n')})
 	}
-	gen := publish.Generation{Files: files, Input: app.Input, Writer: CGeneration, Replace: opts.Replace}
-	if opts.Atomic {
-		return publish.PublishAtomically(dir, gen)
-	}
-	return publish.Publish(dir, gen)
+	return files, nil
+}
+
+// cGeneration assembles the publication from the bundle's files and its records.
+func (app CApplication) cGeneration(opts CPublishOptions, files []record.FileContent) publish.Generation {
+	return publish.Generation{Files: files, Input: app.Input, Writer: CGeneration, Replace: opts.Replace}
 }

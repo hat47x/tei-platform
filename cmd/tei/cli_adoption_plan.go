@@ -82,9 +82,22 @@ func parseAdoptionAspect(value string) (adoptionAspect, error) {
 // analyzer produced for the same database. That attachment says which observed
 // tables already have a structural candidate behind them. It changes no
 // coverage state, satisfies no gate and accepts no meaning.
+// adoptionPlanJSON is the JSON entry point: the report every machine reader
+// already consumes. It is the same plan as `adoptionPlan` with -format json.
 func adoptionPlanJSON(
 	out io.Writer,
 	workspacePath string, observedPaths pathList, previousPath, aspectValue, candidateSetPath string,
+	extraArgs int,
+) (int, error) {
+	return adoptionPlan(out, workspacePath, observedPaths, previousPath, aspectValue, candidateSetPath, "json", extraArgs)
+}
+
+// adoptionPlan reports how much of one observed physical schema TEI holds in
+// accepted form, in the format the caller asked for. Text states the same facts
+// as the JSON for the aspects a person reads while adopting.
+func adoptionPlan(
+	out io.Writer,
+	workspacePath string, observedPaths pathList, previousPath, aspectValue, candidateSetPath, format string,
 	extraArgs int,
 ) (int, error) {
 	if workspacePath == "" || len(observedPaths) == 0 {
@@ -122,6 +135,13 @@ func adoptionPlanJSON(
 	if diagnostics := validation.Validate(loaded.World); hasValidationError(diagnostics) {
 		return resultValidationFailure(out, "adoption-plan", diagnostics)
 	}
+	// The overview plans several databases at once; its rows are a per-database
+	// summary whose meaning is in the field names, so it answers JSON. Text
+	// covers the three aspects a person reads while adopting.
+	if aspect == adoptionAspectOverview && format != "" && format != "json" {
+		return resultInvalidArgument(out, "adoption-plan",
+			"adoption-plan: -aspect overview answers JSON only; -format text covers -aspect tables, relations and next-actions")
+	}
 	// The overview plans several databases at once, so it reads every -observed
 	// snapshot. Every other aspect describes one database and uses the first.
 	if aspect == adoptionAspectOverview {
@@ -138,7 +158,7 @@ func adoptionPlanJSON(
 			snapshots = append(snapshots, snapshot)
 		}
 		result := adoption.BuildOverview(loaded.World, snapshots)
-		return emitResult(out, resultEnvelopeWithWorkspace("adoption-plan", string(aspect), result, workspaceIdentityPointer(loaded)), 0)
+		return emitAdoptionPlanReport(out, string(aspect), result, workspaceIdentityPointer(loaded), format)
 	}
 	if len(observedPaths) > 1 {
 		return resultInvalidArgument(out, "adoption-plan",
@@ -205,7 +225,7 @@ func adoptionPlanJSON(
 	default:
 		result = adoption.Build(loaded.World, observed)
 	}
-	return emitResult(out, resultEnvelopeWithWorkspace("adoption-plan", string(aspect), result, workspaceIdentityPointer(loaded)), 0)
+	return emitAdoptionPlanReport(out, string(aspect), result, workspaceIdentityPointer(loaded), format)
 }
 
 // hasValidationError reports whether any diagnostic is an error. Warnings are

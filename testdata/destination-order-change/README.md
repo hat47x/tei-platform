@@ -12,6 +12,7 @@
 | `expected-before.json` | 変更の前に、受注ごと・行ごとに出る規則の答え |
 | `expected-after.json` | 変更の後の答え。二回目の手順の出発点でもある |
 | `expected-rewrite-after.json` | 二回目の手順（既存規則の書換え）の後の答え。正の規則の鍵が`unit_price_non_negative`に変わり、単価0の明細が`satisfied`になる |
+| `verify/first-change.json`, `verify/second-change.json` | `tei target -build -verify`が作るアプリケーションへ、境界の入力（数量0、単価0、負の値、nullと未取得）を一件ずつ尋ねる質問と、規則の文面から手で決めた答え。初回後は`unit_price_positive`、二回目後は`unit_price_non_negative`を固定する（[試験](../../cmd/tei/destination_order_change_verify_test.go)） |
 | `workload.json` | 初回と二回目の**比較用の記録**（変更するSource、手順書全体のbashブロック数・`./tei `を含む行数、手書き期待の件数）。記載数は初回の別の移行手順（手順6）を含むため、手順0〜5の実行回数ではない。`tools/reference-first-web-target/change_workload_test.go` が記載数・期待件数・対象Sourceの変更を照合する。deltaの値の変化と回答キーの入替の区別はJSONのnoteを参照（deltaは試験の照合対象外）。所要時間・人的工数・費用は含まない |
 
 ## 状態
@@ -24,7 +25,7 @@
 
 ## 期待の読み方
 
-期待のファイルでは、`perLine`が行ごとに尋ねる規則の答えで、明細の`order_line_id`で行を指す。`perOrder`は受注一件の明細すべてに一度尋ねる規則の答えである。`tei view -environment`の結果では、同じものが`perRow`と`perRelation`という一般の名前で返り、行は`rows[].key`（永続化の定義が宣言する主キー）で指す。明細のない受注1003では、行ごとの答えは0個になる。明細番号の一意を「成立」と判断できるのは、宣言とQueryの対応に加え、**その読取で**必要な行を取得できたと確認できる場合だけである。物理表のRLSなどで見えない行の可能性が残れば`undecided`と理由を返す。一方、実際に読めた行同士に重複があれば、部分取得であっても`not-satisfied`と判断できる。
+期待のファイルでは、`perLine`が行ごとに尋ねる規則の答えで、明細の`order_line_id`で行を指す。`perOrder`は受注一件の明細すべてに一度尋ねる規則の答えである。`tei view -environment`の結果では、同じものが`perRow`と`perRelation`という一般の名前で返り、行は`rows[].key`（永続化の定義が宣言する主キー）で指す。明細のない受注1003では、行ごとの答えは0個になる。明細番号の一意を「成立」と判断できるのは、宣言とQueryの対応に加え、**その読取で**必要な行を取得できたと確認できる場合だけである。物理表のRLSなどで見えない行の可能性が残れば`undecided`と理由を返す。一方、実際に読めた行同士に重複があれば、部分取得であっても`not-satisfied`と判断できる。**読むべき受注自体が存在しない場合は、この期待の対象にならない。** `tei view` は存在しない受注でも行0件・`coverage: complete`・関係全体の規則 `satisfied` を返し、明細0行の受注1003と区別できない（2026-12-18に実PostgreSQLで確認）。0行の結果を「規則が満たされた」と読み替えず、受注の存在は別に確かめる。
 
 ## 初回利用者へ引き渡す条件
 
@@ -32,7 +33,7 @@
 
 次は、初回利用者が公開手順0〜5を一続きで実行できるかを確かめる。新しい`unit_price_positive`の規則と例を追加し、言語宣言を確認し、参照用作業領域では規則文書・Applicationの利用登録の**2ファイルの初回変更**として検収する。既存規則の値だけを書き換える試験を初回追加の代わりにしない。`tei validate`、実PostgreSQLの同じ明細に対するCLI再読取、追加後に生成した画面の表示を確かめる。CLIは追加前後の `expected-before.json` と `expected-after.json`、生成画面は追加後の数量・単価の判定を `expected-after.json` と照合する。生成画面の行番号は主キーではない。初回利用者自身の完走は、自動試験の成功とは別に確認する。失敗した操作があれば[#1119](https://github.com/hat47x/tei-platform/issues/1119)へ引き渡し、実際の製品コマンドの結果を直す最小差分を優先する。
 
-初回変更が済んだ後の**既存規則と例の書換え**は、[二回目の手順](../../docs/second-change.md)が別の受入として確かめる。参照用作業領域の初回2ファイルと書換え3ファイルを混ぜて数えず、比較は[#2018](https://github.com/hat47x/tei-platform/issues/2018)が初回と二回目以降を分けて受け取る。二回目の手順は、運用手順書の形でも[`testdata/operations-manual/destination-order-change/second-change.ops.md`](../operations-manual/destination-order-change/second-change.ops.md)に写してある（[読み方](../../docs/operations-manual.md)）。
+初回変更が済んだ後の**既存規則と例の書換え**は、[二回目の手順](../../docs/second-change.md)が別の受入として確かめる。参照用作業領域の初回2ファイルと書換え3ファイルを混ぜて数えず、比較は[#2018](https://github.com/hat47x/tei-platform/issues/2018)が初回と二回目以降を分けて受け取る。初回と二回目の手順は、運用手順書の形でも[`first-change.ops.md`](../operations-manual/destination-order-change/first-change.ops.md)と[`second-change.ops.md`](../operations-manual/destination-order-change/second-change.ops.md)へ写してある（`first-change.ops.md`と`second-change.ops.md`、[読み方](../../docs/operations-manual.md)）。二つは対であり、変更前・初回後・二回目後で未解決になる規則が入れ替わる。
 
 受注1001・1002・1003の明細件数は、この`seed.sql`でそれぞれ**3・2・0行**である。受注1001の明細ID 2と3は、同じ`line_number=2`を持つ異なる実体なので、`perLine`のキーには明細の`order_line_id`を使う。行番号や表示順で二つを合併してはならない。PR #5271の内部PostgreSQL試験が使った3・3・1行の別データを、この到達点の期待へ流用しない。
 

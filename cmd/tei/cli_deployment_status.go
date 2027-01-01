@@ -161,7 +161,7 @@ func deploymentStatusJSON(out io.Writer, args deploymentStatusArgs, extraArgs in
 	}
 	if !found {
 		return emitResult(out, resultFailure("deployment-status", resultCodeUnknownEnvironment,
-			fmt.Errorf("workspace declares no environment %s", environmentID)), 2)
+			fmt.Errorf("%s", noEnvironmentMessage(loaded, environmentID))), 2)
 	}
 	return emitResult(out, resultFailure("deployment-status", "DEPLOYMENT_STATUS_FAILED",
 		errors.New("the environment lookup reached no answer")), 1)

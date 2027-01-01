@@ -16,7 +16,7 @@ import (
 func TestPostgresStoreReportsAFailedRead(t *testing.T) {
 	store := configStore()
 	readFailure := errors.New("connection reset by peer")
-	snapshot, err := store.readSnapshot([]EntityKey{{Data: "sales.order", Key: "orderId=A-1"}},
+	snapshot, err := store.readSnapshot([]EntityKey{{Data: "sales.order", Key: salesKey("A-1")}},
 		func(string, []any) rowScanner { return failingRow{err: readFailure} })
 	if !isSaveCode(err, "SAVE_PG_READ_FAILED") {
 		t.Fatalf("a failed read: %v", err)

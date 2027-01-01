@@ -3,10 +3,13 @@ application exception_register {
     uses validation governance.exception.valid_to_is_stated
     uses validation governance.exception.approved_on_is_stated
     uses validation governance.exception.approved_by_is_stated
+    uses validation governance.exception.requested_by_is_stated
     uses validation governance.exception.valid_from_not_after_valid_to
     uses validation governance.exception.approved_not_after_valid_from
     uses validation governance.exception.revocation_not_before_approval
     uses validation governance.exception.requester_differs_from_approver
+    uses validation governance.exception.approver_role_is_stated
+    uses validation governance.exception.approver_role_is_the_required_role
 
     database governance {
         target governance_core

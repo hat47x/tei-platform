@@ -392,6 +392,16 @@ lookup customer_lookup on order_entry.order_record.customerId
 - on-empty: reject | allow
 ```
 
+このうち`output`は、record Patternの`item … lookup`に続くブロックで書けます。
+
+```text
+item order_entry.order.customer_id lookup order_entry.customer_reference master.customer.customer_id {
+    output master.customer.name -> order_entry.order.ship_name
+}
+```
+
+`lookup`は何を選ぶか、`output`は選んだ一行から何を写すかを表します。写した値は入力の提案で、利用者が直せます。導出でも保存でもありません。`tei view -environment`にrecord Patternと選択キーを渡すと、項目ごとに「値（`value`）・値なし（`no-value`）・問合せが返していない（`not-returned`）」を返し、何も書き込みません。読取りに失敗した場合と、返った行が選んだキーを示さない場合は、提案せずに失敗します。`-format html`は、提案を直せる値として入れた新規入力の画面を返します。`-input <項目>=<値>`で渡した入力済みの値は、空にした場合も残し、残りの項目は選んだキーに追随します。入力欄が落とす値や変えてしまう値は、入れずに理由を示します。画面からの選択、保存への接続、生成アプリでの表示、`on-empty`は未実装です。
+
 これにより、参照先の存在・項目の型・必須の有無を、起動前に検査できます。X-TEAは結合キーを省略すると参照先の主キーに既定していました（知識目録F-23）。TEIでは、参照先のキーと入力の対応を型付きで必須にし、任意結合かどうかも宣言します。
 
 **受入条件.**
@@ -903,6 +913,7 @@ PoC #2521が実装した範囲と、まだ実装していない範囲を分け�
 | 一覧（browse）ビュー | 実装済み（Query結果列を表示名・型で解決） |
 | 一覧の絞り込み（項目・演算子） | 実装済み（`filter <attribute> { eq ne }`、HTMLの絞り込み欄） |
 | Query入力と絞り込みの結びつけ | 実装済み（`query input <name> <type>`、`filter ... parameter <name>`、型一致を検査） |
+| 絞り込みの日付初期値 | 実装済み（#6070、PoC採用。`filter ... parameter <name> initial date <日付設定> minus <日数設定>`。`tei target -initial-filter-pattern` で結んだ生成一覧だけが未検索の入力欄に表示。固定の暦日数を引く規則で、前年同日ではない。CLI・JSON `/read`・未結線の画面は補わない） |
 | Query入力のSQL参照検査 | 実装済み（`:name`・`$name`・`@name`の参照を警告） |
 | 一覧の並び順（`sort`） | 実装済み（`sort <attribute> asc`・`desc`、HTMLの並び順表示） |
 | 一覧のページ件数（`page-size`） | 実装済み（1..1000、HTMLの件数表示） |
@@ -913,7 +924,7 @@ PoC #2521が実装した範囲と、まだ実装していない範囲を分け�
 | Commandの実行境界（Executor契約・結末照合） | 実装済み（`internal/command`、実Providerは未接続） |
 | Commandの取引境界（Unit of Work・Commit/Rollback） | 実装済み（境界のみ、実Providerは未接続） |
 | 削除の効果（`delete`） | 実装済み（Capabilityの`effect delete <data>`宣言） |
-| 参照削除の振る舞い（`on-delete`） | 実装済み（`restrict`・`cascade`・`preserve`の宣言、実行は未実装） |
+| 参照削除の振る舞い（`on-delete`） | 実装済み（`restrict`・`cascade`・`preserve`の宣言。実行は下の「参照Storeの削除ポリシー実行」「参照Storeの削除ロールバック」） |
 | 削除効果の参照ポリシー検査 | 実装済み（内向きRelationに`on-delete`がない場合の警告） |
 | Commandの参照実装（契約確認用） | 実装済み（業務副作用なし、Commit/Rollbackの記録のみ） |
 | Commandからeffectcommitへのアダプタ | 実装済み（`effectcommit.Runner.Execute`へ委譲、認可・receiptを省略しない。実PostgreSQLは`TEI_EFFECT_POSTGRES_DSN`がある場合のみ試験） |
@@ -943,7 +954,9 @@ PoC #2521が実装した範囲と、まだ実装していない範囲を分け�
 | 参照データ記憶域（MemoryStore） | 実装済み（create/update/delete、スナップショットによるRollback） |
 | 参照Storeの削除ポリシー実行 | 実装済み（restrict・cascade・preserve。`Relation.Keys`がある場合は行単位、ない場合はData単位） |
 | 参照Storeの複数段カスケード | 実装済み（キー対応の再帰削除、循環防止） |
-| 参照Storeの削除ロールバック | 実装済み（深いrestrict失敗時にスナップショットへ復元） |
+| 参照Storeの削除ロールバック | 実装済み（連鎖先のrestrict、または対象自身の削除が失敗したら、全体を削除前へ戻す。拒否の文言は、restrictを宣言したRelationと削除対象のキーを名指しし、`Relation.Keys`がある場合は参照元のキーも出す。削除の動きは、対象へ向くRelationの`on-delete`だけで決まる） |
+| 実PostgreSQLの削除の拒否 | 実装済み（TEIは対象に1つの`DELETE`を出し、cascadeとrestrictはDBの外部キーが実行する。restrictで拒否すると、先に実行された明細の削除も戻る。答えは`COMMAND_BUSINESS_DENIED`と制約名で、対象のキーは出さない。出荷例の削除は、版も期待値も述べない） |
+| 閉期間の判定に使う業務日付 | 実装済み（`command.Invoker`を通る更新・削除のうち、締め日で月を分ける期間が断り得るものは、入力の業務日付（必須）で期間を判定し、保存済みの行の日付がその日付と同じときだけ書く。実PostgreSQLの保存では、版を持たないDataの更新が日付も書くときは、`expected:`で元の日付を必ず述べる。述べなければ書く前に拒否し、比較のためにTEIが足した日付を、読んだ値の代わりにはしない。版を持つDataでも、日付を変える更新は`expected:`で元の日付を述べる。述べた日付があれば、その日付でも判定して比較に使う（参照Storeでは述べられない。形は`YYYY-MM-DD`のみ）。違えば`COMMAND_RESOURCE_CONFLICT`。保存済みの日付がNULLの行は、どちらの半月か決まらないので、期間が開いていても断る。期間が指す訂正能力は比較しない。守らない範囲：`Invoker`を通らない書込み（Studioの導出した作成・更新`-write-dsn`など）、`ExpectedState`を比べない独自の実行部品と差し替えた保存処理、判定の後に締める操作との競合、明細など期間の対象でないDataの行（[#6058](https://github.com/hat47x/tei-platform/issues/6058)）） |
 | 参照Storeの必須属性検査 | 実装済み（create時、record commandのbinding経由。command Patternは判定不能としてスキップ） |
 | 参照Storeの値域検査 | 実装済み（create/update時、Typeの`values`と別名解決） |
 | 参照Storeの重複create拒否 | 実装済み（同じキーのcreateを拒否） |

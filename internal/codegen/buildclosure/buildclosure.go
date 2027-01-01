@@ -51,6 +51,14 @@ type Closure struct {
 	// list means the module required nothing, which is what a standard-library
 	// only build must show. It is not the same as "not checked".
 	Requirements []Requirement `json:"requirements"`
+	// Modules is the verified module graph when the build required modules.
+	// The hashes are go.sum's, and go mod download（必要 module のみ） is what checked the cached
+	// modules against them. A closure with requirements records this list; a
+	// standard-library only build leaves it out.
+	Modules []VerifiedModule `json:"modules,omitempty"`
+	// ModuleVerification names how Modules was verified. It is empty exactly
+	// when Modules is empty.
+	ModuleVerification string `json:"moduleVerification,omitempty"`
 	// Binary is the digest of the executable the closure produced, when the
 	// caller built one.
 	Binary string `json:"binary,omitempty"`
@@ -59,6 +67,10 @@ type Closure struct {
 	// the environment. The field is written rather than left implicit so a
 	// reader does not mistake the closure for a hermetic build.
 	StandardLibrary string `json:"standardLibraryNotFixed"`
+	// Independence states what the executable does not depend on: the modules
+	// its build info names and whether one of them is the module the caller
+	// asked it to be independent of. It is filled when a binary was built.
+	Independence Independence `json:"independence"`
 }
 
 // Toolchain names the Go toolchain.
@@ -98,6 +110,34 @@ type Requirement struct {
 // StandardLibraryNotFixed is the text Closure.StandardLibrary carries.
 const StandardLibraryNotFixed = "the Go standard library beyond its reported version, the compiler's internal tools and the build environment are not fixed by this record"
 
+// Independence states what the built executable does not depend on. It is
+// written into the closure so the artifact states its own independence instead
+// of leaving a caller to assume it: a generated application that linked the
+// program that generated it could not run on a Host that does not hold that
+// program's checkout.
+type Independence struct {
+	// GeneratorModule is the module the caller asked the executable to be
+	// independent of. An empty value means the caller named none, and Checked
+	// is false: the record states that it did not look.
+	GeneratorModule string `json:"generatorModule"`
+	// Checked is true when the executable's build info could be read.
+	Checked bool `json:"checked"`
+	// DependsOnGeneratorModule is true when the executable's build info names
+	// GeneratorModule among its modules. It is only meaningful when Checked is
+	// true and GeneratorModule is not empty.
+	DependsOnGeneratorModule bool `json:"dependsOnGeneratorModule"`
+	// Dependencies lists the module paths the executable's build info names,
+	// sorted. An empty list is what a standard-library-only build shows; it
+	// does not mean the check was skipped, which Checked says.
+	Dependencies []string `json:"dependencies"`
+}
+
+// Links reports whether the executable depends on the module the caller named,
+// and whether that question could be answered at all.
+func (i Independence) Links() (depends, known bool) {
+	return i.DependsOnGeneratorModule, i.Checked && i.GeneratorModule != ""
+}
+
 // Options are the facts a caller observes and hands in.
 type Options struct {
 	// Dir is the directory the build ran in. It must hold the module file and
@@ -113,6 +153,21 @@ type Options struct {
 	// Binary is the path of the built executable, when one was built. It is
 	// read for its build info and its digest.
 	Binary string
+	// VerifyModules makes Observe verify a module graph that requirements
+	// name, instead of refusing it: go mod download（必要 module のみ） is run offline against the
+	// module cache the build used, and go list -m all names the graph. A
+	// caller that leaves it false keeps the narrower contract of a
+	// standard-library only closure.
+	VerifyModules bool
+	// GoExecutable names the go command used for the module verification.
+	// Empty means "go" from the environment.
+	GoExecutable string
+	// IndependentOfModule is the module path the caller wants the executable
+	// to be independent of: the module that holds the generator. When it is
+	// set, Observe reads the executable's build info and states whether the
+	// executable links that module. An empty value records that the caller
+	// asked no such question.
+	IndependentOfModule string
 }
 
 // Observe builds the closure of one target from the files on disk and checks
@@ -139,9 +194,24 @@ func Observe(opts Options) (Closure, error) {
 	if err != nil {
 		return Closure{}, err
 	}
+	var modules []VerifiedModule
 	if len(requirements) != 0 {
-		return Closure{}, fmt.Errorf("build closure refuses a module that requires %d module(s) (%s): this record does not verify a module graph",
-			len(requirements), requirementNames(requirements))
+		if !opts.VerifyModules {
+			return Closure{}, fmt.Errorf("build closure refuses a module that requires %d module(s) (%s): this record does not verify a module graph",
+				len(requirements), requirementNames(requirements))
+		}
+		var err error
+		if opts.Binary != "" {
+			// The executable's own build info names the modules the build
+			// linked; reading it avoids loading the receiving module's whole
+			// requirement graph, which can name modules no package imported.
+			modules, err = modulesFromBinary(opts.Binary, filepath.Join(opts.Dir, "go.sum"))
+		} else {
+			modules, err = verifyModuleGraph(opts.Dir, opts.GoExecutable)
+		}
+		if err != nil {
+			return Closure{}, fmt.Errorf("verify the module graph: %w", err)
+		}
 	}
 	sources := append([]Source(nil), nil...)
 	for _, file := range opts.Sources {
@@ -164,14 +234,22 @@ func Observe(opts Options) (Closure, error) {
 		Toolchain:       opts.Toolchain,
 		Module:          Module{Path: modulePath, Digest: record.Fingerprint(moduleRaw), GoVersion: goVersion},
 		Sources:         sources,
-		Requirements:    []Requirement{},
+		Requirements:    append([]Requirement{}, requirements...),
 		StandardLibrary: StandardLibraryNotFixed,
+	}
+	if len(modules) != 0 {
+		closure.Modules = modules
+		verification := ModulesVerification
+		if opts.Binary == "" {
+			verification = ModulesVerificationGraph
+		}
+		closure.ModuleVerification = fmt.Sprintf("%s: %d module(s)", verification, len(modules))
 	}
 	if err := closure.Validate(); err != nil {
 		return Closure{}, err
 	}
 	if opts.Binary != "" {
-		if err := observeBinary(&closure, opts.Binary); err != nil {
+		if err := observeBinary(&closure, opts.Binary, opts.IndependentOfModule); err != nil {
 			return Closure{}, err
 		}
 	}
@@ -179,7 +257,9 @@ func Observe(opts Options) (Closure, error) {
 }
 
 // observeBinary reads the built executable and checks it against the closure.
-func observeBinary(closure *Closure, path string) error {
+// It also records which modules the executable states, so the closure can say
+// whether the artifact depends on the module that generated it.
+func observeBinary(closure *Closure, path, independentOf string) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("read the built binary: %w", err)
@@ -203,6 +283,33 @@ func observeBinary(closure *Closure, path string) error {
 		return fmt.Errorf("the binary targets %q, the closure records %q", settings["GOARCH"], closure.Toolchain.GOARCH)
 	}
 	closure.Binary = record.Fingerprint(raw)
+	// Record what the executable does not depend on. A generated application
+	// that linked the module holding its generator could not run on a Host
+	// that does not have that module, so the artifact states the question and
+	// its answer instead of leaving a reader to assume it.
+	dependencies := make([]string, 0, len(info.Deps))
+	for _, dep := range info.Deps {
+		dependencies = append(dependencies, dep.Path)
+	}
+	sort.Strings(dependencies)
+	independence := Independence{Dependencies: dependencies, Checked: true}
+	if independentOf != "" {
+		independence.GeneratorModule = independentOf
+		for _, path := range dependencies {
+			if path == independentOf {
+				independence.DependsOnGeneratorModule = true
+			}
+		}
+	}
+	closure.Independence = independence
+	// A caller that asked the executable to be independent of the module that
+	// generated it gets a refusal, not a record: an artifact that linked that
+	// module could not run on a Host without it, and reporting it as a closure
+	// would state the opposite of what the caller required.
+	if depends, known := independence.Links(); known && depends {
+		return fmt.Errorf("the built executable links %s, the module that generated it: the artifact is not independent of the generator",
+			independence.GeneratorModule)
+	}
 	return nil
 }
 
@@ -229,10 +336,34 @@ func (c Closure) Validate() error {
 		return fmt.Errorf("closure has no source")
 	case c.Requirements == nil:
 		return fmt.Errorf("closure has no requirements list; a standard-library only build lists none")
+	case len(c.Requirements) != 0 && len(c.Modules) == 0:
+		return fmt.Errorf("closure names %d requirement(s) but no verified module graph", len(c.Requirements))
+	case len(c.Modules) != 0 && c.ModuleVerification == "":
+		return fmt.Errorf("closure names modules but not how they were verified")
+	case len(c.Modules) == 0 && c.ModuleVerification != "":
+		return fmt.Errorf("closure states module verification without a module graph")
 	case c.StandardLibrary == "":
 		return fmt.Errorf("closure does not state what it leaves unfixed")
 	case c.Binary != "" && c.Binary[0] != 's':
 		return fmt.Errorf("closure binary %q is not a fingerprint", c.Binary)
+	// The independence fields must not claim more than they know: a dependency
+	// list without the check, or a dependency on an unnamed module, would
+	// describe a question that was never asked.
+	case !c.Independence.Checked && len(c.Independence.Dependencies) != 0:
+		return fmt.Errorf("closure lists executable dependencies without stating that it checked them")
+	case c.Independence.DependsOnGeneratorModule && c.Independence.GeneratorModule == "":
+		return fmt.Errorf("closure states a dependency on a generator module it does not name")
+	}
+	for i, module := range c.Modules {
+		switch {
+		case module.Path == "" || module.Version == "":
+			return fmt.Errorf("closure module %d has no path or version", i)
+		case module.Sum == "" && module.GoMod == "":
+			return fmt.Errorf("closure module %s@%s states no hash", module.Path, module.Version)
+		case i > 0 && moduleLess(c.Modules[i-1], module) == false:
+			return fmt.Errorf("closure modules are not sorted by path and version with no repeats: %s@%s after %s@%s",
+				module.Path, module.Version, c.Modules[i-1].Path, c.Modules[i-1].Version)
+		}
 	}
 	for i, source := range c.Sources {
 		switch {
@@ -251,4 +382,12 @@ func (c Closure) Bytes() ([]byte, error) {
 		return nil, err
 	}
 	return jsonMarshal(c)
+}
+
+// moduleLess orders modules by path and then version.
+func moduleLess(left, right VerifiedModule) bool {
+	if left.Path != right.Path {
+		return left.Path < right.Path
+	}
+	return left.Version < right.Version
 }

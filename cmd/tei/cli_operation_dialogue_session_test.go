@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -54,17 +55,24 @@ func TestParseDialogueAnswersKeepsOrderAndRefusesDuplicates(t *testing.T) {
 	}
 }
 
-// TestOperationDialogueSessionRefusesAnUnsupportedChannel keeps the session from
-// collecting values for something that cannot be sent.
-func TestOperationDialogueSessionRefusesAnUnsupportedChannel(t *testing.T) {
+// TestOperationDialogueSessionRefusesAnUndirectableOperation keeps the session
+// from collecting values for something that cannot be sent.
+//
+// The reference workspace's save_collection identity is ambiguous (two
+// capabilities accept the same detail set), so #8095 S-8095-ID1 derives no
+// operation for it and the session refuses before the channel question is
+// reached. The earlier form of this test expected the voice channel's refusal;
+// that refusal still exists in the derivation, but this workspace no longer
+// derives the operation it would have applied to.
+func TestOperationDialogueSessionRefusesAnUndirectableOperation(t *testing.T) {
 	err := runOperationDialogueSessionCommand(
 		"../../reference/model-driven-pattern/workspace", "roster",
 		"roster.save_collection.school.course", "voice", nil, "json", "")
 	if err == nil {
-		t.Fatal("an unsupported channel produced a session")
+		t.Fatal("an underivable operation produced a session")
 	}
-	if !strings.Contains(err.Error(), "cannot supply") {
-		t.Fatalf("error %q does not say why the channel cannot drive the operation", err)
+	if !strings.Contains(err.Error(), "is not derived") {
+		t.Fatalf("error %q does not say why the operation cannot be driven", err)
 	}
 }
 
@@ -110,4 +118,47 @@ func TestRenderDialogueSessionTextNamesState(t *testing.T) {
 	if !strings.Contains(text, "実行に渡す入力:") || !strings.Contains(text, "-input customer_id=C-1") {
 		t.Errorf("the complete session does not render its inputs:\n%s", text)
 	}
+}
+
+// TestOperationDialogueSessionTakesRepeatedAnswers runs the CLI itself, because
+// whether -dialogue-answer may repeat is decided before the command function.
+func TestOperationDialogueSessionTakesRepeatedAnswers(t *testing.T) {
+	ws := ciCopy(t, "../../reference/standard-crud/workspace")
+	// One database for sales.order, so the create is derived.
+	ciPatch(t, ws, "applications/ledger/application.tei",
+		"    database archive {\n        target sales_archive\n        access write\n    }\n", "")
+	ciPatch(t, ws, "semantic/sales/order.tei", "attribute status type std.code",
+		"attribute status type std.code\n    attribute customerCode type std.code required immutable")
+	ciPatch(t, ws, "databases/sales-core/persistence/order.tei", "column sales.order.status -> status storage varchar required",
+		"column sales.order.status -> status storage varchar required\n    column sales.order.customer_code -> customer_code storage varchar required")
+	session := func(answers ...string) ciRun {
+		args := []string{"operation-dialogue-session", "-workspace", ws, "-application", "ledger",
+			"-operation", "ledger.create.sales.order", "-dialogue-channel", "gui-form"}
+		for _, answer := range answers {
+			args = append(args, "-dialogue-answer", answer)
+		}
+		return ciTei(t, args...)
+	}
+
+	t.Run("every slot answered", func(t *testing.T) {
+		r := session("order_id=1", "status=F", "customer_code=C1")
+		got := ciJSON(t, r)
+		want := map[string]any{"order_id": "1", "status": "F", "customer_code": "C1"}
+		if r.code != 0 || !reflect.DeepEqual(got["inputs"], want) || !reflect.DeepEqual(got["remaining"], []any{}) {
+			t.Fatalf("exit=%d inputs=%v remaining=%v", r.code, got["inputs"], got["remaining"])
+		}
+	})
+	t.Run("required immutable attribute unanswered", func(t *testing.T) {
+		r := session("order_id=1", "status=F")
+		got := ciJSON(t, r)
+		if r.code != 0 || got["inputs"] != nil || !reflect.DeepEqual(got["remaining"], []any{"customer_code"}) {
+			t.Fatalf("exit=%d inputs=%v remaining=%v", r.code, got["inputs"], got["remaining"])
+		}
+	})
+	t.Run("same slot twice", func(t *testing.T) {
+		r := session("order_id=1", "order_id=2")
+		if r.code == 0 || !strings.Contains(r.out, "-dialogue-answer order_id is given more than once") {
+			t.Fatalf("exit=%d out=%s", r.code, r.out)
+		}
+	})
 }

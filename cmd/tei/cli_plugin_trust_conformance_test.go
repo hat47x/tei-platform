@@ -46,8 +46,8 @@ func conformanceStageOf(report conformanceReport, stage string) (int, bool) {
 // attempted and stays conformant: skipping the question is not a refusal.
 func TestConformanceCLIWithoutMaterialReportsNotAttempted(t *testing.T) {
 	binary, repo, root := buildSignatureProbe(t)
-	packagePath := installCLIFixture(t, root)
-	raw, code := runPlanCLI(t, binary, repo, "plugin-package-conformance",
+	packagePath := packageCLIFixture(t, root)
+	raw, code := runPluginCLI(t, binary, repo, "plugin-package-conformance",
 		"-package", packagePath, "-workspace", root, "-environment", "development")
 	if code != 0 {
 		t.Fatalf("conformance: code=%d %s", code, raw)
@@ -96,10 +96,10 @@ func TestConformanceCLIWithoutMaterialReportsNotAttempted(t *testing.T) {
 // reuses the signature vocabulary rather than a conformance code.
 func TestConformanceCLIWithAWithdrawnKeyFailsTheSignatureStage(t *testing.T) {
 	binary, repo, root := buildSignatureProbe(t)
-	packagePath := installCLIFixture(t, root)
+	packagePath := packageCLIFixture(t, root)
 	sidecarPath, key := signedIncoming(t, root, packagePath)
 	listPath := writeRevocations(t, filepath.Join(root, "revocations.json"), key)
-	raw, code := runPlanCLI(t, binary, repo, "plugin-package-conformance",
+	raw, code := runPluginCLI(t, binary, repo, "plugin-package-conformance",
 		"-package", packagePath, "-workspace", root, "-environment", "development",
 		"-signature", sidecarPath, "-revocations", listPath)
 	if code != 0 {
@@ -134,10 +134,10 @@ func TestConformanceCLIWithAWithdrawnKeyFailsTheSignatureStage(t *testing.T) {
 // summary names the signer and the binding.
 func TestConformanceCLIPassesAVerifiedBoundSignature(t *testing.T) {
 	binary, repo, root := buildSignatureProbe(t)
-	packagePath := installCLIFixture(t, root)
+	packagePath := packageCLIFixture(t, root)
 	sidecarPath, key := signedIncoming(t, root, packagePath)
 	directoryPath := writeTrustDirectory(t, filepath.Join(root, "trust-directory.json"), key)
-	raw, code := runPlanCLI(t, binary, repo, "plugin-package-conformance",
+	raw, code := runPluginCLI(t, binary, repo, "plugin-package-conformance",
 		"-package", packagePath, "-workspace", root, "-environment", "development",
 		"-signature", sidecarPath, "-trusted-keys", directoryPath)
 	if code != 0 {
@@ -160,8 +160,8 @@ func TestConformanceCLIPassesAVerifiedBoundSignature(t *testing.T) {
 // refused signature move switchable.
 func TestSwitchCLIReportsTargetTrustWithoutMovingSwitchable(t *testing.T) {
 	binary, repo, root := buildSignatureProbe(t)
-	packagePath := installCLIFixture(t, root)
-	plainRaw, code := runPlanCLI(t, binary, repo, "plugin-package-switch",
+	packagePath := packageCLIFixture(t, root)
+	plainRaw, code := runPluginCLI(t, binary, repo, "plugin-package-switch",
 		"-current", packagePath, "-target", packagePath, "-workspace", root, "-environment", "development")
 	if code != 0 {
 		t.Fatalf("switch: code=%d %s", code, plainRaw)
@@ -183,7 +183,7 @@ func TestSwitchCLIReportsTargetTrustWithoutMovingSwitchable(t *testing.T) {
 
 	sidecarPath, key := signedIncoming(t, root, packagePath)
 	listPath := writeRevocations(t, filepath.Join(root, "revocations.json"), key)
-	askedRaw, code := runPlanCLI(t, binary, repo, "plugin-package-switch",
+	askedRaw, code := runPluginCLI(t, binary, repo, "plugin-package-switch",
 		"-current", packagePath, "-target", packagePath, "-workspace", root, "-environment", "development",
 		"-signature", sidecarPath, "-revocations", listPath)
 	if code != 0 {
@@ -214,25 +214,25 @@ func TestSwitchCLIReportsTargetTrustWithoutMovingSwitchable(t *testing.T) {
 // keys would be read nowhere.
 func TestConformanceAndSwitchRequireASignatureForTrustMaterial(t *testing.T) {
 	binary, repo, root := buildSignatureProbe(t)
-	packagePath := installCLIFixture(t, root)
+	packagePath := packageCLIFixture(t, root)
 	sidecarPath, key := signedIncoming(t, root, packagePath)
 	directoryPath := writeTrustDirectory(t, filepath.Join(root, "trust-directory.json"), key)
 	if _, present := os.Stat(directoryPath); present != nil {
 		t.Fatal(present)
 	}
-	raw, code := runPlanCLI(t, binary, repo, "plugin-package-conformance",
+	raw, code := runPluginCLI(t, binary, repo, "plugin-package-conformance",
 		"-package", packagePath, "-workspace", root, "-environment", "development",
 		"-signature", sidecarPath, "-trusted-keys", directoryPath)
 	if code != 0 {
 		t.Fatalf("conformance with a signature must succeed: code=%d %s", code, raw)
 	}
-	raw, code = runPlanCLI(t, binary, repo, "plugin-package-conformance",
+	raw, code = runPluginCLI(t, binary, repo, "plugin-package-conformance",
 		"-package", packagePath, "-workspace", root, "-environment", "development",
 		"-trusted-keys", directoryPath)
 	if code != 2 {
 		t.Fatalf("trust material without a signature must be an argument error: code=%d %s", code, raw)
 	}
-	raw, code = runPlanCLI(t, binary, repo, "plugin-package-switch",
+	raw, code = runPluginCLI(t, binary, repo, "plugin-package-switch",
 		"-current", packagePath, "-target", packagePath, "-workspace", root, "-environment", "development",
 		"-trusted-keys", directoryPath)
 	if code != 2 {

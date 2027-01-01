@@ -12,8 +12,8 @@ import (
 // It is zero: the 28 citations that existed when this check was added have each
 // been acknowledged in their document with a dated note that names the missing
 // path, so a reader who follows one is told before opening it that the file is
-// gone. A new citation of a file that does not exist, in a document without such
-// a note, now fails the build.
+// gone. A new citation of a file that does not exist and is not named in that
+// note now fails the build.
 const knownStaleDesignCitations = 0
 
 // The design corpus must not cite more Go source files that do not exist than it
@@ -134,25 +134,42 @@ func TestDesignCorpusGoPathCheckExpandsBraceGroups(t *testing.T) {
 	}
 }
 
-// A document that carries the acknowledgement note is not reported. The note
-// exists to tell a reader that the file a citation names is gone; a document that
-// says so has addressed the defect this check is for. Without this, the only way
-// to satisfy the check would be to delete a claim that was true when written.
+// A dated note acknowledges the specific missing paths it lists. It does not
+// exempt unrelated new citations in the document.
 func TestDesignCorpusGoPathCheckHonoursTheAcknowledgementNote(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "plan", "design"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	doc := "cites `internal/hook/gone.go`\n\n" + staleCitationNoteMarker + "\n"
-	if err := os.WriteFile(filepath.Join(root, "plan", "design", "NOTED.md"), []byte(doc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	problems, err := designCorpusGoPathProblems(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(problems) != 0 {
-		t.Fatalf("problems=%v, want none: the document acknowledges the citation", problems)
+	note := "\n\n> - `internal/hook/gone.go`\n\n" + staleCitationNoteMarker + "\n"
+	for _, tc := range []struct {
+		name string
+		doc  string
+		want string
+	}{
+		{"listed path", "cites `internal/hook/gone.go`" + note, ""},
+		{"new unlisted path", "cites `internal/hook/gone.go` and `internal/hook/newgone.go`" + note, "internal/hook/newgone.go"},
+		{"marker alone", "cites `internal/hook/newgone.go`\n\n" + staleCitationNoteMarker + "\n", "internal/hook/newgone.go"},
+		{"unrelated list", "> - `internal/hook/newgone.go`\n\nother prose\n\n" + staleCitationNoteMarker + "\n", "internal/hook/newgone.go"},
+		{"partial brace", "cites `internal/hook/{gone,newgone}.go`" + note, "internal/hook/newgone.go"},
+		{"later citation", "cites `internal/hook/gone.go`" + note + "\nnew: `internal/hook/newgone.go`\n", "internal/hook/newgone.go"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(root, "plan", "design"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "plan", "design", "NOTED.md"), []byte(tc.doc), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			problems, err := designCorpusGoPathProblems(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" {
+				if len(problems) != 0 {
+					t.Fatalf("problems=%v, want none", problems)
+				}
+			} else if len(problems) != 1 || !containsString(problems[0], tc.want) {
+				t.Fatalf("problems=%v, want exactly %s", problems, tc.want)
+			}
+		})
 	}
 }
 

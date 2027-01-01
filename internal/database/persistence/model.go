@@ -69,16 +69,71 @@ func (n Nullability) Valid() bool {
 // element. It is intentionally separate from the semantic model so the same
 // domain meaning can be realized by different databases and physical layouts.
 type Mapping struct {
-	ID                core.CanonicalID          `json:"id"`
-	Database          core.CanonicalID          `json:"database"`
-	SemanticData      core.CanonicalID          `json:"semanticData"`
-	Table             string                    `json:"table"`
-	Columns           []ColumnMapping           `json:"columns"`
-	RelationStorage   []RelationStorageMapping  `json:"relationStorage,omitempty"`
-	PrimaryKey        []core.CanonicalID        `json:"primaryKey,omitempty"`
+	ID              core.CanonicalID         `json:"id"`
+	Database        core.CanonicalID         `json:"database"`
+	SemanticData    core.CanonicalID         `json:"semanticData"`
+	Table           string                   `json:"table"`
+	Columns         []ColumnMapping          `json:"columns"`
+	RelationStorage []RelationStorageMapping `json:"relationStorage,omitempty"`
+	PrimaryKey      []core.CanonicalID       `json:"primaryKey,omitempty"`
+	// VersionAttribute names the one mapped column this Data uses as its
+	// business version (the UPDCOUNTER-equivalent). An empty value means the
+	// Data uses no version column, so an update must state its compare field
+	// through expected state instead. A declared version is owned by the Save
+	// Store: it compares the old value and writes the next value in the same
+	// statement, and a caller cannot replace it as a normal change field.
+	VersionAttribute  core.CanonicalID          `json:"versionAttribute,omitempty"`
 	UniqueConstraints []UniqueConstraintMapping `json:"uniqueConstraints,omitempty"`
 	Indexes           []IndexMapping            `json:"indexes,omitempty"`
 	ForeignKeys       []ForeignKeyMapping       `json:"foreignKeys,omitempty"`
+}
+
+// UniqueAttributeSet is one attribute combination a mapping declares unique.
+// Kind is "primary-key", "unique-constraint" or "unique-index".
+type UniqueAttributeSet struct {
+	Kind       string
+	Attributes []core.CanonicalID
+}
+
+// UniqueAttributeSets returns the declared unique attribute sets, the primary
+// key first, then unique constraints, then unique indexes. A partial index does
+// not cover every row, and an index with an expression key is not uniqueness of
+// its attribute keys alone, so neither is returned. Empty sets are omitted.
+func UniqueAttributeSets(m Mapping) []UniqueAttributeSet {
+	var out []UniqueAttributeSet
+	add := func(kind string, attributes []core.CanonicalID) {
+		if len(attributes) > 0 {
+			out = append(out, UniqueAttributeSet{Kind: kind, Attributes: attributes})
+		}
+	}
+	add("primary-key", m.PrimaryKey)
+	for _, constraint := range m.UniqueConstraints {
+		add("unique-constraint", constraint.Attributes)
+	}
+	for _, index := range m.Indexes {
+		if !index.Unique || index.Predicate != nil {
+			continue
+		}
+		if len(index.Keys) == 0 {
+			add("unique-index", index.Attributes)
+			continue
+		}
+		if len(index.Attributes) != 0 {
+			// Invalid mixed key representations are diagnosed separately.
+			continue
+		}
+		keys := make([]core.CanonicalID, 0, len(index.Keys))
+		for _, key := range index.Keys {
+			if key.Attribute == "" || key.Expression != nil {
+				break
+			}
+			keys = append(keys, key.Attribute)
+		}
+		if len(keys) == len(index.Keys) {
+			add("unique-index", keys)
+		}
+	}
+	return out
 }
 
 type ColumnMapping struct {

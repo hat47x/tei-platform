@@ -7,6 +7,7 @@ import (
 
 	"tei/internal/application"
 	"tei/internal/core"
+	"tei/internal/database/blankpadded"
 	"tei/internal/database/persistence"
 	postgresprovider "tei/internal/database/providers/postgres"
 	postgressqlgen "tei/internal/database/sqlgen/postgres"
@@ -41,7 +42,7 @@ var _ driver.BrowseQueryExecutor = Executor{}
 
 // ExecuteBrowseQueryは、PostgreSQL固有のparameter bindingを行った後、native SQLを実DBへ渡す。
 //
-// 戻り値は物理的に観測したraw resultのままとし、Semantic mappingはDriverがCanonical Queryの
+// 戻り値は物理的に観測したraw resultとし、char(n)の列を埋めた末尾の空白だけを除く。Semantic mappingはDriverがCanonical Queryの
 // 明示mappingから適用する。列名の類似や命名規則からSemantic attributeを推測しない。
 func (e Executor) ExecuteBrowseQuery(
 	ctx context.Context,
@@ -82,6 +83,10 @@ func (e Executor) ExecuteBrowseQuery(
 	if err != nil {
 		return driver.BrowseQueryResult{}, fmt.Errorf("Query %sのresult列を取得できません: %w", q.ID, err)
 	}
+	padded, err := blankpadded.Columns(rows)
+	if err != nil {
+		return driver.BrowseQueryResult{}, fmt.Errorf("Query %sのresult列の型を取得できません: %w", q.ID, err)
+	}
 
 	rawRows := make([][]any, 0)
 	for rows.Next() {
@@ -96,6 +101,7 @@ func (e Executor) ExecuteBrowseQuery(
 		for i, value := range values {
 			values[i] = stabilizeRawValue(value)
 		}
+		blankpadded.Values(values, padded)
 		rawRows = append(rawRows, values)
 	}
 	if err := rows.Err(); err != nil {
@@ -146,6 +152,12 @@ func (e Executor) ExecuteRelationQuery(
 		)
 	}
 
+	if resolved.Query.FetchMode == query.RelationFetchModeBatch {
+		// Batch fetching pages with its own LIMIT/OFFSET, so the declared
+		// page must not put a second paging clause on the statement.
+		resolved.Query.PageSize = 0
+		resolved.Query.PageOffset = 0
+	}
 	builder := driver.RelationQuerySQL{
 		Dialect:    postgressqlgen.NewDialect(),
 		Resolved:   resolved,
@@ -176,8 +188,10 @@ func (e Executor) ExecuteRelationQuery(
 func (e Executor) executeBatchedRelationQuery(ctx context.Context, resolved query.ResolvedRelationQuery, sql string, args ...any) (driver.RelationQueryResult, error) {
 	batchSize := resolved.Query.BatchSize
 	offset := 0
-	var allRows [][]any
-	allColumns := []string{}
+	allRows := make([][]any, 0)
+	// A nil slice, not an empty one: the first batch decides the column names,
+	// and an empty (non-nil) slice would silently keep them unset.
+	var allColumns []string
 
 	for {
 		batchSQL := fmt.Sprintf("%s LIMIT %d OFFSET %d", sql, batchSize, offset)
@@ -185,11 +199,11 @@ func (e Executor) executeBatchedRelationQuery(ctx context.Context, resolved quer
 		if err != nil {
 			return driver.RelationQueryResult{}, err
 		}
-		if len(batchResult.Raw.Rows) == 0 {
-			break
-		}
 		if allColumns == nil {
 			allColumns = batchResult.Raw.Columns
+		}
+		if len(batchResult.Raw.Rows) == 0 {
+			break
 		}
 		allRows = append(allRows, batchResult.Raw.Rows...)
 		offset += batchSize
@@ -218,6 +232,10 @@ func (e Executor) executeResolvedRelationQuery(ctx context.Context, sql string, 
 	if err != nil {
 		return driver.RelationQueryResult{}, err
 	}
+	padded, err := blankpadded.Columns(rows)
+	if err != nil {
+		return driver.RelationQueryResult{}, err
+	}
 
 	rawRows := make([][]any, 0)
 	for rows.Next() {
@@ -232,6 +250,7 @@ func (e Executor) executeResolvedRelationQuery(ctx context.Context, sql string, 
 		for i, value := range values {
 			values[i] = stabilizeRawValue(value)
 		}
+		blankpadded.Values(values, padded)
 		rawRows = append(rawRows, values)
 	}
 	if err := rows.Err(); err != nil {

@@ -19,6 +19,7 @@ type RuleInputRead struct {
 	IsLiteral bool             `json:"isLiteral,omitempty"`
 	OfEachRow bool             `json:"ofEachRow,omitempty"`
 	AbsentAs  string           `json:"absentAs,omitempty"`
+	IfPresent bool             `json:"ifPresent,omitempty"`
 }
 
 // RuleDirectReads is a read-only projection of the references a single
@@ -45,6 +46,20 @@ type RuleDirectReads struct {
 	// not evidence that any counterexample was actually observed.
 	RefutesOnSomeRows bool            `json:"refutesOnSomeRows,omitempty"`
 	Inputs            []RuleInputRead `json:"inputs,omitempty"`
+}
+
+// AttributeReference returns the qualified attribute an assignment names.
+// It preserves the distinction from dotted decimal and quoted text literals.
+// This establishes neither signature binding nor a declared target.
+func (a ValidationInputAssignment) AttributeReference() core.CanonicalID {
+	if !strings.Contains(a.Value, ".") {
+		return ""
+	}
+	attribute, err := core.ParseCanonicalID(a.Value)
+	if err != nil {
+		return ""
+	}
+	return attribute
 }
 
 // ProjectRuleDirectReads projects the direct references of a validated rule.
@@ -88,6 +103,9 @@ func ProjectRuleDirectReads(rule Validation, declared []Operator) (RuleDirectRea
 	}
 	if contract == nil {
 		return RuleDirectReads{}, fmt.Errorf("operator rule %s uses undeclared operator %s", rule.ID, rule.Operator)
+	}
+	if err := CheckConditionalInput(rule, *contract); err != nil {
+		return RuleDirectReads{}, err
 	}
 	out.RefutesOnSomeRows = contract.RefutesOnSomeRows
 	inputs := contract.Inputs
@@ -149,15 +167,8 @@ func ProjectRuleDirectReads(rule Validation, declared []Operator) (RuleDirectRea
 				return RuleDirectReads{}, fmt.Errorf("rule %s has no assignment for operator input %q", rule.ID, name)
 			}
 			reading.AbsentAs = assignment.AbsentAs
-			// The authoring and World validators treat only qualified
-			// CanonicalIDs as attribute references. A decimal literal may
-			// contain a dot, and the word "true" is also a valid bare ID;
-			// neither fact may change the read dependency.
-			if strings.Contains(assignment.Value, ".") {
-				if attribute, err := core.ParseCanonicalID(assignment.Value); err == nil {
-					reading.Attribute = attribute
-				}
-			}
+			reading.IfPresent = assignment.IfPresent
+			reading.Attribute = assignment.AttributeReference()
 			if reading.Attribute == "" {
 				if input.Type == OperatorInputPresence {
 					// Presence has its own two literal words: its value

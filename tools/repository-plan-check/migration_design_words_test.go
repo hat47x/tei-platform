@@ -42,6 +42,11 @@ func TestMigrationDesignNamesWordsTheCodeDeclares(t *testing.T) {
 		{word: "ApplyDataStepsWithHistory", file: filepath.Join("internal", "database", "migration", "apply_data_history.go"), symbol: "func ApplyDataStepsWithHistory"},
 		{word: "ApplyDeclaredStepsInLockedTransaction", file: filepath.Join("internal", "database", "migration", "locked_apply.go"), symbol: "func ApplyDeclaredStepsInLockedTransaction"},
 		{word: "MIGRATION_VERIFY_EXPECTATION_UNDECLARED", file: filepath.Join("internal", "validation", "validation.go"), symbol: "MIGRATION_VERIFY_EXPECTATION_UNDECLARED"},
+		{word: "violations", file: filepath.Join("tools", "reference-application-binary", "templates", "migrations.go.tmpl"), symbol: "checkViolationRowsT"},
+		{word: "violations", file: filepath.Join("tools", "reference-application-binary", "internal", "teiparse", "parser.go"), symbol: "case \"violations\""},
+		{word: "instruction", file: filepath.Join("internal", "database", "migration", "model.go"), symbol: "StepInstruction"},
+		{word: "instruction {", file: filepath.Join("internal", "database", "migration", "source.go"), symbol: "\"    instruction {\\n\""},
+		{word: "StepInstruction", file: filepath.Join("internal", "syntax", "parser.go"), symbol: "migration.StepInstruction"},
 	}
 	for _, c := range cases {
 		if !strings.Contains(docText, c.word) {

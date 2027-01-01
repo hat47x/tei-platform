@@ -86,8 +86,8 @@ func (e Executor) ExecuteRelationQuery(
 func (e Executor) executeBatchedRelationQuery(ctx context.Context, resolved query.ResolvedRelationQuery, sql string, args ...any) (driver.RelationQueryResult, error) {
 	batchSize := resolved.Query.BatchSize
 	offset := 0
-	var allRows [][]any
-	allColumns := []string{}
+	allRows := make([][]any, 0)
+	var allColumns []string
 
 	for {
 		batchSQL := fmt.Sprintf("%s LIMIT %d OFFSET %d", sql, batchSize, offset)
@@ -95,11 +95,11 @@ func (e Executor) executeBatchedRelationQuery(ctx context.Context, resolved quer
 		if err != nil {
 			return driver.RelationQueryResult{}, err
 		}
-		if len(batchResult.Raw.Rows) == 0 {
-			break
-		}
 		if allColumns == nil {
 			allColumns = batchResult.Raw.Columns
+		}
+		if len(batchResult.Raw.Rows) == 0 {
+			break
 		}
 		allRows = append(allRows, batchResult.Raw.Rows...)
 		offset += batchSize

@@ -86,17 +86,22 @@ func TestDestinationRuntimeViewRequiresExplicitInputsAndConnection(t *testing.T)
 		{name: "wrong input", args: []string{"-input", "line_number=1"}, code: "INVALID_ARGUMENT"},
 		{name: "missing database connection", args: []string{"-input", "order_id=1001"}, code: "VIEW_EXECUTION_FAILED"},
 		{name: "duplicate input", args: []string{"-input", "order_id=1001", "-input", "order_id=1002"}, code: "INVALID_ARGUMENT"},
+		// A browse read takes a separate path in runViewCommand, so its failure
+		// answer needs its own cases. The last -pattern wins.
+		{name: "browse without input", args: []string{"-pattern", "order_entry.recent_orders"}, code: "INVALID_ARGUMENT"},
+		{name: "browse missing database connection", args: []string{"-pattern", "order_entry.recent_orders", "-input", "from=2026-01-01T00:00:00Z"}, code: "VIEW_EXECUTION_FAILED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer
 			args := append(append([]string(nil), base...), tc.args...)
 			exit, err := runViewCommand(args, &out)
-			if err != nil || exit == 0 {
+			if err != nil || exit != 2 {
 				t.Fatalf("exit=%d err=%v json=%s", exit, err, out.String())
 			}
 			var result struct {
-				OK    bool `json:"ok"`
-				Error struct {
+				OK       bool   `json:"ok"`
+				Coverage string `json:"coverage"`
+				Error    struct {
 					Code string `json:"code"`
 				} `json:"error"`
 			}
@@ -106,7 +111,38 @@ func TestDestinationRuntimeViewRequiresExplicitInputsAndConnection(t *testing.T)
 			if result.OK || result.Error.Code != tc.code {
 				t.Fatalf("report=%+v, want %s", result, tc.code)
 			}
+			// #6346: a read that FAILED establishes nothing, so its coverage is
+			// "unestablished" - not "a part was read", and not absent.
+			if tc.code == "VIEW_EXECUTION_FAILED" && result.Coverage != "unestablished" {
+				t.Fatalf("a failed read reported coverage %q, want unestablished (json=%s)", result.Coverage, out.String())
+			}
+			// A rejected argument is not a completed read, so it carries no
+			// coverage statement at all.
+			if tc.code != "VIEW_EXECUTION_FAILED" && result.Coverage != "" {
+				t.Fatalf("a rejected argument reported coverage %q; nothing was read", result.Coverage)
+			}
 		})
+	}
+}
+
+// The reference and lookup reads have failure paths of their own.
+func TestFailedReferenceAndLookupReadsEstablishNoCoverage(t *testing.T) {
+	t.Setenv("TEI_VIEW_PG_DSN", "")
+	root := lookupOutputFixture(t)
+	for _, pattern := range []string{"sale_entry.customer_reference", "sale_entry.order_record"} {
+		var out bytes.Buffer
+		exit, err := runViewCommand([]string{"-workspace", root, "-application", "sale_entry", "-pattern", pattern,
+			"-environment", "development", "-format", "json", "-input", "sale.order.customer_id=C-1"}, &out)
+		var result struct {
+			Coverage string `json:"coverage"`
+			Error    struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if decode := json.Unmarshal(out.Bytes(), &result); decode != nil || err != nil || exit != 2 ||
+			result.Error.Code != "VIEW_EXECUTION_FAILED" || result.Coverage != "unestablished" {
+			t.Errorf("%s: exit=%d err=%v decode=%v out=%s", pattern, exit, err, decode, out.String())
+		}
 	}
 }
 

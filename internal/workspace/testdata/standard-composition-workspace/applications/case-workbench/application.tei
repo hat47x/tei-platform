@@ -1,0 +1,9 @@
+﻿application case_workbench {
+    uses semantic auth
+    uses semantic org
+
+    database main {
+        target case_core
+        access read-write
+    }
+}

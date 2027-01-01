@@ -23,6 +23,10 @@ type Built struct {
 	Binary []byte
 	// BinaryDigest is the digest of Binary.
 	BinaryDigest string
+	// GoMod and GoSum are the module files observed after the build. GoSum
+	// is nil for a standard-library-only application.
+	GoMod []byte
+	GoSum []byte
 	// Closure is the dependency closure the build filled in: the toolchain,
 	// module, sources and the binary's own build info.
 	Closure buildclosure.Closure
@@ -55,8 +59,10 @@ type BuildOptions struct {
 // The build is the ordinary `go build`: the generated source needs nothing but
 // the standard library, and closing it that way is what makes the result a
 // target application rather than a reference. Build does not add a dependency
-// to make the build work; a build that needs one fails, and buildclosure
-// refuses to record a closure it cannot account for.
+// to make the build work. A generated reader names the driver module the
+// repository states, and the closure verifies that graph against go.sum
+// offline; a build that needs a module the closure cannot verify fails rather
+// than being reported with an empty closure.
 func Build(opts BuildOptions) (Built, error) {
 	if len(opts.Generation.Files) == 0 {
 		return Built{}, fmt.Errorf("build needs a generation with files")
@@ -167,34 +173,44 @@ func Build(opts BuildOptions) (Built, error) {
 	if info.Path != opts.ModulePath {
 		return Built{}, fmt.Errorf("the built binary was built as module %q, not %q", info.Path, opts.ModulePath)
 	}
+	moduleRaw, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return Built{}, fmt.Errorf("read the built module file: %w", err)
+	}
+	var sumRaw []byte
+	if opts.Generation.Reader != nil {
+		sumRaw, err = os.ReadFile(filepath.Join(dir, "go.sum"))
+		if err != nil {
+			return Built{}, fmt.Errorf("read the built module checksums: %w", err)
+		}
+	}
 	closure, err := buildclosure.Observe(buildclosure.Options{
 		Dir:       dir,
 		Target:    opts.Generation.Input.Target,
 		Sources:   opts.Generation.Files,
 		Toolchain: toolchain,
 		Binary:    binaryPath,
+		// A generated reader imports the driver module; the closure verifies
+		// that graph against go.sum with go mod verify and names the modules
+		// the build compiled. A standard-library application requires no
+		// module and states that by listing none.
+		VerifyModules: opts.Generation.Reader != nil,
+		GoExecutable:  goExe,
+		// The artifact must not link the module that generated it: a Host
+		// without the TEI checkout could not run one that did. The closure
+		// records the question and its answer, and the build refuses an
+		// executable that links it.
+		IndependentOfModule: GeneratorModule,
 	})
 	if err != nil {
-		// A generated reader depends on a driver module, and the build closure
-		// deliberately refuses a module with external requirements: it does
-		// not verify a module graph, so it cannot claim one. The build itself
-		// is still real, so the binary is reported and the closure is left
-		// empty with the reason, rather than the whole build failing or a
-		// closure being invented.
-		if opts.Generation.Reader != nil {
-			return Built{
-				Application:  opts.Generation,
-				Binary:       binary,
-				BinaryDigest: record.Fingerprint(binary),
-				Dir:          dir,
-			}, nil
-		}
 		return Built{}, fmt.Errorf("record the build closure: %w", err)
 	}
 	return Built{
 		Application:  opts.Generation,
 		Binary:       binary,
 		BinaryDigest: record.Fingerprint(binary),
+		GoMod:        moduleRaw,
+		GoSum:        sumRaw,
 		Closure:      closure,
 		Dir:          dir,
 	}, nil
@@ -212,7 +228,7 @@ type goTarget struct {
 func observeTarget(goExe string) (goTarget, error) {
 	dir, err := os.MkdirTemp("", "tei-observe-target-*")
 	if err != nil {
-		return goTarget{}, err
+		return goTarget{}, tempDirRefusal("observe the target", err)
 	}
 	defer os.RemoveAll(dir)
 	cmd := exec.Command(goExe, "env", "GOVERSION", "GOOS", "GOARCH")

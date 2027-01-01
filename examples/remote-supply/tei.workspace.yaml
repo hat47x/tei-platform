@@ -1,0 +1,9 @@
+workspace: remote_supply
+formatVersion: 1
+sources:
+  - plugins
+  - bundles
+  - semantic
+  - applications
+  - databases
+  - environments

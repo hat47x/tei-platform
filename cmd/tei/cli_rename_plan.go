@@ -47,7 +47,7 @@ func runRenamePlanCommand(inputs renamePlanInputs, out io.Writer) (int, error) {
 		return resultInvalidArgument(out, "rename-plan", "rename-plan requires -subject-kind and -subject-id")
 	}
 	if strings.TrimSpace(inputs.To) == "" {
-		return resultInvalidArgument(out, "rename-plan", "rename-plan requires -to")
+		return resultInvalidArgument(out, "rename-plan", "rename-plan requires -new-name")
 	}
 
 	loaded, err := workspace.Load(inputs.Workspace)
@@ -77,6 +77,18 @@ func runRenamePlanCommand(inputs renamePlanInputs, out io.Writer) (int, error) {
 
 	applied := false
 	if inputs.Apply {
+		// The plan is applied to a copy first. The Source is written only when the
+		// copy loads, introduces no validation error, and every explicit reference
+		// of the subject points at the renamed definition and nothing else moved.
+		digests, err := sourceedit.VerifyRename(inputs.Workspace, plan)
+		if err != nil {
+			return emitResult(out, resultFailure("rename-plan", "RENAME_APPLY_REFUSED", err), 1)
+		}
+		// What was verified is what is on disk now; a Source edited in between is
+		// re-planned, not written over. (The check and the write are not atomic.)
+		if err := sourceedit.WorkspaceMatchesDigests(inputs.Workspace, digests); err != nil {
+			return emitResult(out, resultFailure("rename-plan", "RENAME_APPLY_REFUSED", err), 1)
+		}
 		if err := sourceedit.ApplyRename(plan, inputs.Workspace); err != nil {
 			return emitResult(out, resultFailure("rename-plan", "RENAME_APPLY_REFUSED", err), 1)
 		}

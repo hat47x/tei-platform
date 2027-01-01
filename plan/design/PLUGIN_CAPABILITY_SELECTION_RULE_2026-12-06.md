@@ -1,7 +1,7 @@
 # 能力による依存: 候補選択の規則（2026-12-06、設計）
 
 - 対象: `requires plugin <id> ^<major>` だけに代表される現在の依存宣言に、**能力による依存**を加える場合の選択規則
-- 位置づけ: **設計**。実装は含まない。規則と、その規則が成立するための前提を記す
+- 位置づけ: **設計**。§2.2の規則は [#7155の判断](https://github.com/hat47x/tei-platform/issues/7155#issuecomment-7473263352)（2026-12-07）で改め、`Catalog.ResolveEnvironment` に実装した（#5879）
 - 関連: [依存宣言の現在形](PLUGIN_REQUIREMENT_FORMS_2026-12-05.md)、[#2044](https://github.com/hat47x/tei-platform/issues/2044)、[#5877](https://github.com/hat47x/tei-platform/issues/5877)、[#5931](https://github.com/hat47x/tei-platform/issues/5931)、[#6055](https://github.com/hat47x/tei-platform/issues/6055)
 
 ## 1. なぜ「第二の選択器」を作らないのか
@@ -31,21 +31,23 @@ IDで絞ると候補は通常一つになる。だから「どれを選ぶか」
 
 ここで候補の**版**は条件に含めない。版は選択の後に決める。
 
-### 2.2 選ぶのは「 ambiente が明示したもの」→「新しい版」の順
+### 2.2 提供元は環境が選ぶ
 
-候補が複数あるとき、次の順で一つを選ぶ。
+提供元は、環境が `plugin`・`bundle` で選んだプラグインと、そのID依存を解決した集合の中からだけ探す。
 
-1. **環境が明示的に選んだものが候補にあれば、それを選ぶ。** 環境の宣言が作者の宣言より強い。`environment` の `plugins` に同じ `<kind> <id>` を提供するプラグインが明示されていれば、能力要求はその選択に**従う**。これが、能力依存が「特定ベンダーに固定される」问题的の唯一の例外になる。環境を明示した的责任者だから。
-2. **そうでなければ、新しい版を選ぶ。** 現在の `resolvePlugin` と同じ規則（版の新しい順）。**IDで絞った場合と規則を揃える**ため。
-3. **同じ版が二つ以上あれば停止する。** 現在の `PLUGIN_RESOLVE_DUPLICATE_PLUGIN_VERSION` と同じ。**能力で絞った場合にも「黙って選ばない」**。
+- **一つ**なら、それを使う
+- **0件**のとき、必須の要求なら `PLUGIN_RESOLVE_NO_COMPATIBLE_PLUGIN` で停止する。任意の要求なら何もしない
+- **二つ以上**なら、必須でも任意でも `PLUGIN_RESOLVE_DUPLICATE_CAPABILITY_PROVIDER` で停止する
 
-### 2.3 停止コードを足さない
+集合の外にある提供元は、版が新しくても加えない。業者の間の選択は、作者の宣言でもTEIの規則でもなく、環境を書く人が決めることである。ID依存は作者が実装を一つに決めているので、これまでどおり推移的に解く。
 
-能力要求が満たせないとき、**既存の `PLUGIN_RESOLVE_NO_COMPATIBLE_PLUGIN` を使う**。能力要求の拒绝コードを作らない。
+要求は、直接選んだプラグインだけでなく、集合のすべてのプラグインについて確かめる。直接選んだものだけを見ると、依存先の必須能力が足りなくても、Lockの作成が成功と答える。
 
-理由: 拒否コードを足すと、呼び手は「候補が無かった」のか「候補が曖昧だった」のかを新しい語彙で読み分けることになる。今の `resolvePlugin` は前者しか使わない。**既存の二つのコード（候補無し・同版重複）が、候補を選ぶ式なら既に全ての失敗を覆盖している。**
+当初の規則（環境の選択がなければ最も新しい版を選ぶ）は廃止した。Lockを作るときと読み戻すときで候補の集合が違うため、作ったLockを読み戻せないことがあった。
 
-能力要求はIDで表せないので、`ResolveDiagnostic.Subject` には**要求された能力**（`kind id`）を、**能力を持つプラグインIDではなく**入れる。`Subject` は `core.CanonicalID` なので、`kind` と `id` を空白で連結した形になる。これは既存の `Subject` の意味（「その拒否が対象とするプラグイン」）から逸脱するので、**新しいフィールド**を用意する方的が誠実である。`ResolveDiagnostic` に `Capability` 字段（空文字列がID要求の場合）を足す案は、**#5877 の実装で決める**。
+### 2.3 停止の理由を既存の形で返す
+
+`ResolveDiagnostic.Subject` には要求元のプラグインIDを入れ、メッセージで能力を名指す。提供元が宣言されていて環境が選んでいないときは、その候補もメッセージに並べる。提供元が二つある場合だけは、同じIDと版の重複を表す既存コードと意味が違うので、専用のコードを使う。
 
 ### 2.4 推移的な要求も同じ規則で解く
 
@@ -72,20 +74,20 @@ A が `requires capability database-provider postgres` を持ち、B が `requir
 | --- | --- |
 | `plugin-resolve` | `cmd/tei/cli_result.go:390`・`:471` の `ResolveEnvironmentScoped` |
 | `plugin-lock` | `cmd/tei/cli_result.go:446` の `BuildLockScoped` |
-| `plugin-plan` | `internal/operations/plugin_plan.go:718` の `activePluginIDs` が `ResolveEnvironmentScoped` を呼ぶ |
+| `plugin-plan` | `internal/operations/plugin_plan.go:455` の `activePluginIDs` が `ResolveEnvironmentScoped` を呼ぶ |
 | Lock の再発行 | `catalog.ReissueLockScoped`（`internal/plugin/capability_scoped.go`） |
 | `plugin-runtime-plan` | **`internal/plugin/runtime/model.go:114` の `BuildPlan` が `ResolveEnvironmentWithLock` を呼ぶ**（Lock が固定した実装が正であり、再解決しない） |
 
-**既存の `ResolveEnvironment`・`BuildLock`・`ReissueLock` は変更していません。** **従って能力要求を書いていない既存の Workspace の意味は変わらない**（**#7565 の commit message がそう述べています**）。**そして `Lock` の形式も変わらない** — **§3.2 の前提は保たれています。**
+**2026-12-30に、上の入口の解決を `ResolveEnvironment` の一か所へまとめた。** **従って能力要求を書いていない既存の Workspace の意味は変わらない**。**そして `Lock` の形式も変わらない** — **§3.2 の前提は保たれています。**
 
-**`Scoped` が変えるのは「どのプラグインを解決の対象にするか」だけです。** **解決の結果の形（解決済みプラグインの集合と指紋）は同じです。**
+`Scoped` の付く関数は、同じ処理を呼ぶ別名として残している。
 
 
 ### 3.3 能力要求は「どれを選ぶか」を固定しない
 
 能力要求は候補を絞るだけで、**、作者の宣言が実装を選ぶわけではありません**。Lockに記録された時点で初めて固定される。Lock 生成前の段階では、候補が複数あることは普通である。
 
-このため、`plugin-resolve` は**能力要求の候補集合**を返せるようになる。ただし、**返した候補集合から一つを選ぶのはResolverの仕事**であり、`plugin-resolve` が選んではならない。現在の `plugin-resolve` は単一の解決結果を返す。だから能力要求 resolvability は、**別の読取専用入口**（例如 `plugin-dependency-coupling` が持つ候補情報）で見せるのが素直である。
+このため、`plugin-resolve` は**能力要求の候補集合**を返せるようになる。ただし、**返した候補集合から一つを選ぶのは環境を書く人**であり、`plugin-resolve` もResolverも選ばない。現在の `plugin-resolve` は単一の解決結果を返す。だから能力要求 resolvability は、**別の読取専用入口**（例如 `plugin-dependency-coupling` が持つ候補情報）で見せるのが素直である。
 
 ## 4. 実装しない理由と順序
 
@@ -108,8 +110,8 @@ A が `requires capability database-provider postgres` を持ち、B が `requir
 ### 決まったこと（実装済み、main）
 
 - **候補集合の型**（4章の1）: `ResolvedSet` とは**別の型** `CandidateSet` を作った（#7252）。既存の `ResolvedSet` に候補の欄を足すと、呼び出し元が「未選択」状態に晒される。別型にしたため、既存の呼び出し元は変わらない
-- **拒否の扱い**（2.3）: **新しい拒否コードを足さない**ことを実装で確めた。Resolverは既存の `PLUGIN_RESOLVE_NO_COMPATIBLE_PLUGIN` と `PLUGIN_RESOLVE_DUPLICATE_PLUGIN_VERSION` を使う。能力要求の対象は、`ResolveDiagnostic.Subject` に**要求元のプラグインID**を入れ、**メッセージが能力を名指す**（`plugin X requires capability Y: ...`）。Subjectの意味（その拒否が対象とするプラグイン）を保つため、能力をSubjectに入れないことにした
-- **候補が複数かつ環境が明示していないとき、各呼び出し元が停止するのか選ぶのか**（4章の2）: **Resolverが選ぶ**（#7282）。規則は §2 のとおり（環境の明示選択 → 新しい版 → 同版重複は停止）。呼び出し元が選ばない。だから第二の選択器は生まれなかった
+- **拒否の扱い**（2.3）: 不足は既存の `PLUGIN_RESOLVE_NO_COMPATIBLE_PLUGIN`、提供元の重複は `PLUGIN_RESOLVE_DUPLICATE_CAPABILITY_PROVIDER` を使う。能力要求の対象は、`ResolveDiagnostic.Subject` に**要求元のプラグインID**を入れ、**メッセージが能力を名指す**（`plugin X requires capability Y: ...`）。Subjectの意味（その拒否が対象とするプラグイン）を保つため、能力をSubjectに入れないことにした
+- **候補が複数かつ環境が明示していないとき、各呼び出し元が停止するのか選ぶのか**（4章の2）: **環境が選ぶ**（§2.2）。呼び出し元もResolverも選ばない
 
 ### 残る未決 → 実測で決まったこと（2026-12-07）
 
@@ -150,3 +152,7 @@ A が `requires capability database-provider postgres` を持ち、B が `requir
 - 環境が選んだ実装と、catalog の最新版の**どちらを選ぶかの境界**が、絞り込みの結果として一意に決まること
 
 **この三つが決まるまで、`BuildLock` に能力解決を統合しない。** 中途半端な統合は、Lockの意味を壊す。
+
+### 統合の結果（2026-12-30、#5879）
+
+三つとも `Catalog.ResolveEnvironment` の一か所で決まる。検証・解決・Lockの作成と読み戻し・計画・一覧は、同じ関数の答えを使う。環境が選んでいない実装は、この規則では加わらないので、Lockは「この環境の解決の記録」のままである。

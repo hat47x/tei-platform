@@ -169,3 +169,69 @@ func TestStartupEnvironmentSourceIsNilWithoutSheets(t *testing.T) {
 		t.Fatalf("source=%v, want nil", source)
 	}
 }
+
+const typedSheetDocument = "# 設定\n\n" +
+	"<!-- tei: settings app.thresholds owner=environment refresh=restart -->\n" +
+	"| setting | type | required | initial |\n" +
+	"| --- | --- | --- | --- |\n" +
+	"| page.size | std.integer | yes | |\n" +
+	"| page.title | std.text | yes | |\n"
+
+// A deployment value that reads as its declared type starts.
+func TestStartupSettingsAcceptsATypedValue(t *testing.T) {
+	settings, err := resolveStartupSettings(
+		settingsWorkspace(t, typedSheetDocument),
+		settingsenv.MapSource{"page.size": "20", "page.title": "販売管理"}, settingsenv.SecretDelivery(""))
+	if err != nil {
+		t.Fatalf("a typed deployment was refused: %v", err)
+	}
+	if settings.Startup.EnvironmentSheets != 1 {
+		t.Fatalf("declared=%d, want 1", settings.Startup.EnvironmentSheets)
+	}
+}
+
+// A deployment value that does not read as its declared type refuses to start,
+// naming the setting and the type and never quoting the value.
+func TestStartupSettingsRefusesATypeMismatch(t *testing.T) {
+	_, err := resolveStartupSettings(
+		settingsWorkspace(t, typedSheetDocument),
+		settingsenv.MapSource{"page.size": "twenty", "page.title": "販売管理"}, settingsenv.SecretDelivery(""))
+	if err == nil {
+		t.Fatal("a type mismatch was accepted at startup")
+	}
+	if !strings.Contains(err.Error(), "page.size") || !strings.Contains(err.Error(), "std.integer") {
+		t.Fatalf("error=%q, want it to name the setting and the type", err)
+	}
+	if strings.Contains(err.Error(), "twenty") {
+		t.Fatalf("error=%q quotes the value", err)
+	}
+}
+
+// A declared type the dictionary does not know is refused at design time —
+// the Workspace loader refuses it before the runtime reader ever runs, so a
+// typo'd type name cannot reach a deployment. The runtime reader keeps its own
+// unknown-type refusal as defense in depth (internal/settingtype tests it).
+func TestStartupSettingsRefusesAnUnknownDeclaredTypeAtLoad(t *testing.T) {
+	document := "# 設定\n\n" +
+		"<!-- tei: settings app.thresholds owner=environment refresh=restart -->\n" +
+		"| setting | type | required | initial |\n" +
+		"| --- | --- | --- | --- |\n" +
+		"| page.size | std.texter | yes | |\n"
+	root := t.TempDir()
+	files := map[string]string{
+		"tei.workspace.yaml":           "workspace: startup_settings\nformatVersion: 1\nsources:\n  - semantic\nlanguages:\n  - tei.authoring/v1\n",
+		"semantic/app/settings.tei.md": document,
+	}
+	for name, content := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := workspace.Load(root); err == nil {
+		t.Fatal("an unknown declared type was accepted at load")
+	}
+}

@@ -49,6 +49,11 @@ func TestDBCallBindsTypedDateInputOnRealPostgres(t *testing.T) {
 			t.Fatalf("cannot prepare the typed-date fixture: %v", err)
 		}
 	}
+	// Returns Grace only when the argument arrives as SQL NULL, so the row
+	// below is evidence that the explicit null reached the function.
+	if _, err := db.ExecContext(ctx, "CREATE FUNCTION "+schema+".find_customer_optional(p_ordered_on date) RETURNS TABLE (customer_id bigint, name text) LANGUAGE sql STABLE AS $$ SELECT c.customer_id, c.name FROM "+schema+".customer c WHERE ($1 IS NULL AND c.customer_id = 43) OR c.ordered_on = $1 $$"); err != nil {
+		t.Fatalf("cannot prepare the optional-date function: %v", err)
+	}
 	defer func() {
 		if _, err := db.ExecContext(context.Background(), "DROP SCHEMA IF EXISTS "+schema+" CASCADE"); err != nil {
 			t.Logf("could not drop the typed-date schema: %v", err)
@@ -63,6 +68,10 @@ func TestDBCallBindsTypedDateInputOnRealPostgres(t *testing.T) {
         input ordered_on type std.date
         result customer.customer zero-or-one
     }
+    query find_by_optional_day {
+        input ordered_on type std.date optional
+        result customer.customer zero-or-one
+    }
 }
 `)
 	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "query-realizations", "find-by-day.tei"), fmt.Sprintf(`contract-query-database-function-realization {
@@ -70,6 +79,18 @@ func TestDBCallBindsTypedDateInputOnRealPostgres(t *testing.T) {
     contract master_data.customer
     query find_by_day
     function postgres "%s.find_customer_on"
+    input ordered_on -> p_ordered_on
+    result {
+        column customer_id -> customer.customer.customer_id
+        column name -> customer.customer.name
+    }
+}
+`, schema))
+	writeDBRealizationFixture(t, filepath.Join(root, "databases", "master-data", "query-realizations", "find-by-optional-day.tei"), fmt.Sprintf(`contract-query-database-function-realization {
+    database master_data
+    contract master_data.customer
+    query find_by_optional_day
+    function postgres "%s.find_customer_optional"
     input ordered_on -> p_ordered_on
     result {
         column customer_id -> customer.customer.customer_id
@@ -123,6 +144,39 @@ func TestDBCallBindsTypedDateInputOnRealPostgres(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("the seeded date holds %d rows, want 1", count)
+	}
+
+	// An explicit null leaves an optional input out: it passes the typed
+	// conversion and reaches the function as SQL NULL. A required input
+	// refuses the same file.
+	nullInput := filepath.Join(root, "null-date.json")
+	writeDBRealizationFixture(t, nullInput, `{"ordered_on": null}`)
+	nullOut := filepath.Join(root, "null-call.json")
+	if err := runDBCallCommand(root, "master_data", "find_by_optional_day", "postgres", nullInput, nullOut); err != nil {
+		t.Fatalf("db-call refused an explicit null for an optional input: %v", err)
+	}
+	encoded, err = os.ReadFile(nullOut)
+	if err != nil {
+		t.Fatalf("the db-call answer was not written: %v", err)
+	}
+	surface.Rows = nil
+	if err := json.Unmarshal(encoded, &surface); err != nil {
+		t.Fatalf("the db-call answer is not valid JSON: %v", err)
+	}
+	if len(surface.Rows) != 1 || surface.Rows[0]["customer.customer.name"] != "Grace" {
+		t.Fatalf("the function did not receive SQL NULL: %#v", surface.Rows)
+	}
+	err = runDBCallCommand(root, "master_data", "find_by_day", "postgres", nullInput, filepath.Join(root, "required-null-call.json"))
+	if err == nil || !strings.Contains(err.Error(), "ordered_on is required") {
+		t.Fatalf("a required input accepted an explicit null: %v", err)
+	}
+	// Neither an empty string nor a missing key is read as null.
+	for name, body := range map[string]string{"empty-date": `{"ordered_on": ""}`, "no-date": `{}`} {
+		input := filepath.Join(root, name+".json")
+		writeDBRealizationFixture(t, input, body)
+		if err := runDBCallCommand(root, "master_data", "find_by_optional_day", "postgres", input, filepath.Join(root, name+"-call.json")); err == nil {
+			t.Fatalf("%s was accepted for an optional input", body)
+		}
 	}
 
 	// A non-date spelling is refused by the typed conversion before connecting

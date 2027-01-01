@@ -1,0 +1,40 @@
+{
+  "schema": "tei.codegen.conformance-examples/draft.1",
+  "rows": [
+    {
+      "name": "trigger and required both hold a value",
+      "values": {"sales.order_line.discount": "10", "sales.order_line.discount_reason": "A-100"},
+      "expect": {"sales.order_line.discount_reason_required": "satisfied"}
+    },
+    {
+      "name": "trigger holds a value and required does not",
+      "values": {"sales.order_line.discount": "10", "sales.order_line.discount_reason": null},
+      "expect": {"sales.order_line.discount_reason_required": "not-satisfied"}
+    },
+    {
+      "name": "trigger holds no value and required does",
+      "values": {"sales.order_line.discount": null, "sales.order_line.discount_reason": "A-100"},
+      "expect": {"sales.order_line.discount_reason_required": "satisfied"}
+    },
+    {
+      "name": "trigger and required both hold no value",
+      "values": {"sales.order_line.discount": null, "sales.order_line.discount_reason": null},
+      "expect": {"sales.order_line.discount_reason_required": "satisfied"}
+    },
+    {
+      "name": "trigger was not read and required holds a value",
+      "values": {"sales.order_line.discount_reason": "A-100"},
+      "expect": {"sales.order_line.discount_reason_required": "satisfied"}
+    },
+    {
+      "name": "trigger was not read and required holds no value",
+      "values": {"sales.order_line.discount_reason": null},
+      "expect": {"sales.order_line.discount_reason_required": "undecided"}
+    },
+    {
+      "name": "neither was read",
+      "values": {},
+      "expect": {"sales.order_line.discount_reason_required": "undecided"}
+    }
+  ]
+}

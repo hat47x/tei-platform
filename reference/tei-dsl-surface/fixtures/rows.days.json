@@ -1,0 +1,34 @@
+{
+  "demo.item": {
+    "coverage": "complete",
+    "rows": [
+      {
+        "demo.item.shipped": "2026-03-30",
+        "demo.item.deadline": "2026-04-01",
+        "demo.item.cutoff": "2026-04-05"
+      },
+      {
+        "demo.item.shipped": "2026-04-10",
+        "demo.item.deadline": "2026-04-01",
+        "demo.item.cutoff": "2026-04-05"
+      }
+    ]
+  },
+  "demo.line": {
+    "coverage": "complete",
+    "rows": [
+      {
+        "demo.line.line_no": 1,
+        "demo.line.shipped": "2026-03-31",
+        "demo.line.deadline": "2026-04-01",
+        "demo.line.cutoff": "2026-04-05"
+      },
+      {
+        "demo.line.line_no": 2,
+        "demo.line.shipped": "2026-04-02",
+        "demo.line.deadline": "2026-04-01",
+        "demo.line.cutoff": "2026-04-05"
+      }
+    ]
+  }
+}

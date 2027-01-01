@@ -56,6 +56,9 @@ func FunctionName(operator core.CanonicalID) (string, error) {
 
 // Generate writes one Go file for one decision table.
 //
+// Every generated file declares the same record and outcome types, so one
+// package holds one table (#5836).
+//
 // The table must already be resolved against the Workspace, so its inputs have
 // the types the operator declares. A table with a hit policy this generator does
 // not lower is refused rather than generated into a function that picks a row
@@ -95,6 +98,11 @@ func Generate(table workspace.DecisionTable, packageName string) ([]byte, error)
 		}
 	}
 
+	// The same refusals the list states, so the two cannot drift apart.
+	if verdict := workspace.DecisionCodegenVerdictFor(table); !verdict.Lowerable {
+		return nil, fmt.Errorf("decision %s: %s", table.Operator, verdict.Reason)
+	}
+
 	var file strings.Builder
 	file.WriteString("// Code generated from a TEI decision table. DO NOT EDIT.\n")
 	file.WriteString("//\n")
@@ -122,7 +130,7 @@ func Generate(table workspace.DecisionTable, packageName string) ([]byte, error)
 	file.WriteString("// DecisionRecord is one record offered to the decision.\n")
 	file.WriteString("type DecisionRecord struct {\n")
 	for _, input := range table.Inputs {
-		file.WriteString(fmt.Sprintf("\t%s %s\n", exportedField(input.Name), kindName(input.Input.Type)))
+		file.WriteString(fmt.Sprintf("\t%s %s\n", workspace.DecisionFieldName(input.Name), kindName(input.Input.Type)))
 	}
 	file.WriteString("}\n\n")
 	file.WriteString("// decisionInputNumber is one number the record states.\n")
@@ -170,13 +178,13 @@ func Generate(table workspace.DecisionTable, packageName string) ([]byte, error)
 	file.WriteString("\t// A value nobody read comes before a value the record does not hold: reading\n")
 	file.WriteString("\t// more could settle the first, and nothing settles the second.\n")
 	for _, input := range table.Inputs {
-		field := "record." + exportedField(input.Name)
+		field := "record." + workspace.DecisionFieldName(input.Name)
 		file.WriteString(fmt.Sprintf("\tif %s.State == DecisionInputUnread {\n", field))
 		file.WriteString("\t\treturn DecisionAnswer{Outcome: DecisionUndecided}, nil\n")
 		file.WriteString("\t}\n")
 	}
 	for _, input := range table.Inputs {
-		field := "record." + exportedField(input.Name)
+		field := "record." + workspace.DecisionFieldName(input.Name)
 		file.WriteString(fmt.Sprintf("\tif %s.State == DecisionInputNull {\n", field))
 		file.WriteString("\t\treturn DecisionAnswer{Outcome: DecisionUndecided}, nil\n")
 		file.WriteString("\t}\n")
@@ -222,7 +230,7 @@ func Generate(table workspace.DecisionTable, packageName string) ([]byte, error)
 // conditionExpression writes one condition cell as a Go expression on the
 // record's field.
 func conditionExpression(input workspace.DecisionInput, cell workspace.DecisionCellValue) (string, error) {
-	field := "record." + exportedField(input.Name)
+	field := "record." + workspace.DecisionFieldName(input.Name)
 	switch input.Input.Type {
 	case semantic.OperatorInputNumber:
 		if cell.Kind != syntax.DecisionCellNumberRange {
@@ -257,19 +265,6 @@ func numberRangeExpression(spelling string, r syntax.DecisionRange, written stri
 		return "", fmt.Errorf("condition %q states no bound", written)
 	}
 	return strings.Join(parts, " && "), nil
-}
-
-// exportedField turns an input name into an exported Go field name.
-func exportedField(name string) string {
-	var builder strings.Builder
-	for _, part := range strings.Split(name, "_") {
-		if part == "" {
-			continue
-		}
-		builder.WriteString(strings.ToUpper(part[:1]))
-		builder.WriteString(part[1:])
-	}
-	return builder.String()
 }
 
 // kindName is the Go field type of one input kind.

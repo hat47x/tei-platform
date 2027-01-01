@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -237,6 +240,110 @@ func TestDiscoveryWriteFlagsMatchObservedFileEffects(t *testing.T) {
 		}
 	})
 
+	t.Run("plugin-package-sign -out", func(t *testing.T) {
+		// A signature sidecar is the artifact the author hands to a consumer, so
+		// the file effect is the point: -out is announced because the run creates
+		// a file, and a second run must not replace it.
+		dir := t.TempDir()
+		pkgPath := filepath.Join(dir, "package.json")
+		example := filepath.Join("..", "..", "examples", "first-plugin")
+		materialize := exec.Command(binary, "plugin-package-materialize",
+			"-build-intent", filepath.Join(example, "build-intent.json"),
+			"-build-catalog", filepath.Join(example, "build-catalog.json"),
+			"-out", pkgPath)
+		if out, code := func() (string, int) {
+			var stdout, stderr bytes.Buffer
+			materialize.Stdout, materialize.Stderr = &stdout, &stderr
+			err := materialize.Run()
+			code := 0
+			if err != nil {
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) {
+					t.Fatal(err)
+				}
+				code = exit.ExitCode()
+			}
+			return stdout.String(), code
+		}(); code != 0 {
+			t.Fatalf("materialize the package to sign: exit=%d %s", code, out)
+		}
+		keyPath := filepath.Join(dir, "signing-key.txt")
+		_, private, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(keyPath, []byte(hex.EncodeToString(private.Seed())), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sidecarPath := filepath.Join(dir, "package.sig.json")
+		cmd := exec.Command(binary, "plugin-package-sign",
+			"-package", pkgPath, "-publisher", "publisher.write-probe",
+			"-key", keyPath, "-out", sidecarPath)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				t.Fatalf("run: %v", err)
+			}
+			t.Fatalf("exit=%d stdout=%q stderr=%q", exit.ExitCode(), stdout.String(), stderr.String())
+		}
+		info, statErr := os.Stat(sidecarPath)
+		if statErr != nil {
+			t.Fatalf("-out was announced as a write but the run created nothing: %v", statErr)
+		}
+		if info.Size() == 0 {
+			t.Fatal("-out created an empty sidecar")
+		}
+		if !containsString(writeFlags["plugin-package-sign"], "-out") {
+			t.Fatalf("plugin-package-sign writes %s but discovery does not announce it", sidecarPath)
+		}
+		// The second run must refuse rather than replace what a consumer holds.
+		second := exec.Command(binary, "plugin-package-sign",
+			"-package", pkgPath, "-publisher", "publisher.write-probe",
+			"-key", keyPath, "-out", sidecarPath)
+		secondOut, secondErr := second.CombinedOutput()
+		if secondErr == nil {
+			t.Fatalf("a second run replaced an existing sidecar: %s", secondOut)
+		}
+	})
+
+	t.Run("plugin-trust-directory -out", func(t *testing.T) {
+		// The directory is the artifact a consumer hands to -trusted-keys, so the
+		// file effect is the point: -out is announced because the run creates a
+		// file, and a second run must not replace it.
+		dir := t.TempDir()
+		publicKey := hex.EncodeToString(rand32(t))
+		outPath := filepath.Join(dir, "trust-directory.json")
+		cmd := exec.Command(binary, "plugin-trust-directory",
+			"-entry", "publisher.write-probe="+publicKey, "-out", outPath)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				t.Fatalf("run: %v", err)
+			}
+			t.Fatalf("exit=%d stdout=%q stderr=%q", exit.ExitCode(), stdout.String(), stderr.String())
+		}
+		info, statErr := os.Stat(outPath)
+		if statErr != nil {
+			t.Fatalf("-out was announced as a write but the run created nothing: %v", statErr)
+		}
+		if info.Size() == 0 {
+			t.Fatal("-out created an empty directory document")
+		}
+		if !containsString(writeFlags["plugin-trust-directory"], "-out") {
+			t.Fatalf("plugin-trust-directory writes %s but discovery does not announce it", outPath)
+		}
+		// The second run must refuse rather than replace what a consumer holds.
+		second := exec.Command(binary, "plugin-trust-directory",
+			"-entry", "publisher.other="+hex.EncodeToString(rand32(t)), "-out", outPath)
+		if secondOut, secondErr := second.CombinedOutput(); secondErr == nil {
+			t.Fatalf("a second run replaced an existing directory: %s", secondOut)
+		}
+	})
+
 	t.Run("plugin-lock -out", func(t *testing.T) {
 		workspace := filepath.Join(t.TempDir(), "workspace")
 		if err := os.CopyFS(workspace, os.DirFS(referenceWorkspacePath())); err != nil {
@@ -270,7 +377,14 @@ func TestDiscoveryWriteFlagsMatchObservedFileEffects(t *testing.T) {
 
 	// A writer qualifies only after the cases above observe its file effects.
 	// rea-evidence is counted only while the command is registered.
-	qualified := map[string]bool{"view": true, "plugin-package-materialize": true, "plugin-lock": true}
+	// Qualify run-plan in the same ratchet using its observed journal effects.
+	runPlanQualified := t.Run("run-plan -execute", func(t *testing.T) {
+		checkRunPlanDiscoveryWriteFlag(t, binary)
+	})
+	qualified := map[string]bool{"view": true, "plugin-package-materialize": true, "plugin-package-sign": true, "plugin-trust-directory": true, "plugin-revocation-list": true, "plugin-lock": true}
+	if runPlanQualified {
+		qualified["run-plan"] = true
+	}
 	if commandIsRegistered("rea-evidence") {
 		qualified["rea-evidence"] = true
 	}
@@ -320,6 +434,17 @@ func TestDiscoveryWriteFlagsMatchObservedFileEffects(t *testing.T) {
 	}
 }
 
+// rand32 returns a fresh 32-byte value, so a write-probe names a key it did not
+// have to sign with.
+func rand32(t *testing.T) []byte {
+	t.Helper()
+	out := make([]byte, 32)
+	if _, err := rand.Read(out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 func containsString(values []string, want string) bool {
 	for _, value := range values {
 		if value == want {
@@ -327,4 +452,69 @@ func containsString(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// Discovery must identify the switch that can write a journal, not the
+// journal path flag, which is also used to read an earlier observation.
+func checkRunPlanDiscoveryWriteFlag(t *testing.T, binary string) {
+	t.Helper()
+	root := runPlanWorkspace(t, "attended", "checkpoint")
+	log := filepath.Join(t.TempDir(), "run.jsonl")
+	base := []string{"run-plan", "-workspace", root, "-run-plan", "monthly_close",
+		"-input", "month=2026-10", "-run-log", log}
+	invoke := func(flags ...string) map[string]any {
+		t.Helper()
+		res := runCLIProcessWithStreams(t, binary, append(append([]string{}, base...), flags...)...)
+		var report map[string]any
+		if err := json.Unmarshal([]byte(res.stdout), &report); err != nil || res.code != 0 || report["ok"] != true {
+			t.Fatalf("run-plan %v: code=%d stdout=%s stderr=%s: %v", flags, res.code, res.stdout, res.stderr, err)
+		}
+		return report["result"].(map[string]any)
+	}
+	if got := invoke(); got["run"] != nil {
+		t.Fatalf("a plan with a journal path alone reported an execution: %+v", got["run"])
+	}
+	if _, err := os.Stat(log); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a plan with a journal path alone created a file: %v", err)
+	}
+
+	// The fixture declares no command patterns or providers. Starting the run
+	// records the journal, but the operation is rejected before it can run.
+	got := invoke("-execute", "-application", "fixture_without_commands")
+	run, _ := got["run"].(map[string]any)
+	steps, _ := run["steps"].([]any)
+	if run["durability"] != "none" || len(steps) != 1 {
+		t.Fatalf("expected a reference attempt with no provider: %+v", run)
+	}
+	first := steps[0].(map[string]any)
+	if first["status"] != "failed" || !strings.Contains(first["detail"].(string), "no declared command pattern") {
+		t.Fatalf("the local fixture must stop before any command is called: %+v", first)
+	}
+	before, err := os.ReadFile(log)
+	if err != nil || len(before) == 0 {
+		t.Fatalf("the executed attempt did not write its journal: %v", err)
+	}
+	if got := invoke(); got["run"] != nil {
+		t.Fatalf("reading an existing journal reported an execution: %+v", got["run"])
+	}
+	after, err := os.ReadFile(log)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("reading an existing journal changed it: %v", err)
+	}
+
+	discovery := runCLIProcessWithStreams(t, binary, "commands")
+	var catalog cliCommandCatalog
+	if err := json.Unmarshal([]byte(discovery.stdout), &catalog); err != nil || discovery.code != 0 {
+		t.Fatalf("commands: code=%d stdout=%s stderr=%s: %v", discovery.code, discovery.stdout, discovery.stderr, err)
+	}
+	for _, entry := range catalog.Commands {
+		if entry.Name != "run-plan" {
+			continue
+		}
+		if len(entry.WriteFlags) != 1 || entry.WriteFlags[0] != "-execute" {
+			t.Fatalf("run-plan discovery must advertise -execute, not the read-only journal path, in writeFlags: %v", entry.WriteFlags)
+		}
+		return
+	}
+	t.Fatal("commands does not list run-plan")
 }

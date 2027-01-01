@@ -195,6 +195,10 @@ export function planRecipes(response) {
 
   const summary = isObject(value.summary)
     ? {
+        // applications is the report's scope: 1 for a filtered read and the
+        // Workspace's count for the whole-Workspace read. A screen states the
+        // scope it is showing; it never infers one.
+        applications: Number(value.summary.applications) || 0,
         compositions: Number(value.summary.compositions) || 0,
         usable: Number(value.summary.usable) || 0,
         unreached: Number(value.summary.unreached) || 0,

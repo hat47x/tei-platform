@@ -68,16 +68,13 @@ func TestComposedRulePreconditionsSaysNothingWhenEveryCheckHolds(t *testing.T) {
 	}
 }
 
-// A nil rule source must not make the whole composition nil: the other checks
-// still have to run. CombinePreconditions skips nil entries, and an adapter with
-// no source answers nothing, so the period check is still consulted.
-func TestNilRuleSourceLeavesTheOtherChecksRunning(t *testing.T) {
-	combined := execution.CombinePreconditions(execution.RulePreconditions(nil),
-		func(core.CanonicalID) string { return "the period is closed" })
-	if combined == nil {
-		t.Fatal("a nil rule source made the whole composition nil")
+// An explicitly requested but missing observation invalidates the composition.
+func TestNilRuleSourceInvalidatesTheWholeComposition(t *testing.T) {
+	period := func(core.CanonicalID) string { return "the period is closed" }
+	if execution.CombinePreconditions(execution.RulePreconditions(nil), period) != nil {
+		t.Fatal("a missing rule source must not be skipped")
 	}
-	if reason := combined("sales.close"); !strings.Contains(reason, "period is closed") {
-		t.Fatalf("reason=%q, want the period check still consulted", reason)
+	if execution.CombinePreconditions(period, execution.RulePreconditions(nil)) != nil {
+		t.Fatal("a missing rule source must not be skipped in reverse order")
 	}
 }

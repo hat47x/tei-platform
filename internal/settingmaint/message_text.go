@@ -12,7 +12,7 @@ import (
 // This file applies the design's rules when an operator saves a delegated
 // message text on the generated application's maintenance surface.
 //
-// The read side is internal/messageresolve: it resolves which language answers
+// The read side is tools/reference-first-web-target/messageresolve: it resolves which language answers
 // a request and substitutes a delegated column's current text, consulting the
 // review state (an unapproved change never reaches the display). The write side
 // is here, because a save without the design's rules would let an operator
@@ -36,7 +36,7 @@ import (
 //
 //   - It does not approve. A save lands in the store with the review state the
 //     store tracks; an unapproved change never reaches the display
-//     (internal/messageresolve refuses to substitute it).
+//     (tools/reference-first-web-target/messageresolve refuses to substitute it).
 //   - It does not read the store's current text to judge. The judgment is
 //     against the design's declaration and the proposed text alone.
 
@@ -170,47 +170,9 @@ func messageTextLanguageOrder(message *messagedecl.Message) []string {
 // and language name the cell, and text is what the operator proposed. The
 // judgment is against the declaration and the proposed text alone.
 func JudgeMessageText(tables []messagedecl.Table, sheet core.CanonicalID, message core.CanonicalID, language string, text string) (*MessageTextRefusal, error) {
-	var table *messagedecl.Table
-	for i := range tables {
-		if tables[i].Sheet != sheet {
-			continue
-		}
-		if table != nil {
-			return &MessageTextRefusal{
-				Sheet: string(sheet), Message: string(message), Language: language,
-				Rule:   "the screen writes one declared table",
-				Detail: "more than one message table declares this sheet",
-			}, nil
-		}
-		table = &tables[i]
-	}
-	if table == nil {
-		return &MessageTextRefusal{
-			Sheet: string(sheet), Message: string(message), Language: language,
-			Rule:   "the screen writes declared tables only",
-			Detail: "no message table declares this sheet",
-		}, nil
-	}
-	var definition *messagedecl.Message
-	for i := range table.Messages {
-		if table.Messages[i].ID == message {
-			definition = &table.Messages[i]
-			break
-		}
-	}
-	if definition == nil {
-		return &MessageTextRefusal{
-			Sheet: string(sheet), Message: string(message), Language: language,
-			Rule:   "the key set is the design's",
-			Detail: "the table declares no message with this ID, and an operator cannot add one",
-		}, nil
-	}
-	if !delegatedMessageLanguage(table, language) {
-		return &MessageTextRefusal{
-			Sheet: string(sheet), Message: string(message), Language: language,
-			Rule:   "the screen writes delegated language columns only",
-			Detail: "the design did not delegate this language column, so its text is the design's",
-		}, nil
+	definition, refusal := judgeMessageTarget(tables, sheet, message, language)
+	if refusal != nil {
+		return refusal, nil
 	}
 	// A malformed placeholder in the proposed text is refused where it is
 	// written, with the same shape the design reader enforces.
@@ -262,6 +224,55 @@ func JudgeMessageText(tables []messagedecl.Table, sheet core.CanonicalID, messag
 		}, nil
 	}
 	return nil, nil
+}
+
+// judgeMessageTarget answers whether the screen may write this column at all: a
+// declared table, a declared message and a delegated language. A save and an
+// approval ask the same question.
+func judgeMessageTarget(tables []messagedecl.Table, sheet core.CanonicalID, message core.CanonicalID, language string) (*messagedecl.Message, *MessageTextRefusal) {
+	var table *messagedecl.Table
+	for i := range tables {
+		if tables[i].Sheet != sheet {
+			continue
+		}
+		if table != nil {
+			return nil, &MessageTextRefusal{
+				Sheet: string(sheet), Message: string(message), Language: language,
+				Rule:   "the screen writes one declared table",
+				Detail: "more than one message table declares this sheet",
+			}
+		}
+		table = &tables[i]
+	}
+	if table == nil {
+		return nil, &MessageTextRefusal{
+			Sheet: string(sheet), Message: string(message), Language: language,
+			Rule:   "the screen writes declared tables only",
+			Detail: "no message table declares this sheet",
+		}
+	}
+	var definition *messagedecl.Message
+	for i := range table.Messages {
+		if table.Messages[i].ID == message {
+			definition = &table.Messages[i]
+			break
+		}
+	}
+	if definition == nil {
+		return nil, &MessageTextRefusal{
+			Sheet: string(sheet), Message: string(message), Language: language,
+			Rule:   "the key set is the design's",
+			Detail: "the table declares no message with this ID, and an operator cannot add one",
+		}
+	}
+	if !delegatedMessageLanguage(table, language) {
+		return nil, &MessageTextRefusal{
+			Sheet: string(sheet), Message: string(message), Language: language,
+			Rule:   "the screen writes delegated language columns only",
+			Detail: "the design did not delegate this language column, so its text is the design's",
+		}
+	}
+	return definition, nil
 }
 
 // mapFromList builds a name set for the diagnostic renderer.

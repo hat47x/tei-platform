@@ -1,0 +1,28 @@
+bind standard-component tei.std.approval v1.0.0 {
+    application case_workbench
+    item approval_case.caseId -> org.approval_case.case_id
+    item approval_case.quoteDigest -> org.approval_case.quote_digest
+    item approval_case.applicant -> org.approval_case.applicant
+    item approval_case.tenant -> org.approval_case.tenant
+    item approval_case.amountMinor -> org.approval_case.amount_minor
+    item approval_case.policyVersion -> org.approval_case.policy_version
+    item approval_case.stage -> org.approval_case.stage
+    item approval_action.caseId -> org.approval_action.case_id
+    item approval_action.stage -> org.approval_action.stage
+    item approval_action.decision -> org.approval_action.decision
+    item approval_action.actor -> org.approval_action.actor
+    item approval_action.onBehalfOf -> org.approval_action.on_behalf_of
+    item approval_action.quoteDigest -> org.approval_action.quote_digest
+    item approval_action.businessDate -> org.approval_action.business_date
+    item approval_action.valid -> org.approval_action.valid
+    item delegation.delegator -> org.delegation.delegator
+    item delegation.delegate -> org.delegation.delegate
+    item delegation.roleCode -> org.delegation.role_code
+    item delegation.validFrom -> org.delegation.valid_from
+    item delegation.validTo -> org.delegation.valid_to
+    item approver.personId of tei.std.organization/assignment.personId
+    item approver.roleCode of tei.std.organization/assignment.roleCode
+    item approver.validFrom of tei.std.organization/assignment.validFrom
+    item approver.validTo -> org.assignment.valid_to
+    context clock "clock.utc"
+}

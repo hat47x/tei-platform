@@ -14,6 +14,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"strconv"
@@ -41,6 +42,19 @@ func run() error {
 		// The one explicit path that may create a database and apply the
 		// migrations the binary carries. Query, command and validate never
 		// migrate implicitly.
+		allowed := map[string]bool{}
+		flags := flag.NewFlagSet("migrate", flag.ContinueOnError)
+		flags.Func("allow-destructive", "`version` that may remove or overwrite data in this run; repeat it for each version", func(version string) error {
+			allowed[version] = true
+			return nil
+		})
+		exclusive := flags.Bool("exclusive", false, "declare that no other program uses this database, such as one made for a test; a run that starts from an empty database then needs no -allow-destructive")
+		if err := flags.Parse(os.Args[2:]); err != nil {
+			return err
+		}
+		if flags.NArg() != 0 {
+			return fmt.Errorf("migrate does not take %q", flags.Arg(0))
+		}
 		cfg, err := loadConfig()
 		if err != nil {
 			return err
@@ -53,16 +67,22 @@ func run() error {
 		if err := db.Ping(); err != nil {
 			return fmt.Errorf("ping database: %w", err)
 		}
-		applied, err := applyMigrations(context.Background(), db)
+		applied, err := applyMigrations(context.Background(), db, allowed, *exclusive)
+		if err != nil {
+			return err
+		}
+		for _, version := range applied {
+			fmt.Printf("applied %s\n", version)
+		}
+		told, err := compareWithModel(context.Background(), db)
+		for _, line := range told {
+			fmt.Fprintf(os.Stderr, "warning: %s\n", line)
+		}
 		if err != nil {
 			return err
 		}
 		if len(applied) == 0 {
 			fmt.Println("database is up to date")
-			return nil
-		}
-		for _, version := range applied {
-			fmt.Printf("applied %s\n", version)
 		}
 		return nil
 	case "validate":

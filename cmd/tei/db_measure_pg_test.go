@@ -48,7 +48,7 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 		"DROP SCHEMA IF EXISTS " + schema + " CASCADE",
 		"CREATE SCHEMA " + schema,
 		"CREATE TABLE " + schema + ".customer (customer_id bigint PRIMARY KEY, name text NOT NULL)",
-		"INSERT INTO " + schema + ".customer (customer_id, name) VALUES (42, 'Ada'), (43, 'Grace')",
+		"INSERT INTO " + schema + ".customer (customer_id, name) VALUES (42, 'Ada'), (43, 'Grace'), (9007199254740992, 'Large')",
 		"CREATE FUNCTION " + schema + ".find_customer(p_customer_id bigint) RETURNS TABLE (customer_id bigint, name text) LANGUAGE sql STABLE AS $$ SELECT c.customer_id, c.name FROM " + schema + ".customer c WHERE c.customer_id = $1 $$",
 		"CREATE PROCEDURE " + schema + ".read_customer(p_customer_id bigint) LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'procedure must not execute'; END; $$",
 	} {
@@ -319,6 +319,92 @@ func TestDBMeasureCommandMeasuresBothFormsOnRealPostgres(t *testing.T) {
 	}
 	if _, statErr := os.Stat(wrongOut); statErr == nil {
 		t.Fatalf("a wrong Expected still produced a measurement file")
+	}
+	// Both physical forms must accept the exact bigint result. A negative
+	// in this combined fixture stops at the native SQL form, so repeat
+	// the same independent Expected cases below with only the function
+	// executable.
+	largeInput := filepath.Join(root, "large-input.json")
+	writeDBRealizationFixture(t, largeInput, `{"id":9007199254740992}`)
+	numericCases := []struct {
+		name string
+		body string
+		want bool
+	}{
+		{"exact", `[{"customer.customer.customer_id":9007199254740992,"customer.customer.name":"Large"}]`, true},
+		{"adjacent", `[{"customer.customer.customer_id":9007199254740993,"customer.customer.name":"Large"}]`, false},
+		{"fraction", `[{"customer.customer.customer_id":9007199254740992.1,"customer.customer.name":"Large"}]`, false},
+	}
+	for _, tc := range numericCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			expected := filepath.Join(dir, "expected.json")
+			out := filepath.Join(dir, "measurement.json")
+			records := filepath.Join(dir, "records")
+			writeDBRealizationFixture(t, expected, tc.body)
+			err := runDBMeasureCommand(root, "master_data", "find_by_id", "postgres", largeInput, expected,
+				"sha256:dataset-large", "sha256:workload-large", 1, out, records)
+			if tc.want {
+				if err != nil {
+					t.Fatalf("exact bigint was refused: %v", err)
+				}
+				files, err := filepath.Glob(filepath.Join(records, "*.json"))
+				if err != nil || len(files) != 2 {
+					t.Fatalf("exact bigint measurement records = %v, %v", files, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "independent Expected") {
+				t.Fatalf("incorrect numeric Expected was not refused: %v", err)
+			}
+			for _, path := range []string{out, records} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("incorrect Expected produced %s or unexpected file error: %v", path, err)
+				}
+			}
+		})
+	}
+	// Remove the SQL declaration only after completing the combined-form
+	// tests. The physical table/function and all Expected values remain
+	// unchanged; the unexecutable procedure remains declared.
+	sqlPath := filepath.Join(root, "databases", "master-data", "query-realizations", "find-by-id-sql.tei")
+	if err := os.Remove(sqlPath); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range numericCases {
+		t.Run("function-only/"+tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			expected := filepath.Join(dir, "expected.json")
+			out := filepath.Join(dir, "measurement.json")
+			records := filepath.Join(dir, "records")
+			writeDBRealizationFixture(t, expected, tc.body)
+			err := runDBMeasureCommand(root, "master_data", "find_by_id", "postgres", largeInput, expected,
+				"sha256:dataset-large", "sha256:workload-large", 1, out, records)
+			if tc.want {
+				if err != nil {
+					t.Fatalf("function-only exact bigint was refused: %v", err)
+				}
+				files, err := filepath.Glob(filepath.Join(records, "*.json"))
+				if err != nil || len(files) != 1 {
+					t.Fatalf("function-only records = %v, %v", files, err)
+				}
+				observations, err := operations.ReadDBRealizationMeasurements(files)
+				if err != nil || len(observations) != 1 ||
+					observations[0].Form != realization.DBExecutionFormDatabaseFunction ||
+					observations[0].Callable != schema+".find_customer" {
+					t.Fatalf("function-only observation = %#v, %v", observations, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "database-function form returned rows that differ from the independent Expected") {
+				t.Fatalf("function-only numeric mismatch was not observed: %v", err)
+			}
+			for _, path := range []string{out, records} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("incorrect Expected produced %s or unexpected file error: %v", path, err)
+				}
+			}
+		})
 	}
 	_ = time.Microsecond
 }

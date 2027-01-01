@@ -168,7 +168,7 @@ var attributeFacetKeys = []string{
 	"derivation",
 	"selectionRange",
 	"checks",
-	"relatedUpdates",
+	"onDelete",
 	"reasonCode",
 	"reasonCodes",
 }
@@ -270,12 +270,12 @@ func TestStudioSettingsViewAndOperationFormDoNotShareFields(t *testing.T) {
 		}
 		// The per-field attribute contract is the facet itself: it names the
 		// attribute and carries the seven parts (initialValue, derivation,
-		// required, editable, selectionRange, checks, relatedUpdates).
+		// required, editable, selectionRange, checks, onDelete).
 		contract, _ := field["attributeContract"].(map[string]any)
 		if contract == nil {
 			t.Fatalf("ViewOperationForm field %v carries no attribute contract", field["name"])
 		}
-		for _, key := range []string{"attribute", "initialValue", "derivation", "required", "editable", "selectionRange", "checks", "relatedUpdates"} {
+		for _, key := range []string{"attribute", "initialValue", "derivation", "required", "editable", "selectionRange", "checks", "onDelete"} {
 			if _, ok := contract[key]; !ok {
 				t.Fatalf("ViewOperationForm field %v attrContract has no %q: %v", field["name"], key, contract)
 			}

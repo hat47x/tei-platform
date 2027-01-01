@@ -6,12 +6,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"text/template"
 	"time"
 
+	"tei/internal/database/migration"
+	"tei/internal/environment"
+	"tei/internal/sourceindex"
+	"tei/internal/workspace"
 	"tei/tools/reference-application-binary/internal/teiparse"
 )
 
@@ -40,6 +46,16 @@ type GenerationContext struct {
 	// subcommand uses the checksum to detect a definition that moved under it
 	// and the table list to compare the real schema after applying.
 	MigrationViews []MigrationView
+	// ModelNotCompared says why the SQLite versions could not be compared with
+	// the model. It is empty when they match, and when there is none.
+	ModelNotCompared string
+	// ModelUnstated lists what the SQLite versions make and the model does not
+	// state. It stops nothing.
+	ModelUnstated []string
+	// ModelShape and ModelShapeQuery are what the generated migrate compares its
+	// database with. ModelShape is nil when there is nothing to compare with.
+	ModelShape      *ModelShape
+	ModelShapeQuery string
 }
 
 // MigrationView is one migration as the generated code sees it.
@@ -59,8 +75,12 @@ type MigrationView struct {
 	// against zero.
 	ExpectCount int64
 	HasExpect   bool
-	Checksum    string
-	Tables      []string
+	// HasViolations is the other verify declaration: the SQL returns the
+	// offending rows themselves and a returned row is the failure. It is
+	// exclusive with HasExpect, the way the grammar keeps them apart.
+	HasViolations bool
+	Checksum      string
+	Tables        []string
 	// TableColumns lists the columns each declared table has, so the generated
 	// migrate can compare the real schema with what the schema step declares
 	// instead of only checking the table exists.
@@ -68,6 +88,10 @@ type MigrationView struct {
 	// MixedDialects reports that the steps declare more than one dialect, so
 	// no single database can apply them.
 	MixedDialects bool
+	// Destructive describes the statements that need -allow-destructive, or is
+	// empty. TEI classifies them here, so the generated migrate carries no reader
+	// of SQL.
+	Destructive string
 }
 
 // CommandType represents an input/output struct for a command.
@@ -158,11 +182,23 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	if app == nil {
 		return nil, fmt.Errorf("application %q not found", applicationID)
 	}
+	revision, err := sourceRevision(workspaceRoot, world.Files)
+	if err != nil {
+		return nil, fmt.Errorf("source revision: %w", err)
+	}
+	loaded, err := workspace.Load(workspaceRoot)
+	if err != nil {
+		return nil, err
+	}
+	database, err := refuseUnsupportedMigrations(loaded.World, applicationID, world.Migrations)
+	if err != nil {
+		return nil, err
+	}
 
 	ctx := &GenerationContext{
 		SchemaVersion:    "tei.application-binary.generation/v0",
 		ApplicationID:    applicationID,
-		SourceRevision:   sourceRevision(workspaceRoot),
+		SourceRevision:   revision,
 		ModelRevision:    modelRevision(world),
 		GeneratorID:      "tei.support.application-binary",
 		GeneratorVersion: "0.1.0",
@@ -174,9 +210,22 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 	ctx.Queries = extractQueries(world, app)
 	ctx.Commands, ctx.CommandTypes = extractCommands(app)
 	ctx.Validations = extractValidations(app)
+	ctx.ModelShapeQuery = modelShapeQuery
 	ctx.Databases = world.Databases
 	ctx.Migrations = world.Migrations
-	ctx.MigrationViews = migrationViews(world.Migrations)
+	ctx.MigrationViews, err = migrationViews(world.Migrations)
+	if err != nil {
+		return nil, err
+	}
+	// A version of another dialect stops the generated migrate before it runs any.
+	if database != "" && !slices.ContainsFunc(ctx.MigrationViews, func(v MigrationView) bool {
+		return v.Dialect != string(environment.ProviderSQLite) || v.MixedDialects
+	}) {
+		ctx.ModelUnstated, ctx.ModelShape, ctx.ModelNotCompared, err = refuseVersionsThatMissTheModel(loaded.World, database, ctx.MigrationViews, versionsRunLimit)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	prov := map[string]any{
 		"schemaVersion":       ctx.SchemaVersion,
@@ -198,34 +247,43 @@ func ExtractModel(workspaceRoot, applicationID string) (*GenerationContext, erro
 // migrationViews turns parsed migrations into the template view: effective
 // dialect, per-step presence, a checksum over the steps, and the tables the
 // schema step creates.
-func migrationViews(migrations []*teiparse.Migration) []MigrationView {
+func migrationViews(migrations []*teiparse.Migration) ([]MigrationView, error) {
 	views := make([]MigrationView, 0, len(migrations))
 	for _, m := range migrations {
 		if m == nil {
 			continue
 		}
-		expectCount, hasExpect := expectedRowsOf(m.VerifyExpectation)
+		expectCount, hasExpect, hasViolations := expectedRowsOf(m.VerifyExpectation)
 		v := MigrationView{
-			ID:           m.ID,
-			Database:     m.Database,
-			SchemaSQL:    m.SchemaSQL,
-			DataSQL:      m.DataSQL,
-			VerifySQL:    m.VerifySQL,
-			HasSchema:    strings.TrimSpace(m.SchemaSQL) != "",
-			HasData:      strings.TrimSpace(m.DataSQL) != "",
-			HasVerify:    strings.TrimSpace(m.VerifySQL) != "",
-			ExpectCount:  expectCount,
-			HasExpect:    hasExpect,
-			Dialect:      effectiveDialect(m),
-			Checksum:     migrationChecksum(m),
-			Tables:       tablesCreatedBy(m.SchemaSQL),
-			TableColumns: tableColumnsCreatedBy(m.SchemaSQL),
+			ID:            m.ID,
+			Database:      m.Database,
+			SchemaSQL:     m.SchemaSQL,
+			DataSQL:       m.DataSQL,
+			VerifySQL:     m.VerifySQL,
+			HasSchema:     strings.TrimSpace(m.SchemaSQL) != "",
+			HasData:       strings.TrimSpace(m.DataSQL) != "",
+			HasVerify:     strings.TrimSpace(m.VerifySQL) != "",
+			ExpectCount:   expectCount,
+			HasExpect:     hasExpect,
+			HasViolations: hasViolations,
+			Dialect:       effectiveDialect(m),
+			Checksum:      migrationChecksum(m),
+			Tables:        tablesCreatedBy(m.SchemaSQL),
+			TableColumns:  tableColumnsCreatedBy(m.SchemaSQL),
 
 			MixedDialects: mixedDialects(m),
 		}
+		// The generated migrate refuses every other dialect before it runs any.
+		if v.Dialect == string(environment.ProviderSQLite) && !v.MixedDialects {
+			offending, err := migration.DestructiveStatements(environment.ProviderSQLite, v.ID, []string{v.SchemaSQL, v.DataSQL, v.VerifySQL})
+			if err != nil {
+				return nil, err
+			}
+			v.Destructive = migration.DescribeDestructive(offending)
+		}
 		views = append(views, v)
 	}
-	return views
+	return views, nil
 }
 
 // effectiveDialect is the dialect the steps agree on. A migration whose steps
@@ -275,34 +333,30 @@ func migrationChecksum(m *teiparse.Migration) string {
 // accepts exactly the authored form `expect <count>`; anything else counts as
 // no declaration, which the generated migrate refuses rather than comparing
 // against zero.
-func expectedRowsOf(declaration string) (int64, bool) {
+func expectedRowsOf(declaration string) (count int64, hasExpect, hasViolations bool) {
 	fields := strings.Fields(strings.TrimSpace(declaration))
+	if len(fields) == 1 && strings.EqualFold(fields[0], "violations") {
+		return 0, false, true
+	}
 	if len(fields) != 2 || !strings.EqualFold(fields[0], "expect") {
-		return 0, false
+		return 0, false, false
 	}
 	value, err := strconv.ParseInt(fields[1], 10, 64)
 	if err != nil || value < 0 {
-		return 0, false
+		return 0, false, false
 	}
-	return value, true
+	return value, true, false
 }
 
-// tableNamePattern finds a CREATE TABLE's name.
-var tableNamePattern = regexp.MustCompile(`CREATE TABLE(?: IF NOT EXISTS)?\s+("[^"]+"|[A-Za-z_][A-Za-z0-9_$."]*)`)
+// tableNamePattern finds a CREATE TABLE's name, without the schema in front of
+// it: "main"."orders" is the table orders.
+var tableNamePattern = regexp.MustCompile(`CREATE TABLE(?: IF NOT EXISTS)?\s+(?:(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*)*("[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)`)
 
-// tablesCreatedBy lists the tables a schema step creates, keeping the name as
-// written and also its last segment so a schema-qualified name can be compared
-// with a database that ignores the qualification.
+// tablesCreatedBy lists the tables a schema step creates.
 func tablesCreatedBy(sql string) []string {
 	var tables []string
 	for _, match := range tableNamePattern.FindAllStringSubmatch(sql, -1) {
-		name := unquoteName(match[1])
-		if at := strings.LastIndex(name, "."); at >= 0 {
-			name = unquoteName(name[at+1:])
-		}
-		if name != "" {
-			tables = append(tables, name)
-		}
+		tables = append(tables, unquoteName(match[1]))
 	}
 	return tables
 }
@@ -461,29 +515,45 @@ func extractValidations(app *teiparse.Application) []Validation {
 	return validations
 }
 
-func sourceRevision(root string) string {
-	return "sha256:" + simpleDirFingerprint(root)
+// sourceRevision is the revision of the managed Source that `tei model catalog`
+// reports as its modelRevision. ModelRevision here is another value: what this
+// generator read. A file in read that the revision does not cover is refused: the
+// generated application would change with it while the revision stays the same.
+func sourceRevision(root string, read []string) (string, error) {
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		return "", err
+	}
+	index, err := workspace.BuildSourceIndexFromLoad(root, loaded)
+	if err != nil {
+		return "", err
+	}
+	covered := map[string]bool{}
+	for _, artifact := range index.Artifacts {
+		covered[artifact.Path] = true
+	}
+	var outside []string
+	for _, file := range read {
+		path, err := filepath.Rel(root, file)
+		if err != nil {
+			return "", err
+		}
+		if path = filepath.ToSlash(path); !covered[path] {
+			outside = append(outside, path)
+		}
+	}
+	if len(outside) != 0 {
+		return "", fmt.Errorf("the generator reads %s, but the Source does not include it; list its folder under sources in tei.workspace.yaml, spelled as shown here, or move the file out of the folders the generator reads (semantic, applications, queries, databases)", strings.Join(outside, ", "))
+	}
+	return sourceindex.ModelRevision(index), nil
 }
 
+// modelRevision hashes the world as JSON, which follows pointers; %+v prints the
+// address of a nested one, such as a Migration, instead of what it holds.
 func modelRevision(world *teiparse.World) string {
-	return "sha256:" + simpleStringFingerprint(fmt.Sprintf("%+v", world))
-}
-
-func simpleDirFingerprint(root string) string {
-	entries, _ := os.ReadDir(root)
-	var names []string
-	for _, e := range entries {
-		names = append(names, e.Name())
-	}
-	return simpleStringFingerprint(strings.Join(names, "\n"))
-}
-
-func simpleStringFingerprint(s string) string {
-	var h uint64
-	for i := 0; i < len(s); i++ {
-		h = h*31 + uint64(s[i])
-	}
-	return fmt.Sprintf("%016x", h)
+	content, _ := json.Marshal(world) // strings only, so it cannot fail
+	sum := sha256.Sum256(content)
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 func toGoType(id string) string {

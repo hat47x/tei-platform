@@ -169,6 +169,25 @@ func buildGraph(root string, packages map[string]packageFiles) (map[string]*func
 								return true
 							}
 						}
+						// A method on the value a package function returned,
+						// e.g. `syntax.NewParser(src).ParseStandardComponent()`.
+						// The receiver's type is not needed: the constructor is
+						// called through an import, so the method is attributed
+						// to that package. Without this, the method name fell
+						// through to the same-package rule below, was looked up
+						// in the CALLER's package, and a declaration that is
+						// called from production code was reported unreached
+						// (#8810: internal/syntax.ParseStandard*).
+						if inner, isCall := call.X.(*ast.CallExpr); isCall {
+							if sel, isSel := inner.Fun.(*ast.SelectorExpr); isSel {
+								if id, isID := sel.X.(*ast.Ident); isID {
+									if _, isImport := imports[id.Name]; isImport {
+										fn.calls = append(fn.calls, callSite{qualified: true, qualifier: id.Name, name: call.Sel.Name})
+										return true
+									}
+								}
+							}
+						}
 						// A method call on a value. It cannot be resolved without
 						// type information, so the name is treated as a
 						// same-package candidate, which only ever adds edges.

@@ -100,6 +100,11 @@ func Validate(w ir.World) []Diagnostic {
 	out = append(out, validateQueryInputs(w)...)
 	out = append(out, validateSemanticBusinessValidations(w)...)
 	out = append(out, validateSemanticBusinessRules(w)...)
+	// A declared initial value must be one the declared type allows and fit the
+	// attribute's declared max-length. One check at the meaning layer keeps the
+	// screen, the API and the DDL from each deciding it differently (#8132
+	// judgment 5).
+	out = append(out, ValidateAttributeValueClauses(w)...)
 	out = append(out, validateCapabilityInputs(w)...)
 	out = append(out, validateCapabilityOutcomes(w)...)
 	out = append(out, validateCapabilityDataEffects(w)...)
@@ -155,6 +160,7 @@ func Validate(w ir.World) []Diagnostic {
 	// SQLite holds one namespace and refuses to realize them, while PostgreSQL
 	// accepts several.
 	out = append(out, ValidateDeclaredNamespaceCount(w)...)
+	out = append(out, ValidatePersistenceVersionColumns(w)...)
 
 	pluginCatalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	seenPluginVersions := map[string]struct{}{}
@@ -771,9 +777,18 @@ func Validate(w ir.World) []Diagnostic {
 			// product's opening `tei validate` fail on its own accepted Source.
 			// The hard refusal stays where it belongs, at apply time.
 			if step.Kind == migration.StepVerify {
-				if _, ok := migration.ParseExpectedRows(step.Description); !ok {
+				// The apply boundary accepts two declarations: an expected row
+				// count (`expect <count>`) and the violation-rows form
+				// (`violations`) where a returned row is the failure. A step
+				// that carries either has something to compare against; only a
+				// step carrying neither is undeclared. Warning on `violations`
+				// would tell an author to rewrite a declaration the apply
+				// boundary already runs.
+				_, expected := migration.ParseExpectedRows(step.Description)
+				declared := expected || migration.IsViolationRowsDeclaration(step.Description)
+				if !declared {
 					out = append(out, warnd("MIGRATION_VERIFY_EXPECTATION_UNDECLARED",
-						"migration %s step %d is a verify step with no expected row count; the apply boundary refuses it, so write `verify sql <provider> expect <count> { ... }`",
+						"migration %s step %d is a verify step with no declaration; the apply boundary refuses it, so write `verify sql <provider> expect <count> { ... }` for a counted check or `verify sql <provider> violations { ... }` when a returned row is the violation",
 						m.ID, i+1))
 				}
 			}

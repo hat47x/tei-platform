@@ -185,3 +185,38 @@ func contains(list []string, want string) bool {
 	}
 	return false
 }
+
+func TestDeclaredKeyWithNullIsNotCheckable(t *testing.T) {
+	c := assessed(t, declaredOrders, cleanObservation(), [][]any{{nil, "1.00"}})
+	if c.Grain.DeclaredKey != functioncontext.KeyNotCheckable {
+		t.Fatalf("NULL key: %s", c.Grain.DeclaredKey)
+	}
+}
+
+func TestDeclaredCompositeKeyDoesNotCollideAtSeparators(t *testing.T) {
+	declared := declaredOrders
+	declared.PrimaryKey = []core.CanonicalID{"sales.order.order_id", "sales.order.total"}
+	rows := [][]any{{"a\x1fvalue:b", "c"}, {"a", "b\x1fvalue:c"}}
+	if c := assessed(t, declared, cleanObservation(), rows); c.Grain.DeclaredKey != functioncontext.KeyUnique {
+		t.Fatalf("distinct tuples: %s", c.Grain.DeclaredKey)
+	}
+	rows = append(rows, rows[0])
+	if c := assessed(t, declared, cleanObservation(), rows); c.Grain.DeclaredKey != functioncontext.KeyDuplicate {
+		t.Fatalf("duplicate tuple: %s", c.Grain.DeclaredKey)
+	}
+}
+
+func TestDeclaredKeyWithNullAndDuplicateIsOrderIndependent(t *testing.T) {
+	for name, rows := range map[string][][]any{
+		"duplicate first": {{"O-1", "1.00"}, {"O-1", "2.00"}, {nil, "3.00"}},
+		"null first":      {{nil, "3.00"}, {"O-1", "1.00"}, {"O-1", "2.00"}},
+		"null middle":     {{"O-1", "1.00"}, {nil, "3.00"}, {"O-1", "2.00"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := assessed(t, declaredOrders, cleanObservation(), rows)
+			if c.Grain.DeclaredKey != functioncontext.KeyNotCheckable {
+				t.Fatalf("mixed keys: %s", c.Grain.DeclaredKey)
+			}
+		})
+	}
+}

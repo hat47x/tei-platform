@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -39,6 +40,24 @@ func TestGeneratedScreenFormReachesTheReceiptRoute(t *testing.T) {
 	_, runner, grant := newAggregateFixture(t, dsn)
 
 	world, _ := loadWorld(t)
+	// The shared fixture declares two capabilities that can replace the same
+	// relation (school.enrollment.save_all and save_all_direct). The derivation
+	// refuses to choose one by ID (#8095 S-8095-ID1, fail-closed), so the
+	// shipped workspace derives no collection operation. This HTTP case needs
+	// ONE derivable collection operation: it removes the direct capability from
+	// an in-memory copy of the World (the shipped workspace stays unchanged;
+	// case12/13 still exercise save_all_direct directly).
+	withoutDirect := world
+	for i := range withoutDirect.Semantics {
+		caps := withoutDirect.Semantics[i].Capabilities[:0:0]
+		for _, capability := range withoutDirect.Semantics[i].Capabilities {
+			if capability.ID != "school.enrollment.save_all_direct" {
+				caps = append(caps, capability)
+			}
+		}
+		withoutDirect.Semantics[i].Capabilities = caps
+	}
+	world = withoutDirect
 	ensureTables(t, writer, world)
 	seedCoursesAndEnrollments(t, writer)
 
@@ -107,8 +126,8 @@ func TestGeneratedScreenFormReachesTheReceiptRoute(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(doc)
 	})
-	// The receipt route: the same Runner the CLI verification executes.
-	mux.HandleFunc("/command/", func(w http.ResponseWriter, r *http.Request) {
+	// The receipt route: bind the placed operation to its exact path.
+	mux.HandleFunc("/command/roster.save_collection.school.course", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -170,10 +189,16 @@ func TestGeneratedScreenFormReachesTheReceiptRoute(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get the generated screen: %v", err)
 	}
-	doc := make([]byte, 1<<20)
-	n, _ := response.Body.Read(doc)
+	const maxPageBytes = 1 << 20
+	doc, err := io.ReadAll(io.LimitReader(response.Body, maxPageBytes+1))
 	response.Body.Close()
-	page := string(doc[:n])
+	if err != nil {
+		t.Fatalf("read the generated screen: %v", err)
+	}
+	if len(doc) > maxPageBytes {
+		t.Fatal("the generated screen exceeds the test read limit")
+	}
+	page := string(doc)
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("the generated screen answered %d", response.StatusCode)
 	}
@@ -254,6 +279,30 @@ func TestGeneratedScreenFormReachesTheReceiptRoute(t *testing.T) {
 		json.NewDecoder(resp.Body).Decode(&body)
 		return resp.StatusCode, body
 	}
+	// A valid body cannot select the fixed Runner through an unknown operation.
+	// Check this before the real submission so a replay cannot mask an effect.
+	unknownName, unknownReceipts := currentName(), receiptCount()
+	unknownCode, _ := post(srv.URL+"/command/roster.unknown.school.course", form)
+	if unknownCode != http.StatusNotFound {
+		t.Fatalf("an unknown operation answered %d, want 404", unknownCode)
+	}
+	if currentName() != unknownName || readDetailDigest(t, reader, 1) != digest || receiptCount() != unknownReceipts {
+		t.Fatal("the unknown operation changed the header, detail digest, or receipt count")
+	}
+
+	// A correct operation ID is still not permission to submit by GET.
+	wrongMethod, err := http.Get(saveAction + "?" + form.Encode())
+	if err != nil {
+		t.Fatalf("get the command route: %v", err)
+	}
+	wrongMethod.Body.Close()
+	if wrongMethod.StatusCode != http.StatusMethodNotAllowed || wrongMethod.Header.Get("Allow") != http.MethodPost {
+		t.Fatalf("GET command: status=%d Allow=%q, want 405 POST", wrongMethod.StatusCode, wrongMethod.Header.Get("Allow"))
+	}
+	if currentName() != unknownName || readDetailDigest(t, reader, 1) != digest || receiptCount() != unknownReceipts {
+		t.Fatal("the wrong method changed the header, detail digest, or receipt count")
+	}
+
 	code, body := post(saveAction, form)
 	if code != http.StatusOK || body["status"] != string(effectcommit.StatusCommitted) {
 		t.Fatalf("the posted form answered %d %v, want 200 committed", code, body)

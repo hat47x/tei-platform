@@ -71,21 +71,23 @@ func (e *runnerPGEnv) snapshot(t *testing.T) pgSnapshot {
 // A submitConsumer reduces one consumer to coarse labels:
 // committed, already, refused, unconfirmed, failed, norecord.
 type submitConsumer struct {
-	name     string
-	opID     string // OperationID this consumer uses for order 1001
-	repeated string // label of a repeated submit (the consumers differ on purpose)
-	submit   func(id int64) string
-	lookup   func(id int64) (label, operation string)
+	name          string
+	opID          string // OperationID this consumer uses for order 1001
+	repeated      string // label of a repeated submit (the consumers differ on purpose)
+	lookupRefused string // the CLI line does not say why it could not look up
+	submit        func(id int64) string
+	lookup        func(id int64) (label, operation string)
 }
 
 func lookupLabel(o submit.Outcome) string {
+	if o.Disposition == submit.Failed && o.Status == effectcommit.StatusDenied {
+		return "refused"
+	}
 	switch o.Disposition {
 	case submit.Replayed:
 		return "already"
 	case submit.NotRecorded:
 		return "norecord"
-	case submit.NotCommitted:
-		return "refused"
 	default:
 		return "failed"
 	}
@@ -106,7 +108,7 @@ func webConsumer(t *testing.T, e *runnerPGEnv, lossy bool) submitConsumer {
 		}
 	}
 	return submitConsumer{
-		name: "web", opID: "order-submit/1001", repeated: "refused",
+		name: "web", opID: "order-submit/1001", repeated: "refused", lookupRefused: "refused",
 		submit: func(id int64) string {
 			switch err := writer.Submit(context.Background(), id); {
 			case err == nil:
@@ -141,7 +143,7 @@ func cliConsumer(t *testing.T, e *runnerPGEnv, lossy bool) submitConsumer {
 	write := submit.Caller{Runner: writeRunner, Grants: grants, Spec: cliSpec}
 	read := submit.Caller{Runner: cleanRunner, Grants: grants, Spec: cliSpec}
 	return submitConsumer{
-		name: "cli", opID: "cli-order-submit/1001", repeated: "already",
+		name: "cli", opID: "cli-order-submit/1001", repeated: "already", lookupRefused: "failed",
 		submit: func(id int64) string {
 			var out bytes.Buffer
 			code := cliOrderRun(context.Background(), write, []string{"submit-order", itoa(id)}, &out)
@@ -175,8 +177,6 @@ func cliConsumer(t *testing.T, e *runnerPGEnv, lossy bool) submitConsumer {
 				return "already", op
 			case cliExitNotRecorded:
 				return "norecord", ""
-			case cliExitNotCommitted:
-				return "refused", ""
 			default:
 				return "failed", ""
 			}
@@ -229,7 +229,7 @@ func TestRunnerOrderSubmitRealPostgresSharedConstraintEpochBumpAndRevoke(t *test
 				if got := c.submit(1001); got != "refused" {
 					t.Fatalf("%s submit=%q", c.name, got)
 				}
-				if got, _ := c.lookup(1001); got != "refused" {
+				if got, _ := c.lookup(1001); got != c.lookupRefused {
 					t.Fatalf("%s lookup=%q", c.name, got)
 				}
 				if env.snapshot(t) != (pgSnapshot{"draft", "draft", 0, 0}) {

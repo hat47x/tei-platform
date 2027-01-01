@@ -165,10 +165,12 @@ tei self-build \
 
 | コマンド | 何を返すか |
 | --- | --- |
-| `plugin-lock` | **解決済みの Plugin Lock**（`formatVersion`・`environments[]` の各 `plugins[]` が `id`・`version`・`fingerprint`）。`-environment` で1環境に絞る。**書き込みは `-out` で行い、`<workspace>/.tei/plugin-lock.json` を名指す必要があります**（**私は別パスの `-out` が `must name the Workspace lock .tei/plugin-lock.json` で拒否されることを実測しました**）。**`-out` は `-world`・`-environment`・位置引数と併用できません**（**実測: `-out requires -workspace and does not accept -world, -environment or positional arguments`**）。**`-pin-generator go|c` は生成器の実行物をピン留めします**（**`-out` を要し、実測では Linux procfs を要するため Windows では `requires Linux procfs` で拒否**）。 |
+| `plugin-lock` | **解決済みの Plugin Lock**（`formatVersion`・`environments[]` の各 `plugins[]` が `id`・`version`・`fingerprint`）。`-environment` で1環境に絞る。**書き込みは `-out` で行い、`<workspace>/.tei/plugin-lock.json` を名指す必要があります**（**私は別パスの `-out` が `must name the Workspace lock .tei/plugin-lock.json` で拒否されることを実測しました**）。**`-out` は `-world`・`-environment`・位置引数と併用できません**（**実測: `-out requires -workspace and does not accept -world, -environment or positional arguments`**）。**`-pin-generator go\|c` は生成器の実行物をピン留めします**（**`-out` を要し、実測では Linux procfs を要するため Windows では `requires Linux procfs` で拒否**）。 |
 | `plugin-inventory` | **環境の棚卸し**（`rows[]` の `pluginId`・`version`・`declared`・`envSelected`・`resolved`・`runtimeKind`・`roles`・`capabilities`・`reasonCodes`、`resolver.resolved`、`scanState`）。`-plugin` で1件の詳細、`-diagnose` で理由コードを持つ行だけに絞る。 |
 | `plugin-runtime-plan` | **実行時に何が渡るか**の計画。`-environment` と `-plugin-lock`（解決済み Lock の JSON）を要する。 |
 | `plugin-package-materialize` | **SB-1パッケージの正規バイト列**（`-build-intent`・`-build-catalog`・`-out`）。`-write false` は検証だけする dry run。**構築の実行でも公開でも実行権限でもない。** |
+
+`standard-bindings` は、プラグインが提供する標準業務部品の項目群・Context・標準機能を、案件ApplicationのSemantic属性へ結ぶ読み取り専用のコマンドです。Workspaceの `standard-components`/`standard-bindings` 宣言を既定で読み、`-components`/`-bindings` のJSONを渡した場合はそちらを使います。`resolved`/`partial`/`unresolved`と診断を返し、`unresolved`のBindingが無く診断0件なら終了コード0、`unresolved`があれば1、入力不備なら2です（`partial`は必須項目とContextが揃っており0側です）。`-form` は注入された標準機能が利用者に求める入力を型付き欄で投影します。欄は入力群の宣言から作るので未結合項目も候補を伴って残り、`type` は案件属性の宣言型、`control` はその型が示す操作で、レンダラは Semantic モデルを知る必要がありません。CRUD の `operation-form` とは別投影です。**プラグインの選択・導入・実行・Effect・意味受理は行いません。** 設計と境界は[標準業務部品の意味的バインディング](../plan/design/PLUGIN_SEMANTIC_BINDING_AND_STANDARD_COMPONENTS_2026-12.md)を参照してください。
 
 **Lock は Runtime の解決結果と生成時の pin を同居させます（ADR-0050）。** **私は main で実測しました:**
 
@@ -183,20 +185,18 @@ tei self-build \
 - **生成器ID** は Go が `tei.targetgen/go-application/v0`、C が `tei/target-generator-c`（版はいずれも `1.0.0`）
 - **`digest`** は起動中の生成器の実行物イメージの `sha256:<hex>`（Linux procfs から読む）
 
-**`target -generator-lock` は同じ `id` の形で pin を照合します**（`cmd/tei/cli_target_shared_lock.go`）。
+通常の `tei target -target go|c -workspace …` は既定の共有ロックから対象生成器・OS・CPUに対応する実行物ピンを探し、存在すれば生成前に照合します。照合したピンは発行時の `input-record.json` の `externalInputs` に記録されます。`-generator-lock <path>` は旧C99専用の入口であり、対象の共有ピンとは併用できません。移行は [Getting Started](getting-started.md) の手順に従います。 **併用は引数の検査で拒否されます**（**実装 `cmd/tei/cli_target.go:183-184`**）: **`INVALID_ARGUMENT`: `Workspace generator pin and -generator-lock cannot be used together`・終了コード 2 で、出力の発行物は作られません**。**この拒否は Linux 専用の試験 `TestTargetUsesTheSharedGeneratorExecutablePin`（`cmd/tei/cli_target_shared_lock_test.go:191-201`）が固定しています**（**Linux 以外では procfs を要するため skip**）。**Windows では、この拒否より先に `generator executable verification requires Linux procfs` で止まることを私は実測しました**（**共有 pin のある Workspace に `-generator-lock` を付けて実行**）。**つまり Windows では併用拒否の文言は観測できません。**
 **ただし、CLI が書ける生成pinは `generator-executable` の1件だけです。** **私は本番コードを全数検索して確認しました**
 （**テストを除く全パッケージで、Lock の生成pinへ代入する箇所は `cmd/tei/cli_plugin_lock_write.go:144` の
 `updated.GenerationInputs = pins` の1箇所だけでした**）:
 
 | pin | CLI が書くか | 読む側 |
 | --- | --- | --- |
-| `generationInputs[]` の `generator-executable` | **`plugin-lock -out -pin-generator go\|c`（Linux のみ）** | `cmd/tei/cli_target_c.go` |
+| `generationInputs[]` の `generator-executable` | **`plugin-lock -out -pin-generator go\|c`（Linux のみ）** | Go・C99共通の `cmd/tei/cli_target_shared_lock.go`（旧C99専用入口は `cmd/tei/cli_target_c.go`） |
 | `generationInputs[]` の `authoring`・`target-contract`・`go-target` | **書く本番経路がありません**（**代入箇所は上の1つのみ**） | `tools/reference-generator-selection/`（`transform_generator_lock.go`・`transform_target_build.go`） |
-
-**Lock の生成pinの検証は、同一版の重複だけを拒否します**（**私は main で実測しました**）: **同じ `kind`・`id` で `version` が違う2件を含む `formatVersion 4` の Lock を `plugin-lock -out` に渡すと `ok: true`（受理）**、**同じ `kind`・`id`・`version` の2件なら `INVALID_PLUGIN_LOCK`: `locked generator-executable input <id>@<version> is declared more than once` で拒否**されました。
-**実装 `internal/plugin/lock_codegen.go:118-144` の一意キーは `(kind, id, version)` の3つ組だからです。**
-**ADR-0050 のオーナー判断（2026-12-12）は「一回の発行で同じ kind/id の複数の版を使うことは今は拒否する（fail closed）」と述べています**（**Issue #8454 に記録**）。**現行の検証はその判断より狭く、異なる版を受理します。**
 | `generators[]`（`sourceDigest`） | **書く本番経路がありません** | `tools/reference-generator-selection/transform_generator_lock.go`（`plugin.ResolveLockedGenerator`） |
+
+ロックを保存・更新する際の `generationInputs[]` の一意キーは `(kind, id, version)` です。[実測記録](https://github.com/hat47x/tei-platform/issues/8454#issuecomment-7643652756) では、異なる版の候補を保持した更新は成功し、同一版の重複は `INVALID_PLUGIN_LOCK` で拒否されています。これは一回の発行で複数版を利用できることを示すものではありません。[2026-12-12の判断](https://github.com/hat47x/tei-platform/issues/8454#issuecomment-7642621312) は一回の発行で同じ `kind`・`id` の複数版を使うことを当面拒否する方針です。現行の実行物照合では、対象生成器・プラットフォームの複数版がロックにある場合も拒否します。その他の生成入力の製品経路は #7155 / #8454 の実装対象です。**私はこの拒否を main で実測しました**（**`reference/workspace` の複製の `<ws>/.tei/plugin-lock.json` に、同じ `generator-executable` ID `tei.targetgen/go-application/v0/windows/amd64` の `1.0.0` と `2.0.0` を置き、`tei target -workspace <複製> -target go -out <出力先>` を実行**）: **`INVALID_PLUGIN_LOCK`: `multiple generator executable versions for tei.targetgen/go-application/v0/windows/amd64`** で止まり、**出力先のディレクトリは作られませんでした**（**拒否は書き込みより前に起きます**）。**対象生成器・OS・CPU に対応する pin が1件だけなら、照合の段まで進みます**（**Windows では `generator executable verification requires Linux procfs` で止まります**）。
 
 **つまり、Lock に `authoring`・`target-contract`・`go-target`・`generators[]` の pin が在る場合、
 それらはこの CLI ではなく別の手順（または手書きの固定）が作ったものです。**
@@ -214,8 +214,8 @@ tei self-build \
 - **既定（`mode` 空）** — `rows[]` が全プラグインを1行ずつ返します（**実測: 8行**）。
 - **`-diagnose`（`mode: diagnose`）** — **`reasonCodes` を持つ行だけに絞ります。** **実測: この例の8行は全て `grant-unverified` と `runtime-unverified` を持つため、絞っても8行**です。**絞り込みが効くのは、理由コードを持たない行が混ざったときです。**
 - **`-plugin <id>`（`mode: detail`）** — **`rows[]` ではなく `row`（単数）を返し、`remediation`・`impact`・`recheck`・`evidence`・`notModelled` と `documentReadPreflight` を伴います。** **`documentReadPreflight` は `selectionStatus`（実測 `lock-unknown`）・`resolvedVersion`・`lockPinned`・`sourceBinding`（実測 `unbound`）・`disclosure`（実測 `not-checked`）・`readEligibility`（実測 `not-assessed`）で、「この行を読む前なら何が分かるか」を答えます。** **`notModelled` はこの投影が扱わない語（`install`・`enable`・`init-failure`・`optional-dependency`・`retained-data`・`invocation`・`effect`・`settings-version`）を列挙します。**
-  **`notModelled` は2箇所に在り、語数が違います。** **私は5つのプラグインで実測し、どちらも毎回同じ語でした。** **結果直下の `notModelled` は8語（固定の天井）**、**`row.notModelled` は5語（`install`・`enable`・`init-failure`・`invocation`・`effect`）**です。 **行の側が3語（`optional-dependency`・`retained-data`・`settings-version`）を落とします。** **私はそのうち2語について、行の外に答えがあることを確かめました** — **`settingsVersion` は結果直下の欄に在り、任意依存は `plugin.ProjectOptionalDependencies` が答えます。** **`retained-data` については、行の外に答えがあることを私は確かめられていません**（**`plugin-plan` も `delete-data`・`convert-data` のときだけ `retained-data` を `notModelled` に足すので、TEI にはこの語を答える投影が無い可能性があります**）。 **つまり行の5語は、行ごとに変わる計算ではなく固定の部分集合です。**
-  **`plugin-plan` はまた別の集合を持ちます。** **私は4つの `-action` で実測しました** — **`disable` と `update` は6語**（`effect`・`enable`・`install`・`invocation`・`optional-dependency`・`settings-version`）、**`delete-data` と `convert-data` は7語**（**`retained-data` が加わります**）。 **`plugin-plan` の6語には `init-failure` が無く、`management` の8語には `optional-dependency` が在ります** — **つまり投影ごとに `notModelled` の集合が違い、一つの語彙へ畳めません。** **私は `internal/operations/plugin_plan.go` の `base` を読み、`retained-data` が `PlanActionDeleteData` と `PlanActionConvertData` のときだけ足されることを確かめました。**
+  **`management.Report`の各行には8語、結果全体には5語の`notModelled`が出ます**。Detail行の部分集合は`install`・`enable`・`init-failure`・`invocation`・`effect`です。ここは管理Inventory投影の閉じた語彙であり、PluginPlan v1のactionや`notModelled`とは別契約です。PluginPlan v1の`notModelled`は表下部に記載します。
+  **PluginPlan v1は6 action**で、`enable`は実装済みです。`delete-data`・`convert-data`だけがさらに`retained-data`を`notModelled`へ加えます。`enable`／`install`／`settings-version`／`optional-dependency`はPlan v1の`notModelled`にありません。
 
 **`plugin-lock` と `plugin-inventory` は同じ問いに別の深さで答えます。** **`plugin-lock` は「固定は何か」、`plugin-inventory` は「環境から見て何が宣言され・選ばれ・検証済みか」です。** **`plugin-inventory` の `reasonCodes` は検証が足りなかった理由であり、実行権限の granted ではありません。**
 
@@ -284,20 +284,16 @@ tei plugin-package-verify \
 
 結果は`verified`・`findings[]`・`checked[]`・`deferred[]`・`notEstablished[]`で返ります。**パッケージ自体が拒否されても終了コードは0**です。バイト列は読めて、その内容を拒否したという観測だからです。`ok:true`と`verified:false`を分けて読み、`findings[].code`（`PACKAGE_*`）で理由を判別します。`expected-*`を渡したのにバイト列が先に拒否された場合、その期待値は`checked[]`ではなく`deferred[]`に載ります。**確かめていない期待値を、確かめたように扱いません。**
 
-`notEstablished[]`は、このコマンドが**言っていないこと**を毎回列挙します。現時点では、構築が実行されたこと、申告Sourceと実Build入力の対応、公開・出所、Publisherの署名の失効状態を除く署名の資格、契約の意味的な適合、Consumerの採用、実行権限、導入・有効化のいずれも含みません。**失効一覧の消費は、`-revocations` で実装されています**（**この旗を受け付けるのは `plugin-package-verify`・`plugin-package-adoption`・`plugin-plan install` の3コマンドです**——**私は3コマンドとも旗を受理し、パッケージ不在のエラーまで進むことを実測しました**）**`plugin-plan` では `-action install` 以外で `-revocations` を渡すと拒否されます**（**実測: `disable`・`update`・`remove` のいずれでも `INVALID_ARGUMENT: trust material belongs to -action install: no other action reads an incoming package to check`**。**同じ呼び出しから旗を外すと `ok=true`**）  **`plugin-plan` では `-trusted-key`・`-trusted-keys` も同じく `-action install` 限定です**（**実測: `disable` で渡すと `-revocations` と同じ `trust material belongs to -action install` の拒否**）。  **そして trust 材料（`-trusted-key`・`-trusted-keys`・`-revocations`）は `-signature` を要求します**（**実測: 有効な SB-1 パッケージに `-trusted-key` だけを付けると `INVALID_ARGUMENT: plugin-package-verify requires -signature when -trusted-key, -trusted-keys or -revocations is given`**。**`-trusted-keys` でも同じ文面で、旗を外した verify は `ok=true`**）（**実測: 失効一覧に載せた署名鍵の署名は `signature.status: "refused"` になり、`verified: true`・終了コード 0 の完了した観測として返ります**。**失効は署名の成立より先に勝つ、という設計（§3）に従います**）。**ただし `revocation` は `signature.notEstablished[]` の天井から外れません**: **`signature.notEstablished` は `-revocations` を渡しても `publisher-key-binding`・`revocation`・`install-or-enable` の3語のままで、`revocationAsked: true` が「問いを立てた」ことだけを記録します**（**実装 `internal/plugin/signature.go` のコメント: 渡された一覧は「世界の現在状態についての主張ではない」**）。**トップの `notEstablished[]`（8語）には `revocation` が元から入っていません。**
+`plugin-package-verify`の`notEstablished[]`は、構築の実行・申告Sourceと実Build入力の対応・公開・出所・信頼・契約意味の適合・Consumer採用・実行権限・導入・有効化を含みます。`-signature`・`-trusted-key`・`-trusted-keys`・`-revocations`はこの検証入口で扱えます。失効鍵の署名は`signature.status:"refused"`を返しますが、これはSB-1 bytesが読めたことを報告する終了コード0の観測であり、adoption許可・Workspace変更・実行権限ではありません。鍵に対する供給一覧は世界の現在状態を証明せず、署名証拠の`notEstablished`は`publisher-key-binding`・`revocation`・`install-or-enable`を残します。
 
-  **失効した鍵の現れ方は、3コマンドで違います**（**私は同じ署名済みパッケージと失効一覧で3つとも実測しました**）:
+| 入口 | 何を答えるか | 信頼材料 |
+| --- | --- | --- |
+| `plugin-package-verify` | 実バイト列が正規SB-1か、与えられた期待fingerprint/digestに合うか | `-signature`・`-trusted-key(s)`・`-revocations`を検査 |
+| `plugin-package-adoption` | パッケージを仮にWorkspace Catalogへ加えたとき、環境の明示選択・既存Resolver・permission grantに照らして使える形か | `verification`にだけ署名・鍵・失効の結果を載せ、adoption blockersを独立して保つ |
+| `plugin-plan` | Workspaceに宣言済みPluginの選択編集をした場合のread-only preview | package bytesも信頼材料も受け取らず、外部packageへの資格を答えない |
 
-  | コマンド | 失効した鍵を載せた一覧を渡したとき |
-  | --- | --- |
-  | `plugin-package-verify` | **`verified: true`・`signature.status: "refused"`**（終了コード 0 の完了した観測。パッケージのバイト列自体は検証済み） |
-  | `plugin-package-adoption` | **`verification.signature.status: "refused"`**、`verification.signature.findings[0]` が **`code: "SIGNATURE_KEY_REVOKED"`・`message: "the signing key appears in the supplied revocation list, so the signature is unusable regardless of its validity"`**、`revocationAsked: true` |
-  | `plugin-plan -action install` | **計画を作りません**: `reasons[0]` が **`code: "incoming-signature-refused"`・`message: "the incoming package's signature was checked and refused; the plan is not built under a refused signature"`**、`additional[]`・`candidates[]`・`optionalFeaturesGained[]`・`restartRequired[]` は空、`confirmationRequired: false`、`snapshot.incoming.trust.signature: "refused"`・`revocationAsked: true` |
+`plugin-package-adoption`でも、外部packageがEnvironmentに選択されていない場合は`ADOPTION_ENVIRONMENT_DOES_NOT_SELECT` blockerを返します。プレビューのために別の選択行を暗黙に加えて結果を変えないでください。パッケージを使う選択をするなら、人が既存の`environment.tei`を編集し、標準のPlugin Lock writerを用いて共通Lockを更新します。
 
-  **`plugin-plan` が計画を作らないのは、拒否された署名の下で計画を立てないためです**（**実測: 一覧を渡さない同じ呼び出しでは
-  `additional`/`candidates` にパッケージが並び `confirmationRequired: true`**）。 **ただし「誰が失効を承認したか」の承認 record は未実装です**——**registry で `revoked` を宣言した鍵の拒否だけが動き、承認と registry 編集の分離は ADR-0040（ADR-0045 へ統合を提案）で扱います。**`verified:true`は「これらの資格を持つ」という意味ではありません。
-
-依存関係と版の互換は、このコマンドでは解決しません。パッケージの`requires`は宣言として結果に写すだけです。実際に選べるかは`tei plugin-resolve`と`tei plugin-plan`の既存の解決結果で確認してください。**この二つを混ぜないこと**が、配布物の受け取りと実行時選択を別の資格として保つ境界です。
 
 ### 配布されたパッケージを、自分の環境へ導入できるか確かめる
 
@@ -420,7 +416,7 @@ tei plugin-package-switch \
 
 **切替は、切替の前後で進行中の処理がどちらの版で完了するかを決めません**（#6075）。適用済みの移行を戻せるかも決めません（#6076）。どちらも`switch.notEstablished[]`に載ります。`switchable:true`は「宣言と解決の水準で切替を妨げる事実が見つからなかった」であり、切替を実行した・再起動した・戻せる、のいずれでもありません。
 
-**切替の入口も、対象（`-target`）の署名・鍵台帳・失効の材料を受けます**（`-signature`／`-trusted-key`／`-trusted-keys`／`-revocations`）。材料を渡すと、対象の信頼の事実が **`switch.targetTrust`** に載ります（`signature`＝`not-asked`／`verified`／`refused`、`publisher`、`publicKeyFingerprint`、`keyBinding`、`revocationAsked`）。**`switchable` は材料で動きません**——切替の問いは「何が変わるか」であり、「対象を信頼できるか」ではありません。**拒否された署名でも切替の事実（喪失・追加・再起動）は返り続け、止めるかどうかは呼び手が `targetTrust.signature` を読んで決めます**。止める資格は導入の入口（`plugin-plan -action install` は拒否する）が持っています。
+**切替の入口も、対象（`-target`）の署名・鍵台帳・失効の材料を受けます**（`-signature`／`-trusted-key`／`-trusted-keys`／`-revocations`）。材料を渡すと、対象の信頼の事実が **`switch.targetTrust`** に載ります（`signature`＝`not-asked`／`verified`／`refused`、`publisher`、`publicKeyFingerprint`、`keyBinding`、`revocationAsked`）。**`switchable` は材料で動きません**——切替の問いは「何が変わるか」であり、「対象を信頼できるか」ではありません。**拒否された署名でも切替の事実（喪失・追加・再起動）は返り続け、止めるかどうかは呼び手が `targetTrust.signature` を読んで決めます**。信頼結果と切替可能性は別の報告であり、後続の手動Source編集の承認に読み替えません。
 
 
 ### 採用する前に、何が宣言されているかを探す
@@ -473,11 +469,27 @@ TEIの外でプラグインを作る作者と、それを受け取る利用者�
 
 ### 作者側：渡す前に自分で確かめる
 
-1. **宣言を書く。** `plugin <id> v<major>.<minor>.<patch> { ... }` に`runtime`・`provides`・`requires plugin <id> ^<major>`を書きます。**`requires capability <kind> <id>`（と`requires capability optional <kind> <id>`）も書けます** — **ID を名指す代わりに「必要な能力」を名指し、どの実装が満たすかは Resolver が決めます**（下の「能力による依存」と「任意依存」）。IDは`tei.contrib.*`など、自分が所有すると宣言できる範囲にします。
+1. **宣言を書く。** `plugin <id> v<major>.<minor>.<patch> { ... }` に`runtime`・`provides`・`requires plugin <id> ^<major>`を書きます。**`requires capability <kind> <id>`（と`requires capability optional <kind> <id>`）も書けます** — **ID を名指す代わりに「必要な能力」を名指し、どの実装で満たすかは環境が選びます**（下の「能力による依存」と「任意依存」）。IDは`tei.contrib.*`など、自分が所有すると宣言できる範囲にします。
 2. **`tei validate -workspace <自分の作業領域>`を通す。** 宣言の誤りはここで出ます。
 3. **パッケージを作る。** SB-1の構築経路（`tei self-build`）で作った成果物、または同じ正規形で作ったシリアライズが対象です。
 4. **`tei plugin-package-verify -package <自分のパッケージ>`で読み直す。** `verified:true`でも、`notEstablished[]`に並ぶ「構築の実行」「Source対応」「公開・署名」「契約の意味適合」「実行権限」「導入」は**まだ確かめていません**。作者が保証できるのは、渡すバイト列が正規形であることだけです。
 5. **`-expected-*`を添えて渡す。** 受け取る側が同じ期待値で照合できるよう、BuildPlan指紋・定義指紋・バイトのdigestを添えます。
+6. **自分の鍵で署名する。** `tei plugin-package-sign` が、正規のSB-1バイト列にだけ sidecar を作ります。渡す前に、`plugin-package-verify -signature` で自分の側でも読み直せます。
+
+```bash
+# 作者の ed25519 鍵（32バイトseed か 64バイト秘密鍵の hex）で sidecar を作る
+tei plugin-package-sign \
+  -package <自分のパッケージ> -publisher <自分のPublisher名> \
+  -key <秘密鍵のファイル> -out <sidecarの書き先>
+```
+
+- **正規形でないバイト列には署名しません**（署名は正確なバイト列に対するものであり、どの検証も通らないパッケージに保証を添えると利用者を誤らせます）。拒否は `INVALID_ARGUMENT` で、検証の拒否コードを名指します
+- **秘密鍵は決して出力されません。** 応答が返すのは公開鍵の**指紋**だけです。`-key` は**ファイルのパス**であり、内容は読み取るだけで、引数やログに残しません
+- **既存の sidecar は置き換えません。** 利用者が既に握っている写しを黙って替えると、その記録が指す中身が変わります（`INPUT_LOAD_FAILED`「refusing to write … (remove it first to replace it)」）
+- `-signed-at`（RFC3339）は任意で、省略時は現在UTCです。**記録であり、検査ではありません**——どの検査でも時刻は比較されません
+- **鍵の生成と保管はこの入口の仕事ではありません。** 運用で用意した鍵を渡します
+
+**私は main で実測しました**: 署名 → `plugin-package-verify -signature` が `verified` と `publisher` を返し、同じ sidecar に `-trusted-keys`（作者の鍵を台帳に載せたもの）を付けると `keyBinding.status:"bound"` になりました。正規形でないパッケージは `INVALID_ARGUMENT` で sidecar を作らず、長さの違う鍵は「a 32-byte seed or a 64-byte private key is expected」で拒否され、既存の `-out` は `INPUT_LOAD_FAILED` で置き換えませんでした。
 
 ### 利用者側：受け取ってから導入するまで
 
@@ -485,34 +497,56 @@ TEIの外でプラグインを作る作者と、それを受け取る利用者�
 2. **`tei plugin-package-adoption -environment <自分の環境>`** で、その環境へ足したときに既存のResolverがまだ解決するか、権限が既に付与されているかを見ます。`ADOPTION_*`が止める理由です。**`notChecked[]`の`provider-binding-coverage`は`tei validate`の責務**なので、実際にWorkspaceへ宣言して確認します。
 3. **`tei plugin-package-switch`** で、いま使っている版から切り替えると何が変わるかを見ます。機能の喪失は止める理由、権限の追加・依存の変化・再起動・再生成は記録する理由です。`rollback`は戻したときに何が残るかを示します。
 4. **`tei validate`** で、宣言したうえでWorkspace全体の整合を確かめます。ここで初めて提供元の被覆が判定されます。
-5. **`tei plugin-plan -action update`** で、変更計画を得ます。**計画は適用ではありません。** 適用は別の適格操作です。
+5. **`plugin-plan -action update`** は、既に選択された宣言済みPluginのlock差分を読む場合だけのpreviewです。外部packageを受け入れる計画・適用ではありません。適用する環境変更は既存Sourceを明示編集して検証し、既存`plugin-lock -out`で共有Lockを再発行します。
 
-### 五つが言わないこと
+### これらの入口が言わないこと
 
-五つの入口は、どれも**実行権限を発行しません**。失効一覧（revocation list）の読みと署名検査への消費は実装されています。署名の検証の残り、実Build入力との対応、公開・readback、契約の意味的な適合、Consumerの採用、実行権限、導入・有効化は、それぞれ別のOwner（#2589・#1104・#1105・#2604・#951・#2044 S2〜S5）に属します。**`verified:true`・`adoptable:true`・`switchable:true`は、これらの資格の代わりになりません。**
+上記の入口はどれも**実行権限を発行しません**。失効一覧の読み取りと署名検査への消費は実装されています。実Build入力との対応、公開・readback、契約意味の適合、Consumer採用、実行権限、環境へのSource編集はそれぞれ別の受入事項です。`verified:true`・`adoptable:true`・`switchable:true`はいずれも、選択Sourceの編集・共通Plugin Lock発行や実行権限の代わりになりません。
 
-### 信頼の材料を、検査だけでなく決定の入口にも渡す（2026-12-11）
+### 信頼材料を検査・導入可否へ渡す（2026-12-11）
 
-`-signature`／`-trusted-key`／`-trusted-keys`／`-revocations` は、`plugin-package-verify` だけでなく **`plugin-package-adoption` と `plugin-plan -action install`** でも使えます。同じバイト列について同じ問いを、同じ読みで答えるためです。
+> 以下は`plugin-package-verify`と`plugin-package-adoption`についての現行手順です。#7155 PR2で`plugin-plan -action install`とPlanへのincoming package/trust入力は撤去されました。
+
+`-signature`／`-trusted-key`／`-trusted-keys`／`-revocations`は、検査入口`plugin-package-verify`と導入可否入口`plugin-package-adoption`に渡せます。verifyはbytes・signature evidenceを観測し、adoption reportはその`verification`と環境選択・Resolver・permissionの`adoption`結果を別欄に保持します。拒否された署名は`verification.signature`に残り、adoption blockerの意味を別に保ちます。旧2026-12-11のplugin-plan install/`snapshot.incoming`の出力例は[PLUGIN_TRUST_DECISION archive](../plan/evidence/PLUGIN_TRUST_DECISION_2026-12-11/README.md)にあり、現行CLI契約ではありません。
 
 ```bash
-# 導入してよいかを、署名・台帳・失効の材料と一緒に問う
+# 導入可否を署名・台帳・失効の材料と一緒に観測する
 tei plugin-package-adoption -package <パッケージ> -workspace <作業領域> \
   -environment development -signature <sidecar> \
   -trusted-keys <台帳JSON> -revocations <失効一覧JSON>
-
-# 導入計画を、同じ材料の下で作る
-tei plugin-plan -workspace <作業領域> -environment development \
-  -action install -package <パッケージ> -signature <sidecar> \
-  -trusted-keys <台帳JSON> -revocations <失効一覧JSON>
 ```
 
-- **問われて拒否された署名の下では、計画を作りません。** 失効した鍵のパッケージはバイト列としては正しいので、拒否理由は `reasons[]` の `incoming-signature-refused` として名指されます。**署名を供給しなければ計画はこれまでどおり作られ、`publisher-signature` は `notEstablished[]` に残ります**——問いを省いたことは、通ったことにも拒否されたことにもなりません。
-- 計画の `snapshot.incoming.trust` に、**問いの記録**（`signature` = `not-asked`／`verified`／`refused`、`revocationAsked`）と**答え**（`publisher`・`publicKeyFingerprint`・`keyBinding`）が載ります。問われていない束縛の欄は現れません。**これは適用側が再照合するための事実であり、導入の許可ではありません。**
-- 導入判断（adoption）では、材料は `verification` の半分にだけ届きます。**`adoption` の答えと天井は変わりません**——「誰が署名したか」と「この環境で解決するか」は別の問いです。
-- **信頼の証拠は Lock に載りません。** 信頼は呼び手に相対的で、Lockは共有されるからです（[設計 §5](../plan/design/PLUGIN_TRUST_INTO_DECISION_2026-12-11.md)）。
+- 失効鍵の署名はverification内で`SIGNATURE_KEY_REVOKED`・`status:"refused"`として観測されます。adoptionは別のselection/dependency/grant条件を報告し、trust evidenceを許可に昇格させません。
+- 信頼の証拠は共有Lockに載りません。信頼材料は呼び手の供給であり共有解決pinの代替ではありません。
 
-入口の分担と語彙の境界は[プラグイン管理の共通契約 §11](../plan/design/PLUGIN_MANAGEMENT_CONTRACT_2026-11.md)に定めています。
+入口の分担と語彙の境界は[プラグイン管理の共通契約 §11](../plan/design/PLUGIN_MANAGEMENT_CONTRACT_2026-11.md)を参照してください。
+
+### 自分の信頼集合と失効一覧を、正準文書として作る（2026-12-14）
+
+`-trusted-keys`／`-revocations` に渡す文書は**正準形**（コンパクトJSON＋末尾1改行）であることが要求されます。**人がエディタで書いた整形式JSONは拒否されます**——同じ中身でも形が違えば使えない、というのが正準性の規約です（私は main で実測しました: 同じ1組を整形式で渡すと `TRUST_DIRECTORY_NOT_CANONICAL`、正準形で渡すと `keyBinding.status:"bound"`）。
+
+そのため、**道具が正準形を作ります**。
+
+```bash
+# 鍵台帳: 既存の正準台帳（-from は任意）に、Publisher と鍵の組を足す
+tei plugin-trust-directory \
+  -entry publisher.example=<64桁のhex公開鍵> \
+  -out <台帳JSONの書き先>
+# 既にある台帳を育てる
+tei plugin-trust-directory -from <既存の台帳> -entry <組> -out <新しい台帳>
+
+# 失効一覧: 既存の正準一覧（-from は任意）に、失効した鍵を足す
+tei plugin-revocation-list -revoked-key <64桁のhex公開鍵> -out <一覧JSONの書き先>
+tei plugin-revocation-list -revoked-key publisher.example=<hex公開鍵> -out <一覧>
+```
+
+- **書く前に、製品の読みで受理されることを確かめます。** 製品の読みが拒否する文書を製品が作りません
+- **既にある組・鍵は拒否されます。** 黙って重複を解消すると、呼び手が「一つ足した」のか「二つ足した」のか読めなくなります
+- **既存のファイルは置き換えません。** 台帳・一覧は利用者が他の入口へ渡す配布物であり、黙って替えると、その写しを根拠にした記録が指す中身が変わります
+- `-added-at`／`-revoked-at`（RFC3339）は任意で、省略時は現在UTCです。**記録であり、検査ではありません**
+- **道具は信頼を決めません。** 記録するのは呼び手の主張であり、`notEstablished[]` に `publisher-key-binding`・`revocation`／`revocation-freshness`・`trust-directory`・`install-or-enable` が並びます
+
+**私は main で実測しました**: 道具が作った台帳を `-trusted-keys` に渡すと `bound`、道具が作った失効一覧を `-revocations` に渡すと `signature.status:"refused"` になりました——**作った文書がそのまま下流で効きます**。
 
 
 ### 段を一度に確かめる（適合性レポート）
@@ -583,7 +617,7 @@ tei plugin-dependency-closure -package <パッケージのパス> -workspace <�
 
 | 入口 | 実測 |
 | --- | --- |
-| `plugin-resolve` | **同じ最新版の提供元が2つある場合は拒否します**: **`ok: false`・`PLUGIN_RESOLVE_FAILED`**、メッセージは `plugin <要求したプラグイン> requires capability ...: plugin <候補のID> version <版> is declared more than once`**（**`PLUGIN_RESOLVE_DUPLICATE_PLUGIN_VERSION`**）。**版が違えば新しい版が勝ち、`ok: true` で解決します**（**私は 1.0.0 と 2.0.0 の提供元で実測し、`plugin tei.cap.needy@1.0.0`・`plugin tei.editor.beta@2.0.0`・`plugin tei.memo.store@1.0.0` の3件を解決しました**）。 |
+| `plugin-resolve` | 環境がどちらも選んでいなければ 拒否し、メッセージに宣言済みの提供元を並べます。版が違っても、新しい方を自動では選びません。環境が片方を選べば解決し、両方を選べば拒否します。通常は先に検証で止まるので、コードは `WORKSPACE_VALIDATION_FAILED` です。`-diagnostic-candidates` を付けると、解決の理由が `PLUGIN_RESOLVE_NO_COMPATIBLE_PLUGIN`・`PLUGIN_RESOLVE_DUPLICATE_CAPABILITY_PROVIDER` で出ます |
 | `plugin-candidate-set` | **`ambiguous: true`、`ambiguousRequirements: ['editor-intelligence editor.sqlglot']`。** |
 | `plugin-dependency-closure` | **`complete: true`、`nodes` 0。** **私は `examples/first-plugin` のパッケージで実測し、これらが `closure` の下に在ることを確認しました**（**トップの鍵は `schemaVersion`・`package`・`closure` で、`closure.complete: true`・`closure.nodes: []`・`closure.direct: 0`・`closure.transitive: 0`・`closure.missing: []`**）。**`-package` に渡したパッケージが依存を宣言しないためです。** |
 
@@ -600,7 +634,7 @@ requirements = [{
 ambiguousRequirements = ["editor-intelligence editor.sqlglot"]
 ```
 
-**つまり `plugin-resolve` は「選ぶ」入口です。****選ぶ規則は「環境が名指した実装 → 新しい版」の順で、同じ最新版の候補が2つ残るときだけ拒否します**（**実装 `internal/plugin/capability_resolve.go:57-62`**）。**`plugin-candidate-set` は「選ぶ前」を見る入口であり、同じ版の候補が2つあることを `ambiguous: true` で見せます。** **同じ能力要求でも、どの入口に聞くかで答えが変わります。**
+**提供元を選ぶのは環境です。** `plugin-resolve` は、環境が選んだプラグインとそのID依存の中だけで、能力要求が満たされるかを確かめます。`plugin-candidate-set` は、選ぶ前の候補を一覧にします。
 
 **そして `database-provider` では別の検査が先に止めます。** **私は2つのプラグインが同じ `database-provider database.memo` を提供する Workspace で実測し、`DATABASE_PROVIDER_PLUGIN_AMBIGUOUS: environment development instance memo_core.dev provider postgres is provided by 2 resolved plugins` で止まることを確認しました。** **つまり能力の重複は、能力の解決より前に環境の束縛検査が捕まえる場合があります。**
 
@@ -716,7 +750,7 @@ tei plugin-dependency-coupling -package <パッケージのパス> -workspace <�
 | --- | --- |
 | `plugin-resolve` | `cmd/tei/cli_result.go:390`・`:471` |
 | `plugin-lock` | `cmd/tei/cli_result.go:446`（`BuildLockScoped`） |
-| `plugin-plan` | **`internal/operations/plugin_plan.go:718`**（`activePluginIDs` が `catalog.ResolveEnvironmentScoped(env)` を呼ぶ） |
+| `plugin-plan` | **`internal/operations/plugin_plan.go:455`**（`activePluginIDs` が `catalog.ResolveEnvironmentScoped(env)` を呼ぶ） |
 | `plugin-runtime-plan` | **`internal/plugin/runtime/model.go:114` の `BuildPlan` が `c.ResolveEnvironmentWithLock(env, lock)` を呼ぶ**（Lock が固定した実装が正であり、再解決しない） |
 **私は `plugin-runtime-plan` の経路を `cmd/tei/cli_result.go` で追って確かめました。** **`plugin-runtime-plan` は `case "plugin-resolve", "plugin-runtime-plan":` の分岐に入りますが、内側の `if command == "plugin-resolve"` に入らないため、`ResolveEnvironmentScoped` も `ResolveEnvironmentWithLock` も `cli_result.go` では呼びません。**
 
@@ -728,7 +762,7 @@ tei plugin-dependency-coupling -package <パッケージのパス> -workspace <�
 | 場合 | `plugin-lock` |
 | --- | --- |
 | そのプラグインを**選択しない** | **`ok: true`（exit 0）。** **`BuildLockScoped` が選ばれていない要求を解決しないため。** |
-| そのプラグインを**選択する** | **`PLUGIN_LOCK_FAILED`（exit 1）。** `environment development: plugin tei.unselected requires capability editor-intelligence editor.absent: no plugin provides capability editor-intelligence editor.absent` |
+| そのプラグインを**選択する** | **`WORKSPACE_VALIDATION_FAILED`（exit 1）。** `PLUGIN_RESOLUTION_FAILED:` に続けて `environment development: plugin tei.unselected requires capability editor-intelligence editor.absent: no plugin provides capability editor-intelligence editor.absent` |
 
 **つまり同じプラグインの同じ宣言が、環境が選ぶかどうかだけで Lock の成否を変えます。** **`plugin-lock` の `conflicts` ではなく**解決そのもの**が、選ばれた範囲に閉じています。**
 
@@ -747,7 +781,7 @@ tei plugin-dependency-coupling -package <パッケージのパス> -workspace <�
 ```
 
 **つまり解決が拒否されたときは宣言された選択へ退避し、計画は対象を名指せるようにしています。**
-**そして私は `multipleProviderConflicts` の実装と実走を確かめました。** **これは `internal/operations/plugin_plan.go:764` に在り、`ResolveEnvironmentScoped` を呼んで、同じ能力を2つ以上が提供する場合に計画の `conflicts[]` へ1件を積みます。**
+**そして私は `multipleProviderConflicts` の実装と実走を確かめました。** **これは `internal/operations/plugin_plan.go:946` に在り、`ResolveEnvironmentScoped` を呼んで、同じ能力を2つ以上が提供する場合に計画の `conflicts[]` へ1件を積みます。**
 
 **私は `examples/first-plugin` を複製し、同じ `editor-intelligence editor.sqlglot` を提供する2つのプラグインを足して `plugin-plan -action disable` を走らせました:**
 
@@ -760,19 +794,19 @@ conflicts: 1
    message:  capability editor-intelligence editor.sqlglot is provided by more than one plugin
 ```
 
-**`ok: true` のまま計画は返り、競合は `conflicts[]` に並びます。** **私は main で再現しました**（**`examples/first-plugin` を複製し、`editor-intelligence editor.sqlglot` を提供する2つのプラグインを足し、`-action disable -plugin tei.memo.store` を実行**）。**再現条件は「2つの提供元が環境で選択されていること」です**: **足すだけで環境が選んでいない場合、`conflicts` は `[]` のままでした**（**`conflicts[]` の各行は `kind`・`subject`・`ids`・`code`・`message` を持ち、`code` は `contract-incompatible` でした**）。**`plugin-plan` は曖昧を止めずに並べる入口です。****`conflicts[]` は `-action install` でも同じ形で出ます**（**私は、環境が2つの提供元を選択している Workspace に、その能力を要求するパッケージを `-action install` で渡して実測し、`disable` と同じ1件（`ids` に両方・`code: contract-incompatible`）を得ました**）。**両 action の `result` の鍵は同じ25個です**（`schemaVersion`・`action`・`environment`・`requested`・`candidates`・`additional`・`unchanged`・`optionalFeaturesLost`・`optionalFeaturesGained`・`optionalDependencyNotModelled`・`unresolved`・`cycles`・`conflicts`・`reasons`・`confirmationRequired`・`restartRequired`・`regenerationRequired`・`sourcesPreserved`・`dataPreserved`・`selectionChanged`・`standardEditorAvailable`・`snapshot`・`digest`・`authorityLimits`・`notModelled`）。**同じ曖昧でも、提供元が環境で選択されているかで現れる欄が変わります**（**私は同じ構成の2通りで実測しました**）: **提供元が環境で選択されている場合は `conflicts[]` に1件（`ids` に両方）・`reasons: []`**、**選択されていない場合は `conflicts: []`・`reasons[]` に `dependency-unresolved` が2件**（**`resolverCode: PLUGIN_RESOLVE_INVALID_REQUIREMENT`、`subject` は要求元のプラグインと候補の片方で、`message` は `... version 1.0.0 is declared more than once`**）。**つまり「曖昧が計画に影響するか」は選択状態で決まり、影響するときは `conflicts[]`、影響が解決の失敗として現れるときは `reasons[]` に出ます。****`conflicts[]` の `kind` は2つで、`code` と `ids` の形がそれぞれ違います**（**私は両方を main で実測しました**）: **`multiple-providers` は `code: contract-incompatible`・`ids` に提供元の ID を並べる**、**`duplicate-declaration` は `code: dependency-unresolved`・`resolverCode: PLUGIN_RESOLVE_DUPLICATE_PLUGIN_VERSION`・`ids` に `tei.health.reference@1.0.0` の形（同一性1件）で、`message` は `plugin tei.health.reference@1.0.0 is declared more than once`** でした（**同じ宣言を2つのファイルに置いた Workspace で `-action disable` を実行**）。**どちらも `ok: true` のまま返ります。**
+**PluginPlanはすべてのactionの前に、現在のEnvironment選択をResolverで読みます。** 現在の選択に同じ能力の提供元が複数ある場合は、能力要求の検査で拒否される構成でも`conflicts[]`に載せます。Enableで追加を仮定した集合はこの検査に含みません。`plugin-plan -action disable`とBundle version choiceにincoming packageを足す経路はPlan v1にありません。旧 install experiment・25-key response shapeは2026-12-09-era evidenceとして、現行contractではなく [PLUGIN_SIGNATURE_INSTALL archive](../plan/evidence/PLUGIN_SIGNATURE_INSTALL_2026-12-09/README.md) に記録された履歴です。
 
 **同じ「2つが同じ能力を提供する」状態が、入口ごとに違う形で現れます:**
 
 | 入口 | 現れ方 |
 | --- | --- |
-| `plugin-resolve` | **拒否しない**（`ok: true` で解決が進む） |
+| `plugin-resolve` | その能力を要求するプラグインが解決に入っていれば拒否する。要求がなければ拒否しない |
 | `plugin-candidate-set` | **`ambiguous: true`**・`ambiguousRequirements[]` に要求のキー |
-| `plugin-plan` | **`conflicts[]` に `multiple-providers`**・`ids[]` に両方のプラグイン |
+| `plugin-plan` v1 | 現在のEnvironment選択に含まれる複数Providerを`conflicts[]`で名指す。全actionで同じ現在集合を検査し、enableで追加を仮定した候補集合はこのconflict検査に含めない。
 
-**`plugin-plan` だけが両方のプラグイン ID を名指します。** **`plugin-candidate-set` は要求のキーだけを返します。** **どの入口が「どちらを選ぶか」に近い情報を出すかが、この違いです。**
+**現行のplugin-plan v1にはpackage install経路がありません。** 残るselection previewはWorkspace宣言とEnvironmentの選択を読みます。候補探索は`plugin-candidate-set`が要求キーと曖昧さを返します。
 
-**そして `multipleProviderConflicts` は解決が拒否されたとき `nil` を返します**（**`if err != nil { return nil }`**）。**つまり能力の競合は、解決が成功したときにしか並べられません。**
+**`multipleProviderConflicts`は現在のEnvironment選択全体をResolverで読んでから競合を数えます。** 能力要求が満たされない選択でも数えます。IDの解決自体が拒否された場合は`nil`を返すため、未解決集合に潜むprovider競合までは報告しません。
 
  **拒否そのものはグラフ分析が報告します。**
 
@@ -821,13 +855,13 @@ plugin tei.runtime.needs v1.0.0 {
 }
 ```
 
-**2つの形がモデルで別の欄に保たれます**（**`RequiresCapabilities` と `Requires`**）。**`requires plugin <id> ^<major>` は実装を1つ名指し、`requires capability <kind> <id>` は**必要**を名指し、どの実装が満たすかは Resolver が決めます。** **`optional` は「その必要性なしで動かせる」ことを示し、満たされない `optional` はエラーになりません。**
+**2つの形がモデルで別の欄に保たれます**（**`RequiresCapabilities` と `Requires`**）。**`requires plugin <id> ^<major>` は実装を1つ名指し、`requires capability <kind> <id>` は**必要**を名指し、どの実装で満たすかは環境が選びます。** **`optional` は「その必要性なしで動かせる」ことを示し、満たされない `optional` はエラーになりません。**
 **私は `optional` の意味を対照実験で確かめました。** **`examples/first-plugin` を複製し、誰も提供しない能力を要求するプラグインを足して、`optional` の有無だけを変えて走らせました。**
 
 | 宣言 | `plugin-resolve` の結果 |
 | --- | --- |
 | `requires capability optional editor-intelligence editor.absent` | **`ok: true`（exit 0）。** |
-| `requires capability editor-intelligence editor.absent` | **`PLUGIN_RESOLVE_FAILED`（exit 1）。** `plugin tei.runtime.optional_needs requires capability editor-intelligence editor.absent: no plugin provides capability editor-intelligence editor.absent` |
+| `requires capability editor-intelligence editor.absent` | **`WORKSPACE_VALIDATION_FAILED`（exit 1）。** `PLUGIN_RESOLUTION_FAILED:` に続けて `environment development: plugin tei.runtime.optional_needs requires capability editor-intelligence editor.absent: no plugin provides capability editor-intelligence editor.absent` |
 
 **つまり `optional` は、満たされない要求を**成功のまま通す**のではなく、**その要求を拒否の対象から外します。** **`optional` を外すと同じ宣言が解決を止めます。**
 **`validate` も `optional` ありで `ok` でした。**
@@ -929,8 +963,9 @@ requires capability database-provider database.any
 
 - `kind` は `plugin.CapabilityKinds` に挙げられた種類（`database-provider`・`observation-provider` など）でなければなりません
 - `id` は提供側の `provides` が名指す能力のIDです
-- **Resolverがどの実装を選ぶか**は、次の順で決まります。環境が明示的に選んだプラグインがその能力を提供していれば、それに従います。そうでなければ、新しい版を選びます。同じ版が二つ以上あれば停止します。**黙って選びません**
-- 誰もその能力を提供しなければ、解決全体が停止します。必要を満たせないパッケージは動かないためです
+- **どの実装を使うかは環境が選びます。** 提供元は、環境が `plugin`・`bundle` で選んだプラグインと、そのID依存の中からだけ探します。一つなら、それを使います。二つ以上なら `PLUGIN_RESOLVE_DUPLICATE_CAPABILITY_PROVIDER` で停止します。Workspaceに宣言があるだけのプラグインは、自動では加えません
+- 一つもなければ、解決全体が停止します。環境に足せる提供元が宣言されていれば、メッセージに並びます。その一つを環境の `plugin` に書いてください
+- 調べるのは、解決に入ったすべてのプラグインの要求です。環境が直接選んだものだけでなく、その依存先の要求も同じ規則で確かめます
 
 解決の結果は、直接名指しされた依存と同じく **プラグインIDとして** Lockに記録されます。Lockの形式と既存の意味は変わりません。
 
@@ -942,7 +977,7 @@ requires capability database-provider database.any
 requires capability optional observation-provider observation.extra
 ```
 
-- **満たされない任意依存はエラーになりません。** パッケージはそれなしで動き、呼び手は得るものが少ないだけです。解決は続行します
+- **満たされない任意依存はエラーになりません。** パッケージはそれなしで動き、呼び手は得るものが少ないだけです。解決は続行します。ただし、提供元が二つ以上あるときは、任意でも停止します
 - 満たされた任意依存は、通常の解決済みプラグインとして解決に参加します  **この「参加」を、2つのプラグイン間の要求と提供で実測しました**（**2026-12-09、main**）。
   **`requires capability editor-intelligence editor.sqlglot` を宣言するプラグイン A と、
   `provides editor-intelligence editor.sqlglot { feature editor.sql_analysis }` を宣言する
@@ -963,49 +998,57 @@ requires capability optional observation-provider observation.extra
 validate は、kind が未知のとき `INVALID_PLUGIN_CAPABILITY_REQUIREMENT_KIND`、IDが正規IDでないとき `INVALID_PLUGIN_CAPABILITY_REQUIREMENT_ID` を返します。**任意の要求でも、IDの誤りは拒否されます。** Resolverの許容は環境についてのものであって、作者の綴りについてのものではありません。
 
 
-### 導入と有効化を計画する（2026-12-09）
+### プラグイン選択の読み取り専用プレビュー（`plugin-plan` v1）
 
-外部から来たパッケージを環境に**加える**計画（install）と、選択から外れているプラグインを選択に**戻す**計画（enable）は、`plugin-plan` の閉じた動作集合に加わっています。**計画は読み取り専用であり、自分を適用しません**——適用は別の資格ある操作です。
+`plugin-plan` は、現在の宣言されたプラグイン集合と環境選択に対する preview を返します。外側のCLI envelopeは`tei.cli.plugin-plan/v1`、内側の`result.schemaVersion`は`tei.plugin-management.plan/v1`です。形を変える場合に別々に更新します。閉じたactionは`disable`・`remove`・`delete-data`・`convert-data`・`update`・`enable`の6語です。`install`はありません。
 
-#### install——Workspace外のパッケージを加える
-
-```bash
-tei plugin-plan -workspace <作業領域> -environment <環境> \
-  -action install -package <SB-1パッケージ>
-```
-
-- **コマンドが読んだバイト列を検証し**、その計画を返します。検証を通らないパッケージからは計画を作りません
-- 対象は**パッケージ自身から決まります**。`-plugin` は既に宣言されたプラグインを名指す欄であり、installでは書きません
-- `additional[]` に、解決に新しく加わるプラグイン（パッケージ自身＋その依存と能力要求の答え）が出ます。`optionalFeaturesGained[]` に、環境が**得る**能力が出ます
-- パッケージと同じIDがWorkspaceに既に宣言されていれば拒否します。**計画は重複宣言のどちらかを選ばない**からです。**私は main で両方を実測しました**: **宣言していない Workspace（`reference/workspace`）では `additional: ["tei.memo.store"]`・`candidates: ["tei.memo.store"]`・`reasons: []`・`confirmationRequired: true`**、**既に宣言している Workspace（`examples/first-plugin`）では `additional: []`・`candidates: []`・`reasons: [{code: "plan-tampered", message: "plugin tei.memo.store is already declared at 1.0.0; install would repeat the declaration"}]`・`confirmationRequired: false` で、`ok` は true のままです**（**拒否は理由コードで表され、コマンドの失敗にはなりません。enable の `env-not-selected` と同じ形です**）。
-
-#### enable——選択から外れているプラグインを戻す
+**このコマンドは環境選択Source、Plugin Lock、Artifact、設定を変更せず、Plugin processも起動しません。** previewを適用するwriterや別のapplierはこの経路にありません。
 
 ```bash
 tei plugin-plan -workspace <作業領域> -environment <環境> \
-  -action enable -plugin <プラグインID>
+  -action enable -plugin <Workspaceに宣言済みのプラグインID>
 ```
 
-- 対象はカタログにいることが前提です。**既に選択されている場合、`reasons[]` に `env-not-selected` を載せ、`selectionChanged` は false になります**——変化しないことの報告であり、`ok` は true のままです
-- `optionalFeaturesGained[]` は、**失うもの（`optionalFeaturesLost[]`）とは別の欄**です。同じ欄に混ぜると、呼び手はどちら向きの変化かを読めなくなります
+- `enable`の対象Plugin IDは宣言済みである必要があります。既にEnvironmentの直接Plugin行またはBundle解決に選択済みなら、Version数や宣言順によらずno-opを返します。未選択で複数majorが宣言されている場合は`version-unsupported`で止め、明示的なEnvironment行などでmajorを一意にしてからPreviewします。同一major内のVersion選択はResolver既定の最高互換Versionに従います。
+- **すでに選択されている対象の`enable`は成功する理由なしのno-op**です。`candidates`・`additional`・`reasons`と再起動／再生成予測は空、`unchanged[]`には既選択targetが一件だけ入り、`confirmationRequired:false`です。`env-not-selected`では拒否しません。
+- 選択されていない対象は、既存Environment選択に加わった場合のResolver結果をPreviewし、`additional[]`や`optionalFeaturesGained[]`に増分を示します。optional feature gainとlossを混ぜません。
+- パッケージのバイト検証は`plugin-package-verify`、Workspace/Environmentを前提にした受入れ可否・依存解決は`plugin-package-adoption`の役割です。CLIを実行するためにPluginPlanへpackage、署名、trust、失効入力を追加してはいません。
 
-#### どちらの計画も
+Environment行の編集は人が`environment.tei`の既存Sourceに明示して行い、適切なCLI writerで共通Plugin Lockを再発行します。Previewもrecheckの`matches:true`も書込み・許可・Lock発行・Applyの承認ではありません。#7155 PR2はCapability Resolver統合や実Plugin起動・生成を扱いません。
 
-- **`confirmationRequired` は、変化がある計画で true です**。計画は自分を適用しない。適用は別の資格ある操作であり、実行時の起動も別です。**変化しない計画（既に選択されているプラグインへの enable）では false になります**——適用すべき変化が無いためです
-- `additional[]`・`unresolved[]`・`reasons[]` は、Resolverと同じ語彙で返ります。**同じ宣言が、どの入口から見ても同じ答えになる**規則は、計画でも保たれます
-  **私が install の応答で実測した値**（**2026-12-10、main**）：
-  ```json
-  "additional": ["tei.memo.store"],
-  "candidates": ["tei.memo.store"]
-  ```
-  **`additional[]` は、install で解決に新しく加わるプラグイン（パッケージ自身と、
-  その依存・能力要求の答え）を名指します。** **`candidates[]` は、計画が比較した
-  候補の集合です。** **いずれも `id` の並びであり、Resolver が返す語彙と同じです。**
+### PluginPlan v1 と plan-recheck v1
+
+plan v1へ移行したのでCLI envelope `tei.cli.plugin-plan/v1`と内側Plan `tei.plugin-management.plan/v1`をそれぞれ広告します。Recheckも独立した外側`tei.cli.plugin-plan-recheck/v1`・内側`tei.operations.plugin-plan-recheck/v1`へ上げ、比べたsnapshot語彙の変更を示します。新しいRecheckは、宣言・Source fingerprint/出所・current/target Lock fingerprint・permissionの6語だけを比較します。v0保存Planとv1 Planの移行・互換読み込みは行いません。Recheckへ渡す旧v0 outer envelopeは`INVALID_ARGUMENT`でunsupported schemaと明示して拒否します。移動は`ok:true`・`matches:false`として返り、拒否や許可ではありません。
+### 計画snapshotを現在事実とread-only再照合する（2026-12-13、v1で更新）
+
+`plugin-plan`のv1 previewは`snapshot`に、読み取った宣言・Source出所・必要時のLock fingerprintを持ちます。`plugin-plan-recheck`で同じactionと必要なfact inputsを再構築して比較できます。これは人のSource編集より前の読み取り専用照合で、Writerやapply pathではありません。
+
+```bash
+# 1. 計画を作り、保存する
+tei plugin-plan -workspace <作業領域> -environment development \
+  -action disable -plugin <プラグインID> > plan.json
+
+# 2. 適用の前に、記録した事実が今も同じかを照合する
+tei plugin-plan-recheck -workspace <作業領域> -plan plan.json
+```
+
+- **答えは `matches` と `moved[]` です。** `moved[]` の各行は `field`・`recorded`・`current` を持ち、どの事実が何から何へ動いたかを読めます
+- **比べる語は閉じた6項目**です（`declaration-fingerprint`・`source-fingerprint`・`source-fingerprint-provenance`・`plugin-lock-fingerprint`・`target-lock-fingerprint`・`permission`）。並びは決まっているので、同じ記録と同じ現在の事実から毎回同じ答えが出ます。存在しない設定ストア用の`settings-version`や、v1で除去したexternal package/trustの比較語はありません。previously emitted recheck v0 records are not migrated.
+- **移動は拒否ではありません。** 事実が動いても応答は `ok:true` のまま返り、`matches:false` と `moved[]` で「適用すると危うい理由」を示します
+- **計画自身の `digest` が一致しない記録は拒否されます**（`INVALID_PLAN_DIGEST`）。計画として作られたものではないものを照合すると、事実を比べる対象が別物になるためです
+- **`matches:true` は適用の許可ではありません。** `notEstablished[]` に `apply`・`permission-grant`・`runtime-authority`・`consumer-adoption` が並びます。**適用に使うapplierはこの経路にありません**
+
+**私はmainで実測しました**: 同じ事実は`matches:true`・`moved:[]`、manifest変更後は`matches:false`となり`source-fingerprint`のrecorded/currentが出ます。digest不一致は`INVALID_PLAN_DIGEST`です。
+- **事実の出所も記録されます。** `sourceFingerprint` は**一つの欄で2つの出所**（Workspace manifest の digest と、渡した Source Index の digest）を運びます。そこで計画は `sourceFingerprintProvenance`（`manifest`／`source-index`）を記録し、update は `targetLockFingerprint`（diff を支える二つ目の lock）も記録します
+- **照合は記録が名指す入力を要求します。** 記録が `source-index` なら `-source-index` を、`manifest` なら `-source-index` を**拒否**します（別の事実を比べることになるため）。記録が target lock を持つなら `-target-lock` を要求します。**どれも欠落は `INVALID_ARGUMENT` であり、移動ではありません**——代用は「動いていないものを動いた」と「動いたものを動いていない」の両方を生みます
+
+**私は main で実測しました**: manifest の記録に `-source-index` を渡すと `INVALID_ARGUMENT`（「do not pass -source-index, which would compare a different fact」）、index の記録に index を渡さないと `INVALID_ARGUMENT`（「recheck requires -source-index」）、記録の出所をそのまま渡すと `matches:true` で `checked[]` に `source-fingerprint-provenance`、二つの lock の記録に `-target-lock` を渡さないと `INVALID_ARGUMENT`、両方渡すと `matches:true` で `checked[]` に `target-lock-fingerprint` が並びます。
 ### 製品経路の現在地（2026-12-08）
 
 能力依存と任意依存は、**入口ごとに別の規則ではなく、Resolverの規則一つを全入口が共有する**形で製品経路に入っています。
 
-- **`plugin-resolve`**: 環境が選んだプラグインの能力要求だけを解決します（選ばれていないプラグインの要求は、この環境の依存ではありません）。`-diagnostic-candidates` を付けると、選択された各プラグインの任意依存が `optionalDependencies` に出ます。満たされているか、満たされた場合に何が得られるかを呼び手が読めます  **旗を付けると応答は `mode: unvalidated-candidates` になり、`ok` は false で
+- **`validate`**: 能力要求が満たされない環境を `PLUGIN_RESOLUTION_FAILED` で拒否します。`plugin-lock`・`plugin-resolve` など、先に検証を行う入口は、`WORKSPACE_VALIDATION_FAILED` の中でこの診断を返します
+- **`plugin-resolve`**: 解決に入ったプラグインの能力要求だけを確かめます（解決に入らないプラグインの要求は、この環境の依存ではありません）。`-diagnostic-candidates` を付けると、選択された各プラグインの任意依存が `optionalDependencies` に出ます。満たされているか、満たされた場合に何が得られるかを呼び手が読めます  **旗を付けると応答は `mode: unvalidated-candidates` になり、`ok` は false で
   `error.code` は `UNVALIDATED_CANDIDATES` を返します**（**diagnostic であり、
   検証も実行の承認もされていないことを、封筒自体が名指すためです**）。
   **私は `optional` の任意依存を宣言するプラグインを環境が選ぶ Workspace で実測しました**（**2026-12-10、main**）:
@@ -1035,10 +1078,10 @@ tei plugin-plan -workspace <作業領域> -environment <環境> \
   報告であり、true になる条件は現行実装ではありません**）。
   **validate は別途 `tei validate` で実行してください。**
 - **`plugin-lock`**: 作成も再発行も、Lockを作ったのと同じ解決で行われます。能力依存を含むLockは、解決が同じなら生き残ります。**生成pinの扱いは、経路によって2つに分かれます**（**私は main で両方を実測しました**）:**(A) CLI の `-out`（`<workspace>/.tei/plugin-lock.json` を書く唯一の入口）は、`formatVersion 4` の Lock なら生成pin（`generators`・`generationInputs`）と未知の最上位欄を保ったまま再発行します**（**実測: v4 に3つを注入して `-out` を再実行し、3つとも保持・`ok=true`**）。**`formatVersion 2`・`3` の Lock に生成pinが在る場合は `plugin lock format N cannot contain generation pins` で拒否され、既存ファイルは無変更で残ります**。**(B) ライブラリの再発行（`plugin.ReissueLock`・`ReissueLockScoped`）に `Sources` を渡さない場合、生成pinを持つ Lock は拒否されます**（**実測: `plugin lock has 1 generator and 0 generation input pins that cannot be verified without their Sources`。pin の無い Lock は同じ条件で成功**）。**ただしこの経路は CLI からは呼ばれません**——**`plugin-lock` に既存ロックを指定する `-plugin-lock` は引数の検査で拒否され**（**実測: `plugin-lock does not accept -plugin-lock`**）、**ADR-0050 も「再発行するライブラリ関数があっても、この入口からは呼ばれません」と述べています**。**さらに、`GenerationPinSource` を実装する型は本番コードにありません**（**テスト用の `internal/plugin/lock_reissue_test.go` の `pinSources` だけです**。**私は `GeneratorSource`・`GenerationInput` のメソッド定義を全数検索して確認しました**）。**つまり `Sources` を非 nil で渡す再発行は、テスト以外では一度も走りません。**
-- **`plugin-plan`**: 計画が見る環境の構成も、同じ解決から来ます。閉じた動作集合は7語で、`enable` と `install` が加わりました。install は `-package` で渡したパッケージを検証しその計画を返し、enable は既に選択されている場合、`reasons[]` に `env-not-selected` を載せて変化しないことを報告します
+- **`plugin-plan`**: 計画が見る環境構成も既存のResolverから来ます。v1のaction setは6語です。`enable`は既選択のdirect/Bundle targetなら理由なしで`unchanged[]`に対象を返し、selection previewを変更しません
 - **`plugin-package-adoption`**: 導入可否の判断も同じ解決で行われます。誰も満たせない要求は Resolverの診断を伴って拒否され、**満たされない任意要求は導入を妨げません**
-- **`plugin-dependency-closure`**: 能力要求も同じ幅優先 walk で辿ります。誰も満たせない要求は Resolver自身のコード付きで `missing` に現れ、任意要求は missing になりません
-- **`plugin-runtime-plan`**: **Lock を必須とするため再解決しません**（`BuildPlan` が `ResolveEnvironmentWithLock` を呼ぶ）。意味では同じ解決ですが、それは Lock に記録されたものです
+- **`plugin-dependency-closure`**: 能力要求も同じ幅優先 walk で辿ります。誰も満たせない要求は Resolver自身のコード付きで `missing` に現れ、任意要求は missing になりません。この入口は環境を受け取らないので、能力要求には、宣言された提供元のうち最も新しい版を仮に当てて辿ります。環境での解決結果ではありません
+- **`plugin-runtime-plan`**: **Lock を必須とするため再解決しません**（`BuildPlan` が `ResolveEnvironmentWithLock` を呼ぶ）。Lockが固定したプラグインだけを使い、同じ規則で確かめます。必須の能力の提供元が抜けたLockは拒否します
 - **`plugin-dependency-coupling`**: 解決された依存の結合の大きさを測る投影です。能力要求は `unresolvedRows[]` に現れ、`capability-requirement-declaration` と `alternative-provider-availability` が `notEstablished[]` に並びます
 - **`plugin-candidate-set`**: 能力要求の候補を返し、複数の実装が提供するときは `ambiguous: true` を名指します
 

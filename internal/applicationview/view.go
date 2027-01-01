@@ -28,6 +28,8 @@ type View struct {
 	Hooks               []HookRef               `json:"hooks,omitempty"`
 	Unused              []Item                  `json:"unused,omitempty"`
 	PrintTemplate       string                  `json:"printTemplate,omitempty"`
+	// Entryは、新規入力画面として描くときの案内である。宣言の投影には含めない。
+	Entry string `json:"-"`
 }
 
 // PackageRefは、このPatternを含むPackageへの参照である。
@@ -92,6 +94,8 @@ type Item struct {
 	Role      string           `json:"role,omitempty"`
 	Values    []string         `json:"values,omitempty"`
 	Lookup    *Lookup          `json:"lookup,omitempty"`
+	// Fillは、新規入力画面で項目に入れる値である。宣言の投影には含めない。
+	Fill *Fill `json:"-"`
 }
 
 // Lookupは、項目の値を参照Patternから得る束縛を解決した結果である。
@@ -100,6 +104,8 @@ type Lookup struct {
 	Kind            application.PatternKind `json:"kind"`
 	TargetAttribute core.CanonicalID        `json:"targetAttribute"`
 	TargetType      core.CanonicalID        `json:"targetType,omitempty"`
+	// Outputsは、選んだ一行から入力の提案として写す対応である。
+	Outputs []application.InteractionLookupOutput `json:"outputs,omitempty"`
 }
 
 // Navigationは、このPatternへ入る遷移元を解決した結果である。
@@ -120,7 +126,7 @@ func Build(world ir.World, applicationID, patternID core.CanonicalID) (View, err
 		}
 	}
 	if app == nil {
-		return View{}, fmt.Errorf("application %sが見つかりません", applicationID)
+		return View{}, applicationNotDeclared(world, applicationID)
 	}
 
 	patterns := map[core.CanonicalID]application.Pattern{}
@@ -162,7 +168,7 @@ func Build(world ir.World, applicationID, patternID core.CanonicalID) (View, err
 
 	pattern, ok := patterns[patternID]
 	if !ok {
-		return View{}, fmt.Errorf("application pattern %sが見つかりません", patternID)
+		return View{}, patternNotDeclared(app, patternID)
 	}
 	if pattern.Data == "" {
 		return View{}, fmt.Errorf("application pattern %sはdataを持ちません", patternID)
@@ -238,6 +244,7 @@ func Build(world ir.World, applicationID, patternID core.CanonicalID) (View, err
 				Kind:            target.Kind,
 				TargetAttribute: item.Lookup.TargetAttribute,
 				TargetType:      targetAttribute.TypeRef,
+				Outputs:         item.Lookup.Outputs,
 			}
 		}
 		view.Items = append(view.Items, resolved)
@@ -349,7 +356,7 @@ func inputKind(typeRef core.CanonicalID) string {
 	case "std.date":
 		return "date"
 	case "std.datetime":
-		return "datetime-local"
+		return "text"
 	case "std.time":
 		return "time"
 	case "std.boolean":

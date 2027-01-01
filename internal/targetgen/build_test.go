@@ -1,6 +1,7 @@
 package targetgen_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -9,8 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"tei/internal/codegen/publish"
-	"tei/internal/codegen/record"
 	"tei/internal/targetgen"
 )
 
@@ -41,6 +40,27 @@ func TestWorkspaceBecomesABuiltApplicationWithAClosure(t *testing.T) {
 	if built.Closure.Module.Path != modulePath {
 		t.Fatalf("closure module %q, want %q", built.Closure.Module.Path, modulePath)
 	}
+	// The artifact states what it does not depend on. A generated application
+	// that linked the generator module could not run on a Host without the
+	// TEI checkout, so the closure records the question and the answer
+	// instead of leaving a reader to assume it. "No dependency" and "not
+	// checked" are different claims, and Checked tells them apart.
+	independence := built.Closure.Independence
+	if !independence.Checked {
+		t.Fatal("the build did not state that it read the executable's build info")
+	}
+	if independence.GeneratorModule != targetgen.GeneratorModule {
+		t.Fatalf("generatorModule=%q, want %q", independence.GeneratorModule, targetgen.GeneratorModule)
+	}
+	if independence.DependsOnGeneratorModule {
+		t.Fatalf("the generated application links the generator module: %+v", independence)
+	}
+	for _, dependency := range independence.Dependencies {
+		if dependency == targetgen.GeneratorModule {
+			t.Fatalf("the generated application states a dependency on %q: %v",
+				targetgen.GeneratorModule, independence.Dependencies)
+		}
+	}
 	if len(built.Closure.Requirements) != 0 {
 		t.Fatalf("the generated application required modules: %+v", built.Closure.Requirements)
 	}
@@ -64,11 +84,13 @@ func TestWorkspaceBecomesABuiltApplicationWithAClosure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := append([]record.FileContent(nil), app.Files...)
-	files = append(files, record.FileContent{Path: "build-closure.json", Content: append(closureRaw, '\n')})
-	outcome, err := publish.Publish(outDir, publish.Generation{
-		Files: files, Input: app.Input, Writer: targetgen.Generation,
-	})
+	opts := targetgen.PublicationOptions{
+		Closure: &built.Closure,
+		Binary:  built.Binary,
+		GoMod:   built.GoMod,
+		GoSum:   built.GoSum,
+	}
+	outcome, err := app.PublishWithOptions(outDir, opts)
 	if err != nil {
 		t.Fatalf("publish: %v", err)
 	}
@@ -85,6 +107,69 @@ func TestWorkspaceBecomesABuiltApplicationWithAClosure(t *testing.T) {
 	}
 	if strings.TrimSpace(string(publishedRaw)) != string(closureRaw) {
 		t.Fatal("the published closure differs from the built one")
+	}
+
+	// The module is observed from the build directory, not reconstructed
+	// by the publisher or the test.
+	modulePathOnDisk := filepath.Join(built.Dir, "go.mod")
+	observed, err := os.ReadFile(modulePathOnDisk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publishedModule := filepath.Join(outDir, "go.mod")
+	read := func(path string) []byte {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	if !bytes.Equal(read(publishedModule), observed) {
+		t.Fatal("published module differs from build directory")
+	}
+	manifestPath := filepath.Join(outDir, "codegen-manifest.json")
+	for _, atomic := range []bool{false, true} {
+		opts.Atomic = atomic
+		// A module already owned by the manifest can be published again.
+		if _, err := app.PublishWithOptions(outDir, opts); err != nil {
+			t.Fatalf("republish (atomic=%v): %v", atomic, err)
+		}
+		before := read(manifestPath)
+		// Even explicit replacement must not publish a module that disagrees
+		// with the closure of the binary.
+		bad := opts
+		bad.Replace = true
+		bad.GoMod = append(bytes.Clone(observed), []byte("\n// changed after build\n")...)
+		if _, err := app.PublishWithOptions(outDir, bad); err == nil ||
+			!strings.Contains(err.Error(), "go.mod does not match the build closure") {
+			t.Fatalf("accepted mismatched module (atomic=%v): %v", atomic, err)
+		}
+		if !bytes.Equal(read(publishedModule), observed) ||
+			!bytes.Equal(read(manifestPath), before) {
+			t.Fatal("rejected publication changed the previous module or manifest")
+		}
+	}
+
+	// Ordinary source-only publication deliberately retains retired files.
+	// Once the module is no longer listed, a build must not take it back
+	// implicitly, even if the earlier generation wrote those same bytes.
+	if _, err := app.PublishWithOptions(outDir, targetgen.PublicationOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	before := read(manifestPath)
+	if !bytes.Equal(read(publishedModule), observed) {
+		t.Fatal("ordinary source-only publication removed the retired module")
+	}
+	opts.Atomic = false
+	opts.Replace = true
+	if _, err := app.PublishWithOptions(outDir, opts); err == nil ||
+		!strings.Contains(err.Error(), "unmanaged go.mod") {
+		t.Fatalf("retired module was silently taken back: %v", err)
+	}
+	if !bytes.Equal(read(publishedModule), observed) ||
+		!bytes.Equal(read(manifestPath), before) {
+		t.Fatal("refusal changed the previous publication")
 	}
 
 	// The executable answers from the Rules it was generated from.

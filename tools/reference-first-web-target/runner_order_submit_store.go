@@ -253,19 +253,30 @@ func (s *runnerOrderSubmitStore) ReadStatus(ctx context.Context, orderID int64) 
 }
 
 // mapSubmitOutcome is the only place Runner outcomes become the existing
-// sentinels. It is a thin wrapper over submit.Classify; the neutral layer keeps
-// Replayed apart from NotCommitted and only this Web wrapper collapses them.
+// sentinels. It is a thin wrapper over submit.Classify. The Web wrapper keeps
+// the replayed/denied/version-conflict distinction for display by wrapping
+// errOrderNotSubmittable, so callers that only need the refusal boundary still
+// satisfy errors.Is(err, errOrderNotSubmittable).
 // No driver text, DSN or Runner detail is carried through.
 func mapSubmitOutcome(result effectcommit.Result, err error) error {
-	switch submit.Classify(result, err).Disposition {
+	classified := submit.Classify(result, err)
+	switch classified.Disposition {
 	case submit.Committed:
 		return nil
 	case submit.NotCommitted:
-		return errOrderNotSubmittable
+		switch classified.Status {
+		case effectcommit.StatusConflict:
+			return errOrderVersionConflict
+		case effectcommit.StatusDenied:
+			return errOrderDenied
+		default:
+			return errOrderNotSubmittable
+		}
 	case submit.Replayed:
-		// This request did not perform the write; keep the pinned "second submit
-		// of an already-submitted order is refused" behaviour.
-		return errOrderNotSubmittable
+		// This request did not perform the write; the earlier operation is
+		// already confirmed. Keep the pinned "second submit of an
+		// already-submitted order is refused" behaviour.
+		return errOrderAlreadySubmitted
 	case submit.Uncertain:
 		return errOrderSubmitCommitUnconfirmed
 	default:

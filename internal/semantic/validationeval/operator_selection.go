@@ -950,6 +950,25 @@ func BuiltinImplementations() []NamedImplementation {
 			},
 		},
 		{
+			// tei.day.before is the strict upper bound. Equality refutes it.
+			// The rule must supply both days; this implementation deliberately
+			// supplies no absent-value mapping. An open strict bound is not a
+			// substitute for the greatest calendar day.
+			ID:    "tei.day.before",
+			Input: semantic.OperatorInputDate,
+			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
+				value, ok := values["value"]
+				if !ok || value.Kind() != semantic.OperatorInputDate {
+					return false, fmt.Errorf("before reads an input named \"value\" as a calendar day; the rule supplied no day")
+				}
+				cutoff, ok := values["cutoff"]
+				if !ok || cutoff.Kind() != semantic.OperatorInputDate {
+					return false, fmt.Errorf("before reads an input named \"cutoff\" as a calendar day; the rule supplied no day")
+				}
+				return value.Date.Compare(*cutoff.Date) < 0, nil
+			},
+		},
+		{
 			// tei.day.every-not-after decides "every row's day is not after the
 			// cut-off's day". It is the row form of tei.day.not-after: the same
 			// two days, asked of every row of a relation instead of one record.
@@ -1115,6 +1134,24 @@ func BuiltinImplementations() []NamedImplementation {
 					}
 				}
 				return TriFold(TriNo, TriOr, answers), nil
+			},
+		},
+		{
+			// tei.text.blank decides "the text holds nothing but blanks": the
+			// empty text, or U+0020 only, which is what a fixed-length column
+			// pads with. Tab, newline and the full-width space are characters
+			// somebody wrote, so they are not blanks here. It is not presence:
+			// a record that holds no value is read as `empty` only when the
+			// declaration states `absent as empty` (decision section 8.7).
+			ID:          "tei.text.blank",
+			Input:       semantic.OperatorInputText,
+			AbsentValue: absentEmptyText,
+			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
+				value := values["value"]
+				if value.Kind() != semantic.OperatorInputText {
+					return false, fmt.Errorf("blank requires a text input named value")
+				}
+				return strings.Trim(*value.Text, " ") == "", nil
 			},
 		},
 		{

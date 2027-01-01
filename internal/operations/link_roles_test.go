@@ -31,6 +31,7 @@ func TestLinkRolesAreCovered(t *testing.T) {
 		{LinkRoleValidationRelation, "validation-relation"},
 		{LinkRoleValidationCompared, "validation-compared"},
 		{LinkRoleValidationGroupBy, "validation-group-by"},
+		{LinkRoleValidationInputAttribute, "validation-input-attribute"},
 		// The capability side: declared input/output/outcome payloads.
 		{LinkRoleCapabilityInput, "capability-input"},
 		{LinkRoleCapabilityOutput, "capability-output"},

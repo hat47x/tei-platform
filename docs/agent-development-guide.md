@@ -38,7 +38,7 @@ bash tools/repository-health-check.sh --fast      # go test を除いて実行
 bash tools/repository-health-check.sh --docs-only # plan/文書の検査だけを実行
 ```
 
-**どの変更にどのCIが走るか（[#7070](https://github.com/tei-platform/issues/7070)）：** `plan/` と `docs/` だけを変えたPRは、`go test -count=1 -timeout 60m ./...` を走らせる最重の`tei-repository-health-ci.yml`が**起動しません**（`paths-ignore`で除外）。その代わり`tei-docs-plan-ci.yml`が、その変更が壊しうる検査——公開境界のマーカー、計画・文書の規則（`tools/repository-plan-check`）、ADR索引、claim再資格fixture——を`--docs-only`で走らせます。**`**/*.md` では絞っていません**：`testdata/` の設計文書（`*.tei.md`）はworkspaceの宣言としてGoの試験が読むため、そこを変えたときは全体健全性が走ります。`--docs-only`と`--fast`／`--fix`の併用は拒否されます。
+**どの変更にどのCIが走るか（[#7070](https://github.com/hat47x/tei-platform/issues/7070)）：** `plan/` と `docs/` だけを変えたPRは、`go test -count=1 -timeout 60m ./...` を走らせる最重の`tei-repository-health-ci.yml`が**起動しません**（`paths-ignore`で除外）。その代わり`tei-docs-plan-ci.yml`が、その変更が壊しうる検査——公開境界のマーカー、計画・文書の規則（`tools/repository-plan-check`）、ADR索引、claim再資格fixture——を`--docs-only`で走らせます。**`**/*.md` では絞っていません**：`testdata/` の設計文書（`*.tei.md`）はworkspaceの宣言としてGoの試験が読むため、そこを変えたときは全体健全性が走ります。`--docs-only`と`--fast`／`--fix`の併用は拒否されます。
 
 各段が確かめることは次です。**段の意味を知らずに落ちた段だけを見ると、原因を誤って読みます。**
 
@@ -92,6 +92,7 @@ $ go test ./...    → ok  (exit 0)
 | `core/`, `plugins/` | 中核とプラグインの管理領域。目標配置と現状を混同しない（ADR-0033） |
 | `reference/` | 参照実装・Workbench・参照Workspace。固定したGate版と現行版は別 |
 | `examples/`, `testdata/` | 利用例と試験入力／独立Expected。モックを製品成果に昇格しない |
+| `conformance/` | 生成器の提供者が共通に使う適合試験のケース（`<部品>/cases/<番号-名前>/`）。PASS は期待一致であって受理・適合ではない |
 | `tools/` | 再現可能な検証・移行・参照ツール。固有の操作手順は各READMEへ |
 | `skills/` | タスク別のAI Skill。リポジトリ規約を上書きするものではない |
 | `research/`, `spikes/` | 独立実験と探索用実装。正式な製品機能とは分ける |
@@ -102,6 +103,23 @@ $ go test ./...    → ok  (exit 0)
 
 下位`AGENTS.md`は現時点では増やさない。特殊な言語・サブプロジェクト固有の規約が継続して必要なら、適用範囲、親との優先関係、読み込みコスト、対応Harnessを検証して追加する。Codex等では近い階層の規約が優先されるが、**すべてのHarnessで同一の読込・上書き規則が働くと仮定しない**。
 
+### 製品領域とサブプロジェクトの配置
+
+製品の構造は、研究・参照実装・検証資産を含む開発リポジトリ全体の構造とは区別する。[ADR-0033](../plan/adr/0033-core-and-plugin-subprojects.md) と [ADR-0043](../plan/adr/0043-target-native-artifacts-without-tei-host.md) を維持し、セルフビルドの進展に合わせて、正式版の構成に対応する一つの製品領域をリポジトリ内に段階的に整える。上表は現行の置き場所であり、この製品領域への移管完了を示すものではない。
+
+- 原則として単一Gitリポジトリ内のサブプロジェクトで管理する。責務の分離をGitリポジトリやGoモジュールの分割と混同しない。サイズ、独立配布等の実質的な理由がある場合のみ分割を検討する。
+- 製品領域の直下にはコア、DSL、製品の起動入口（CLI・Studio）、プラグイン等を責務に応じて配置する。TEI DSLは製品領域内の`dsl`サブプロジェクトを基本とし、独立製品・別リポジトリ・別CLIを前提にしない。起動入口はProvider実装を直接importせず、[#951](https://github.com/hat47x/tei-platform/issues/951)のProvider選択を登録点とする。言語処理と業務意味・意味受理・実行権限を分離し、既存のLanguage Plugin・Loweringを再利用する。Go単一バイナリ方針を維持する。
+- 各サブプロジェクトに必要な定義（TEIのモデルや付随資源を含む）、手書き実装、生成規則、資源、局所試験、独立Expected、ビルド入口、README、ライセンスと第三者表記、配布設定、利用者・開発者向け文書を責務に沿って置く。共有契約・共有試験は既存の担当に残す。生成物は生成元と区別し、生成可能な成果物を理由なく手書きの第二正本にしない。
+- 製品領域内の構成は、最終的にその内容だけを別の空ディレクトリへコピーして利用できることを目標とする。製品領域外を指す相対参照・replace、領域外のgo.work、未宣言のキャッシュや外部ツールに暗黙依存しない。領域内のモジュール間で宣言した相対replace、宣言済みの外部依存や標準ツールチェーンは利用できる。自己完結の確認は、モジュールにもGitにも属さない空ディレクトリへのコピー、`GOWORK=off`、宣言済み依存だけでビルド・試験・配布・セルフビルドを再現する既存試験またはCIで行い、製品領域ができるまでは未計測とする。
+- 既存実装は契約、依存、回帰試験、作業担当の整合が取れた範囲から順次移す。移管時には正本を切り替え、恒常的な二重実装・二重管理を作らない。移管途中の依存は明示し解消する。全ソースの一括移動や新しい検査基盤の先行追加は要求しない。既存の依存検査・モジュール検査・セルフビルドの経路を利用する。
+- 製品の構成と外側の研究・探索・過去の証拠を区別する。製品として必要な検証資産は製品領域内に保持し、履歴や実験資料の一括取り込みを要求しない。
+
+製品領域の名称、最終的なパス、個別サブプロジェクト境界はセルフビルド設計で具体化する。現行ルートの`product/`は製品文書の置き場であり、ここでいう製品領域ではない。ここに例示した配置を理由に、未作成のディレクトリやモジュールを実在するものとして扱わない。実施計画は既存の [ソース管理改善 #6105](https://github.com/hat47x/tei-platform/issues/6105)、[サブプロジェクト #1251](https://github.com/hat47x/tei-platform/issues/1251)、[セルフビルド #2831](https://github.com/hat47x/tei-platform/issues/2831) と調整し、優先順位は [NOW](../plan/NOW.md) に従う。
+
+### 研究・参考・履歴資産の整理
+
+研究・参考・履歴資産の分類、移動順序、削除条件は[#6105の2026-12-12判断](https://github.com/hat47x/tei-platform/issues/6105#issuecomment-7645392169)に従う。
+
 ## 3. 実装と設計の原則
 
 - TEIはドメイン知識を実装技術から分離し、**Go単一バイナリと外部Host向け生成物**を基本とする。意味を扱う中核をUI、CLI、特定Providerや特定Harnessへ依存させない。新Host・Parser・Registry・独立意味正本を必要性なく増やさない。
@@ -109,6 +127,7 @@ $ go test ./...    → ok  (exit 0)
 - Source、候補、Ownerが受理したMeaning、World/Model/Artifactの版、Build Evidence、実Providerの呼出し・Effect・Receipt、Consumerの観測と現在Grant/Disclosureを別資格で管理する。byte一致・テスト成功・UI表示から上位の資格を推測しない。
 - 新しい診断コード、契約値、Result分類には**その値を実際に発生させる独立Expected/負例**を付ける。合成・Mock・参照MemoryStoreと、実CLI/DB/Windows WebView2での製品動作を区別する。
 - 出荷するOperator実装を一つ足すときは、宣言・`BuiltinImplementations()` への登録・例の表・試験・CI の4か所（`paths:`・整形・実行・`required=`）・状態の言葉の更新を一続きで行います。手順は[Operator実装の追加手順](adding-an-operator.md)にあります。
+- **マーカーで囲んだ `-run` は、カタログ（[repository-ci-selection](../tools/repository-ci-selection/README.md)）から生成します**。領域内の `go test` とマーカーは `-generate` が書き換えるので、手で編集すると `TestCommittedWorkflowsMatchTheGeneratedSelections` が落ちます。タイムアウト・パッケージは手書き、**`required=` もカタログ（`requiredByWorkflow`）から生成**されます。
 - 実PostgreSQLの試験をローカルで実行するときは、**使い捨てDBだけ**を使い、CIと同じDB名・環境変数・試験名を設定します。DSNが空の試験はSKIPされ、SKIPは成功と同じ終了コードになります。手順は[実PostgreSQLスイートのローカル実行](postgres-local-suites.md)にあります。
 - 現行`reference/workspace`とGate B/Cの固定版（R=`e5231839a5dcc62cce1181a2731fcb7c70d16736`、T=`0ba87a4e0a96f70a198b03ff7652fb00e3826abe`）を混同しない。固定版は履歴から参照。現行Workspaceを変更する場合はIssue・理由を記録し、必要な`reference-shared-acceptance`経路を使う。受理対象の`.tei`は直接手編集せず、`.tei/decisions/*.json`のDecisionを確認する。
 - 変更の目的、反証可能なExpected、撤回条件を明確にする。PoCでは狭い実験を進めてよいが、未確認の意味や外部効果を「成功」としない。
@@ -126,6 +145,8 @@ $ go test ./...    → ok  (exit 0)
 | 意味の構造そのもの | テストファイル内で`ir.World` を組み立て、World の定義と期待を同じファイルに置く | `internal/validation/operator_absent_mapping_type_test.go`（世界定義と期待結果が同一ファイルにあり、実装を参照しない） |
 
 **モックとは違います。** モックは実装が内部で呼ぶ差し替え可能な対象で、実装と同じ知識で答えます。独立Expectedは実装が返す前に確定した外部資料（Seedの行・生byte・設計文書の例の表）であり、実装の誤りを検出できます。モックは実装の「周囲」を制御する手段、独立Expectedは実装の「答え」を定義する手段です。両方は必要に応じて併用しますが、**モックの応答を期待として使わない**でください。
+
+**READMEの約束を、読める例のまま実行で確かめるときは、[README駆動BDD](readme-driven-bdd.md)の節形式を使います。** READMEの制約表と`tei-readme-bdd`ブロックに独立Expectedを置き、`tools/readme-bdd -discover` が節を持つREADMEを自動で探し、例をシェルなしで実行して照合します。ツールはREADMEを書き換えず、期待を実測から更新するフラグを持ちません。失敗したときは制約ID・例・期待・実測の差分がJSONで返るので、生成AIは修正先を選んで同じコマンドを再実行できます。
 
 合成・Mock・参照MemoryStoreで確かめたことと、実CLI／実DB／実Windows WebView2での製品動作は、[状態の語](../plan/NOW.md)（「動く」「試験だけ」「未実装」）で区別して書きます。
 
@@ -229,7 +250,7 @@ $ go test ./...    → ok  (exit 0)
 
 ## 5. 変更・検証・統合の規約
 
-0. 変更は[いま進めること](../plan/NOW.md)の「変更の決まり」に従う。実装、仕様発掘・計画化、実装からの仕様改善、三要素分析のいずれでも、利用者の仕事と具体的な要求・設計・受入条件のつながりを明らかにする。検証の記録や調査の経過だけをリポジトリへ足さず、PRの本文に書く。
+0. 変更は[いま進めること](../plan/NOW.md)の「変更の決まり」に従う。実装、仕様発掘・計画化、実装からの仕様改善、三要素分析のいずれでも、利用者の仕事と具体的な要求・設計・受入条件のつながりを明らかにする。**実装担当は、変更の対象に接する設計と図表を先に読み、根拠が分からない点は上位の要求・ADR・製品価値へ遡って確かめる。見つけた不足は同じ変更の中で既存の正本へ返し、正本を変える必要がなければその理由をPRに書く**。検証の記録や調査の経過だけをリポジトリへ足さず、PRの本文に書く。
 1. `main`へ直接書かず作業branch/PRを使う。共有branchのrebase/reset/force更新やメインworktreeの`.git/config`／`core.worktree`変更を行わない。既存branchを再利用できるなら無関係に増やさない。
 2. 必要な変更だけ実装し、既存テストと**実装から独立したExpected**を用意する。失敗、スキップ、未実行、環境阻害を別々に記録する。未実装や未観測を成功としない。
 3. 対象Goパッケージは`gofmt`/`go vet`/`go test -count=1`、Workbenchは`reference/tei-studio-workbench`で`npm ci`→`npm test`→`npm run typecheck`→`npm run build`を基準にする。CSS/JSのLint・実Browser試験は導入済みの実コマンドを確認して実行し、**未導入コマンドを既存CIとして記載しない**。

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,8 @@ import (
 	"os"
 	"sort"
 	"strings"
+
+	"tei/tools/internal/rmtevidence"
 )
 
 type SourceFormat string
@@ -120,21 +123,37 @@ func main() {
 	formatFlag := flag.String("format", "", "source format: xead or xeaf")
 	inputFlag := flag.String("input", "", "path to the source XML")
 	contractFlag := flag.String("contract", "", "optional transcription contract JSON")
-	localCandidatesFlag := flag.Bool("local-candidates", false, "include source-locator candidate classification; local/private output only")
+	localCandidatesFlag := flag.Bool("local-candidates", false, "include source-locator candidate classification; local/private output only (requires -contract)")
 	candidateNodeFlag := flag.Int("candidate-evidence-node", 0, "emit one redacted typed RMT Evidence for a local node ordinal (requires -contract)")
+	verifyEvidenceFlag := flag.String("verify-candidate-evidence", "", "check saved output of -candidate-evidence-node against this source and contract (requires -contract)")
 	flag.Parse()
 	if *formatFlag == "" || *inputFlag == "" {
-		fmt.Fprintln(os.Stderr, "usage: reference-xead-source-adapter -format xead|xeaf -input <file> [-contract transcription-contract.json] [-local-candidates | -candidate-evidence-node N]")
+		fmt.Fprintln(os.Stderr, "usage: reference-xead-source-adapter -format xead|xeaf -input <file> [-contract transcription-contract.json [-local-candidates | -candidate-evidence-node N | -verify-candidate-evidence evidence.json]]")
 		os.Exit(2)
 	}
-	candidateEvidenceRequested := false
+	candidateEvidenceRequested, verifyEvidenceRequested := false, false
 	flag.Visit(func(option *flag.Flag) {
-		if option.Name == "candidate-evidence-node" {
+		switch option.Name {
+		case "candidate-evidence-node":
 			candidateEvidenceRequested = true
+		case "verify-candidate-evidence":
+			verifyEvidenceRequested = true
 		}
 	})
+	if verifyEvidenceRequested && (candidateEvidenceRequested || *localCandidatesFlag) {
+		fmt.Fprintln(os.Stderr, "-verify-candidate-evidence cannot be combined with -candidate-evidence-node or -local-candidates")
+		os.Exit(2)
+	}
+	if verifyEvidenceRequested && (*verifyEvidenceFlag == "" || *contractFlag == "") {
+		fmt.Fprintln(os.Stderr, "-verify-candidate-evidence requires an evidence file and -contract")
+		os.Exit(2)
+	}
 	if candidateEvidenceRequested && (*candidateNodeFlag <= 0 || *contractFlag == "" || *localCandidatesFlag) {
 		fmt.Fprintln(os.Stderr, "-candidate-evidence-node must be positive, requires -contract and cannot be combined with -local-candidates")
+		os.Exit(2)
+	}
+	if *localCandidatesFlag && *contractFlag == "" {
+		fmt.Fprintln(os.Stderr, "-local-candidates requires -contract")
 		os.Exit(2)
 	}
 	content, err := os.ReadFile(*inputFlag)
@@ -164,6 +183,38 @@ func main() {
 		os.Exit(2)
 	}
 
+	if verifyEvidenceRequested {
+		saved, err := os.ReadFile(*verifyEvidenceFlag)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		evidence, err := rmtevidence.Decode(saved)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		// Decode accepts a repeated member and keeps the last one. Then a match
+		// would not be about the text a person reads in the file.
+		var text bytes.Buffer
+		if err := json.Compact(&text, saved); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		if want, err := json.Marshal(evidence); err != nil || !bytes.Equal(text.Bytes(), want) {
+			fmt.Fprintln(os.Stderr, "the evidence file is not the saved output of -candidate-evidence-node: only white space may differ")
+			os.Exit(2)
+		}
+		if err := VerifyTranscriptionCandidateEvidence(format, doc, contractBytes, evidence); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		if err := encoder.Encode(evidence); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		return
+	}
 	if candidateEvidenceRequested {
 		evidence, err := BuildTranscriptionCandidateEvidence(format, doc, contractBytes, *candidateNodeFlag)
 		if err != nil {

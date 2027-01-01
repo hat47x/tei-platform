@@ -26,6 +26,7 @@
 - [16. 2026年12月2日：三値の答えを一つの代数として扱う](#16-2026年12月2日三値の答えを一つの代数として扱う)
 - [17. 2026年12月2日：部分読みの宣言を二つの量化の双対にする](#17-2026年12月2日部分読みの宣言を二つの量化の双対にする)
 - [18. 2026年12月5日：量化の束を型ごとに完成させる](#18-2026年12月5日量化の束を型ごとに完成させる)
+- [19. 2026年12月12日の判断：規則と例をフォームと表で編集する範囲](#19-2026年12月12日の判断規則と例をフォームと表で編集する範囲)
 
 ## 1. 結論
 
@@ -554,6 +555,8 @@ type OperatorValue struct {
 | `number` | `zero` | 十進の0（従来の `Absent`） | 数値の出荷実装 |
 | `any` | なし（対象外） | — | — |
 
+**追記（2026年12月22日）：空白だけの文字。** `tei.text.blank` も `empty` を読む。空文字と U+0020 だけの文字で成り立ち、タブ・改行・全角空白は値とみなす。固定長の文字列が「値がない」を空白で表す接続先のために、**使う規則だけが**この読み方を宣言する。`presence` の意味（値がないのは `ValueNull` だけ）は変えない。NULL を空白と同じに読むのは、宣言が `absent as empty` を述べたときだけである。
+
 **評価器が欄を問う場所は三つ**（一件の主語・一件の名前付き入力・行集合の列）。**どれも「値がない（`ValueNull`）」と分かった入力だけに問い、「読んでいない（`ValueNotFetched`）」には問わない。** 行集合では値がない行だけを置き換え、読んでいない行はその状態を保つ。
 
 **宣言の受理を外した型と、外していない型。** `date`・`text`・`truth` の宣言は受理し、`any` の宣言は §8.7 の決定どおり拒否する（`any` は型を宣言しないので、名前が指す型を決める材料が無い）。
@@ -578,6 +581,13 @@ type OperatorValue struct {
 実装だけが決めている」と決めたのと同じ理由）。**作者に二つの名前を書かせない**のは
 正しいが、**実装が一つの名前で二つの値を持つことを許さない**と、上側の規則は
 期限なしを反例として読む。
+
+**厳密比較（2026年12月12日、#7157・#8412）**：`tei.day.before` は暦日 `value` と `cutoff` を受け、
+`value < cutoff` を判定する。既存の `ValidationOperator` を使い、規則の種別は増やさない。
+等しい日は不成立である。厳密比較には、上記の `open` の最大日への読み替えを流用しない。
+最大日そのものを評価した場合に不成立になり、「期限を課さない」という意味を失うためである。
+この比較本体には欠損の読み替えを持たせない。欠損時の条件付き適用、表記 `is before` の
+正規形への変換、規程の取消条件への接続は後続の受入とする。既存の `not-after` の意味は変えない。
 
 **この判断を確かめたもの**：`tei.day.not-after`・`tei.day.every-not-after` は
 `cmd/tei/day_not_after_real_db_test.go` の `TestTheDayNotAfterImplementationsDecideRealPostgresRows`
@@ -875,14 +885,16 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 | --- | --- | --- | --- |
 | triNo（見えた反例） | 問わない | 宣言あり | `not-satisfied` |
 | triNo（見えた反例） | partial | 宣言なし | `undecided`（`relation-partially-read`） |
+| triNo（見えた反例） | unestablished | 宣言なし | `undecided`（`relation-partially-read`）。範囲が確立していないことは、応答の `coverage` が `unestablished` として区別する |
 | triNo（見えた反例） | complete | 問わない | `not-satisfied`（全行を見たので宣言は無関係） |
 | triYes | complete | 問わない | `satisfied` |
 | triYes | partial | 問わない | `undecided`（`relation-partially-read`） |
+| triYes | unestablished | 問わない | `undecided`（`relation-partially-read`）。区別は応答の `coverage` が運ぶ |
 | triMaybe（行内の未読・null） | 問わない | 問わない | 行内の理由（`value-null`/`value-not-fetched`）を coverage より先に報告 |
 
-**根拠**：§6 の表（資格がなく、見えた行に反例があり、operator が一部の行で反証できると宣言していれば不成立、それ以外は判定できない）をそのまま実装にしたもの。`relation-unique`/`no-overlap` が既にこの厳密なロジックを持ち（`decideNoOverlap` の `overlapSeen→not-satisfied` と partial 順序）、`tri` はその中核である。次の答えを一つに絞る——partial・反例なしの答えは既存の `UndecidedRelationPartiallyRead` だけにし、新しい判定結果の種類は設けない（§8）。
+**根拠**：§6 の表（資格がなく、見えた行に反例があり、operator が一部の行で反証できると宣言していれば不成立、それ以外は判定できない）をそのまま実装にしたもの。`relation-unique`/`no-overlap` が既にこの厳密なロジックを持ち（`decideNoOverlap` の `overlapSeen→not-satisfied` と partial 順序）、`tri` はその中核である。次の答えを一つに絞る——partial・反例なしの答えは既存の `UndecidedRelationPartiallyRead` だけにし、unestablished・反例なしの答えも既存の `UndecidedRelationPartiallyRead` にする（判定結果の種類も理由語彙も増やさない。「一部取得」と「範囲未確立」は同じ未判定であり、区別は `Coverage` の三値（`complete`・`partial`・`unestablished`）が運ぶ。これは #6346 のオーナー判断（2026-12-12）に対応する）。
 
-**要件／条件**：既存の `Decide` 一経路・`Operators` 選択・`read_attempt.go` の B-10 判定は変えない（追加のみ）。coverage は `QualifyHeaderDetailCoverage` と物理表照合が決める現行のまま。`triMaybe` を coverage より先に返す順序は `decideNoOverlap` の `anyUnsure||dateMaybe` の順を踏襲する。
+**要件／条件**：既存の `Decide` 一経路・`Operators` 選択・`read_attempt.go` の B-10 判定は変えない（追加のみ）。coverage は `QualifyHeaderDetailCoverage` と物理表照合が決める。同 qualification は complete・partial・unestablished を返し、SQL realization や persistence mapping が無い・曖昧な場合は unestablished（範囲を確かめられない）、行を一部読んだ／`covers some` は partial、とする。物理表照合で全件を見られないと分かった場合は partial（行は読んだが範囲を確立できない）である。`triMaybe` を coverage より先に返す順序は `decideNoOverlap` の `anyUnsure||dateMaybe` の順を踏襲する。
 
 ### 15.3 純粋関数の引数の形
 
@@ -961,9 +973,9 @@ SQL realization や persistence mapping の不在・重複など、表で扱っ�
 
 **SQL realization の「不在」と「重複」も coverage には到達しないが、止まる段が違う（実測）。** `cmd/tei/realization_unreachable_real_db_test.go` が確かめる。
 
-### 15.5.1 partial の理由17の分類（実測で確定）
+### 15.5.1 partial・unestablished の理由17の分類（実測で確定）
 
-`driver.Resolver.QualifyHeaderDetailCoverage` が返す `partial(...)` は17ある。それぞれを実DBの行で実測し、**到達するか、到達しないならどこで止まるか**を分類した。**推測は残っていない**——各行は少なくとも1つの試験が実測で示している。
+`driver.Resolver.QualifyHeaderDetailCoverage` が返す理由は17あり、`partial(...)` が11、`unestablished(...)` が6である（#6346 のオーナー判断で、SQL realization・persistence mapping の不在と曖昧さは partial ではなく unestablished に割り当てた）。それぞれを実DBの行で実測し、**到達するか、到達しないならどこで止まるか**を分類した。**推測は残っていない**——各行は少なくとも1つの試験が実測で示している。
 
 | # | 理由（実装の文言） | 到達 | 止まる段・実測した形 | 試験 |
 | --- | --- | --- | --- | --- |
@@ -1834,3 +1846,86 @@ rule sales.order_line.both:
 両方で使うのは**意味の混同**である。**代数は共有しても、合成する対象が違えば
 別の意味になる**——これは `some-same-as` と `every-different-from` が同じ等値を
 使うが別の問いであるのと同じである。
+
+## 19. 2026年12月12日の判断：規則と例をフォームと表で編集する範囲
+
+所有者の判断（[#5847](https://github.com/hat47x/tei-platform/issues/5847)、P-R1〜P-R5）を、現行の実装と照らして記す。**編集フォームはまだ無い。** ここに書くのは、フォームを作るときに守る条件であり、新しい構文、画面、保存の経路は足さない。確かめた動作は、公開main `f8bcde6157` の`tei validate`で測ったものである（2026年12月30日）。§19.2の「未取得」だけは、この節と同じ変更で直した後の動作を書く。
+
+| 判断 | 決めたこと | 今の実装で確かめたこと |
+| --- | --- | --- |
+| P-R1 規則の表示文 | 定義には持たない。表示する側が、規則の種別かOperatorと、項目の表示名から組み立てる。表示文を書き戻して意味にしない | 規則の宣言に表示文を書く欄は無い |
+| P-R2 単位・通貨 | 宣言を今は足さない。**足すまで、フォームは項目やOperatorの候補を単位・通貨で絞り込まない** | §19.1 |
+| P-R3 例の表の語 | [#5823](https://github.com/hat47x/tei-platform/issues/5823)の「宣言なし・明示の空・未取得」を使う。表のファイルに書く字句（§8.3）は変えない | §19.2 |
+| P-R4 規則の宣言と利用登録 | 規則の宣言と、Applicationの`uses validation`の登録を、一つの変更計画（一つのPR）として扱う | §19.3 |
+| P-R5 選べるOperator | 一覧の正本はOperatorの目録とする。新しいOperatorはプラグインで足す | §19.4 |
+
+### 19.1 単位・通貨で絞り込まない
+
+候補を絞ってよい条件は二つだけである。**入力の型**（§3）と、**同じDataの項目であること**（§4。行ごとに読む入力では、関係の相手のData）。`std.money`の項目と`std.decimal`の項目は、どちらも`number`の入力に選べる。`std.date`の項目は選べない（規則の主語なら`SEMANTIC_VALIDATION_OPERATOR_REQUIRES_NUMERIC_ATTRIBUTE`）。`std.money`を選べることと`std.date`を選べないことは、`cmd/tei/validate_at_most_rule_test.go`が固定する。
+
+`tei validate`が型を絞るのは、`number`と`date`の入力である。`truth`と`text`の入力では暦日の項目しか拒否しないので、金額の項目を`truth`の入力に選んでも検査は通り、例や値を読む段で止まる。フォームは、この型の違いを候補に示す。
+
+**そのため、円の金額とドルの金額、金額と重さを比べる規則も、検査を通る。** フォームは「単位は確かめていない」と示し、単位が合っているように見せない。項目名や型の名前から単位を推測して候補を隠すことや、警告を出すこともしない。推測が外れると、正しい規則を選べなくなるためである。
+
+### 19.2 例の表の語
+
+規則の例の表（`example of <Data>`）を、フォームでは次の語で見せ、保存するときは§8.3の字句にする。
+
+| 見せる語 | 表に書くもの | 読まれ方 |
+| --- | --- | --- |
+| 宣言なし | 項目の列を置かない | 読んでいない値として扱う。その値が無いと決まらない規則は`undecided` |
+| 未取得 | `not-fetched` | 同上 |
+| 明示の空（文字の項目） | `""` | 長さ0の文字という値。規則はこの値を判定する |
+| 値なし（NULL） | 空のセル | 記録に値がない。「明示の空」とは別に見せる |
+
+- **`0`は値である。** 上のどの語にも置き換えない。
+- **読んでいない値があっても、答えが決まる規則がある。** 例えば必須の規則は、対象に値があれば条件を読んでいなくても成立する（§5）。一意の規則は、読めた行に重複があれば不成立になる。フォームが`undecided`を期待の欄へ自動で入れない。
+- **「宣言なし」と「未取得」は答えが同じでも、書いてあることが違う。** 列が無い表を開いて保存しても、`not-fetched`の列を足さない。
+- 数値の項目に`""`は書けない（`PARSE_ERROR`）。フォームは、数値の項目に「明示の空」を選ばせない。
+- 「宣言なし」は、ここでは**この例の表がその項目について何も述べていない**ことを指す。項目の初期値の宣言（`not-declared`）とは別の軸である（[属性操作契約](ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)）。
+- Operatorの例の表（`cases of <Operator>`）では「宣言なし」を選ばせない。入力の列が欠けた表は拒否される（§8.1）。
+
+**関係の全行を読む規則だけ、`not-fetched`の読み方が違っていたので直した。** 一意の規則（`is unique per`）と期間の重なりの規則は、この語を値として読んでいた。`f8bcde6157`では、未取得の行が二つあると「重複」と答え、一つなら「重複なし」と答える。数と日付の列では、例を確かめられずに止まる。この変更からは、ほかの規則と同じく、読んでいない値として扱う（`internal/operations/rule_example_not_fetched_test.go`）。
+
+一意の規則は、次の順に決める。上の行が当たれば、下は見ない。この順は、製品（`decideRelationUnique`）と`tei dsl`で同じである。値が同じかの比べ方までは、同じではない。
+
+1. 読めた値に重複があれば、不成立。
+2. 未取得の値があり、行が二つ以上あれば、`undecided`。
+3. 行の全部を読めたと確かめていなければ、`undecided`。
+4. 値なし（NULL）の行が二つ以上あれば、`undecided`。値なしどうしを同じ組とするかは、規則に書かれていない。
+5. それ以外は成立。全部読んで0件のときも成立する。
+
+製品は、読み手が渡すキーで比べる。`tei dsl`は値を読んでから比べる。真偽値の`true`と`false`は違い、`0`と`-0`は同じである。数はbinary64に読むので、十進の表記が違う値が同じになることがある（`0.1`と`0.10000000000000001`、`9007199254740992`と`9007199254740993`）。
+
+### 19.3 規則の宣言と利用登録を一つの変更にする
+
+片方だけを保存したときの`tei validate`の答えは、次のとおり同じではない。
+
+| 保存したもの | 答え |
+| --- | --- |
+| 規則の宣言だけ | `ok`。**登録が無いことは何も示されない**。その規則は、登録から規則を選ぶ経路（`tei view`、シナリオ）では使われない。`tei target`は登録を見ず、既定では生成できる規則をすべて生成する |
+| `uses validation`の登録だけ | 終了コード1、`UNKNOWN_APPLICATION_VALIDATION` |
+| 両方 | `ok`。ただし登録先が規則の名前空間を`uses semantic`していなければ、終了コード1、`APPLICATION_VALIDATION_SEMANTIC_NOT_USED` |
+
+**`tei validate`が`ok`でも、規則が使われるとは限らない。** そこで変更計画には、規則の文書と、登録先のApplicationの両方を載せる。足りなければ`uses semantic`の行も含める。登録先は人が選ぶ。同じデータを使う別のApplicationへ、自動では登録しない。どこにも登録しない規則を書くこと自体は誤りではないので、登録が無いことを検査の誤りにもしない。
+
+複数ファイルを一度に確定する保存は、[#4583](https://github.com/hat47x/tei-platform/issues/4583)が受け持つ。それが使えるまでは、片方だけが保存された状態を「変更完了」と表示しない。
+
+### 19.4 選べるOperatorと、選べない理由
+
+フォームは独自の一覧を持たない。目録は、読み込んだ作業領域が宣言するOperator（署名と例）と、`tei`が持つ実装（`validationeval.BuiltinImplementations`）を、作業領域の`implementations:`が結んだものとして読む。規則に選べるのは、三つが揃い、実装が署名と例に合うOperatorだけである。揃わないものは、理由を付けて見せるが、選ばせない。
+
+| 欠けているもの | `tei validate`の答え | フォームの扱い |
+| --- | --- | --- |
+| `implementations:`の選択が無い | その規則の例があれば`RULE_EXAMPLE_NOT_CHECKED`。**例が無ければ`ok`** | 実装が未選択だと示す |
+| 選んだ実装を`tei`が持たない | `OPERATOR_SELECTION_UNRESOLVED`（使える実装の名前を並べる） | 実装が無いと示す。別の実装へ置き換えない |
+| 選んだ実装が署名や例と合わない | `OPERATOR_SELECTION_UNRESOLVED`など（合わない点を述べる） | 合わない点を示す |
+| 規則が入力を束縛していない、署名が編集に未対応 | 規則の検査が誤りを返す、または表示に留める | 入力を減らして単入力の規則に見せない |
+
+**プラグインでOperatorを足す経路は、まだ無い。** `tei`が持つ実装は組み込みのものだけで、プラグイン契約の役割`operator`は未採用である（`internal/plugin/management/roles.go`、[#988](https://github.com/hat47x/tei-platform/issues/988)）。それまで新しいOperatorの実装は、§12の受入れのとおり`tei`へ足す。フォームから実装を作れるようには見せない。
+
+### 19.5 確かめていないこと
+
+- `tei dsl`（参照用の別の読み手）も、例の表の`not-fetched`を読んでいない値として扱う（`reference/tei-dsl-surface/examples_not_fetched_test.go`）。一意の規則の順は`reference/tei-dsl-surface/unique_test.go`で固定した。期間の重なりの規則は、ここでは確かめていない。
+- フォームの画面、表示文の組立て、編集して保存する一巡は作っていない。
+- 単位・通貨の宣言をどう書くかは決めていない。足すときは、§19.1の絞込みの条件を同じ変更で見直す。

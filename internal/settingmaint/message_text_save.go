@@ -9,13 +9,13 @@ import (
 
 // MessageTextStore is the write half of the delegated message-text store.
 //
-// The read half is internal/messageresolve's Store and ReviewStore: they answer
+// The read half is tools/reference-first-web-target/messageresolve's Store and ReviewStore: they answer
 // what the store holds and whether a saved change has been approved. This
 // interface is what the maintenance surface writes through, after the design's
 // rules accepted the save.
 //
 // The review state is the bridge between the two halves: a save lands
-// unapproved, and internal/messageresolve refuses to substitute an unapproved
+// unapproved, and tools/reference-first-web-target/messageresolve refuses to substitute an unapproved
 // change for the design's text. So a typo an operator regrets is invisible
 // until a reviewer approves it, rather than shown to every reader.
 type MessageTextStore interface {
@@ -23,7 +23,7 @@ type MessageTextStore interface {
 	// recorded as unapproved. The caller has already judged the save.
 	SaveText(sheet core.CanonicalID, message core.CanonicalID, language string, text string) error
 	// Approve flips the review state of a saved text to approved, so
-	// internal/messageresolve substitutes it for the design's text.
+	// tools/reference-first-web-target/messageresolve substitutes it for the design's text.
 	Approve(sheet core.CanonicalID, message core.CanonicalID, language string) error
 }
 
@@ -40,7 +40,7 @@ type MessageTextSaveResult struct {
 //
 // The flow is one call so a save that breaks a rule never reaches the store:
 // the judgment is what performs the write. A store error is a technical
-// failure, not a refusal — nothing was stored.
+// failure, not a refusal, and does not say whether the text was stored.
 func SaveMessageText(tables []messagedecl.Table, store MessageTextStore, sheet core.CanonicalID, message core.CanonicalID, language string, text string) (MessageTextSaveResult, error) {
 	refusal, err := JudgeMessageText(tables, sheet, message, language, text)
 	if err != nil {
@@ -58,11 +58,15 @@ func SaveMessageText(tables []messagedecl.Table, store MessageTextStore, sheet c
 }
 
 // ApproveMessageText flips the review state of a saved text, so
-// internal/messageresolve substitutes it for the design's text.
+// tools/reference-first-web-target/messageresolve substitutes it for the design's text.
 //
-// Approval is not re-judged: the save was judged when it landed, and the
-// reviewer's act is about the wording, not the placeholder contract. A store
-// error is a technical failure.
-func ApproveMessageText(store MessageTextStore, sheet core.CanonicalID, message core.CanonicalID, language string) error {
-	return store.Approve(sheet, message, language)
+// The wording is not re-judged: the save was judged when it landed. The target
+// is, because a posted request can name a column no save could have written. A
+// refusal never reaches the store; a store error is a technical failure and
+// does not say whether the approval was recorded.
+func ApproveMessageText(tables []messagedecl.Table, store MessageTextStore, sheet core.CanonicalID, message core.CanonicalID, language string) (*MessageTextRefusal, error) {
+	if _, refusal := judgeMessageTarget(tables, sheet, message, language); refusal != nil {
+		return refusal, nil
+	}
+	return nil, store.Approve(sheet, message, language)
 }

@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
-
 	"tei/internal/command"
 	"tei/internal/core"
 	"tei/internal/execution"
@@ -96,6 +94,24 @@ type runPlanInputs struct {
 	// unresolved operation would conclude; without it such operations stay
 	// blocked and the preflight says a lookup is needed.
 	LifecyclePath string
+	// LookupBindingPath, when set with -lookup-binding, names the external
+	// call Binding JSON a delegated operation's result inquiry uses. It is the
+	// caller's own choice of base URL, credential environment name, timeout and
+	// lookup path; the document does not carry them.
+	LookupBindingPath string
+	// LookupDocumentPath names the published contract the binding's lookup
+	// request belongs to.
+	LookupDocumentPath string
+	// LookupOperation names the imported operation whose result inquiry the
+	// lookup addresses. A one-operation document needs no name.
+	LookupOperation string
+	// LookupKeyTemplate spells the identity an earlier attempt sent under.
+	// {operation} and {runKey} are the two facts the command knows.
+	LookupKeyTemplate string
+	// LookupObservedMeans is the caller's statement about what an observed
+	// inquiry answer means for the earlier attempt's effect: blocked (the
+	// default, which reports the undecided question), applied, or not-applied.
+	LookupObservedMeans string
 	// BusinessDate derives the key values from a business date instead of
 	// reading them from -input. A scheduler knows the date it is firing for,
 	// not the fiscal month and sequence that date identifies; the calendar
@@ -162,6 +178,15 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		return resultInvalidArgument(out, "run-plan", "run-plan requires -run-plan (a declared ID, or its short name)")
 	}
 
+	// Refused before anything is read: parseRunPlanInputs builds a map, so the
+	// later value of a repeated name would silently win.
+	if err := repeatedRunPlanInput("-input", inputs.Inputs); err != nil {
+		return resultInvalidArgument(out, "run-plan", err.Error())
+	}
+	if err := repeatedRunPlanInput("-operation-input", inputs.OperationInputs); err != nil {
+		return resultInvalidArgument(out, "run-plan", err.Error())
+	}
+
 	loaded, err := workspace.Load(inputs.Workspace)
 	if err != nil {
 		return resultLoadFailure(out, "run-plan", err)
@@ -215,6 +240,37 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 	if err != nil {
 		return emitResult(out, resultFailure("run-plan", "RUN_PLAN_PREFLIGHT_FAILED", err), 1)
 	}
+	// The requirements the declarations place on the binding, and what this
+	// command's execution environment supplies for them. The statement is
+	// made here because this is the only place that knows what it wired: the
+	// run log is the operation identity and confirmed-result record for plan
+	// steps, and no plan step compares a detail-set digest, so a capability
+	// declaring detailGuard is refused with that named instead of being run
+	// and reported as succeeded.
+	supplied := execution.SuppliedRequirements{
+		OperationIdentity: strings.TrimSpace(inputs.RunLogPath) != "",
+		DetailSetDigest:   false,
+	}
+	// Two flags are refused before anything is read when they cannot take effect.
+	// A store flag names where an execution writes: without -execute nothing is
+	// executed, so accepting the flag would silently drop the address the caller
+	// named. An operation input no step declares is dropped the same way: the
+	// boundary only reads the inputs its capability declares, so a value nobody
+	// reads must be refused rather than reported as ready.
+	if !inputs.Execute {
+		if strings.TrimSpace(inputs.StoreDSN) != "" || strings.TrimSpace(inputs.StoreConfirm) != "" {
+			return resultInvalidArgument(out, "run-plan", "-store-dsn and -store-confirm name where an execution writes; without -execute nothing is executed, so the address would be silently unused")
+		}
+	}
+	operationValues := parseRunPlanInputs(inputs.OperationInputs)
+	if undeclared := execution.UndeclaredOperationInputs(loaded.World, plan, operationValues); len(undeclared) > 0 {
+		declared := execution.DeclaredInputNames(loaded.World, plan)
+		return resultInvalidArgument(out, "run-plan", fmt.Sprintf("-operation-input names %s, which none of the plan's capabilities declares (declared: %s; expected: and expected_null: name an attribute, and expected_version a version, that an update or delete step stores); a value the boundary does not read would be silently dropped",
+			strings.Join(undeclared, ", "), strings.Join(declared, ", ")))
+	}
+	if err := execution.ConflictingReadValues(loaded.World, plan, operationValues); err != nil {
+		return resultInvalidArgument(out, "run-plan", "-operation-input: "+err.Error())
+	}
 	preflight, err := execution.PreflightRun(execution.PreflightRequest{
 		Plan:          plan,
 		KeyValues:     keyValues,
@@ -224,7 +280,12 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			PlanRevision:   planRevision,
 			SourceRevision: sourceFingerprint,
 		},
-		Resolve: runPlanResolver(inputs.LifecyclePath),
+		Resolve:        runPlanResolve(loaded.World, plan, inputs, keyValues, journal),
+		World:          loaded.World,
+		Supplied:       supplied,
+		Values:         operationValues,
+		InFlight:       runPlanInFlight(journal),
+		LifecycleStore: runPlanLifecycleStore(inputs.LifecyclePath),
 	})
 	if err != nil {
 		return emitResult(out, resultFailure("run-plan", "RUN_PLAN_PREFLIGHT_FAILED", err), 1)
@@ -270,6 +331,10 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		if strings.TrimSpace(inputs.Application) == "" {
 			return resultInvalidArgument(out, "run-plan", "-execute requires -application; a plan names capabilities, and the command boundary needs the application that serves them")
 		}
+		receipt, err := runPlanReceipt(inputs.LifecyclePath, preflight.Attempt, plan, keyValues)
+		if err != nil {
+			return resultInvalidArgument(out, "run-plan", err.Error())
+		}
 		// A real database is opt-in and confirmed twice: the DSN names it and
 		// -store-confirm repeats the name. Either missing or disagreeing means
 		// the run stays on the in-memory reference, because a mistyped DSN must
@@ -290,7 +355,7 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			World:         loaded.World,
 			Plan:          plan,
 			KeyValues:     keyValues,
-			Values:        parseRunPlanInputs(inputs.OperationInputs),
+			Values:        operationValues,
 			Application:   core.CanonicalID(strings.TrimSpace(inputs.Application)),
 			Journal:       journal,
 			Preconditions: preconditions,
@@ -300,8 +365,11 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 				PlanRevision:   planRevision,
 				SourceRevision: sourceFingerprint,
 			},
-			Resolve:     runPlanResolver(inputs.LifecyclePath),
+			Resolve:     runPlanResolve(loaded.World, plan, inputs, keyValues, journal),
 			Breakpoints: inputs.Breakpoints,
+			Supplied:    supplied,
+			Receipt:     receipt,
+			InFlight:    runPlanInFlight(journal),
 		})
 		if runErr != nil {
 			return emitResult(out, resultFailure("run-plan", "RUN_PLAN_EXECUTE_FAILED", runErr), 1)
@@ -341,6 +409,17 @@ type runPlanExecuteInputs struct {
 	Authorizer command.Authorizer
 	Binding    runlog.Binding
 	Resolve    execution.StepResolver
+	// InFlight, when set, answers which runs of this plan are unfinished, so a
+	// plan declaring one run at a time is checked before it starts.
+	InFlight execution.RunRecords
+	// Supplied states what this run's execution environment provides for the
+	// capability declarations the plan's steps carry. The caller of this
+	// function knows what it wired; the runner never guesses it.
+	Supplied execution.SuppliedRequirements
+	// Receipt, when configured, records each step's attempt in the durable
+	// lifecycle and keys it by run, operation and attempt, the same key the
+	// lookup uses.
+	Receipt execution.LifecycleReceipt
 }
 
 // runPlanExecute runs the plan through the command boundary with the reference
@@ -376,6 +455,10 @@ func runPlanExecute(inputs runPlanExecuteInputs) (execution.PlanRunResult, error
 		Breakpoints:   breakpointList(inputs.Breakpoints),
 		Binding:       inputs.Binding,
 		Resolve:       inputs.Resolve,
+		World:         inputs.World,
+		Supplied:      inputs.Supplied,
+		Receipt:       inputs.Receipt,
+		InFlight:      inputs.InFlight,
 	})
 	if err != nil {
 		return execution.PlanRunResult{}, err
@@ -698,9 +781,23 @@ func runPlanSummaries(world ir.World) []runPlanSummary {
 	return out
 }
 
-// parseRunPlanInputs reads the repeatable `name=value` pairs that identify a
-// run. A pair without a name, or a name given twice, is refused: a misspelling
-// would otherwise build a different run key and report success.
+// repeatedRunPlanInput refuses a name given twice to one repeatable flag, even
+// with the same value: the caller may have meant a list, which this is not.
+func repeatedRunPlanInput(flagName string, pairs []string) error {
+	seen := make(map[string]bool, len(pairs))
+	for _, pair := range pairs {
+		name, _, _ := strings.Cut(pair, "=")
+		if name != "" && seen[name] {
+			return fmt.Errorf("%s gives %q more than once; each name takes one value", flagName, name)
+		}
+		seen[name] = true
+	}
+	return nil
+}
+
+// parseRunPlanInputs reads the repeatable `name=value` pairs of -input and
+// -operation-input. Repeated names are refused earlier, by
+// repeatedRunPlanInput.
 func parseRunPlanInputs(pairs []string) map[string]string {
 	values := make(map[string]string, len(pairs))
 	for _, pair := range pairs {

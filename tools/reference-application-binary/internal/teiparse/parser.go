@@ -17,6 +17,9 @@ type World struct {
 	Queries      []Query
 	Databases    []*Database
 	Migrations   []*Migration
+	// Files are the files read for all of the above. Where they are is no part of
+	// the model, so modelRevision leaves them out.
+	Files []string `json:"-"`
 }
 
 // Namespace represents a TEI namespace declaration.
@@ -166,6 +169,7 @@ func parseDatabaseDir(dir string, world *World) error {
 		if !strings.HasSuffix(entry.Name(), ".tei") {
 			continue
 		}
+		world.Files = append(world.Files, path)
 		f, err := os.Open(path)
 		if err != nil {
 			return err
@@ -228,8 +232,19 @@ func parseVerifyHeader(rest string) (dialect, expectation string) {
 		return "", ""
 	}
 	dialect = strings.ToLower(fields[0])
-	if len(fields) >= 3 && strings.ToLower(fields[1]) == "expect" {
-		expectation = "expect " + fields[2]
+	if len(fields) == 1 {
+		return dialect, ""
+	}
+	switch strings.ToLower(fields[1]) {
+	case "expect":
+		if len(fields) >= 3 {
+			expectation = "expect " + fields[2]
+		}
+	case "violations":
+		// The violation-rows form declares the check the SQL answers: a
+		// returned row is the failure. It is carried as itself, not translated
+		// into a count, so the generated migrate can keep the two apart.
+		expectation = "violations"
 	}
 	return dialect, expectation
 }
@@ -331,6 +346,7 @@ func parseSemanticDir(dir string, world *World) error {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
+		world.Files = append(world.Files, path)
 		f, err := os.Open(path)
 		if err != nil {
 			return err
@@ -450,6 +466,7 @@ func parseApplicationDir(dir string, world *World) error {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
+		world.Files = append(world.Files, path)
 		f, err := os.Open(path)
 		if err != nil {
 			return err
@@ -546,6 +563,7 @@ func parseQueryDir(dir string, world *World) error {
 		ext := strings.ToLower(filepath.Ext(path))
 		switch ext {
 		case ".sql", ".tei":
+			world.Files = append(world.Files, path)
 			f, err := os.Open(path)
 			if err != nil {
 				return err

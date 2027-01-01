@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const CrossViewDerivationPolicyRevision = "tei.xeadsource.cross-view/v4"
+const CrossViewDerivationPolicyRevision = "tei.xeadsource.cross-view/v5"
 
 const (
 	CrossViewNatureSource  = "source-backed"
@@ -89,6 +89,8 @@ type CrossViewAccounting struct {
 type crossViewNode struct {
 	node          Node
 	token         string
+	parentName    string
+	parentToken   string
 	taskToken     string
 	actionToken   string
 	functionToken string
@@ -215,6 +217,17 @@ func buildCrossViewProjection(inspection Inspection) (CrossViewProjection, error
 
 	for _, ref := range nodes {
 		if !ref.node.Known {
+			// The relations are read from the children of these three. An
+			// unknown child may be a misspelled one, so it is kept as
+			// unresolved. What it was meant to be is not guessed.
+			switch ref.parentName {
+			case "Function", "Task", "TaskAction":
+				projection.Unresolved = append(projection.Unresolved, unresolvedCrossView(
+					"source-element-unrecognized",
+					"source-element",
+					[]string{ref.parentToken, ref.token},
+				))
+			}
 			continue
 		}
 		switch ref.node.Name {
@@ -511,8 +524,8 @@ func normalizeCrossViewContractFingerprint(value string) (string, error) {
 func flattenCrossViewNodes(doc Document) []crossViewNode {
 	out := make([]crossViewNode, 0)
 	ordinal := 0
-	var walk func(Node, string, string, string)
-	walk = func(node Node, taskToken, actionToken, functionToken string) {
+	var walk func(Node, string, string, string, string, string)
+	walk = func(node Node, parentName, parentToken, taskToken, actionToken, functionToken string) {
 		ordinal++
 		token := crossViewSourceToken(doc.SHA256, ordinal)
 		if node.Known {
@@ -528,15 +541,17 @@ func flattenCrossViewNodes(doc Document) []crossViewNode {
 		out = append(out, crossViewNode{
 			node:          node,
 			token:         token,
+			parentName:    parentName,
+			parentToken:   parentToken,
 			taskToken:     taskToken,
 			actionToken:   actionToken,
 			functionToken: functionToken,
 		})
 		for _, child := range node.Children {
-			walk(child, taskToken, actionToken, functionToken)
+			walk(child, node.Name, token, taskToken, actionToken, functionToken)
 		}
 	}
-	walk(doc.Root, "", "", "")
+	walk(doc.Root, "", "", "", "", "")
 	return out
 }
 
@@ -588,6 +603,17 @@ func iotableOperations(node Node) (string, []string) {
 			continue
 		}
 		invalid = append(invalid, item.name)
+	}
+	// A mark on any other attribute is an operation this reader cannot name,
+	// such as a misspelled OpU. Reading only the rest would lose it silently.
+	for _, attr := range node.Attributes {
+		switch attr.Name {
+		case "OpC", "OpR", "OpU", "OpD":
+		default:
+			if attr.Value == "+" {
+				invalid = append(invalid, attr.Name)
+			}
+		}
 	}
 	return operations.String(), invalid
 }
@@ -678,6 +704,8 @@ func crossViewDerivationPolicyFingerprint() string {
 			"IOID with surrounding whitespace trimmed and equal to zero means no target interaction edge and is retained as a source-level count",
 			"Task to TaskAction action to Function TaskFunctionIO to target and Function to Table CRUD remain source-backed edge kinds",
 			"group TaskFunctionIO by exact action source token and uniquely resolved Function source token",
+			"an unknown element directly under Function Task or TaskAction is retained as unresolved without guessing its meaning",
+			"an IOTable operation mark on an attribute other than OpC OpR OpU OpD makes that operation declaration unresolved",
 			"only IOTable with at least one recognized CRUD operation creates a Function-to-Table operation edge",
 			"join each distinct action/function pair to every source-backed Function/IOTable/Table operation edge",
 			"carry Function-level declared CRUD unchanged and never relabel it as action-specific effect",

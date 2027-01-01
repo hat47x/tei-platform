@@ -80,15 +80,14 @@ try {
     }
   }
 
-  // Submit through the form's own submit button when the document offers one;
-  // a form a person cannot submit is a defect, so the button is the real path.
+  // Require the user's actual submit control. A script-only fallback would
+  // conceal a missing button in the generated document.
   const submitButton = page.locator(`form[id="${formId}"] button[type="submit"]`);
   const buttonCount = await submitButton.count();
-  if (buttonCount === 1) {
-    await submitButton.click();
-  } else {
-    await page.evaluate((id) => document.getElementById(id).requestSubmit(), formId);
+  if (buttonCount !== 1) {
+    throw new Error(`form ${formId} has ${buttonCount} submit buttons, want exactly 1`);
   }
+  await submitButton.click();
 
   // The command route answers with JSON; the browser renders it as the page's
   // text. Read it from the DOM the browser holds, not from the network layer,
