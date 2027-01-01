@@ -2,25 +2,17 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  two:
+  msg:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:16
-        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "e775cb2d6299395ec8d5dfe052c642bfbdaaffd4", fetch-depth: 0}
+        with: {ref: "6f39439067aa781a6edc01d6b27f3d53ab1c5fec", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          git -c user.name=r -c user.email=r@invalid merge -q --no-edit d4779b354a4c7b04feb28d95802b75e4bdb5cd9c || { echo "count two merge failed"; exit 1; }
-          go build -o /tmp/tei ./cmd/tei || exit 1
-          git show origin/review/02-7154-20261224:outcome/two.sh > /tmp/two.sh
-          bash /tmp/two.sh
+          git -c user.name=r -c user.email=r@invalid merge -q --no-edit 6e47f2ecc4311d5849d91039b0cbb0f34694e795 || { echo "count msg merge failed"; exit 1; }
+          go test -count=1 -run "Migration|Diagnostic" ./cmd/tei >/tmp/c 2>&1; echo "count msg test exit=$?"; grep -E -- "--- FAIL|_test.go:[0-9]+:|^FAIL" /tmp/c | sed "s/^ */count msg f /" | head
+          echo "count msg gofmt [$(gofmt -l cmd/tei)]"; go vet ./cmd/tei; echo "count msg vet=$?"
