@@ -2,6 +2,7 @@ package threeelement
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -959,6 +960,63 @@ func TestGeneratorDigitOrderIsDeterministic(t *testing.T) {
 			if a.Attribute != b.Attribute || a.Value != b.Value {
 				t.Fatalf("row %d attribute %d differs between runs: %+v vs %+v", i, j, a, b)
 			}
+		}
+	}
+}
+
+func TestGeneratorWideBoundedDigitsDoNotOverflow(t *testing.T) {
+	for _, tc := range []struct {
+		typ           string
+		count         int
+		first, second string
+	}{
+		{"boolean", 65, "false", "true"},
+		{"date", 33, "2026-01-01", "2026-01-02"},
+	} {
+		for _, allKey := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s-key=%v", tc.typ, allKey), func(t *testing.T) {
+				model := NewThreeElementModel("wide", "Wide")
+				element := DataElement{ID: "d", Name: "D"}
+				if !allKey {
+					element.Attributes = append(element.Attributes, DataAttribute{ID: "id", Name: "ID", Type: "text", Key: true})
+				}
+				for i := 0; i < tc.count; i++ {
+					id := fmt.Sprintf("a%d", i)
+					element.Attributes = append(element.Attributes, DataAttribute{ID: id, Name: id, Type: tc.typ, Key: allKey})
+				}
+				model.DataElements = []DataElement{element}
+				dataset, err := GenerateTestData(model, 3)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(dataset.Rows) != 3 {
+					t.Fatalf("rows=%d", len(dataset.Rows))
+				}
+				for row, values := range dataset.Rows {
+					offset := 0
+					if !allKey {
+						offset = 1
+					}
+					if len(values.Values) != tc.count+offset {
+						t.Fatalf("values=%d", len(values.Values))
+					}
+					want := tc.first
+					if row == 1 {
+						want = tc.second
+					}
+					if row < 2 && values.Values[offset].Value != want {
+						t.Fatalf("row %d low digit=%q want %q", row, values.Values[offset].Value, want)
+					}
+					if got := values.Values[len(values.Values)-1].Value; got != tc.first {
+						t.Fatalf("row %d high digit=%q want %q", row, got, tc.first)
+					}
+				}
+				for _, note := range dataset.Summary.ExhaustedKeyTypes {
+					if strings.Contains(note, "tuple space is") || strings.Contains(note, "every -") || strings.Contains(note, "every 0 ") {
+						t.Fatalf("impossible capacity or span: %s", note)
+					}
+				}
+			})
 		}
 	}
 }
