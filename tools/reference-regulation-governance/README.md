@@ -115,7 +115,10 @@ actions 4件です。
   を保証の分類として読みません。
 - `TestImpactReadsTheSharedChangePacket` が、報告の `changeId` がpacketのidと一致し、
   保証側の語が報告に現れないことを照合します。
+- 両側の答えの比較は、`tools/reference-change-assurance` の
+  `TestBothToolsAnswerTheSharedChangeItemByItem` が持ちます。
 - このpacketは**変更の記述であり、影響の結論でも保証の合格でもありません**。
+
 有効期間の変更は、`asOf` で期間内/期間外が変わる記録を `temporalFlips` として
 列挙します（このパケットでは `CLAUSE-SALES-3.2` の9件が in-period → out-of-period）。
 

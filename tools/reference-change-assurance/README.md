@@ -17,6 +17,10 @@
 
 - `TestSharedChangePacketCarriesTheAssuranceFacet` が、同じファイルの各変更に
   `subject` と `aspects` があることを照合します。
+- `TestBothToolsAnswerTheSharedChangeItemByItem` が、同じpacketを両ツールで評価し、
+  変更の項目ごとに答えを比べます。比べ方は[設計の4節](../../plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md)
+  にあります。答えの `changeIds` は、その答えのもとになった項目です。項目が答えを決めて
+  いない場合は出ません。
 - 本ツールは `changeKind` を保証の分類として読みません。claim/receiptはこのpacket
   から生成されず、再利用の判断は従来どおり本ツールの入力が持ちます。
 

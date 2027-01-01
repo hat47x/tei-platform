@@ -20,8 +20,11 @@ type Case struct {
 }
 
 type Change struct {
-	Subject string   `json:"subject"`
-	Aspects []string `json:"aspects"`
+	// ChangeID is the id the shared change packet gives this item. A fixture
+	// that does not come from such a packet leaves it out.
+	ChangeID string   `json:"changeId,omitempty"`
+	Subject  string   `json:"subject"`
+	Aspects  []string `json:"aspects"`
 }
 
 type Claim struct {
@@ -43,12 +46,16 @@ type Receipt struct {
 }
 
 type Decision struct {
-	CaseID           string   `json:"caseId"`
-	Purpose          string   `json:"purpose"`
-	ClaimID          string   `json:"claimId"`
-	Action           string   `json:"action"`
-	ReasonCodes      []string `json:"reasonCodes"`
-	ReceiptRef       string   `json:"receiptRef,omitempty"`
+	CaseID      string   `json:"caseId"`
+	Purpose     string   `json:"purpose"`
+	ClaimID     string   `json:"claimId"`
+	Action      string   `json:"action"`
+	ReasonCodes []string `json:"reasonCodes"`
+	ReceiptRef  string   `json:"receiptRef,omitempty"`
+	// ChangeIDs names the items that affect the claim or change an aspect it does
+	// not cover. It is empty when no item decided the answer: an opaque closure,
+	// no relevant change, or only a missing receipt.
+	ChangeIDs        []string `json:"changeIds,omitempty"`
 	RuntimeChecks    []string `json:"runtimeChecks"`
 	ExecutionAllowed bool     `json:"executionAllowed"`
 }
@@ -108,10 +115,15 @@ func validate(f Fixture) error {
 		}
 		ids[c.ID] = true
 		claimIDs := map[string]bool{}
+		changeIDs := map[string]bool{}
 		for _, change := range c.Changes {
 			if !validText(change.Subject) || len(change.Aspects) == 0 || !uniqueStrings(change.Aspects) {
 				return fmt.Errorf("case %s has invalid change", c.ID)
 			}
+			if change.ChangeID != "" && (!validText(change.ChangeID) || changeIDs[change.ChangeID]) {
+				return fmt.Errorf("case %s has an invalid/duplicate change id: %q", c.ID, change.ChangeID)
+			}
+			changeIDs[change.ChangeID] = true
 		}
 		if len(c.Claims) == 0 {
 			return fmt.Errorf("case %s has no claims", c.ID)
@@ -170,25 +182,27 @@ func assess(caseID, purpose string, claim Claim, changes []Change) Decision {
 		return d
 	}
 	var affected, unknown bool
+	var changeIDs []string
 	for _, change := range changes {
 		if !contains(claim.Dependencies, change.Subject) {
 			continue
 		}
 		for _, aspect := range change.Aspects {
-			if !contains(claim.CoveredAspects, aspect) {
-				unknown = true
-			}
-			if contains(claim.ImpactAspects, aspect) {
-				affected = true
+			uncovered, relevant := !contains(claim.CoveredAspects, aspect), contains(claim.ImpactAspects, aspect)
+			unknown, affected = unknown || uncovered, affected || relevant
+			if (uncovered || relevant) && change.ChangeID != "" && !contains(changeIDs, change.ChangeID) {
+				changeIDs = append(changeIDs, change.ChangeID)
 			}
 		}
 	}
 	if unknown {
 		d.Action, d.ReasonCodes = "unresolved", []string{"changed-aspect-not-covered"}
+		d.ChangeIDs = changeIDs
 		return d
 	}
 	if affected {
 		d.Action, d.ReasonCodes = "recheck", []string{"relevant-change"}
+		d.ChangeIDs = changeIDs
 		return d
 	}
 	for _, receipt := range claim.Receipts {
