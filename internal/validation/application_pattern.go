@@ -751,6 +751,17 @@ func validateRecordPatternInteraction(
 	dataAttributes := semanticDataAttributes[pattern.Data]
 	seen := map[core.CanonicalID]struct{}{}
 	outputItems := map[core.CanonicalID]bool{}
+	// どのlookupのキーも相手の行を選ぶ値で、別のlookupの出力先にもできない。
+	selects := map[core.CanonicalID]bool{}
+	for _, item := range pattern.Interaction.Items {
+		if item.Lookup == nil {
+			continue
+		}
+		selects[item.Attribute] = true
+		for _, key := range semanticRelations[patterns[item.Lookup.Pattern].Pattern.Relation].Keys {
+			selects[key.SourceAttribute] = true
+		}
+	}
 	for _, item := range pattern.Interaction.Items {
 		if _, exists := seen[item.Attribute]; exists {
 			out = append(out, errFor(
@@ -878,7 +889,7 @@ func validateRecordPatternInteraction(
 				item.Lookup.TargetAttribute,
 			))
 		}
-		out = append(out, validateLookupOutputs(patternSubject, pattern, item, relation, dataAttributes, targetAttributes, outputItems)...)
+		out = append(out, validateLookupOutputs(patternSubject, pattern, item, relation, selects, dataAttributes, targetAttributes, outputItems)...)
 	}
 
 	usedSemantics := map[core.CanonicalID]bool{}
@@ -1534,6 +1545,7 @@ func validateLookupOutputs(
 	pattern application.Pattern,
 	item application.InteractionItem,
 	relation applicationPatternRelationRef,
+	selects map[core.CanonicalID]bool,
 	dataAttributes, targetAttributes map[core.CanonicalID]core.CanonicalID,
 	filled map[core.CanonicalID]bool,
 ) []Diagnostic {
@@ -1560,8 +1572,7 @@ func validateLookupOutputs(
 			refuse("APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_UNKNOWN", "copies %s to %s, which is not an interaction item of the pattern", output.SourceAttribute, output.Item)
 			continue
 		}
-		isKey := slices.ContainsFunc(relation.Keys, func(k semantic.RelationKey) bool { return k.SourceAttribute == output.Item })
-		if isKey || pattern.Interaction.Items[index].Lookup != nil {
+		if selects[output.Item] {
 			refuse("APPLICATION_PATTERN_INTERACTION_LOOKUP_OUTPUT_ITEM_IS_SELECTION", "copies %s to %s, which selects a referenced row itself", output.SourceAttribute, output.Item)
 			continue
 		}

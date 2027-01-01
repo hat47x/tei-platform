@@ -148,8 +148,6 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 // a second occurrence would silently replace the first, so it is refused
 // (#3675).
 var repeatableFlags = map[string]map[string]bool{
-	"plugin-trust-directory":                 {"entry": true},
-	"plugin-revocation-list":                 {"revoked-key": true},
 	"view":                                   {"input": true, "allow-capability": true},
 	"operation-dialogue-session":             {"dialogue-answer": true},
 	"validate":                               {},
@@ -195,8 +193,17 @@ var repeatableFlags = map[string]map[string]bool{
 	"business-procedure":                     {},
 	"adoption-plan":                          {"observed": true, "format": true},
 	"graph":                                  {"nodes": true},
-	"run-plan":                               {"input": true, "operation-input": true},
+	"run-plan":                               {"input": true, "operation-input": true, "breakpoint": true},
 	"external-call":                          {"input": true, "path-param": true, "query-param": true},
+	"application-release-compatibility":      {"state": true},
+	"database-compatibility":                 {"state": true},
+	"db-realization-plan":                    {"measurement": true},
+	"deployment-reconcile":                   {"evidence": true},
+	"observed-index":                         {"analysis": true, "plan": true, "schema": true},
+	"plugin-revocation-list":                 {"revoked-key": true},
+	"plugin-trust-directory":                 {"entry": true},
+	"release-graph":                          {"state": true},
+	"workbench-model":                        {"analysis": true, "plan": true, "schema": true},
 }
 
 // validateRepeatableArguments refuses a flag that was supplied more than once

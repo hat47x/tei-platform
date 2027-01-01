@@ -766,6 +766,8 @@ operator宣言は少なくとも1つのinputを必要とし、複数inputは全�
   3. 部分読みならundecided（`rows-partially-read`）。
   4. nullが2行以上ならundecided（`value-absent-at-row-N`）。1行だけなら、ほかの行と重ならない。
   5. どれでもなければsatisfied。
+
+  数はfloat64で持つので、違う値でも同じと読むことがある（2の53乗を超える整数、桁の多い小数。`0.1`と`0.10000000000000001`は同じになる）。製品は桁を落とさず比べる。
 - 宣言されたoperatorに参照実装が無い場合は `E_NO_IMPLEMENTATION` で拒否する。
   宣言だけを実行許可にしない。
 - 型（number/text/truth/date/any）はoperator宣言と行の値の両方で照合し、不一致は

@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 
 	"tei/internal/core"
@@ -185,6 +187,7 @@ func runDBMeasureCommand(
 		measurement.SchemaVersion = operations.DBRealizationRevisionMeasurementSchemaVersion
 		measurement.ContractSignature = realization.ContractSignature(contract)
 		measurement.DeclarationFingerprint = plan.declarationFingerprint
+		measurement.InputFingerprint = dbMeasureInputFingerprint(contract, inputs, rawInputs)
 		if err := operations.ValidateDBRealizationMeasurement(measurement); err != nil {
 			return err
 		}
@@ -538,4 +541,35 @@ func textDBCallValue(value any) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// dbMeasureInputFingerprint digests the inputs as they are bound: name, declared
+// type, whether each was given, the bound representation and its value. It
+// returns "" when an input the Contract does not declare was given, because its
+// type is then unknown. The values themselves are not recorded.
+func dbMeasureInputFingerprint(contract database.QueryContract, bound, given map[string]any) string {
+	type input struct {
+		Name  core.LocalName   `json:"name"`
+		Type  core.CanonicalID `json:"type"`
+		Given bool             `json:"given"`
+		Kind  string           `json:"kind"`
+		Value any              `json:"value"`
+	}
+	declared := slices.Clone(contract.Inputs)
+	slices.SortFunc(declared, func(a, b database.QueryInput) int { return strings.Compare(string(a.Name), string(b.Name)) })
+	list, known := make([]input, 0, len(declared)), 0
+	for _, in := range declared {
+		_, ok := given[string(in.Name)]
+		if ok {
+			known++
+		}
+		value := bound[string(in.Name)]
+		list = append(list, input{Name: in.Name, Type: in.Type, Given: ok, Kind: fmt.Sprintf("%T", value), Value: value})
+	}
+	encoded, err := json.Marshal(list)
+	if err != nil || known != len(given) {
+		return ""
+	}
+	digest := sha256.Sum256(encoded)
+	return "sha256:" + hex.EncodeToString(digest[:])
 }
