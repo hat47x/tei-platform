@@ -118,7 +118,7 @@ sequenceDiagram
   | 操作の権限がない、画面から送られた証拠（CSRF）がない | 403 | 同上 | — | 権限を確かめる。版や値の違いは知らせない |
   | 版か、送った項目の読んだ値を述べていない。読んだ値だけを述べて、その項目を送っていない | 422 | `PRECONDITION_REQUIRED` | — | 読み直して、述べる |
   | 変えられる項目が、読んだ値ごと抜けている。版が整数でない | 400 | `INVALID_COMMAND_INPUT` | — | 変えない項目も、読んだ文字列のまま両方に送る |
-  | 読んだ値が、その型として読めない（数の項目に `x`） | 400 | `COMMAND_EXECUTION_FAILED` | — | 同上。入力の誤りなので `INVALID_COMMAND_INPUT` が正しいが、まだ分けていない（比べる値の読み方を直す [#9425](https://github.com/hat47x/tei-platform/pull/9425) の後） |
+  | 読んだ値が、その型として読めない（数の項目に `x`） | 400 | `COMMAND_BUSINESS_DENIED` | — | 同上。入力の誤りなので `INVALID_COMMAND_INPUT` が正しいが、まだ分けていない（比べる値の読み方を直す [#9425](https://github.com/hat47x/tei-platform/pull/9425) の後） |
   | 行がない | 409 | `SAVE_EXPECTED_STATE_CONFLICT` | `missing` | 一覧から選び直す |
   | 版が違う | 409 | 同上 | `row-version` | 読み直してから、改めて決める |
   | 版は同じで、変える項目の読んだ値が違う | 409 | 同上 | `expected-state` | 同上 |
@@ -224,7 +224,7 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | 保存した | 1行の確定まで終わった | 1行増える | なし | 200 `applied` |
 | 保存していない | 必須・キー・値の形が合わない | 変わらない | 項目を直して、もう一度押す | 送る前に画面で止める。または `INVALID_REQUEST`・`KEY_INCOMPLETE`・`INVALID_COMMAND_INPUT` |
-| 受け付けられなかった | 対象の権限がない、対象の権限を確かめられない、同じキーの行がある | この要求では増えない | 保存済みかを確かめてから決める | `COMMAND_UNAUTHORIZED`・`TARGET_PERMISSION_UNAVAILABLE`・`COMMAND_BUSINESS_DENIED` など |
+| 受け付けられなかった | 対象の権限がない、対象の権限を確かめられない、同じキーの行がある、値が保存先の列に入らない（長すぎるなど） | この要求では増えない | 保存済みかを確かめてから決める | `COMMAND_UNAUTHORIZED`・`TARGET_PERMISSION_UNAVAILABLE`・`COMMAND_BUSINESS_DENIED` など |
 | 分からない | 応答が届かない、確定の成否が不明、理由を特定できない失敗、**画面が知らない拒否コード**。入口で断った時（セッション切れ・合言葉の不一致・操作の権限なし）も、今はここに入る | 不明（入口で断った時、この要求では変わらない） | 送り直さず、保存済みかを確かめる | `COMMAND_EFFECT_UNKNOWN`・`COMMAND_EXECUTION_FAILED`・`TIMEOUT`、応答なし、JSONでない401・403・503 |
 
 「受け付けられなかった」と答えるのは、書く前に断ったと分かっているコードだけである。どのコードがそうかは、[共通の分類](../../tools/reference-operation-result-display/README.md)を正本とし、画面の一覧がそれと食い違わないことを `TestTheEntryPageRefusesOnlyWhatIsAnsweredBeforeAWrite` で確かめる。後からコードが増えても、一覧に足すまでは「分からない」と答える。

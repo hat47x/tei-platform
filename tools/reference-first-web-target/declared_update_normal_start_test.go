@@ -514,8 +514,8 @@ func TestTheNormalReferenceHostStartupServesTheDeclaredUpdateFromACLIGeneratedAp
 			{"no item at all", "editor", true, object{"unit_price": omitted, "line_number": omitted, "expected": object{}}, http.StatusUnprocessableEntity, "NOTHING_TO_SET", ""},
 			{"a version that is no counter", "editor", true, object{"expectedVersion": "x"}, http.StatusBadRequest, "INVALID_COMMAND_INPUT", ""},
 			{"no value that was read", "editor", true, object{"expected": object{}}, http.StatusUnprocessableEntity, "PRECONDITION_REQUIRED", ""},
-			{"a price that cannot be read", "editor", true, object{"expected": read("x", "2")}, http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", ""},
-			{"an integer that cannot be read", "editor", true, object{"expected": read("0", "x")}, http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", ""},
+			{"a price that cannot be read", "editor", true, object{"expected": read("x", "2")}, http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", ""},
+			{"an integer that cannot be read", "editor", true, object{"expected": read("0", "x")}, http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", ""},
 			{"an old version", "editor", true, object{"expectedVersion": "0"}, http.StatusConflict, conflict, "row-version"},
 			{"a version not reached yet", "editor", true, object{"expectedVersion": "2"}, http.StatusConflict, conflict, "row-version"},
 			{"an old version and a false price", "editor", true, object{"expectedVersion": "0", "expected": read("8", "2")}, http.StatusConflict, conflict, "row-version"},
@@ -1198,7 +1198,7 @@ func TestTheNormalHostStartServesADeclaredCreatePage(t *testing.T) {
 	if text := logged.String(); strings.Contains(text, "N-1") || !strings.Contains(text, "SQLSTATE 23505") {
 		t.Fatalf("the log of a refused duplicate: %s", text)
 	}
-	refused("too long", send(map[string]any{"note_code": "N-1234567"}), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", first+"db")
+	refused("too long", send(map[string]any{"note_code": "N-1234567"}), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", first+"db")
 	// PostgreSQL refuses the value that is too long while it plans the insert.
 	attempted := inserts()
 	if attempted != 2 {

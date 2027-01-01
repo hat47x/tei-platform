@@ -42,6 +42,9 @@ type Request struct {
 	// 行の適用の意味は差分である。明示した削除操作（_kind=delete）だけが
 	// 行を消し、渡さなかった行を勝手に消さない。
 	Rows []map[string]string `json:"rows,omitempty"`
+	// periodDate names the ExpectedState entry the Invoker added so that the
+	// period is judged on the stored row. ReferenceDataExecutor compares only it.
+	periodDate core.CanonicalID
 }
 
 // Resultは、Commandの正常終了で得られる業務上の結末と効果である。
@@ -418,7 +421,10 @@ func (i Invoker) Invoke(ctx context.Context, request Request) (Result, error) {
 	if err := checkDatasourceAccess(i.World, request, plannedEffect); err != nil {
 		return Result{}, err
 	}
-	if err := i.checkPeriod(ctx, plan); err != nil {
+	if err := i.checkPeriod(ctx, plan, businessDate(plan)); err != nil {
+		return Result{}, err
+	}
+	if err := i.requireStoredDate(ctx, &request, plan); err != nil {
 		return Result{}, err
 	}
 	if i.UnitOfWork == nil {
@@ -469,7 +475,7 @@ func declaredEffect(plan applicationview.CommandPlan) *semantic.DataEffect {
 	return &semantic.DataEffect{Kind: semantic.DataEffectKind(plan.Effect.Kind), Data: plan.Effect.Data}
 }
 
-func (i Invoker) checkPeriod(ctx context.Context, plan applicationview.CommandPlan) error {
+func (i Invoker) checkPeriod(ctx context.Context, plan applicationview.CommandPlan, date string) error {
 	if plan.Period == nil {
 		return nil
 	}
@@ -479,7 +485,7 @@ func (i Invoker) checkPeriod(ctx context.Context, plan applicationview.CommandPl
 	if plan.Effect == nil {
 		return nil
 	}
-	scope, scopeErr := applicationview.ScopeFor(*plan.Period, businessDateOf(plan, *plan.Period))
+	scope, scopeErr := applicationview.ScopeFor(*plan.Period, date)
 	if scopeErr != nil {
 		return &ExecutionError{Code: "COMMAND_PERIOD_SCOPE_UNKNOWN", Message: scopeErr.Error(), Cause: scopeErr}
 	}
@@ -516,6 +522,67 @@ func (i Invoker) checkPeriod(ctx context.Context, plan applicationview.CommandPl
 		}
 	}
 	return nil
+}
+
+// requireStoredDate ties a period split by a closing day to the stored row. The
+// date chooses the half, so a date the caller merely supplies could name an open
+// half for a row of a closed one. An update or a delete therefore writes only
+// while the row still has that date: the one stated as read, or else the input.
+// The added date guards the row; it is not a value the caller read, so an update
+// of a Data without a version still has to state it (applyPostgresExpectations).
+func (i Invoker) requireStoredDate(ctx context.Context, request *Request, plan applicationview.CommandPlan) error {
+	period := plan.Period
+	if period == nil || period.ClosingDay == 0 || plan.Effect == nil {
+		return nil
+	}
+	kind := semantic.DataEffectKind(plan.Effect.Kind)
+	if kind != semantic.DataEffectUpdate && kind != semantic.DataEffectDelete {
+		return nil
+	}
+	// A closure that cannot refuse this change needs no date from the row.
+	refusable := period.Correction != "" && plan.Capability != period.Correction
+	for _, rejected := range period.ClosedRejects {
+		refusable = refusable || (rejected == plan.Effect.Kind && plan.Capability != period.Correction)
+	}
+	if !refusable {
+		return nil
+	}
+	attribute := period.BusinessDate
+	// The same attribute may be stated under its ID and its local name. Resolve
+	// both as the save does, so the answer does not depend on which is read first.
+	attributes := dataAttributes(i.World, plan.Effect.Data)
+	var stated []*string
+	for name, value := range request.ExpectedState {
+		if resolved, ok := expectedAttribute(attributes, name); ok && resolved == attribute {
+			stated = append(stated, value)
+		}
+	}
+	if len(stated) > 0 {
+		for _, other := range stated[1:] {
+			if (other == nil) != (stated[0] == nil) || (other != nil && *other != *stated[0]) {
+				return &ExecutionError{Code: "INVALID_COMMAND_INPUT", Message: fmt.Sprintf("expected state names %s more than once with different values", attribute)}
+			}
+		}
+		if stated[0] == nil {
+			return i.checkPeriod(ctx, plan, "")
+		}
+		return i.checkPeriod(ctx, plan, *stated[0])
+	}
+	date := businessDate(plan)
+	expected := map[string]*string{string(attribute): &date}
+	for name, value := range request.ExpectedState {
+		expected[name] = value
+	}
+	request.ExpectedState = expected
+	request.periodDate = attribute
+	return nil
+}
+
+func businessDate(plan applicationview.CommandPlan) string {
+	if plan.Period == nil {
+		return ""
+	}
+	return businessDateOf(plan, *plan.Period)
 }
 
 // businessDateOf finds the input that fills the period's business date, so the
