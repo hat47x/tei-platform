@@ -27,4 +27,4 @@ apply() { n=$1; v=$2; i=$3; /tmp/tei migration-apply -workspace $W -version $v -
 apply sales 20250101_001 sales_core.dev
 apply master 20250101_002 master_data.dev
 export PGPASSWORD=tei_integration_only
-for db in db_sales db_master; do echo "count two $db tables=$(q $db "select string_agg(table_name, ',' order by table_name) from information_schema.tables where table_schema='public'")"; q $db "select database_id||' '||migration_id||' '||status from public.tei_migration_history" 2>&1 | sed "s/^/count two $db history /"; done
+for db in db_sales db_master; do echo "count two $db tables=$(q $db "select string_agg(table_name, ',' order by table_name) from information_schema.tables where table_schema='public'")"; q $db "select database||' '||id||' '||state from public.tei_migration_history" 2>&1 | sed "s/^/count two $db history /"; done
