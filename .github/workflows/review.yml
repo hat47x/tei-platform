@@ -2,33 +2,27 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  apply:
+  two:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "33c9b817bb95d32c9c3b370747c0ceada2c7527f", fetch-depth: 0}
+        with: {ref: "e775cb2d6299395ec8d5dfe052c642bfbdaaffd4", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          git -c user.name=r -c user.email=r@invalid merge -q --no-edit a84aadb61aa390562d9efe0276efef9b9cf37331 || { echo "count apply merge failed"; exit 1; }
+          git -c user.name=r -c user.email=r@invalid merge -q --no-edit d4779b354a4c7b04feb28d95802b75e4bdb5cd9c || { echo "count two merge failed"; exit 1; }
           go build -o /tmp/tei ./cmd/tei || exit 1
-          git show origin/review/02-7154-20261224:outcome/cross.py > /tmp/cross.py
-          python3 -I /tmp/cross.py /tmp/tei "$PWD/reference/workspace" | grep 'apply-plan\|validate' | sed 's/^count/count apply/'
-          go test -count=1 -run 'Migration|Diagnostic' ./cmd/tei ./internal/validation >/tmp/c 2>&1; echo "count apply test exit=$?"; grep -E -- '--- FAIL|_test.go:[0-9]+:|^FAIL' /tmp/c | sed 's/^ */count apply f /' | head
-          echo "count apply gofmt [$(gofmt -l cmd/tei internal/validation)]"; go vet ./cmd/tei; echo "count apply vet=$?"
-  merged:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "44b1b1516a7033e25cef078f326dfb821cf018e4", fetch-depth: 0}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with: {go-version-file: go.mod, cache-dependency-path: go.sum}
-      - shell: bash
-        run: |
-          set +e
-          go test -count=1 -timeout 30m ./cmd/tei >/tmp/c 2>&1; echo "count merged test exit=$?"; grep -E -- '--- FAIL|_test.go:[0-9]+:|\.go:[0-9]+:[0-9]+|^FAIL|^ok' /tmp/c | sed 's/^ */count merged f /' | head -20
-          echo "count merged gofmt [$(gofmt -l cmd/tei)]"; go vet ./cmd/tei; echo "count merged vet=$?"
+          git show origin/review/02-7154-20261224:outcome/two.sh > /tmp/two.sh
+          bash /tmp/two.sh
+          TEI_TEST_POSTGRES_DSN="postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable" TEI_TEST_POSTGRES_CONFIRM_ISOLATED=tei_fixture go test -count=1 -p 1 -run 'Migration|Diagnostic' ./cmd/tei >/tmp/c 2>&1; echo "count two test exit=$?"; grep -E -- '--- FAIL|_test.go:[0-9]+:|^FAIL' /tmp/c | sed 's/^ */count two f /' | head
+          echo "count two gofmt [$(gofmt -l cmd/tei)]"; go vet ./cmd/tei; echo "count two vet=$?"
