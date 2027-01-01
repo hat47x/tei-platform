@@ -41,7 +41,7 @@ const (
 	// more than once, so a change cannot be attributed to one declaration.
 	MergeConflictDuplicateIdentity = "duplicate-identity"
 	// MergeConflictHeader: the model's own header field (modelId, name,
-	// description) differs between the two sides.
+	// description, effect) differs between the two sides.
 	MergeConflictHeader = "header"
 )
 
@@ -269,7 +269,6 @@ func MergeModels(base, ours, theirs ThreeElementModel) MergeResult {
 
 	merged := NewThreeElementModel("", "")
 	merged.SchemaVersion = ours.SchemaVersion
-	merged.Effect = ours.Effect
 
 	mergeHeader(&res, &merged, base, ours, theirs)
 
@@ -320,6 +319,7 @@ func mergeHeader(res *MergeResult, merged *ThreeElementModel, base, ours, theirs
 		{"modelId", base.ModelID, ours.ModelID, theirs.ModelID, func(v string) { merged.ModelID = v }},
 		{"name", base.Name, ours.Name, theirs.Name, func(v string) { merged.Name = v }},
 		{"description", base.Description, ours.Description, theirs.Description, func(v string) { merged.Description = v }},
+		{"effect", base.Effect, ours.Effect, theirs.Effect, func(v string) { merged.Effect = v }},
 	} {
 		switch {
 		case field.ours == field.theirs:

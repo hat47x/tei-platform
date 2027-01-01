@@ -404,6 +404,54 @@ func TestMergeHandlesTheModelHeader(t *testing.T) {
 	}
 }
 
+// A model-level Effect is a declaration, not an authority to write. It must
+// take the same three-way path as Name and Description, rather than depend on
+// which author happens to be labelled ours (#6113).
+func TestMergeEffectHeaderDoesNotLoseEitherAuthorsChange(t *testing.T) {
+	for _, tc := range []struct {
+		name, base, ours, theirs string
+		want, status, side       string
+		conflict                 bool
+	}{
+		{"unchanged", EffectReadOnly, EffectReadOnly, EffectReadOnly, EffectReadOnly, MergeResolutionUnchanged, "both", false},
+		{"unchanged-absent", "", "", "", "", MergeResolutionUnchanged, "both", false},
+		{"theirs-clears", EffectReadOnly, EffectReadOnly, "", "", MergeResolutionTheirsOnly, "theirs", false},
+		{"ours-clears", EffectReadOnly, "", EffectReadOnly, "", MergeResolutionOursOnly, "ours", false},
+		{"theirs-declares", "", "", EffectReadOnly, EffectReadOnly, MergeResolutionTheirsOnly, "theirs", false},
+		{"ours-declares", "", EffectReadOnly, "", EffectReadOnly, MergeResolutionOursOnly, "ours", false},
+		{"both-clear", EffectReadOnly, "", "", "", MergeResolutionBothIdentical, "both", false},
+		{"both-declare", "", EffectReadOnly, EffectReadOnly, EffectReadOnly, MergeResolutionBothIdentical, "both", false},
+		// Unknown values are already diagnosed as warnings by Validate.
+		// Merge must still report disagreement rather than confer authority.
+		{"disagree", "", EffectReadOnly, "unknown", EffectReadOnly, MergeResolutionConflict, "", true},
+		{"disagree-swapped", "", "unknown", EffectReadOnly, "unknown", MergeResolutionConflict, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := mergeFixture(withData(dataElement("d", "Data")))
+			base.Effect = tc.base
+			ours, theirs := base, base
+			ours.Effect, theirs.Effect = tc.ours, tc.theirs
+
+			result := MergeModels(base, ours, theirs)
+			r := mergeResolutionFor(t, result, DiffCategoryModel, "effect")
+			if result.Merged.Effect != tc.want || r.Status != tc.status || r.Side != tc.side {
+				t.Fatalf("effect = %q, resolution = %+v; want %q/%s/%q", result.Merged.Effect, r, tc.want, tc.status, tc.side)
+			}
+			if tc.conflict {
+				c := mergeConflictFor(t, result, DiffCategoryModel, "effect")
+				if result.Status != MergeStatusConflicted || c.Kind != MergeConflictHeader || len(result.Conflicts) != 1 {
+					t.Fatalf("expected one header conflict, got status %s, conflicts %+v", result.Status, result.Conflicts)
+				}
+			} else if result.Status != MergeStatusClean || len(result.Conflicts) != 0 {
+				t.Fatalf("expected clean merge, got status %s, conflicts %+v", result.Status, result.Conflicts)
+			}
+			if len(result.Merged.DataElements) != 1 || result.Merged.DataElements[0].ID != "d" {
+				t.Fatalf("unchanged child was altered: %+v", result.Merged.DataElements)
+			}
+		})
+	}
+}
+
 // Two runs over the same three documents produce the same result bytes. A merge
 // whose order depended on map iteration would sometimes produce a different
 // merged model for the same inputs, which no reviewer could reproduce.
