@@ -79,12 +79,12 @@ func TestDeclaredReferenceTwoServers(t *testing.T) {
 	dbs := migrationPair(t, [2]string{"TEI_DEV_MIGRATION_DSN", "TEI_PROD_MIGRATION_DSN"})
 	t.Setenv("TEI_DATABASE_CREDENTIAL", "invalid-host-credential")
 	root := referenceMigrationCopy(t)
-	const version = "20261211_005"
+	const version = "20250101_001"
 	path := filepath.Join(root, "databases", "sales-core", "migrations", version)
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(path, "migration.tei"), []byte(`migration 20261211_005 {
+	if err := os.WriteFile(filepath.Join(path, "migration.tei"), []byte(`migration 20250101_001 {
     database sales_core
     recovery forward-fix
     schema sql postgres {
