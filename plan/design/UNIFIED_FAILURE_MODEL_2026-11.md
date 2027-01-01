@@ -217,7 +217,7 @@ flowchart TD
 | Studioから導出した書込みを動かす入口は、Hostが標準の部品を包まずに組み込んだと証明できないとき（`StandardWriteProof`がないとき）、実行部品が返したエラーを、理由によらず「効果不明・照会が先」と答える | 二重の書込みは促さないので安全である。しかし、この構成では、制約違反も版の競合も、利用者には「結果が分からない」としか伝わらない。部品を包んだHostも同じである。証明できる構成では、部品の分類をそのまま渡し、分類のない失敗と結果不明は照会が先のままにする（[#9635](https://github.com/hat47x/tei-platform/pull/9635)、`TestAProvenStandardWriteClassifiesImmediateAndCommitConstraintsAtRealPostgres`）。以前はどの構成でも「効果不明」だった（[確認の記録](https://github.com/hat47x/tei-platform/pull/9512#issuecomment-8135334964)） |
 | 番号が`23505`でない失敗も、文面に一意制約の語（`duplicate key`など）があれば、保存は重複と答える。番号を知っている別の種類の失敗も含む。`sqlgen.DatabaseFailure`は、番号が一覧にあれば番号で分け、一覧にない番号と番号のない失敗は文面で分ける | 別のエラーを、重複や業務の拒否と答え得る |
 | CLIの`tei collection-save`は、保存の失敗を理由によらず終了コード1の`COLLECTION_SAVE_FAILED`で答え、競合の結末は終了コード0で返す | 結果が分からない保存を、呼び出したスクリプトは「断られた」と読み、競合を「保存した」と読む。直した後の表は[保証の境界の3.1](https://github.com/hat47x/tei-platform/pull/9479)（暫定）にあり、試作の9場面は[実PostgreSQLで確かめられている](https://github.com/hat47x/tei-platform/pull/8917#issuecomment-8146958357) |
-| CLIの`tei run-plan -execute`と`tei view -execute`は、終了コードで結果不明を区別しない | `run-plan`は手順が拒否・失敗・結果不明で止まっても終了コード0と`ok: true`、`view`は実行の失敗を、結果不明かどうかによらず2で返す（[#6961](https://github.com/hat47x/tei-platform/issues/6961)）。終了コードだけを見るスクリプトは、実行できた、または何も変わっていないと読む。コードの読み取りで、実行しては確かめていない。記録は[保証の境界の3.1](https://github.com/hat47x/tei-platform/pull/9479)にあり、直す担当は未定 |
+| CLIの`tei run-plan -execute`と`tei view -execute`は、終了コードで結果不明を区別しない | `run-plan`は手順が拒否・失敗・結果不明で止まっても終了コード0と`ok: true`、`view`はCommandの実行の失敗を1で返し、行の読み出しの失敗は2で返す。どちらも結果不明かを終了コードで分けない（[#6961](https://github.com/hat47x/tei-platform/issues/6961)）。終了コードだけを見るスクリプトは、実行できた、または何も変わっていないと読む。コードの読み取りで、実行しては確かめていない。記録は[保証の境界の3.1](https://github.com/hat47x/tei-platform/pull/9479)にあり、直す担当は未定 |
 
 #### この規則を覆す反例
 
