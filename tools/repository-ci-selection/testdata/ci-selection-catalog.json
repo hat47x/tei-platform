@@ -840,7 +840,7 @@
     },
     {
       "workflow": "tei-postgres-unrun-suites-ci.yml",
-      "pattern": "^TestADeclarationEditedAfterItRanIsRefusedAsDivergence$|^TestADestructiveVersionFromAnEmptyDatabaseNeedsNoNaming$|^TestAFailedDeclarationRecordsNothing$|^TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice$|^TestAnInstructionOnlyEditIsADifferentVersion$|^TestCLIViewCommandCannotWriteADeclaredTransitionWithoutItsFixedBinding$|^TestConnectionTargetSelectsBeforeReadingSecrets$|^TestConnectionTargetSiblingInstances$|^TestDatabaseReconcileReadsTheRecordFromTheDatabase$|^TestDatabaseReconcileRefusesBothHistorySources$|^TestDatabaseReconcileReportsAHistoryFromAnotherServer$|^TestDeclaredMigrationTransactionBoundary$|^TestDeclaredVerifyBeforeRecording$|^TestDeclaredVerifyLegacyHistory$|^TestMigrationStatementBoundaries$|^TestRunPlanStepCannotWriteADeclaredTransition$",
+      "pattern": "^TestADeclarationEditedAfterItRanIsRefusedAsDivergence$|^TestADestructiveVersionFromAnEmptyDatabaseNeedsNoNaming$|^TestAFailedDeclarationRecordsNothing$|^TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice$|^TestAnInstructionOnlyEditIsADifferentVersion$|^TestCLIViewCommandCannotWriteADeclaredTransitionWithoutItsFixedBinding$|^TestConnectionTargetAcrossEnvironments$|^TestConnectionTargetAliasKeepsItsEnvironment$|^TestConnectionTargetDriverInputs$|^TestConnectionTargetExplicitScope$|^TestConnectionTargetSelectsBeforeReadingSecrets$|^TestConnectionTargetSiblingInstances$|^TestDatabaseReconcileReadsTheRecordFromTheDatabase$|^TestDatabaseReconcileRefusesBothHistorySources$|^TestDatabaseReconcileReportsAHistoryFromAnotherServer$|^TestDeclaredMigrationTransactionBoundary$|^TestDeclaredReferenceHostPlan$|^TestDeclaredReferenceTwoServers$|^TestDeclaredSameNameTwoServers$|^TestDeclaredVerifyBeforeRecording$|^TestDeclaredVerifyLegacyHistory$|^TestMigrationStatementBoundaries$|^TestPostgresImplicitInputReviewedDriverVersion$|^TestPostgresImplicitInputReviewedNames$|^TestRunPlanStepCannotWriteADeclaredTransition$",
       "tests": [
         "TestADeclarationEditedAfterItRanIsRefusedAsDivergence",
         "TestADestructiveVersionFromAnEmptyDatabaseNeedsNoNaming",
@@ -848,15 +848,24 @@
         "TestAnAppliedDeclaredMigrationIsRecordedAndNotAppliedTwice",
         "TestAnInstructionOnlyEditIsADifferentVersion",
         "TestCLIViewCommandCannotWriteADeclaredTransitionWithoutItsFixedBinding",
+        "TestConnectionTargetAcrossEnvironments",
+        "TestConnectionTargetAliasKeepsItsEnvironment",
+        "TestConnectionTargetDriverInputs",
+        "TestConnectionTargetExplicitScope",
         "TestConnectionTargetSelectsBeforeReadingSecrets",
         "TestConnectionTargetSiblingInstances",
         "TestDatabaseReconcileReadsTheRecordFromTheDatabase",
         "TestDatabaseReconcileRefusesBothHistorySources",
         "TestDatabaseReconcileReportsAHistoryFromAnotherServer",
         "TestDeclaredMigrationTransactionBoundary",
+        "TestDeclaredReferenceHostPlan",
+        "TestDeclaredReferenceTwoServers",
+        "TestDeclaredSameNameTwoServers",
         "TestDeclaredVerifyBeforeRecording",
         "TestDeclaredVerifyLegacyHistory",
         "TestMigrationStatementBoundaries",
+        "TestPostgresImplicitInputReviewedDriverVersion",
+        "TestPostgresImplicitInputReviewedNames",
         "TestRunPlanStepCannotWriteADeclaredTransition"
       ],
       "package": "cmd/tei"

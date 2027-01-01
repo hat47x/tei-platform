@@ -87,7 +87,10 @@ func connectionTargetFor(environments []environment.Environment, env environment
 			if postgresImplicitInput(b.SecretTarget) {
 				return ConnectionTarget{}, fmt.Errorf("secret scope %s in %s injects %s, an implicit PostgreSQL input; use a dedicated variable", b.Scope, candidate.ID, b.SecretTarget)
 			}
-			if candidate.ID != env.ID && strings.EqualFold(credential.SecretTarget, b.SecretTarget) {
+			// The omitted form keeps working where environments share a
+			// variable, as the shipped reference ones do.
+			shared := instance.MigrationCredentialScope == "" && b.Scope == "database-credential"
+			if candidate.ID != env.ID && !shared && strings.EqualFold(credential.SecretTarget, b.SecretTarget) {
 				return ConnectionTarget{}, fmt.Errorf("ambiguous migration credential: environments %s and %s both inject %s; use separate variables or load only the selected environment", env.ID, candidate.ID, credential.SecretTarget)
 			}
 		}
