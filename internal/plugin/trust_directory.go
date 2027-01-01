@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // Publisher trust directory.
@@ -190,7 +191,7 @@ func ReadPluginTrustDirectory(directoryBytes []byte) (TrustDirectoryEvidence, []
 	supply := make([]TrustedPublisherKey, 0, len(dir.Entries))
 	duplicated := false
 	for _, entry := range dir.Entries {
-		key := entry.Publisher + "=" + entry.PublicKey
+		key := entry.Publisher + "=" + strings.ToLower(entry.PublicKey)
 		if seen[key] {
 			duplicated = true
 			out.Findings = append(out.Findings, TrustDirectoryFinding{
