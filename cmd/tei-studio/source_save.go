@@ -372,7 +372,12 @@ func (s *studioSourceSave) accept(p *pendingChange) (*RequiredCellAcceptance, *s
 		if denied.Code == operations.InspectionStaleSnapshot {
 			return nil, rejection(codeSourceChanged, "the Workspace changed after the Review; observe it again"), true
 		}
-		return nil, denied, true
+		// acceptCandidate has not run, so nothing was written whatever stopped
+		// the replan. The candidate is spent: a lookup could only say unknown.
+		refused := *denied
+		refused.EffectUnknown, refused.Retryable = false, string(failure.NotRetryable)
+		refused.Message += "; nothing was written; observe the Workspace and review again"
+		return nil, &refused, true
 	}
 	if again.TrustedRoot != p.root {
 		return nil, rejection("WORKSPACE_ROOT_CHANGED", "the Workspace ID resolves to another root than the reviewed one"), true

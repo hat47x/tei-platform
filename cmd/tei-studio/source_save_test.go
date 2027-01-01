@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/failure"
 	"tei/internal/inspectoradapter"
 	"tei/internal/operations"
 	"tei/internal/studiohost"
@@ -366,6 +367,36 @@ func TestStudioRefusesSourceChangedAfterReview(t *testing.T) {
 	if retry.OK || failureCode(retry.Failure) != codeCandidateUnknown {
 		t.Fatalf("retry of a spent candidate: %+v", retry.Failure)
 	}
+}
+
+// A replan that fails before the write is a known refusal, not an unknown
+// outcome: the candidate is gone, so no lookup could ever settle it (#4583).
+func TestStudioSaysNothingWasWrittenWhenTheReplanFails(t *testing.T) {
+	root := copyDefinition(t)
+	f := newSaveFixture(t, []string{root}, writeGrant(t, root, nil))
+	plan := mustPlan(t, f, "workspace-1")
+	acceptCandidate = func(string, []byte, string) (sharedacceptance.Decision, error) {
+		t.Error("acceptCandidate ran although the replan failed")
+		return sharedacceptance.Decision{}, nil
+	}
+	t.Cleanup(func() { acceptCandidate = sharedacceptance.Accept })
+	manifest := filepath.Join(root, "tei.workspace.yaml")
+	raw, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := f.bridge.AcceptRequiredCellChange("workspace-1", plan.CandidateFingerprint, plan.ReviewFingerprint)
+	if got.OK || got.Failure == nil || got.Failure.EffectUnknown || got.Failure.Retryable != string(failure.NotRetryable) {
+		t.Fatalf("Accept while the Workspace does not load: %+v", got.Failure)
+	}
+	if err := os.WriteFile(manifest, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.unchanged(t, root)
+	mustPlan(t, f, "workspace-1") // a new Review is possible once it loads again
 }
 
 func TestStudioRefusesAReviewFingerprintItDidNotShow(t *testing.T) {
