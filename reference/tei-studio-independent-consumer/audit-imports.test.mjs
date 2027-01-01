@@ -38,8 +38,33 @@ test('a shared part importing the Workbench is rejected', () => {
     writeFileSync(join(root, 'graph', 'graph.ts'), "import '../tei-studio-workbench/source-save.ts';\n");
     writeFileSync(join(root, 'tei-studio-workbench', 'source-save.ts'), 'export {};\n');
     const { errors } = auditImportGraph(['graph/graph.ts'], root);
-    assert.equal(errors.length, 1);
-    assert.match(errors[0], /TEI-specific dependency/);
+    // One for the name written, one for the file it reaches.
+    assert.equal(errors.length, 2);
+    for (const error of errors) assert.match(error, /TEI-specific dependency/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('layout, minifying, comments and joined strings do not hide an import', () => {
+  const root = mkdtempSync(join(tmpdir(), 'tei-independent-audit-'));
+  try {
+    for (const dir of ['graph', 'tei-studio-workbench', 'shared']) mkdirSync(join(root, dir));
+    writeFileSync(join(root, 'tei-studio-workbench', 'a.ts'), 'export const x = 1;\nexport type A = string;\n');
+    writeFileSync(join(root, 'shared', 'ok.ts'), 'export const x = 1;\n');
+    const audit = source => {
+      writeFileSync(join(root, 'graph', 'graph.ts'), source);
+      return auditImportGraph(['graph/graph.ts'], root);
+    };
+    const to = "'../tei-studio-workbench/a.ts'";
+    for (const source of [
+      `import{x}from${to};x();`, `export{x}from${to};`, `import${to};`, `import {\n x,\n} from ${to};`,
+      `import type {\n A,\n} from ${to};`, `export type { A } from ${to};`, `const m = import/*gap*/(${to});`,
+      `const m = import('../shared/ok.ts' + '/../../../tei-studio-workbench/a.ts');`, `let a: import(${to}).A;`,
+    ]) assert.ok(audit(source).errors.some(e => e.includes('TEI-specific dependency')), source);
+    for (const source of ['const m = import(name);', 'import {'])
+      assert.notDeepEqual(audit(source).errors, [], source);
+    const ok = audit("import {\n x,\n} from '../shared/ok.ts';\nexport type B = string;\nx();\n");
+    assert.deepEqual(ok.errors, []);
+    assert.equal(ok.inspected.length, 2);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
