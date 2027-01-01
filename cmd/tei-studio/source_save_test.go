@@ -420,6 +420,24 @@ func TestStudioSaysNothingWasWrittenWhenTheReplanFails(t *testing.T) {
 	}
 }
 
+// A restarted Studio reviews the same content to the same fingerprints; the
+// arguments shown before the restart must not accept it (#4583).
+func TestStudioRefusesAnAcceptShownBeforeARestart(t *testing.T) {
+	root := copyDefinition(t)
+	grant := writeGrant(t, root, nil)
+	old := mustPlan(t, newSaveFixture(t, []string{root}, grant), "workspace-1")
+	f := newSaveFixture(t, []string{root}, grant)
+	next := mustPlan(t, f, "workspace-1")
+	if next.CandidateFingerprint != old.CandidateFingerprint {
+		t.Fatalf("the same content got another candidate: %s / %s", old.CandidateFingerprint, next.CandidateFingerprint)
+	}
+	got := f.bridge.AcceptRequiredCellChange("workspace-1", old.CandidateFingerprint, old.ReviewFingerprint)
+	if got.OK || failureCode(got.Failure) != codeReviewMismatch {
+		t.Fatalf("Accept with arguments from before the restart: %+v", got)
+	}
+	f.unchanged(t, root)
+}
+
 func TestStudioRefusesAReviewFingerprintItDidNotShow(t *testing.T) {
 	root := copyDefinition(t)
 	f := newSaveFixture(t, []string{root}, writeGrant(t, root, nil))

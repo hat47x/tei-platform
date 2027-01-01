@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -166,13 +167,19 @@ type studioSourceSave struct {
 
 	mu      sync.Mutex
 	pending map[pendingKey]*pendingChange
-	// Reviews shown after a refusal carry this count, so that a late Accept of
-	// a refused one cannot pass for the new Review of the same content.
+	// The review fingerprint shown to the renderer carries this process's nonce
+	// and the refusal count, so that a late Accept of a refused Review, or of
+	// one shown before a restart, cannot pass for a new Review of the same
+	// content.
+	nonce    [8]byte
 	refusals int
 }
 
 func newStudioSourceSave(host *studiohost.ReadOnly, grantPath string, allowedRoots []string) (*studioSourceSave, error) {
 	s := &studioSourceSave{host: host, pending: map[pendingKey]*pendingChange{}}
+	if _, err := rand.Read(s.nonce[:]); err != nil {
+		return nil, fmt.Errorf("source write: %w", err)
+	}
 	if grantPath == "" {
 		return s, nil
 	}
@@ -267,9 +274,7 @@ func (s *studioSourceSave) Plan(workspaceID, dataID, attributeID, snapshot strin
 			"this candidate was already submitted for Accept; look its outcome up instead")}
 	}
 	review := change.ReviewFingerprint
-	if s.refusals > 0 {
-		change.ReviewFingerprint = fmt.Sprintf("%s.%d", review, s.refusals)
-	}
+	change.ReviewFingerprint = fmt.Sprintf("%s.%x.%d", review, s.nonce, s.refusals)
 	s.pending[key] = &pendingChange{change: change, root: plan.TrustedRoot, candidate: candidate, review: review}
 	return RequiredCellChangeResponse{OK: true, Value: &change}
 }
@@ -467,7 +472,9 @@ func (s *studioSourceSave) Lookup(workspaceID, candidateFingerprint string) Requ
 			"no candidate with this fingerprint was reviewed for this Workspace in this Studio"))
 	}
 	record, found, err := sharedacceptance.LookupDecision(p.root, candidateFingerprint)
-	if err != nil {
+	// A refusal already known to have written nothing stays known when the
+	// ledger cannot be read.
+	if err != nil && state != pendingRefused {
 		return acceptFailure(technical("REQUIRED_CELL_LOOKUP_FAILED", "the Decision ledger could not be read"))
 	}
 	// No record is not proof that nothing was written: it answers only for a
