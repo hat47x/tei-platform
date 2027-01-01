@@ -36,11 +36,27 @@ jobs:
           node --version && "$TEI_CHROME" --version
           go test -count=1 -v -run '^TestLiveLookupCreateInChrome$' ./tools/reference-first-web-target | tee live.log
           grep -q -- '--- PASS: TestLiveLookupCreateInChrome' live.log
-      - name: affected packages of the composed tree on the same PostgreSQL
+      - name: affected packages of the composed tree, each test on an emptied database
         shell: bash
         run: |
-          status=0
-          go test -count=1 -p 1 -timeout 25m -v -skip '^TestLiveLookupCreateInChrome$' ./tools/reference-first-web-target ./internal/targetgen ./internal/referenceread > full.log || status=$?
-          for k in PASS FAIL SKIP; do echo "$k $(grep -cE -- "--- $k:" full.log || true)"; done
-          grep -E -A8 -- '--- (FAIL|SKIP):|^(ok|FAIL)[[:space:]]' full.log | head -300
-          exit $status
+          reset() {
+            psql "$TEI_TEST_POSTGRES_DSN" -q -v ON_ERROR_STOP=1 -c "set client_min_messages=warning; do \$\$ declare s text; begin for s in select nspname from pg_namespace where nspname !~ '^pg_' and nspname <> 'information_schema' loop execute format('drop schema %I cascade', s); end loop; create schema public; end \$\$;"
+          }
+          pass=0; skip=0; failed=()
+          for pkg in tools/reference-first-web-target internal/targetgen internal/referenceread; do
+            go test -c -o "$RUNNER_TEMP/pkg.test" "./$pkg"
+            cd "$pkg"
+            for t in $("$RUNNER_TEMP/pkg.test" -test.list '^Test'); do
+              [ "$t" = TestLiveLookupCreateInChrome ] && continue
+              reset
+              if out=$("$RUNNER_TEMP/pkg.test" -test.run "^$t\$" -test.v -test.timeout 10m 2>&1); then
+                if grep -q -- "^--- SKIP: $t " <<<"$out"; then skip=$((skip+1)); echo "SKIP $pkg $t"; else pass=$((pass+1)); fi
+              else
+                failed+=("$pkg $t"); echo "=== FAILED $pkg $t"; tail -40 <<<"$out"
+              fi
+            done
+            cd "$GITHUB_WORKSPACE"
+          done
+          echo "top-level PASS $pass SKIP $skip FAIL ${#failed[@]}"
+          printf 'FAILED %s\n' "${failed[@]}"
+          [ ${#failed[@]} -eq 0 ]
