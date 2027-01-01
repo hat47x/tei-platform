@@ -26,6 +26,9 @@ func comparisonMeasurement(form realization.DBExecutionForm, callable string, p5
 		P95Microseconds: p50 + 100,
 		MeasuredAt:      "2026-12-09T03:00:00Z",
 		Host:            "ci-postgres-16",
+
+		ContractSignature: "sha256:contract",
+		InputFingerprint:  "sha256:inputs",
 	}
 	if overrides != nil {
 		overrides(&measurement)
@@ -166,5 +169,24 @@ func TestComparisonOrderIsDeterministic(t *testing.T) {
 		if first[i].Identity != second[i].Identity {
 			t.Fatalf("comparison order depends on declaration order: %#v vs %#v", first, second)
 		}
+	}
+}
+
+// Records that did not identify their typed inputs, or measured different ones,
+// are not shown to answer one question.
+func TestComparisonNeedsTheSameIdentifiedInputs(t *testing.T) {
+	native := comparisonMeasurement(realization.DBExecutionFormNativeSQL, "", 850, nil)
+	other := func(print string) DBRealizationMeasurement {
+		return comparisonMeasurement(realization.DBExecutionFormDatabaseFunction, "customer_api.find_customer", 900,
+			func(m *DBRealizationMeasurement) { m.InputFingerprint = print })
+	}
+	if got := CompareDBRealizationMeasurements([]DBRealizationMeasurement{native, other("sha256:other")}); len(got) != 2 {
+		t.Fatalf("different inputs were grouped: %#v", got)
+	}
+	legacy := native
+	legacy.InputFingerprint = ""
+	got := CompareDBRealizationMeasurements([]DBRealizationMeasurement{legacy, other("")})
+	if len(got) != 1 || got[0].Status != DBRealizationComparisonUnverifiedInput {
+		t.Fatalf("unidentified inputs were shown as comparable: %#v", got)
 	}
 }

@@ -91,7 +91,7 @@ func TraceSubjectSourcesFromIndex(idx sourceindex.Index, subject sourceindex.Sub
 	if err := validateTraceSubject(subject); err != nil {
 		return SubjectSources{}, err
 	}
-	refs := idx.ReferencesFor(subject)
+	refs := declarationReferences(idx, subject)
 	paths := make(map[string]bool, len(refs))
 	for _, ref := range refs {
 		paths[ref.ArtifactPath] = true
@@ -103,6 +103,28 @@ func TraceSubjectSourcesFromIndex(idx sourceindex.Index, subject sourceindex.Sub
 		}
 	}
 	return SubjectSources{Subject: subject, Artifacts: artifacts, References: refs}, nil
+}
+
+// declarationReferences adds, for a migration or a release, the references the
+// index records per declaration: it keys them "database/migration" and
+// "owner/version", while the subject is the migration or the owner (#4128).
+func declarationReferences(idx sourceindex.Index, subject sourceindex.Subject) []sourceindex.Reference {
+	refs := idx.ReferencesFor(subject)
+	switch subject.Kind {
+	case "migration", "application-release", "database-release", "solution-release":
+	default:
+		return refs
+	}
+	for _, ref := range idx.References {
+		owner, name, ok := strings.Cut(ref.Subject.ID, "/")
+		if subject.Kind == "migration" {
+			owner = name
+		}
+		if ok && ref.Subject.Kind == subject.Kind && owner == subject.ID {
+			refs = append(refs, ref)
+		}
+	}
+	return refs
 }
 
 func validateTraceSubject(subject sourceindex.Subject) error {
