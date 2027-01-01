@@ -149,6 +149,7 @@ type pendingChange struct {
 	change    RequiredCellChange
 	root      string
 	candidate []byte
+	review    string // Shared Acceptance's review fingerprint
 	state     pendingState
 	result    *RequiredCellAcceptance
 }
@@ -165,6 +166,9 @@ type studioSourceSave struct {
 
 	mu      sync.Mutex
 	pending map[pendingKey]*pendingChange
+	// Reviews shown after a refusal carry this count, so that a late Accept of
+	// a refused one cannot pass for the new Review of the same content.
+	refusals int
 }
 
 func newStudioSourceSave(host *studiohost.ReadOnly, grantPath string, allowedRoots []string) (*studioSourceSave, error) {
@@ -262,7 +266,11 @@ func (s *studioSourceSave) Plan(workspaceID, dataID, attributeID, snapshot strin
 		return RequiredCellChangeResponse{Failure: rejection(codeAlreadyAccepted,
 			"this candidate was already submitted for Accept; look its outcome up instead")}
 	}
-	s.pending[key] = &pendingChange{change: change, root: plan.TrustedRoot, candidate: candidate}
+	review := change.ReviewFingerprint
+	if s.refusals > 0 {
+		change.ReviewFingerprint = fmt.Sprintf("%s.%d", review, s.refusals)
+	}
+	s.pending[key] = &pendingChange{change: change, root: plan.TrustedRoot, candidate: candidate, review: review}
 	return RequiredCellChangeResponse{OK: true, Value: &change}
 }
 
@@ -363,6 +371,7 @@ func (s *studioSourceSave) Accept(workspaceID, candidateFingerprint, reviewFinge
 		// spent. A new observation and plan are needed, and a Lookup can still
 		// say that this one was not recorded.
 		p.state = pendingRefused
+		s.refusals++
 	default:
 		p.state = pendingOutcomeUnknown
 	}
@@ -400,7 +409,7 @@ func (s *studioSourceSave) accept(p *pendingChange) (*RequiredCellAcceptance, *s
 	if g := s.grantFor(p.root, c.SourcePath); g != nil {
 		return nil, g, true
 	}
-	decision, err := acceptCandidate(p.root, p.candidate, c.ReviewFingerprint)
+	decision, err := acceptCandidate(p.root, p.candidate, p.review)
 	// These two are returned before anything is read or written.
 	if errors.Is(err, sharedacceptance.ErrReferenceBaseline) || errors.Is(err, sharedacceptance.ErrReviewFingerprintRequired) {
 		return nil, rejection(codeAcceptRefused, "Shared Acceptance refused the candidate: "+err.Error()), true

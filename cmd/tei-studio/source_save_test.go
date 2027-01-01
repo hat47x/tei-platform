@@ -406,7 +406,18 @@ func TestStudioSaysNothingWasWrittenWhenTheReplanFails(t *testing.T) {
 	if again.OK || failureCode(again.Failure) != codeCandidateUnknown {
 		t.Fatalf("retry of a refused candidate: %+v", again.Failure)
 	}
-	mustPlan(t, f, "workspace-1") // a new Review is possible once it loads again
+	// A new Review of the same content is possible once it loads again, and the
+	// refused Accept arriving late is not taken for the new one.
+	next := mustPlan(t, f, "workspace-1")
+	late := f.bridge.AcceptRequiredCellChange("workspace-1", plan.CandidateFingerprint, plan.ReviewFingerprint)
+	if late.OK || failureCode(late.Failure) != codeReviewMismatch {
+		t.Fatalf("late Accept of the refused Review: %+v", late)
+	}
+	f.unchanged(t, root)
+	acceptCandidate = sharedacceptance.Accept
+	if got := f.bridge.AcceptRequiredCellChange("workspace-1", next.CandidateFingerprint, next.ReviewFingerprint); !got.OK {
+		t.Fatalf("Accept of the new Review: %+v", got.Failure)
+	}
 }
 
 func TestStudioRefusesAReviewFingerprintItDidNotShow(t *testing.T) {
