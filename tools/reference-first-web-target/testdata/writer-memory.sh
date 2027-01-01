@@ -7,6 +7,10 @@ start_memory_witness() {
         fence_dir=$guest_dir
         export TEI_FENCE_DIR="$guest_dir"
         alias=writer-fence
+    elif [[ $role == custodian ]]; then
+        custodian_dir=$guest_dir
+        export TEI_CUSTODIAN_DIR="$custodian_dir"
+        alias=writer-custodian
     elif [[ $role == scribe ]]; then
         scribe_dir=$guest_dir
         export TEI_SCRIBE_DIR="$scribe_dir"
@@ -72,8 +76,8 @@ start_memory_witness() {
         openssl rand -hex 16 >root/boot-id
         docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$network" >root/subnet
         if [[ $role == standby ]]; then cp primary root/primary; fi
-        if [[ $role == issuer || $role == volume || $role == history || $role == receipt || $role == watcher || $role == keeper || $role == sentinel || $role == attestor || $role == recorder || $role == scribe ]]; then echo "$role" >root/issuer; fi
-        if [[ $role == fence || $role == issuer || $role == volume || $role == history || $role == receipt || $role == watcher || $role == keeper || $role == sentinel || $role == attestor || $role == recorder || $role == scribe ]]; then cp "$sink_dir/tei-retain" root/usr/local/bin/; fi
+        if [[ $role == issuer || $role == volume || $role == history || $role == receipt || $role == watcher || $role == keeper || $role == sentinel || $role == attestor || $role == recorder || $role == scribe || $role == custodian ]]; then echo "$role" >root/issuer; fi
+        if [[ $role == fence || $role == issuer || $role == volume || $role == history || $role == receipt || $role == watcher || $role == keeper || $role == sentinel || $role == attestor || $role == recorder || $role == scribe || $role == custodian ]]; then cp "$sink_dir/tei-retain" root/usr/local/bin/; fi
         if [[ $role == fence && ${TEI_CHANNEL_VM:-} == 1 ]]; then touch root/guest-channel; fi
         cat >root/init <<'BOOT'
 #!/bin/busybox sh
@@ -218,6 +222,7 @@ BOOT
     case $role in
         standby) standby=$member ;;
         fence) fence=$member ;;
+        custodian) custodian_vm=$member; export TEI_CUSTODIAN_FIXTURE="$member" ;;
         scribe) scribe_vm=$member; export TEI_SCRIBE_FIXTURE="$member" ;;
         recorder) recorder_vm=$member; export TEI_RECORDER_FIXTURE="$member" ;;
         attestor) attestor_vm=$member; export TEI_ATTESTOR_FIXTURE="$member" ;;

@@ -24,6 +24,7 @@ BOOT
 # The two auth guests must survive the same full restore cycle as the host.
 guest_timeout=15m
 if [[ ${TEI_SENTINEL_VM:-} == 1 ]]; then guest_timeout=35m; fi
+if [[ ${TEI_CUSTODIAN_VM:-} == 1 ]]; then guest_timeout=55m; fi
 printf "exec /test -test.run '^TestWriterVMGuest$' -test.v -test.timeout=%s\n" "$guest_timeout" >>root/init
 chmod +x root/init
 (cd root && find . | cpio -o -H newc --quiet)>initrd

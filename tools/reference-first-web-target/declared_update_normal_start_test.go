@@ -2502,7 +2502,10 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	}
 	if p.vm != nil {
 		timeout = 10 * time.Minute
-		if os.Getenv("TEI_LEDGER_VM") == "1" {
+		if os.Getenv("TEI_CUSTODIAN_VM") == "1" {
+			// Keep the browser through sixteen guest images and the extra HTTP probes.
+			timeout = 50 * time.Minute
+		} else if os.Getenv("TEI_LEDGER_VM") == "1" {
 			// Ten guest images and three physical checkpoint restores.
 			timeout = 30 * time.Minute
 		} else if os.Getenv("TEI_VOLUME_VM") == "1" {
@@ -2551,7 +2554,7 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	persistent := p.oidc != nil && os.Getenv("TEI_PERSISTENT") == "1"
 	partition := !persistent && p.oidc != nil && os.Getenv("TEI_PARTITION_NODE") != ""
 	rollback := os.Getenv("TEI_ROLLBACK") == "1"
-	initial := map[string]any{"vm": p.vm != nil, "rollback": rollback, "partition": partition, "inFlight": inFlight, "url": p.appURL, "route": p.route, "rebound": p.reboundHost != ""}
+	initial := map[string]any{"custodian": os.Getenv("TEI_CUSTODIAN_VM") == "1", "vm": p.vm != nil, "rollback": rollback, "partition": partition, "inFlight": inFlight, "url": p.appURL, "route": p.route, "rebound": p.reboundHost != ""}
 	if p.oidc != nil {
 		initial["oidc"], initial["initial"], initial["peer"] = p.oidc, "editor", "viewer"
 	} else {
@@ -2945,7 +2948,7 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 				}
 			}
 			status := 401
-			if p.vm != nil && (phase == "all-records" || phase == "combined") {
+			if p.vm != nil && (phase == "all-records" || phase == "combined" || phase == "partial" || phase == "missing-row" || phase == "offline") {
 				status = 503
 			}
 			t.Logf("Keycloak %s: pending, resume and acknowledge each returned %d; no Host lookup, both DBs unchanged", phase, status)

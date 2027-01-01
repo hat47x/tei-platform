@@ -34,7 +34,7 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 	if db == "identity" {
 		key = "TEI_IDENTITY_FIXTURE"
 	}
-	if (db == "scribe" && os.Getenv("TEI_SCRIBE_VM") == "1") || (db == "recorder" && os.Getenv("TEI_RECORDER_VM") == "1") || (db == "attestor" && os.Getenv("TEI_ATTESTOR_VM") == "1") || (db == "sentinel" && os.Getenv("TEI_SENTINEL_VM") == "1") || (db == "keeper" && os.Getenv("TEI_KEEPER_VM") == "1") || (db == "watcher" && os.Getenv("TEI_WATCHER_VM") == "1") || (db == "receipt" && os.Getenv("TEI_RECEIPT_VM") == "1") || (db == "history" && os.Getenv("TEI_HISTORY_VM") == "1") || (db == "volume" && os.Getenv("TEI_VOLUME_VM") == "1") || (db == "issuer" && os.Getenv("TEI_ISSUER_VM") == "1") || (db == "witness" && os.Getenv("TEI_MEMORY_VM") == "1") || (db == "fence" && os.Getenv("TEI_SURVIVOR_VM") == "1") {
+	if (db == "custodian" && os.Getenv("TEI_CUSTODIAN_VM") == "1") || (db == "scribe" && os.Getenv("TEI_SCRIBE_VM") == "1") || (db == "recorder" && os.Getenv("TEI_RECORDER_VM") == "1") || (db == "attestor" && os.Getenv("TEI_ATTESTOR_VM") == "1") || (db == "sentinel" && os.Getenv("TEI_SENTINEL_VM") == "1") || (db == "keeper" && os.Getenv("TEI_KEEPER_VM") == "1") || (db == "watcher" && os.Getenv("TEI_WATCHER_VM") == "1") || (db == "receipt" && os.Getenv("TEI_RECEIPT_VM") == "1") || (db == "history" && os.Getenv("TEI_HISTORY_VM") == "1") || (db == "volume" && os.Getenv("TEI_VOLUME_VM") == "1") || (db == "issuer" && os.Getenv("TEI_ISSUER_VM") == "1") || (db == "witness" && os.Getenv("TEI_MEMORY_VM") == "1") || (db == "fence" && os.Getenv("TEI_SURVIVOR_VM") == "1") {
 		dir := os.Getenv("TEI_MEMORY_DIR")
 		if db == "fence" {
 			dir = os.Getenv("TEI_FENCE_DIR")
@@ -44,6 +44,9 @@ func restoreFixtureImage(t *testing.T, load bool, db, name string) {
 		}
 		if db == "volume" {
 			dir = os.Getenv("TEI_VOLUME_DIR")
+		}
+		if db == "custodian" {
+			dir = os.Getenv("TEI_CUSTODIAN_DIR")
 		}
 		if db == "scribe" {
 			dir = os.Getenv("TEI_SCRIBE_DIR")
@@ -239,6 +242,9 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	summitSQL := func(q string) string { return fixtureSQL(t, "TEI_SUMMIT_FIXTURE", "issuer", q) }
 	tipVM := os.Getenv("TEI_TIP_VM") == "1"
 	tipSQL := func(q string) string { return fixtureSQL(t, "TEI_TIP_FIXTURE", "issuer", q) }
+	custodianVM := os.Getenv("TEI_CUSTODIAN_VM") == "1"
+	custodianSQL := func(q string) string { return fixtureSQL(t, "TEI_CUSTODIAN_FIXTURE", "issuer", q) }
+	var custodianBoot string
 	scribeVM := os.Getenv("TEI_SCRIBE_VM") == "1"
 	scribeSQL := func(q string) string { return fixtureSQL(t, "TEI_SCRIBE_FIXTURE", "issuer", q) }
 	var scribeBoot string
@@ -284,6 +290,8 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 	}
 	switch {
 	// Nested modes inherit earlier flags. Select the witness outside the entire restore set.
+	case custodianVM:
+		archiveID = os.Getenv("TEI_JOURNAL_FIXTURE")
 	case summitVM:
 		archiveID = os.Getenv("TEI_SUMMIT_ARCHIVE")
 	case scribeVM:
@@ -323,9 +331,11 @@ func (p *writerProbe) testRestore(t *testing.T, reject func(string)) {
 		return string(b)
 	}
 	matches := func(cut, sum string) bool {
-		if (scribeVM && !summitVM) || (recorderVM && !tipVM) || (attestorVM && !watermarkVM) || (sentinelVM && !frontierVM) || (keeperVM && !registerVM) || (watcherVM && !ledgerVM) || (receiptVM && !anchorDBVM) {
+		if custodianVM || (scribeVM && !summitVM) || (recorderVM && !tipVM) || (attestorVM && !watermarkVM) || (sentinelVM && !frontierVM) || (keeperVM && !registerVM) || (watcherVM && !ledgerVM) || (receiptVM && !anchorDBVM) {
 			key := "TEI_ANCHOR_FIXTURE_DB"
-			if scribeVM {
+			if custodianVM {
+				key = "TEI_JOURNAL_FIXTURE"
+			} else if scribeVM {
 				key = "TEI_SUMMIT_FIXTURE"
 			} else if recorderVM {
 				key = "TEI_TIP_FIXTURE"
@@ -509,6 +519,20 @@ esac`, "sh", action, scope)
 																for _, other := range []string{recorderBoot, attestorBoot, sentinelBoot, keeperBoot, watcherBoot, receiptBoot, historyBoot, volumeBoot, issuerBoot, channelBoot} {
 																	if strings.Split(stamp, "/")[0] == strings.Split(other, "/")[0] {
 																		t.Fatal("tip watcher guest is not distinct")
+																	}
+																}
+																if custodianVM {
+																	stamp := sampleLauncher(t, cut, true, "custodian")
+																	if custodianBoot == "" {
+																		custodianBoot = stamp
+																	}
+																	for _, other := range []string{scribeBoot, recorderBoot, attestorBoot, sentinelBoot, keeperBoot, watcherBoot, receiptBoot, historyBoot, volumeBoot, issuerBoot, channelBoot} {
+																		if strings.Split(stamp, "/")[0] == strings.Split(other, "/")[0] {
+																			t.Fatal("summit watcher guest is not distinct")
+																		}
+																	}
+																	if stamp != custodianBoot || custodianSQL("select cut_number,incarnation from live_application_cut") != cut || custodianSQL(rawRow) != summitSQL(rawRow) {
+																		t.Fatal("summit watcher memory, socket or receipts did not follow image")
 																	}
 																}
 																if summitVM {
@@ -745,6 +769,9 @@ esac`, "sh", action, scope)
 																			restoreFixtureImage(t, false, "scribe", "prior")
 																			if summitVM {
 																				restoreFixtureImage(t, false, "summit", "prior")
+																				if custodianVM {
+																					restoreFixtureImage(t, false, "custodian", "prior")
+																				}
 																			}
 																		}
 																	}
@@ -846,6 +873,9 @@ esac`, "sh", action, scope)
 																			restoreFixtureImage(t, false, "scribe", "latest")
 																			if summitVM {
 																				restoreFixtureImage(t, false, "summit", "latest")
+																				if custodianVM {
+																					restoreFixtureImage(t, false, "custodian", "latest")
+																				}
 																			}
 																		}
 																	}
@@ -960,6 +990,9 @@ esac`, "sh", action, scope)
 																				restoreFixtureImage(t, true, "scribe", "prior")
 																				if summitVM {
 																					restoreFixtureImage(t, true, "summit", "prior")
+																					if custodianVM {
+																						restoreFixtureImage(t, true, "custodian", "prior")
+																					}
 																				}
 																			}
 																		}
@@ -1092,7 +1125,16 @@ esac`, "sh", action, scope)
 																								t.Fatal("tip and restored watcher agree locally but must defer to the external successor")
 																							}
 
-																							if summitVM {
+																							if custodianVM {
+																								if custodianSQL("select cut_digest(c) from writer_checkpoint c") != old ||
+																									summitSQL("select count(*) from receipt_frontier r join writer_checkpoint c on row(r.*) is not distinct from row(c.*)") != "1" ||
+																									summitSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||
+																									summitSQL("select count(*) from live_application_cut") != "0" ||
+																									tipSQL("select count(*) from anchor_frontier") != "0" {
+																									t.Fatal("summit and restored watcher agree locally but must defer to the external successor")
+																								}
+																								t.Log("custodian: old receipt history verified locally, external journal alone differs, summit view empty")
+																							} else if summitVM {
 																								if summitSQL("select cut_digest(c) from writer_checkpoint c") != old ||
 																									summitSQL("select count(*) from live_application_cut") != "0" ||
 																									tipSQL("select count(*) from anchor_frontier") != "0" ||
@@ -1388,6 +1430,15 @@ esac`, "sh", action, scope)
 										if tipVM {
 											if summitVM {
 												restoreFixtureImage(t, true, "summit", "latest")
+												if custodianVM {
+													if summitSQL(rawRow) != latestRow || summitSQL("select row_to_json(c) from anchor_frontier c") != latestRow ||
+														summitSQL("select count(*) from live_application_cut") != "0" || guardSQL("select count(*) from live_application_cut") != "0" {
+														t.Fatal("published while summit watcher stale")
+													}
+													t.Log("custodian: latest summit and journal agree, stale watcher refused")
+													p.rejectStale(t, "partial", reject)
+													restoreFixtureImage(t, true, "custodian", "latest")
+												}
 												if identity() != liveWriter || !matches(retained, digest) || summitSQL(rawRow) != latestRow ||
 													summitSQL("select cut_number,incarnation from live_application_cut") != retained ||
 													tipSQL("select count(*) from live_application_cut") != "0" || guardSQL("select count(*) from live_application_cut") != "0" {
@@ -1635,6 +1686,34 @@ esac`, "sh", action, scope)
 		}
 		t.Log("joint: latest pair refused until explicit admission against retained disabled cut")
 	}
+	if custodianVM {
+		// The restored chain has passed admission. Remove only the reader's evidence,
+		// preserving the external issuer row and the still-disabled account.
+		admitted := func() bool {
+			return p.authorities.primary.incarnation(t.Context(), os.Getenv("TEI_OIDC_ISSUER")) != ""
+		}
+		journal := func(q string) { fixtureSQL(t, "TEI_JOURNAL_FIXTURE", "issuer", q) }
+		journal("alter table writer_checkpoint enable row level security")
+		if !matches(retained, digest) || summitSQL("select count(*) from anchor_frontier") != "0" || admitted() {
+			t.Fatal("missing external row did not close admission")
+		}
+		p.rejectStale(t, "missing-row", reject)
+		journal("alter table writer_checkpoint disable row level security")
+		if !admitted() {
+			t.Fatal("external row not visible after restoring read access")
+		}
+		// Keep the connection failure local to the disposable read link.
+		summitSQL("alter server anchor_read options (add port '1')")
+		if admitted() {
+			t.Fatal("unreachable evidence endpoint admitted")
+		}
+		p.rejectStale(t, "offline", reject)
+		summitSQL("alter server anchor_read options (drop port)")
+		if !matches(retained, digest) || !admitted() {
+			t.Fatal("external evidence not restored")
+		}
+		t.Log("journal: disabled cut admitted again after each independent read fault")
+	}
 	if directorySQL(t, "update directory_account set enabled=true where subject='"+subject+"'") != "UPDATE 1" || directorySQL(t, clock) == current || directorySQL(t, clock) != witness() || !sealMatch("") || !sealMatch(subject) {
 		t.Fatal("missing new activation")
 	}
@@ -1686,6 +1765,9 @@ func sampleLauncher(t *testing.T, cut string, appendVM bool, watch string) strin
 	}
 	if watch == "volume" {
 		dir = os.Getenv("TEI_VOLUME_DIR")
+	}
+	if watch == "custodian" {
+		dir = os.Getenv("TEI_CUSTODIAN_DIR")
 	}
 	if watch == "scribe" {
 		dir = os.Getenv("TEI_SCRIBE_DIR")

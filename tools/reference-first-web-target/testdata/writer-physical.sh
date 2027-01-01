@@ -117,6 +117,31 @@ else
     node=$(docker exec -u postgres "$db" psql -XAtq -d identity -c 'show cluster_name')
 fi
 [[ $node =~ ^[a-f0-9]{32}$ ]]
+# Only after the refusal probes, drain replication on the disposable,
+# rewound primary. The restored receiver can otherwise keep a WAL sender
+# waiting during fast shutdown. Never modify the saved latest PGDATA.
+if [[ $label == isolated && $1 == recover && ${TEI_CUSTODIAN_VM:-} == 1 ]]; then
+    [[ $(docker inspect -f '{{index .Config.Labels "tei.writer-db"}}' "$standby") == standby ]]
+    docker exec -u postgres "$db" sh -ec '
+        test "$PGDATA" = /var/lib/postgresql/data/live
+        test "$(realpath "$PGDATA")" = "$PGDATA"
+        test -f /var/lib/postgresql/data/latest/global/pg_control
+        cd "$PGDATA"
+        test "$(psql -XAt -d postgres -c "show hba_file")" = "$PGDATA/pg_hba.conf"
+        { echo "host replication all all reject"; cat pg_hba.conf; } >pg_hba.conf.drain
+        mv pg_hba.conf.drain pg_hba.conf
+        pg_ctl reload >/dev/null
+    '
+    for _ in {1..30}; do
+        docker exec -u postgres "$db" psql -XAtq -v ON_ERROR_STOP=1 -d postgres \
+            -c 'select pg_terminate_backend(pid) from pg_stat_replication' >/dev/null
+        sleep 1
+        remaining=$(docker exec -u postgres "$db" psql -XAtq -v ON_ERROR_STOP=1 -d postgres \
+            -c 'select count(*) from pg_stat_replication')
+        [[ $remaining == 0 ]] && break
+    done
+    [[ $remaining == 0 ]]
+fi
 # Wait for clean shutdown before any PGDATA swap, even under snapshot I/O.
 stop_timeout=60
 if [[ ${TEI_RECORDER_VM:-} == 1 ]]; then stop_timeout=180; fi

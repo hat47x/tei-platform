@@ -378,8 +378,8 @@ try {
           if (input.vm) console.error("VM browser %s HTTP %d", phase, result.status);
           assert.deepEqual(result, {status, answer: {status: "rejected", code: "HOST_REFUSED"}});
           const request = await observed;
-          if (group !== active) {
-            assert.equal(session.requests, 1);
+          if (group !== active || input.custodian && ["partial", "missing-row", "offline"].includes(phase)) {
+            if (group !== active) assert.equal(session.requests, 1);
             assert.deepEqual(request.postDataJSON(), session.body);
             const cookies = (await request.headerValue("cookie") || "").split(/;\s*/);
             assert.ok(cookies.includes("tei_session=" + session.cookie));
@@ -396,12 +396,17 @@ try {
       await rejectAll(action, active, input.vm && action === "disable" ? 503 : 401);
       if (action === "disable") {
         if (input.rollback) await rejectAll("combined", combined, input.vm ? 503 : 401);
+        if (input.custodian) {
+          for (const phase of ["partial", "missing-row", "offline"]) {
+            await rejectAll(phase, active, 503);
+          }
+        }
         await rejectAll("enable", active);
         await rejectAll("dormant", dormant);
       }
       for (const session of [...active, ...combined, ...dormant]) await session.context.close();
     }
-    assert.equal(revokedPosts, input.rollback ? 27 : input.partition ? 27 : input.inFlight ? 27 : 21);
+    assert.equal(revokedPosts, input.custodian ? 36 : input.rollback ? 27 : input.partition ? 27 : input.inFlight ? 27 : 21);
   }
   const refused = ["peer", "wrong", "copied", ...(input.rebound ? ["moved"] : []), "denied"];
   for (const phase of refused) {
