@@ -111,13 +111,16 @@ else
     node=$(docker exec -u postgres "$db" psql -XAtq -d identity -c 'show cluster_name')
 fi
 [[ $node =~ ^[a-f0-9]{32}$ ]]
+# Wait for clean shutdown before any PGDATA swap, even under snapshot I/O.
+stop_timeout=60
+if [[ ${TEI_RECORDER_VM:-} == 1 ]]; then stop_timeout=180; fi
 docker exec -u postgres "$db" sh -ec '
     test "$PGDATA" = /var/lib/postgresql/data/live
     test "$(realpath "$PGDATA")" = "$PGDATA"
     test "$(cat "$PGDATA/PG_VERSION")" = 17
-    pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null
+    pg_ctl -D "$PGDATA" -m fast -t "$1" -w stop >/dev/null
     test ! -f "$PGDATA/postmaster.pid"
-'
+' sh "$stop_timeout"
 if [[ $label == guard && ${TEI_INDEPENDENT_VM:-} == 1 ]]; then archive_image "$1"; fi
 if [[ $label == proof && ${TEI_FENCE_VM:-} == 1 ]]; then
     # The proof postmaster is stopped. Preserve both complete images.
