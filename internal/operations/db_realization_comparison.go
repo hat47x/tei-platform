@@ -16,6 +16,7 @@ const (
 	DBRealizationComparisonComparable        = "comparable"
 	DBRealizationComparisonSingleForm        = "single-form"
 	DBRealizationComparisonAmbiguousIdentity = "ambiguous-identity"
+	DBRealizationComparisonUnverifiedInput   = "unverified-input"
 )
 
 // DBRealizationComparisonEntry is one measured form inside a comparison.
@@ -33,24 +34,28 @@ type DBRealizationComparisonEntry struct {
 }
 
 // DBRealizationComparison groups measurements that share the comparison
-// conditions: same target, provider, dataset, workload and independent Expected.
+// conditions: same target, provider, Contract signature, typed inputs, dataset,
+// workload and independent Expected.
 //
 // Different datasets, workloads or Expecteds are different questions and never
 // appear in one comparison. The entries are listed, not ranked; deciding which
 // answer is acceptable stays with the Owner.
 type DBRealizationComparison struct {
 	// Identity names the comparison basis: target and the three digests.
-	Identity       string                         `json:"identity"`
-	Database       core.CanonicalID               `json:"database"`
-	Contract       core.CanonicalID               `json:"contract"`
-	Query          core.LocalName                 `json:"query"`
-	Provider       environment.DatabaseProvider   `json:"provider"`
-	DatasetDigest  string                         `json:"datasetDigest"`
-	WorkloadDigest string                         `json:"workloadDigest"`
-	ExpectedDigest string                         `json:"expectedDigest"`
-	Status         string                         `json:"status"`
-	Entries        []DBRealizationComparisonEntry `json:"entries"`
-	Reasons        []string                       `json:"reasons,omitempty"`
+	Identity       string                       `json:"identity"`
+	Database       core.CanonicalID             `json:"database"`
+	Contract       core.CanonicalID             `json:"contract"`
+	Query          core.LocalName               `json:"query"`
+	Provider       environment.DatabaseProvider `json:"provider"`
+	DatasetDigest  string                       `json:"datasetDigest"`
+	WorkloadDigest string                       `json:"workloadDigest"`
+	ExpectedDigest string                       `json:"expectedDigest"`
+	// Empty on records that did not identify them.
+	ContractSignature string                         `json:"contractSignature,omitempty"`
+	InputFingerprint  string                         `json:"inputFingerprint,omitempty"`
+	Status            string                         `json:"status"`
+	Entries           []DBRealizationComparisonEntry `json:"entries"`
+	Reasons           []string                       `json:"reasons,omitempty"`
 }
 
 type dbRealizationComparisonKey struct {
@@ -61,11 +66,20 @@ type dbRealizationComparisonKey struct {
 	DatasetDigest  string
 	WorkloadDigest string
 	ExpectedDigest string
+
+	ContractSignature string
+	InputFingerprint  string
 }
 
+// The declared digests are free text, so their "/" is escaped; a sha256 digest
+// reads unchanged.
+var dbComparisonIdentityPart = strings.NewReplacer("%", "%25", "/", "%2F")
+
 func (k dbRealizationComparisonKey) identity() string {
+	escape := dbComparisonIdentityPart.Replace
 	return string(k.Database) + "/" + string(k.Contract) + "/" + string(k.Query) +
-		"/" + string(k.Provider) + "/" + k.DatasetDigest + "/" + k.WorkloadDigest + "/" + k.ExpectedDigest
+		"/" + string(k.Provider) + "/" + escape(k.DatasetDigest) + "/" + escape(k.WorkloadDigest) + "/" + escape(k.ExpectedDigest) +
+		"/" + k.ContractSignature + "/" + k.InputFingerprint
 }
 
 // CompareDBRealizationMeasurements groups measurements into comparison bases.
@@ -87,6 +101,9 @@ func CompareDBRealizationMeasurements(measurements []DBRealizationMeasurement) [
 			DatasetDigest:  measurement.DatasetDigest,
 			WorkloadDigest: measurement.WorkloadDigest,
 			ExpectedDigest: measurement.ExpectedDigest,
+
+			ContractSignature: measurement.ContractSignature,
+			InputFingerprint:  measurement.InputFingerprint,
 		}
 		if _, exists := groups[key]; !exists {
 			order = append(order, key)
@@ -131,7 +148,11 @@ func CompareDBRealizationMeasurements(measurements []DBRealizationMeasurement) [
 			WorkloadDigest: key.WorkloadDigest,
 			ExpectedDigest: key.ExpectedDigest,
 			Entries:        entries,
-			Status:         DBRealizationComparisonComparable,
+
+			ContractSignature: key.ContractSignature,
+			InputFingerprint:  key.InputFingerprint,
+
+			Status: DBRealizationComparisonComparable,
 		}
 		if len(duplicates[key]) > 0 {
 			comparison.Status = DBRealizationComparisonAmbiguousIdentity
@@ -139,6 +160,12 @@ func CompareDBRealizationMeasurements(measurements []DBRealizationMeasurement) [
 		} else if len(entries) == 1 {
 			comparison.Status = DBRealizationComparisonSingleForm
 			comparison.Reasons = []string{"only one form was measured under these conditions; no alternative is compared"}
+		}
+		if key.ContractSignature == "" || key.InputFingerprint == "" {
+			if comparison.Status == DBRealizationComparisonComparable {
+				comparison.Status = DBRealizationComparisonUnverifiedInput
+			}
+			comparison.Reasons = append(comparison.Reasons, "the Contract signature or the typed inputs of these records were not identified; they are not shown to answer the same question")
 		}
 		if len(entries) > 1 {
 			comparison.Reasons = append(comparison.Reasons, dbComparisonEnvironmentReasons(entries)...)
