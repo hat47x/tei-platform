@@ -84,6 +84,23 @@ try {
   await type("N-1"); await leave(); await type("N-2"); await run("window.release()"); await sleep(1500);
   await until(`${memo}.value === 'as usual'`, "a late answer does not cover a key being typed");
   await leave(); await until(`${memo}.value === 'second'`, "the new key is read after it");
+  // Two references share the code: typing drops both, and each takes only its last question.
+  await open();
+  const weigh = () => run(`(()=>{const e=document.querySelector('[name="sales.shelf_note.weight"]'); e.value='1.5'; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await type("N-2"); await leave(); await weigh();
+  await until(`${memo}.value === 'second' && ${due}.value === '2026-12-01'`, "both references propose");
+  await type("N-3"); await until(`${memo}.value === 'as usual' && ${due}.value === ''`, "typing the shared key drops both");
+  await click(); await until(`${state} === 'not-saved'`, "the shared key being typed holds the save back");
+  await leave(); await until(`${memo}.value === 'as usual' && ${due}.value === '2027-03-03'`, "both read the new shared key");
+  await run(`(()=>{const real=window.fetch; window.held=[]; window.fetch=(u,o)=>new Promise(r=>{window.held.push({u:String(u), go:()=>r(real(u,o))})});})()`);
+  for (const v of ["N-2", "N-3", "N-2"]) { await type(v); await leave(); }
+  await until("window.held.length === 6", "A, B, A asked of both");
+  await run("window.held[4].go()"); await until(`${memo}.value === 'second'`, "the last question of one reference answers");
+  await run("delete document.querySelector('#create-answer').dataset.state");
+  await click(); await until(`${state} === 'not-saved'`, "the other reference still waiting holds the save back");
+  await run("window.held[5].go()"); await until(`${due}.value === '2026-12-01'`, "the last question of the other answers");
+  await run("[3,2,1,0].forEach(i => window.held[i].go())"); await sleep(1500);
+  await until(`${memo}.value === 'second' && ${due}.value === '2026-12-01'`, "older answers of A and B change nothing");
 } catch (error) {
   console.log("NG", error.message);
   failed = true;

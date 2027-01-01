@@ -31,8 +31,8 @@ func TestLiveLookupCreateInChrome(t *testing.T) {
 	run(`insert into public.note_templates values ('N-1',false,'from template'), ('N-2',false,'second'), ('N-1',true,'hurry')`)
 
 	run(`drop table if exists public.weight_templates`)
-	run(`create table public.weight_templates (weight numeric(6,2) primary key, due date)`)
-	run(`insert into public.weight_templates values (1.50,'2026-12-01')`)
+	run(`create table public.weight_templates (weight numeric(6,2), note_code varchar(6), due date, primary key (weight, note_code))`)
+	run(`insert into public.weight_templates values (1.50,'N-2','2026-12-01'), (1.50,'N-3','2027-03-03')`)
 
 	root := liveLookupWorkspace(t)
 	write := func(path, content string) {
@@ -139,13 +139,16 @@ func liveLookupWorkspace(t *testing.T) string {
         key sales.shelf_note.urgent -> sales.note_template.urgent
     relation weighting to sales.weight_template one
         key sales.shelf_note.weight -> sales.weight_template.weight
+        key sales.shelf_note.note_code -> sales.weight_template.note_code
 }
 
 data WeightTemplate {
     candidate-key WeightTemplateKey {
         field sales.weight_template.weight
+        field sales.weight_template.note_code
     }
     attribute weight type std.decimal required
+    attribute noteCode type sales.note_code required
     attribute due type std.date
 }
 
@@ -169,6 +172,7 @@ data NoteTemplate {
         contract sales_core.weight_template
         query find_by_key
         input sales.weight_template.weight -> weight
+        input sales.weight_template.note_code -> note_code
     }
 }
 `)
@@ -178,15 +182,18 @@ data NoteTemplate {
     table public.weight_templates
 
     column sales.weight_template.weight -> weight storage decimal required
+    column sales.weight_template.note_code -> note_code storage varchar required
     column sales.weight_template.due -> due storage date optional
 
     primary-key sales.weight_template.weight
+    primary-key sales.weight_template.note_code
 }
 `)
 	write("databases/sales-core/contracts/weight-template.tei", `contract sales_core.weight_template v1.0 {
     read sales.weight_template
     query find_by_key {
         input weight type std.decimal
+        input note_code type sales.note_code
         result sales.weight_template zero-or-one
     }
 }
@@ -196,11 +203,13 @@ data NoteTemplate {
     contract sales_core.weight_template
     query find_by_key
     sql postgres {
-        SELECT weight, due FROM public.weight_templates WHERE weight = :weight
+        SELECT weight, note_code, due FROM public.weight_templates WHERE weight = :weight AND note_code = :note_code
     }
     input weight -> weight
+    input note_code -> note_code
     result {
         column weight -> sales.weight_template.weight
+        column note_code -> sales.weight_template.note_code
         column due -> sales.weight_template.due
     }
 }

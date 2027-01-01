@@ -16,7 +16,8 @@ import (
 // input error before any read. Dropping the broken part or taking the last
 // value reads a wider range than the caller stated (#6070). No database runs
 // here: an accepted query gets as far as the read and fails there (502 or 503),
-// so a 400 shows that the refusal came first.
+// so a 400 shows that the refusal came first. Any other status is a failure:
+// a lost route must not pass as an accepted query.
 func TestGeneratedURLRefusesABrokenOrRepeatedInputBeforeReading(t *testing.T) {
 	app, err := targetgen.Generate(targetgen.Options{
 		Root:     filepath.Join(repositoryRoot(t), "reference", "workspace"),
@@ -59,8 +60,12 @@ func TestGeneratedURLRefusesABrokenOrRepeatedInputBeforeReading(t *testing.T) {
 			}
 			body, _ := io.ReadAll(response.Body)
 			response.Body.Close()
-			if got := response.StatusCode == http.StatusBadRequest; got != refused {
-				t.Errorf("%s?%s: status %d, refused=%v want %v: %.200s", path, query, response.StatusCode, got, refused, body)
+			ok := response.StatusCode == http.StatusBadGateway || response.StatusCode == http.StatusServiceUnavailable
+			if refused {
+				ok = response.StatusCode == http.StatusBadRequest
+			}
+			if !ok {
+				t.Errorf("%s?%s: status %d, refused=%v: %.200s", path, query, response.StatusCode, refused, body)
 			}
 		}
 	}
