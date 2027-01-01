@@ -756,7 +756,7 @@ func main() {
 		if parseErr == nil {
 			switch command {
 			case "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch", "plugin-package-conformance",
-				"plugin-trust-directory", "plugin-revocation-list":
+				"plugin-trust-directory", "plugin-revocation-list", "plugin-package-sign":
 				parseErr = validateRepeatableArguments(command, os.Args[2:])
 			}
 		}

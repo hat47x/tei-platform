@@ -279,3 +279,49 @@ func TestSignCLIAcceptsBothKeyEncodings(t *testing.T) {
 		t.Fatalf("the 64-byte key must be the same key as the seed: %s vs %s", sidecar.PublicKey, publicKey)
 	}
 }
+
+// Sidecar authoring must not silently select a later scalar value. Omission of
+// signed-at still records now; explicitly supplying an empty timestamp does not.
+func TestSignCLIRefusesAmbiguousAuthoringArguments(t *testing.T) {
+	dir := t.TempDir()
+	pkg, key, _ := signCLIFixture(t, dir)
+	other := t.TempDir()
+	otherPkg, otherKey, _ := signCLIFixture(t, other)
+	out := filepath.Join(dir, "refused.sig.json")
+	otherOut := filepath.Join(other, "refused.sig.json")
+	const timestamp = "2026-12-13T00:00:00Z"
+	base := []string{"plugin-package-sign", "-package", pkg, "-publisher", "publisher.author",
+		"-key", key, "-out", out, "-signed-at", timestamp}
+	for _, tc := range []struct{ name, same, different string }{
+		{"package", pkg, otherPkg},
+		{"publisher", "publisher.author", "publisher.other"},
+		{"key", key, otherKey},
+		{"out", out, otherOut},
+		{"signed-at", timestamp, "2026-12-14T00:00:00Z"},
+	} {
+		for _, variant := range []struct{ label, value string }{{"same", tc.same}, {"different", tc.different}} {
+			t.Run(tc.name+"/"+variant.label, func(t *testing.T) {
+				args := append(append([]string(nil), base...), "-"+tc.name+"="+variant.value)
+				raw, code := runSignCLI(t, args...)
+				if code != 2 || !strings.Contains(raw, "INVALID_ARGUMENT") || !strings.Contains(raw, "-"+tc.name+" was given more than once") {
+					t.Fatalf("ambiguous input must be refused before signing: code=%d %s", code, raw)
+				}
+				for _, path := range []string{out, otherOut} {
+					if _, err := os.Stat(path); !os.IsNotExist(err) {
+						t.Fatalf("refused input produced a sidecar: %v", err)
+					}
+				}
+			})
+		}
+	}
+	t.Run("explicitly empty signed-at", func(t *testing.T) {
+		args := append(append([]string(nil), base[:len(base)-2]...), "-signed-at=")
+		raw, code := runSignCLI(t, args...)
+		if code != 2 || !strings.Contains(raw, "INVALID_ARGUMENT") || !strings.Contains(raw, "-signed-at must not be an empty string") {
+			t.Fatalf("an empty timestamp is not omission: code=%d %s", code, raw)
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Fatalf("refused timestamp produced a sidecar: %v", err)
+		}
+	})
+}

@@ -417,6 +417,7 @@ var declExecutionRepeatScanRoute = map[string]bool{
 	// Early-dispatched trust commands checked right after Parse (#7155).
 	"plugin-package-verify": true, "plugin-package-adoption": true,
 	"plugin-package-switch": true, "plugin-package-conformance": true,
+	"plugin-package-sign": true,
 	// Own-parser routes that call validateRepeatableArguments themselves.
 	"model catalog": true, "model locate": true, "model overview": true,
 	"model search": true, "model document-draft": true,
