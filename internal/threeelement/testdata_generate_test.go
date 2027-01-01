@@ -1020,3 +1020,52 @@ func TestGeneratorWideBoundedDigitsDoNotOverflow(t *testing.T) {
 		}
 	}
 }
+
+func TestGeneratorMixedKeyRadixUsesDeclaredComposite(t *testing.T) {
+	for _, order := range [][]string{{"b", "d"}, {"d", "b"}} {
+		for _, explicit := range []bool{false, true} {
+			for _, count := range []int{28, 29, 56, 57} {
+				t.Run(fmt.Sprintf("%v-explicit%t-%d", order, explicit, count), func(t *testing.T) {
+					model := NewThreeElementModel("mixed", "Mixed")
+					elem := DataElement{ID: "m", Name: "M"}
+					// Non-key boolean deliberately leads; the declared key must
+					// use its own digit, independent of this non-key attribute.
+					elem.Attributes = append(elem.Attributes, DataAttribute{ID: "n", Name: "N", Type: "boolean"})
+					for _, id := range order {
+						typ := "date"
+						if id == "b" {
+							typ = "boolean"
+						}
+						elem.Attributes = append(elem.Attributes, DataAttribute{ID: id, Name: id, Type: typ, Key: !explicit})
+					}
+					if explicit {
+						elem.CompositeKey = order
+					}
+					model.DataElements = []DataElement{elem}
+					got, err := GenerateTestData(model, count)
+					if err != nil {
+						t.Fatal(err)
+					}
+					seen := map[[2]string]bool{}
+					for _, row := range got.Flat["m"] {
+						seen[[2]string{row["b"], row["d"]}] = true
+					}
+					want := count
+					if want > 56 {
+						want = 56
+					}
+					if len(seen) != want {
+						t.Fatalf("tuples=%d want=%d", len(seen), want)
+					}
+					if r := CheckRows(model, got); (r.Violated > 0) != (count > 56) {
+						t.Fatalf("row check=%+v", r)
+					}
+					exhausted := strings.Contains(strings.Join(got.Summary.ExhaustedKeyTypes, ";"), "tuple space is 56")
+					if exhausted != (count > 56) {
+						t.Fatalf("capacity claim=%v, count=%d", got.Summary.ExhaustedKeyTypes, count)
+					}
+				})
+			}
+		}
+	}
+}
