@@ -29,7 +29,7 @@ type RoleStatus struct {
 	Note            string   `json:"note,omitempty"`
 }
 
-// roleStatuses is the closed table of management targets. Aralger
+// roleStatuses is the closed table of management targets. A new
 // CapabilityKind added to plugin.CapabilityKinds is not silently presented as
 // an adopted role: the table names the kinds it actually observed, so the
 // report shows what exists rather than what is planned.
@@ -55,11 +55,11 @@ func roleStatuses() []RoleStatus {
 		out = append(out, entry)
 	}
 
-	add("language-plugin", RoleNotAdopted, []string{}, "Language Plugin の契約は未採用（#988/#1018）")
-	add("operator", RoleNotAdopted, []string{}, "Operator の契約は未採用（#988）")
-	add("data-provider", RoleRepresented, []string{string(plugin.CapabilityDatabaseProvider), string(plugin.CapabilityContractQueryExecutor)}, "")
-	add("target-generator", RoleBuildInput, []string{}, "Build 入力の軸でありプラグイン行とは別（#943/#1121）")
-	add("ui-studio-extension", RolePartial, []string{string(plugin.CapabilityEditorIntelligence)}, "UI Kit は別軸（#997）")
+	add("language-plugin", RoleNotAdopted, nil, "現行の読取実装は tei.workspace.yaml の languages で選ぶ。Plugin の能力種別としては未採用（#951）")
+	add("operator", RoleNotAdopted, nil, "現行の Operator 実装は tei.workspace.yaml の implementations で選ぶ。Plugin の能力種別としては未採用（#951）")
+	add("data-provider", RoleRepresented, []string{string(plugin.CapabilityDatabaseProvider), string(plugin.CapabilityContractQueryExecutor)}, "環境のプラグイン選択と依存解決の結果を plugin-resolve で読む")
+	add("target-generator", RoleBuildInput, nil, "tei target -target で生成先を指定する。実行物のピンは共有 Lock の generator-executable（ADR-0050）")
+	add("ui-studio-extension", RolePartial, []string{string(plugin.CapabilityEditorIntelligence)}, "editor-intelligence の環境選択を plugin-resolve で読む。UI Kit は別軸（#997）")
 	add("external-integration", RoleExternal, []string{}, "ExternalRequirement{scope,kind,name} として宣言できる")
 	add("test-diagnostic", RoleNotAdopted, []string{}, "プラグイン契約に種別が無い（#4225/#3267/#1180）")
 	add("deployment-runtime", RoleRepresented, []string{

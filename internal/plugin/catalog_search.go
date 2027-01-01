@@ -2,10 +2,12 @@ package plugin
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/permission"
 )
 
 // CatalogSearchSchemaVersion identifies the read-only catalog projection
@@ -102,8 +104,23 @@ var catalogSearchNotEstablished = []string{
 
 // SearchCatalog filters the declared catalog for a reader who is choosing what
 // to adopt. It answers "which declared plugins declare this", not "which plugin
-// this environment will use": selection still belongs to the resolver.
-func SearchCatalog(catalog Catalog, in CatalogSearchInput) CatalogSearch {
+// this environment will use": selection still belongs to the resolver. An
+// unknown kind is an input error, not a successful search with no matches.
+func SearchCatalog(catalog Catalog, in CatalogSearchInput) (CatalogSearch, error) {
+	if in.CapabilityKind != "" {
+		if err := validateDiscoveryCapabilityKind(CapabilityKind(in.CapabilityKind)); err != nil {
+			return CatalogSearch{}, err
+		}
+	}
+	if kind := RuntimeKind(in.Runtime); kind != "" && !kind.Valid() {
+		return CatalogSearch{}, unknownDiscoveryKind("runtime", kind, RuntimeKinds)
+	}
+	if kind := permission.Kind(in.PermissionKind); kind != "" {
+		kinds := permission.Kinds()
+		if !slices.Contains(kinds, kind) {
+			return CatalogSearch{}, unknownDiscoveryKind("permission kind", kind, kinds)
+		}
+	}
 	out := CatalogSearch{
 		SchemaVersion:  CatalogSearchSchemaVersion,
 		Query:          in,
@@ -133,10 +150,10 @@ func SearchCatalog(catalog Catalog, in CatalogSearchInput) CatalogSearch {
 	if in.Limit > 0 && len(matched) > in.Limit {
 		out.Matches = matched[:in.Limit]
 		out.Omitted = len(matched) - in.Limit
-		return out
+		return out, nil
 	}
 	out.Matches = matched
-	return out
+	return out, nil
 }
 
 func catalogEntryMatches(d Definition, in CatalogSearchInput) bool {

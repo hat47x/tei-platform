@@ -43,6 +43,20 @@ TEIでは、プラグインを業務上の意味を表す最小単位とはせ�
 
 検査する範囲は、環境が宣言する結び付け（配備実行・状態観測・検証根拠・データベースインスタンス・移行・機能）ごとに決まります。このうち**環境の機能は、いま `editor.sql_analysis` だけを能力と突き合わせています**。`editor.database_workbench` は既知の機能として受理されますが、対応する能力が無くても診断は出ません。この差は[実行記録](../plan/evidence/FEATURE_SELECTION_CHECK_ASYMMETRY_2026-11-08/README.md)にあります。検査を広げるかどうかは未決です。
 
+### `plugin-inventory` が示す選択先
+
+[#951](https://github.com/hat47x/tei-platform/issues/951) の P1 まで、`plugin-inventory` の `roles[]` は対象ごとに現行の選択先を案内します。この案内のために能力種別や解決器を増やすことはしません。
+
+| 対象 | 現行の選択先 | Plugin 契約での扱い |
+| --- | --- | --- |
+| Language | `tei.workspace.yaml` の `languages` で文書の読取実装を選ぶ（[初回の手順](first-change.md)） | 能力種別としては未採用 |
+| Operator | `tei.workspace.yaml` の `implementations` で規則の実装を選ぶ（[二回目の手順](second-change.md)） | 能力種別としては未採用 |
+| Data Provider | 環境の `plugin`・`bundle` を起点に解決する。選ばれた実装は `plugin-resolve` で読む | `database-provider`・`contract-query-executor` |
+| Target Generator | `tei target -target go` または `tei target -target c` で生成先を選ぶ。実行物のピンは [共有 Lock](../plan/adr/0050-shared-plugin-lock-and-generation-record.md) の `generator-executable` | 生成入力であり、Runtime の能力種別ではない |
+| Studio 拡張 | `editor-intelligence` の環境での選択を `plugin-resolve` で読む | この能力種別が表す範囲に限る。UI Kit は別軸 |
+
+`plugin-resolve` の通常の成功応答には `resolver.resolved: true` が入ります。何も選ばない環境も、`plugins: []` を返す正常な解決です。解決が成功しても、実行計画の作成、権限の確認、実行のいずれも済んだことにはなりません。
+
 ## 配布一式
 
 配布一式は、互換性のあるプラグインの要求をまとめるための単位です。配布一式そのものを、意味を扱う中核の新しい概念種別にはしません。
@@ -458,7 +472,7 @@ tei plugin-catalog-search -workspace <作業領域> -term executor -catalog-limi
 
 `matches[]`の各行は`id`・`version`・`runtime`・`artifactBound`・`capabilities[]`・`requires[]`・`external[]`・`permissions[]`・`providesFeatures[]`・`providesDatabaseProviders[]`を持ちます。**宣言を平坦化したもので、受理や選択ではありません。**
 
-`catalog-limit`で切った場合も、`totalMatched`は切る前の一致件数を保ち、`omitted`が返さなかった件数を示します。**頁を全体と読み違えないようにするためです。** 一致0件は成功応答であり、失敗ではありません。Workspaceが動かなかっただけです。
+`catalog-limit`で切った場合も、`totalMatched`は上限を適用する前の一致件数を保ち、`omitted`が返さなかった件数を示します。有効な条件で一致0件の場合は、`ok: true`と`matches: []`を返します。一方、`-capability-kind`・`-runtime`・`-permission-kind`に契約が認めない値を指定すると、終了コード2と`INVALID_ARGUMENT`を返し、指定した値と選べる値を示します。`plugin-candidate-set`の`-capability-kind`も同じ語彙を使い、未知の種別を依存不足として扱いません。
 
 `notEstablished[]`は、この検索が言っていないこと（環境選択・依存解決・提供元の被覆・構築・公開・署名・適合・採用・実行権限・導入）を毎回列挙します。
 

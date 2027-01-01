@@ -56,6 +56,28 @@ func searchCatalogFixture(t *testing.T) plugin.Catalog {
 	return plugin.Catalog{Plugins: []plugin.Definition{postgres, oracle, executor}}
 }
 
+func mustSearchCatalog(t *testing.T, catalog plugin.Catalog, in plugin.CatalogSearchInput) plugin.CatalogSearch {
+	t.Helper()
+	got, err := plugin.SearchCatalog(catalog, in)
+	if err != nil {
+		t.Fatalf("SearchCatalog(%+v): %v", in, err)
+	}
+	return got
+}
+
+func TestSearchCatalogRejectsUnknownSelectors(t *testing.T) {
+	for _, in := range []plugin.CatalogSearchInput{
+		{CapabilityKind: "operator"},
+		{Runtime: "wasm"},
+		{PermissionKind: "x"},
+	} {
+		got, err := plugin.SearchCatalog(plugin.Catalog{}, in)
+		if err == nil || got.SchemaVersion != "" || got.Matches != nil {
+			t.Errorf("SearchCatalog(%+v) = %+v, %v; want a refusal, not a search result", in, got, err)
+		}
+	}
+}
+
 func searchIDs(result plugin.CatalogSearch) []string {
 	out := make([]string, 0, len(result.Matches))
 	for _, m := range result.Matches {
@@ -66,7 +88,7 @@ func searchIDs(result plugin.CatalogSearch) []string {
 
 func TestSearchCatalogListsEverythingWhenNoSelectorIsGiven(t *testing.T) {
 	catalog := searchCatalogFixture(t)
-	got := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{})
+	got := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{})
 	if got.TotalMatched != 3 || len(got.Matches) != 3 {
 		t.Fatalf("totalMatched=%d matches=%d, want the whole catalog", got.TotalMatched, len(got.Matches))
 	}
@@ -85,7 +107,7 @@ func TestSearchCatalogListsEverythingWhenNoSelectorIsGiven(t *testing.T) {
 
 func TestSearchCatalogFiltersByCapabilityKind(t *testing.T) {
 	catalog := searchCatalogFixture(t)
-	got := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{
+	got := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{
 		CapabilityKind: string(plugin.CapabilityDatabaseProvider),
 	})
 	if got.TotalMatched != 2 {
@@ -100,20 +122,20 @@ func TestSearchCatalogFiltersByCapabilityKind(t *testing.T) {
 
 func TestSearchCatalogFiltersByDatabaseProviderAndFeature(t *testing.T) {
 	catalog := searchCatalogFixture(t)
-	provider := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{
+	provider := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{
 		DatabaseProvider: string(environment.ProviderOracle),
 	})
 	if got := searchIDs(provider); len(got) != 1 || !strings.HasPrefix(got[0], "tei.database.oracle") {
 		t.Fatalf("provider filter = %v", got)
 	}
-	feature := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{
+	feature := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{
 		Feature: string(environment.FeatureSQLAnalysis),
 	})
 	if got := searchIDs(feature); len(got) != 1 || !strings.HasPrefix(got[0], "tei.database.postgres") {
 		t.Fatalf("feature filter = %v", got)
 	}
 	// A feature no declared plugin provides is an empty result, not an error.
-	missing := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{
+	missing := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{
 		Feature: string(environment.FeatureDatabaseWorkbench),
 	})
 	if missing.TotalMatched != 0 || len(missing.Matches) != 0 {
@@ -123,13 +145,13 @@ func TestSearchCatalogFiltersByDatabaseProviderAndFeature(t *testing.T) {
 
 func TestSearchCatalogFiltersByDependencyAndPermission(t *testing.T) {
 	catalog := searchCatalogFixture(t)
-	dependant := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{
+	dependant := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{
 		RequiresPlugin: "tei.database.postgres",
 	})
 	if got := searchIDs(dependant); len(got) != 1 || !strings.HasPrefix(got[0], "tei.deployment.executor") {
 		t.Fatalf("dependency filter = %v", got)
 	}
-	permitted := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{
+	permitted := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{
 		PermissionKind: string(permission.KindFilesystem),
 	})
 	if got := searchIDs(permitted); len(got) != 1 || !strings.HasPrefix(got[0], "tei.database.postgres") {
@@ -139,11 +161,11 @@ func TestSearchCatalogFiltersByDependencyAndPermission(t *testing.T) {
 
 func TestSearchCatalogFiltersByCompatibleMajorAndRuntime(t *testing.T) {
 	catalog := searchCatalogFixture(t)
-	major := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{CompatibleMajor: 2})
+	major := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{CompatibleMajor: 2})
 	if got := searchIDs(major); len(got) != 1 || !strings.HasPrefix(got[0], "tei.database.oracle") {
 		t.Fatalf("major filter = %v", got)
 	}
-	process := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{Runtime: string(plugin.RuntimeProcess)})
+	process := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{Runtime: string(plugin.RuntimeProcess)})
 	if got := searchIDs(process); len(got) != 1 || !strings.HasPrefix(got[0], "tei.database.oracle") {
 		t.Fatalf("runtime filter = %v", got)
 	}
@@ -151,18 +173,18 @@ func TestSearchCatalogFiltersByCompatibleMajorAndRuntime(t *testing.T) {
 
 func TestSearchCatalogTextMatchesIDAndCapabilityID(t *testing.T) {
 	catalog := searchCatalogFixture(t)
-	byPluginID := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{Text: "postgres"})
+	byPluginID := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{Text: "postgres"})
 	if byPluginID.TotalMatched != 1 {
 		t.Fatalf("text on plugin id matched %d", byPluginID.TotalMatched)
 	}
 	// The capability id is "deployment.executor", which the plugin id also
 	// contains, so this asserts the capability path is at least consulted.
-	byCapability := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{Text: "executor"})
+	byCapability := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{Text: "executor"})
 	if byCapability.TotalMatched != 1 {
 		t.Fatalf("text on capability id matched %d", byCapability.TotalMatched)
 	}
 	// A text no plugin or capability carries is empty, not an error.
-	none := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{Text: "no-such-thing"})
+	none := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{Text: "no-such-thing"})
 	if none.TotalMatched != 0 {
 		t.Fatalf("unmatched text matched %d", none.TotalMatched)
 	}
@@ -172,7 +194,7 @@ func TestSearchCatalogTextMatchesIDAndCapabilityID(t *testing.T) {
 // `matches[]` cannot tell a null apart from a missing field, and the command is
 // documented as returning a list (#6895 の実CLI観測で見つけた穴).
 func TestSearchCatalogEmptyMatchesMarshalAsAnArray(t *testing.T) {
-	got := plugin.SearchCatalog(plugin.Catalog{}, plugin.CatalogSearchInput{
+	got := mustSearchCatalog(t, plugin.Catalog{}, plugin.CatalogSearchInput{
 		CapabilityKind: string(plugin.CapabilityObservationProvider),
 	})
 	encoded, err := json.Marshal(got)
@@ -193,7 +215,7 @@ func TestSearchCatalogEmptyMatchesMarshalAsAnArray(t *testing.T) {
 // The echoed query uses the same camelCase keys as the rest of the surface and
 // omits unset selectors, so a reader is not shown eleven zero values.
 func TestSearchCatalogQueryEchoUsesTheContractKeys(t *testing.T) {
-	got := plugin.SearchCatalog(plugin.Catalog{}, plugin.CatalogSearchInput{
+	got := mustSearchCatalog(t, plugin.Catalog{}, plugin.CatalogSearchInput{
 		CapabilityKind: string(plugin.CapabilityObservationProvider),
 	})
 	encoded, err := json.Marshal(got)
@@ -223,7 +245,7 @@ func TestSearchCatalogQueryEchoUsesTheContractKeys(t *testing.T) {
 // count and Omitted names what the page dropped.
 func TestSearchCatalogLimitKeepsTheDroppedCount(t *testing.T) {
 	catalog := searchCatalogFixture(t)
-	got := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{Limit: 1})
+	got := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{Limit: 1})
 	if len(got.Matches) != 1 {
 		t.Fatalf("matches=%d", len(got.Matches))
 	}
@@ -235,7 +257,7 @@ func TestSearchCatalogLimitKeepsTheDroppedCount(t *testing.T) {
 // An impossible combination returns nothing rather than the union of its parts.
 func TestSearchCatalogCombinesSelectorsConjunctively(t *testing.T) {
 	catalog := searchCatalogFixture(t)
-	got := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{
+	got := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{
 		CapabilityKind:  string(plugin.CapabilityDatabaseProvider),
 		Runtime:         string(plugin.RuntimeProcess),
 		CompatibleMajor: 2,
@@ -243,10 +265,11 @@ func TestSearchCatalogCombinesSelectorsConjunctively(t *testing.T) {
 	if got.TotalMatched != 1 || !strings.HasPrefix(got.Matches[0].ID, "tei.database.oracle") {
 		t.Fatalf("conjunction = %v", searchIDs(got))
 	}
-	// The same kind with a runtime no database provider declares.
-	none := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{
-		CapabilityKind: string(plugin.CapabilityDatabaseProvider),
-		Runtime:        "no-such-runtime",
+	// The fixture has builtin database providers, but none with major 2.
+	none := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{
+		CapabilityKind:  "database-provider",
+		Runtime:         "builtin",
+		CompatibleMajor: 2,
 	})
 	if none.TotalMatched != 0 {
 		t.Fatalf("impossible conjunction matched %v", searchIDs(none))
@@ -257,8 +280,8 @@ func TestSearchCatalogCombinesSelectorsConjunctively(t *testing.T) {
 func TestSearchCatalogIsDeterministicAndReadOnly(t *testing.T) {
 	catalog := searchCatalogFixture(t)
 	before := len(catalog.Plugins)
-	first := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{})
-	second := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{})
+	first := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{})
+	second := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{})
 	if len(catalog.Plugins) != before {
 		t.Fatalf("catalog grew to %d entries", len(catalog.Plugins))
 	}
@@ -274,7 +297,7 @@ func TestSearchCatalogIsDeterministicAndReadOnly(t *testing.T) {
 // a selection or an acceptance.
 func TestSearchCatalogEntryProjectsDeclarations(t *testing.T) {
 	catalog := searchCatalogFixture(t)
-	got := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{ID: "tei.database.postgres"})
+	got := mustSearchCatalog(t, catalog, plugin.CatalogSearchInput{ID: "tei.database.postgres"})
 	if got.TotalMatched != 1 {
 		t.Fatalf("matched %d", got.TotalMatched)
 	}
@@ -315,7 +338,7 @@ func TestCatalogSearchSchemaVersionIsPinned(t *testing.T) {
 	if plugin.CatalogSearchSchemaVersion != "tei.plugin-catalog.search/v0" {
 		t.Fatalf("CatalogSearchSchemaVersion = %q; changing it changes the external contract", plugin.CatalogSearchSchemaVersion)
 	}
-	got := plugin.SearchCatalog(plugin.Catalog{}, plugin.CatalogSearchInput{})
+	got := mustSearchCatalog(t, plugin.Catalog{}, plugin.CatalogSearchInput{})
 	if got.SchemaVersion != "tei.plugin-catalog.search/v0" {
 		t.Fatalf("result schemaVersion=%q", got.SchemaVersion)
 	}

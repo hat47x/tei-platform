@@ -31,27 +31,43 @@ type Spec struct {
 	Scope  string `json:"scope"`
 }
 
+// kindRules is the authority for both the discovery vocabulary and the
+// access modes accepted by Spec.Validate.
+var kindRules = [...]struct {
+	kind                Kind
+	accesses            []Access
+	accessesDescription string
+}{
+	{KindFilesystem, []Access{AccessRead, AccessWrite, AccessReadWrite}, "read, write, or read-write"},
+	{KindNetwork, []Access{AccessConnect}, "connect"},
+	{KindSecret, []Access{AccessRead}, "read"},
+}
+
+// Kinds returns the permission kinds accepted by Spec.Validate, in report order.
+func Kinds() []Kind {
+	out := make([]Kind, 0, len(kindRules))
+	for _, rule := range kindRules {
+		out = append(out, rule.kind)
+	}
+	return out
+}
+
 func (s Spec) Validate() error {
 	if strings.TrimSpace(s.Scope) == "" {
 		return fmt.Errorf("permission scope is required")
 	}
-	switch s.Kind {
-	case KindFilesystem:
-		if s.Access != AccessRead && s.Access != AccessWrite && s.Access != AccessReadWrite {
-			return fmt.Errorf("filesystem permission access must be read, write, or read-write")
+	for _, rule := range kindRules {
+		if rule.kind != s.Kind {
+			continue
 		}
-	case KindNetwork:
-		if s.Access != AccessConnect {
-			return fmt.Errorf("network permission access must be connect")
+		for _, access := range rule.accesses {
+			if s.Access == access {
+				return nil
+			}
 		}
-	case KindSecret:
-		if s.Access != AccessRead {
-			return fmt.Errorf("secret permission access must be read")
-		}
-	default:
-		return fmt.Errorf("unknown permission kind %q", s.Kind)
+		return fmt.Errorf("%s permission access must be %s", s.Kind, rule.accessesDescription)
 	}
-	return nil
+	return fmt.Errorf("unknown permission kind %q", s.Kind)
 }
 
 func (s Spec) Key() string { return string(s.Kind) + "|" + string(s.Access) + "|" + s.Scope }

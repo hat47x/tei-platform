@@ -124,8 +124,8 @@ type ResolverOutcome struct {
 	Reasons         []ResolverReason `json:"reasons,omitempty"`
 	LockFormat      int              `json:"lockFormatVersion,omitempty"`
 	LockFingerprint string           `json:"lockFingerprint,omitempty"`
-	// PlanBuilt is nil when no lock was supplied: a runtime plan cannot be
-	// built without one, so the runtime boundary is unknown rather than false.
+	// PlanBuilt is nil when this caller did not check a runtime plan. A
+	// successful resolution alone does not establish the runtime boundary.
 	PlanBuilt       *bool    `json:"planBuilt,omitempty"`
 	PlanReasonCodes []string `json:"planReasonCodes,omitempty"`
 }
@@ -259,10 +259,6 @@ func Derive(in Input) (Report, error) {
 	var planErr error
 	planBuilt := false
 	if in.Lock != nil {
-		report.Resolver.LockFormat = in.Lock.FormatVersion
-		if fp, err := plugin.EnvironmentLockFingerprint(*in.Lock, env.ID); err == nil {
-			report.Resolver.LockFingerprint = fp
-		}
 		resolved, resolveErr = catalog.ResolveEnvironmentWithLock(env, *in.Lock)
 		if resolveErr == nil {
 			if p, err := runtime.BuildPlan(catalog, env, *in.Lock); err == nil {
@@ -278,10 +274,12 @@ func Derive(in Input) (Report, error) {
 	} else {
 		resolved, resolveErr = catalog.ResolveEnvironment(env)
 	}
-	if resolveErr != nil {
-		report.Resolver.Reasons = resolverReasons(resolveErr)
-	} else {
-		report.Resolver.Resolved = true
+	report.Resolver = ProjectResolverOutcome(resolveErr)
+	if in.Lock != nil {
+		report.Resolver.LockFormat = in.Lock.FormatVersion
+		if fp, err := plugin.EnvironmentLockFingerprint(*in.Lock, env.ID); err == nil {
+			report.Resolver.LockFingerprint = fp
+		}
 	}
 	if planBuilt {
 		built := true
@@ -290,19 +288,10 @@ func Derive(in Input) (Report, error) {
 		built := false
 		report.Resolver.PlanBuilt = &built
 		if planErr != nil {
-			for _, reason := range resolverReasons(planErr) {
-				report.Resolver.Reasons = append(report.Resolver.Reasons, reason)
-				report.Resolver.PlanReasonCodes = append(report.Resolver.PlanReasonCodes, reason.ManagementCode)
-			}
-			report.Resolver.PlanReasonCodes = sortedUnique(report.Resolver.PlanReasonCodes)
+			planOutcome := ProjectResolverOutcome(planErr)
+			report.Resolver.addReasons(planOutcome.Reasons)
+			report.Resolver.PlanReasonCodes = planOutcome.ReasonCodes
 		}
-	}
-	if len(report.Resolver.Reasons) > 0 {
-		report.Resolver.ReasonCodes = nil
-		for _, reason := range report.Resolver.Reasons {
-			report.Resolver.ReasonCodes = append(report.Resolver.ReasonCodes, reason.ManagementCode)
-		}
-		report.Resolver.ReasonCodes = sortedUnique(report.Resolver.ReasonCodes)
 	}
 
 	resolvedIDs := map[string]plugin.Identity{}
