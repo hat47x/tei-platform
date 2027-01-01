@@ -1705,7 +1705,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | **TE-MS-07** `tei commands` のサブコマンド表 | **満たされている** | 9件を返し、各件が `name`・`requiredFlags`・`optionalFlags`・`output` を持つ。`TestAdvertisedSubcommandOutputsAreTheDocumentedVersions` と `TestAdvertisedVersionsAreTheWrittenOnes`（**広告と実書きの一致**、PR #6533）が固定する |
 | **TE-MS-08** `go vet` の対象 | **満たされている** | `go vet ./internal/threeelement ./cmd/tei` が出力なしで通る |
 
-**未決は1項目（TE-MS-02 の呼び名）**で、「どちらを正本にするか」の判断である。**実装の穴は1件見つかり、直した**: `manual: true` と `functionIds` を同時に宣言した活動が無診断で受理されていた（`MANUAL_ACTIVITY_NAMES_FUNCTIONS` を追加）。これ以外の実装は壊れていない。
+**未決は1項目（TE-MS-02 の呼び名）**で、「どちらを正本にするか」の判断である。**実装の穴は1件見つかり、直した**: `manual: true` と `functionIds` を同時に宣言した活動が無診断で受理されていた（`MANUAL_ACTIVITY_NAMES_FUNCTIONS` を追加）。ほかの欠陥がないことまでは、この8項目の当時の観測からは言えない。
 
 ### 35.2 コーパスが主張し、テストが拒否するもの
 
