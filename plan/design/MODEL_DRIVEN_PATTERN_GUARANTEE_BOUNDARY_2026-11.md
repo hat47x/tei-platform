@@ -151,7 +151,7 @@ CLIの一括保存（`tei collection-save`）も、Studioと同じ部品で書�
 
 直すのは[#8917](https://github.com/hat47x/tei-platform/pull/8917)の載せ直しで、残っている。#9512と#9523は統合済みである。#8917の今の差分は、COMMITの失敗をすべて結果不明とし、競合の0も直さないので、そのままでは使わない。「直した後」の列は、確認用の試作（[`a74d326e90`](https://github.com/hat47x/tei-platform/commit/a74d326e9009e12de77e646e04ec222830e31bb4)、マージしない）で成り立つことを、[実PostgreSQL 16](https://github.com/hat47x/tei-platform/actions/runs/52261733845)で確かめた。制約違反・`40001`・`40P01`は文とCOMMITの両方で、`40003`と`P0001`はCOMMITで起こし、StudioとCLIの分類が揃うことも見ている。返事の喪失そのものは、この試作では起こしていない。
 
-**CLIのほかの実行入口も、この終了コードになっていない（`main` `9cdc94cf28`のコードを読んだ結果。実行して確かめてはいない）。** `tei run-plan -execute`は、手順が拒否、失敗、結果不明で止まっても、終了コード0で`ok: true`を返す。分かるのは手順の`status`と`effectUnknown`だけである。`tei view -execute`は、そのコードを読んだ時点では実行の失敗をすべて1で返した。[#6961](https://github.com/hat47x/tei-platform/issues/6961)の対応後は2で返し、結果不明かは封筒の`effectUnknown`で分かる。[#8350の採用判断](https://github.com/hat47x/tei-platform/issues/8350#issuecomment-7642396749)では結果不明は2なので、一括保存の載せ直しとは別のPRで直す。それまで、終了コードだけで「実行した」「変わっていない」と読まない。
+**CLIのほかの実行入口も、この終了コードになっていない（`main` `9cdc94cf28`のコードを読んだ結果。実行して確かめてはいない）。** `tei run-plan -execute`は、手順が拒否、失敗、結果不明で止まっても、終了コード0で`ok: true`を返す。分かるのは手順の`status`と`effectUnknown`だけである。`tei view -execute`のCommand実行失敗は、`main` `d4779b354`でも1で返す（`cmd/tei/cli_view.go`のCommand実行失敗の分岐を静読）。[#6961](https://github.com/hat47x/tei-platform/issues/6961)の被覆未確立の終了コード修正（#9051）は統合済みだが、Command実行失敗の終了コードは未対応である。結果不明は封筒の`effectUnknown`で分かり、対応後は終了コード2にする。[#8350の採用判断](https://github.com/hat47x/tei-platform/issues/8350#issuecomment-7642396749)では結果不明は2なので、一括保存の載せ直しとは別のPRで直す。それまで、終了コードだけで「実行した」「変わっていない」と読まない。
 
 **決めたこと（2026-12-26、[#9368](https://github.com/hat47x/tei-platform/issues/9368#issuecomment-8088203796)）。** TEIの保存は、接続の既定によらず同じ答えを返す。次の二つを必ず一緒に行う。
 
