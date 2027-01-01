@@ -259,6 +259,31 @@ func readRecord(input io.Reader) (record, error) {
 		// this application carries a reader. The variable is emitted here so
 		// serve() stays one template and a program without a reader never
 		// mentions the reader symbols.
+		b.WriteString(`// queryValues reads the declared inputs from the URL. A query that does not
+// parse, or that names an input twice, is refused before anything is read:
+// dropping the broken part, or taking one of the two values, would read with a
+// condition the caller did not state.
+func queryValues(w http.ResponseWriter, r *http.Request, inputs []string) (map[string]any, bool) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		http.Error(w, "the query does not parse: "+err.Error(), http.StatusBadRequest)
+		return nil, false
+	}
+	values := map[string]any{}
+	for _, input := range inputs {
+		given := query[input]
+		if len(given) > 1 {
+			http.Error(w, "the input "+input+" is given more than once", http.StatusBadRequest)
+			return nil, false
+		}
+		if len(given) == 1 {
+			values[input] = given[0]
+		}
+	}
+	return values, true
+}
+
+`)
 		b.WriteString("// serveRoutes adds the routes this application answers beyond /healthz and\n")
 		b.WriteString("// /evaluate. A program without a declared reader adds none.\n")
 		b.WriteString("var serveRoutes = func(mux *http.ServeMux) {\n")
@@ -271,11 +296,9 @@ func readRecord(input io.Reader) (record, error) {
 		b.WriteString("\t\t\thttp.Error(w, \"use GET with the declared inputs as query parameters\", http.StatusMethodNotAllowed)\n")
 		b.WriteString("\t\t\treturn\n")
 		b.WriteString("\t\t}\n")
-		b.WriteString("\t\tvalues := map[string]any{}\n")
-		b.WriteString("\t\tfor _, parameter := range readerInputs {\n")
-		b.WriteString("\t\t\tif given, ok := r.URL.Query()[parameter]; ok && len(given) != 0 {\n")
-		b.WriteString("\t\t\t\tvalues[parameter] = given[len(given)-1]\n")
-		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\tvalues, ok := queryValues(w, r, readerInputs)\n")
+		b.WriteString("\t\tif !ok {\n")
+		b.WriteString("\t\t\treturn\n")
 		b.WriteString("\t\t}\n")
 		b.WriteString("\t\tnullable := map[string]bool{\n")
 		for _, input := range reader.Inputs {
@@ -321,11 +344,9 @@ func readRecord(input io.Reader) (record, error) {
 			// whole. It reads the declared SQL once and reports the relation
 			// answers beside the coverage of that read.
 			b.WriteString("\tmux.HandleFunc(\"/relations\", func(w http.ResponseWriter, r *http.Request) {\n")
-			b.WriteString("\t\tvalues := map[string]any{}\n")
-			b.WriteString("\t\tfor _, parameter := range readerInputs {\n")
-			b.WriteString("\t\t\tif given, ok := r.URL.Query()[parameter]; ok && len(given) != 0 {\n")
-			b.WriteString("\t\t\t\tvalues[parameter] = given[len(given)-1]\n")
-			b.WriteString("\t\t\t}\n")
+			b.WriteString("\t\tvalues, ok := queryValues(w, r, readerInputs)\n")
+			b.WriteString("\t\tif !ok {\n")
+			b.WriteString("\t\t\treturn\n")
 			b.WriteString("\t\t}\n")
 			b.WriteString("\t\tnullable := map[string]bool{\n")
 			for _, input := range reader.Inputs {
