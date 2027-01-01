@@ -2,17 +2,19 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  msg:
+  sel:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "6f39439067aa781a6edc01d6b27f3d53ab1c5fec", fetch-depth: 0}
+        with: {ref: "d6a6896cf328e2cce56d6f78888e65d4d6b322bd", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          git -c user.name=r -c user.email=r@invalid merge -q --no-edit 6e47f2ecc4311d5849d91039b0cbb0f34694e795 || { echo "count msg merge failed"; exit 1; }
-          go test -count=1 -run "Migration|Diagnostic" ./cmd/tei >/tmp/c 2>&1; echo "count msg test exit=$?"; grep -E -- "--- FAIL|_test.go:[0-9]+:|^FAIL" /tmp/c | sed "s/^ */count msg f /" | head
-          echo "count msg gofmt [$(gofmt -l cmd/tei)]"; go vet ./cmd/tei; echo "count msg vet=$?"
+          g="git -c user.name=r -c user.email=r@invalid merge -q --no-edit"
+          $g 6f39439067aa781a6edc01d6b27f3d53ab1c5fec && $g 12eb60692cc8a8bc57fd996a58e137e015ad0dfe || { echo "count sel merge failed"; exit 1; }
+          go build -o /tmp/tei ./cmd/tei || exit 1
+          git show origin/review/02-7154-20261224:outcome/sel.py > /tmp/sel.py
+          python3 -I /tmp/sel.py /tmp/tei "$PWD/reference/workspace"
