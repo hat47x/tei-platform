@@ -1,7 +1,8 @@
-package main
+package plancheck
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -17,7 +18,7 @@ import (
 // designCorpusSection returns the part of the design doc from §33 onward.
 func designCorpusSection(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile(designDocPath)
+	raw, err := os.ReadFile(filepath.Join(repositoryRoot(t), "plan", "design", "THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md"))
 	if err != nil {
 		t.Fatalf("read design doc: %v", err)
 	}
