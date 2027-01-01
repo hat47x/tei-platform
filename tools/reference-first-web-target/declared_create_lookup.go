@@ -232,34 +232,45 @@ function fillLookup(lookup, keys, read, missing) {
   }
 }
 for (const lookup of lookups || []) {
-  let asked = 0, waiting = false;
+  let asked = 0, waiting = false, edited = false;
   const keys = lookup.keys.map(name => form.elements.namedItem(name));
   // As the save sends it: a checkbox's .value is "on" whether it is checked or not.
   const valueOf = k => k.type === "checkbox" ? String(k.checked) : k.value;
+  const hold = () => { if (!waiting) { waiting = true; lookupsPending++; } };
+  const release = () => { if (waiting) { waiting = false; lookupsPending--; } };
+  const ask = async () => {
+    edited = false;
+    const mine = ++asked;
+    const query = new URLSearchParams({lookup: lookup.pattern});
+    for (const k of keys) query.set(k.name, valueOf(k));
+    // The previous key's proposals must not be sent with this key.
+    const complete = keys.every(k => valueOf(k) !== "");
+    fillLookup(lookup, keys, null, complete ? "照会中" : "未取得");
+    // A superseded question no longer holds the save back.
+    if (!complete) return release();
+    hold();
+    let read = null;
+    try {
+      const response = await fetch(location.pathname + "?" + query, {credentials: "same-origin"});
+      if (response.ok) read = await response.json();
+    } catch (error) {}
+    if (mine !== asked) return;
+    release();
+    fillLookup(lookup, keys, read, "未取得");
+  };
   for (const key of keys) {
     key.readOnly = false;
-    key.addEventListener("change", async () => {
-      const mine = ++asked;
-      // A superseded question no longer holds the save back.
-      if (waiting) { waiting = false; lookupsPending--; }
-      const query = new URLSearchParams({lookup: lookup.pattern});
-      for (const k of keys) query.set(k.name, valueOf(k));
-      // The previous key's proposals must not be sent with this key.
-      const complete = keys.every(k => valueOf(k) !== "");
-      fillLookup(lookup, keys, null, complete ? "照会中" : "未取得");
-      if (!complete) return;
-      waiting = true;
-      lookupsPending++;
-      let read = null;
-      try {
-        const response = await fetch(location.pathname + "?" + query, {credentials: "same-origin"});
-        if (response.ok) read = await response.json();
-      } catch (error) {}
-      if (mine !== asked) return;
-      waiting = false;
-      lookupsPending--;
-      fillLookup(lookup, keys, read, "未取得");
+    // A key being typed is no longer the one asked about: drop that answer and
+    // hold the save until the new key is committed and read.
+    key.addEventListener("input", () => {
+      edited = true;
+      asked++;
+      hold();
+      fillLookup(lookup, keys, null, "未取得");
     });
+    key.addEventListener("change", ask);
+    // Typing back the previous value raises no change.
+    key.addEventListener("blur", () => { if (edited) ask(); });
   }
 }
 `

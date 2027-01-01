@@ -71,6 +71,19 @@ try {
   await run("window.releaseWeight()"); await until(`${due}.value === '2026-12-01'`, "the second reference proposes");
   await click(); await until(saved, "a superseded question does not hold the save back");
   await run("window.release()"); await sleep(1500); await until(`${memo}.value === 'second'`, "the late answer changes nothing");
+  // A key still being typed (real input, not yet committed) has no proposal.
+  const type = async v => { await run(`(()=>{const e=${code}; e.focus(); e.select();})()`); await send("Input.insertText", {text: v}); };
+  const leave = () => run(`${code}.blur()`);
+  await open();
+  await type("N-1"); await leave(); await until(`${memo}.value === 'from template'`, "typed key is read");
+  await type("N-2"); await until(`${memo}.value === 'as usual' && ${note}.textContent === '未取得'`, "typing drops the old proposal");
+  await click(); await until(`${state} === 'not-saved'`, "an uncommitted key holds the save back");
+  await leave(); await until(`${memo}.value === 'second'`, "committed key is read");
+  await type("N-3"); await type("N-2"); await leave(); await until(`${memo}.value === 'second'`, "typing back the same value reads again");
+  await run(`(()=>{const real=window.fetch; window.fetch=(u,o)=>String(u).includes('note_code=N-1') ? new Promise(r=>{window.release=()=>r(real(u,o))}) : real(u,o);})()`);
+  await type("N-1"); await leave(); await type("N-2"); await run("window.release()"); await sleep(1500);
+  await until(`${memo}.value === 'as usual'`, "a late answer does not cover a key being typed");
+  await leave(); await until(`${memo}.value === 'second'`, "the new key is read after it");
 } catch (error) {
   console.log("NG", error.message);
   failed = true;
