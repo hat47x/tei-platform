@@ -421,7 +421,8 @@ defline OrderLine
 Workspaceは何も出さず、totalも出さない（`TestShellExamplesWithoutTablesPrintsNoTotal`）。
 
 セルは宣言された型で読む: 数値、`true`/`false`、日付（YYYY-MM-DD）、引用されたtext
-（`""`は「空のtextを持つ」、空セルは「値を持たない」）。製品Workspaceの例示表も引用textを
+（`""`は「空のtextを持つ」、空セルは「値を持たない」）。どの型の列でも、引用しない`not-fetched`は
+「読んでいない」であり、`ProjectExamples`も同じ語で書き戻す（`TestExampleNotFetchedCellIsUnread`）。製品Workspaceの例示表も引用textを
 unquoteし、`""`と空セルを区別する（`TestProjectExamplesKeepEmptyTextAndAbsentApart`・
 `TestProjectExamplesFromProductWorkspace`）。
 `ProjectExamples`は同じ型で書き戻し、`TestProjectExamplesFormatsTypedCells`が製品Loaderの
@@ -757,6 +758,14 @@ operator宣言は少なくとも1つのinputを必要とし、複数inputは全�
 
 - 三値は satisfied / not-satisfied / undecided。読んだ行が0件のときは「witnessも
   counterexampleも無い」のでundecided（`no-rows`）、rows自体が未読なら `rows-not-read`。
+  一意と行スコープ演算は関係全体を問うので、全部読んで0件なら答えが決まる。
+- 一意の規則は、製品`validationeval/reading.go`の`decideRelationUnique`と同じ順で答える
+  （`TestUniqueAnswersAsTheProductDoes`）。
+  1. 読めた値に重複があれば、部分読み・未読・nullがあってもnot-satisfied。
+  2. 未読の値があり、ほかにも行があればundecided（`value-not-read-at-row-N`）。
+  3. 部分読みならundecided（`rows-partially-read`）。
+  4. nullが2行以上ならundecided（`value-absent-at-row-N`）。1行だけなら、ほかの行と重ならない。
+  5. どれでもなければsatisfied。
 - 宣言されたoperatorに参照実装が無い場合は `E_NO_IMPLEMENTATION` で拒否する。
   宣言だけを実行許可にしない。
 - 型（number/text/truth/date/any）はoperator宣言と行の値の両方で照合し、不一致は

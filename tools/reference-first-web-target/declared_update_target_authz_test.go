@@ -847,19 +847,22 @@ func TestTheNormalHostStartConfirmsThePermissionInsideTheSave(t *testing.T) {
 			code, answer      string
 		}{
 			{"disconnected in the update", "update", disconnect, http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
-			{"serialization failure in the update", "update", raise("40001"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
-			{"deadlock in the update", "update", raise("40P01"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
+			{"serialization failure in the update", "update", raise("40001"), http.StatusConflict, "COMMAND_RESOURCE_CONFLICT", "rejected"},
+			{"deadlock in the update", "update", raise("40P01"), http.StatusConflict, "COMMAND_RESOURCE_CONFLICT", "rejected"},
 			{"lock timeout in the update", "update", raise("55P03"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"statement timeout in the update", "update", raise("57014"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"constraint in the update", "update", raise("23505"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
 			{"check in the update", "update", raise("23514"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			{"value too long in the update", "update", raise("22001"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
 			{"code taken from a value in the update", "update", raise("ACME1"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			// PostgreSQL itself checks this constraint, whose names are values.
 			{"table named after a value in the update", "update", `create temporary table "driver text" (n integer constraint "driver text" check (n > 0)) on commit drop; insert into "driver text" values (0);`, http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
 			{"missing database grant in the update", "update", raise("42501"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"reference restricts", "reference", "", http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
 			{"disconnected at commit", "commit", disconnect, http.StatusBadGateway, "COMMAND_EFFECT_UNKNOWN", "unknown"},
-			{"serialization failure at commit", "commit", raise("40001"), http.StatusBadGateway, "COMMAND_EFFECT_UNKNOWN", "unknown"},
+			{"serialization failure at commit", "commit", raise("40001"), http.StatusConflict, "COMMAND_RESOURCE_CONFLICT", "rejected"},
+			{"check at commit", "commit", raise("23514"), http.StatusBadRequest, "COMMAND_BUSINESS_DENIED", "rejected"},
+			{"exception at commit", "commit", raise("P0001"), http.StatusBadRequest, "COMMAND_EXECUTION_FAILED", "rejected"},
 			{"disconnected in the check", "check", disconnect, http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
 			{"serialization failure in the check", "check", raise("40001"), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
 			{"deadlock in the check", "check", raise("40P01"), http.StatusServiceUnavailable, "TARGET_PERMISSION_UNAVAILABLE", "rejected"},
@@ -1349,6 +1352,7 @@ func TestDeclaredReceiptOwnerBindsOriginalAttempt(t *testing.T) {
 		"ExpectedVersion": true, // this route carries the version in Inputs
 		"Rows":            true, // this route accepts no detail rows
 		"Inputs":          true, // each entry is checked above
+		"periodDate":      true, // unexported: only the Invoker sets it, no caller can state it
 	}
 	fields := reflect.ValueOf(&req).Elem()
 	for i := range fields.NumField() {

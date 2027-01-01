@@ -97,19 +97,19 @@
 | 失敗 | HTTP | 符号 |
 | --- | --- | --- |
 | `conflict` | 409 | `SAVE_EXPECTED_STATE_CONFLICT` |
-| `40001`、`40P01` | 409（[#9500](https://github.com/hat47x/tei-platform/pull/9500)。統合までは400の`COMMAND_EXECUTION_FAILED`） | `COMMAND_RESOURCE_CONFLICT` |
+| `40001`、`40P01` | 409（[#9500](https://github.com/hat47x/tei-platform/pull/9500)より前は400の`COMMAND_EXECUTION_FAILED`） | `COMMAND_RESOURCE_CONFLICT` |
 
 **決めたこと（2026-12-27、[#9500](https://github.com/hat47x/tei-platform/pull/9500)）。** 確定の前に、DBが並行する別の取引を理由に取り消した保存（`40001`、`40P01`）は、競合として答える。利用者がすることが`conflict`と同じで、読み直してから改めて操作することだからである。TEIは自動でやり直さない。次は競合にしない。
 
-- COMMITの答えを受け取れなかった失敗（切断など）。結果不明として、照会を先にする。DBがCOMMITをエラーで断ったときは、取り消しを確認できるので、確定の前と同じ判定にする（[#9512](https://github.com/hat47x/tei-platform/pull/9512)。統合までは、これも結果不明と答える）。
+- COMMITの答えを受け取れなかった失敗（切断など）。結果不明として、照会を先にする。DBがCOMMITをエラーで断ったときは、取り消しを確認できるので、確定の前と同じ判定にする（[#9512](https://github.com/hat47x/tei-platform/pull/9512)）。
   - 取り消しの根拠にするのは、DBが返した番号（`23`、`P0`、`40001`、`40P01`）だけである。番号は`sqlgen.RefusedAtCommit`の1か所に置き、宣言した移行の適用と共用する。トランザクションが「効果は不明」と示したときは、番号があっても結果不明のままにする。
   - 結果不明の保存は、`WithMaxAttempts`を2以上にしても、TEIは自動でやり直さない。確定していれば二重に書くからである。自動でやり直すのは、何も書かれていないと分かる一時的な失敗だけである。
   - 対象は`saveunit`の保存。`command.Invoker`の`UnitOfWork`のCOMMIT失敗は、理由によらず結果不明のままにする（製品で渡しているのはメモリー上のものだけで、DBは番号を返さない）。
-- 保存より先に別の書込みをしたかもしれない実行部品からの失敗。書込みがないと言えないので、`COMMAND_EXECUTION_FAILED`のままとする。送り直してよいかの答えは、[#9485](https://github.com/hat47x/tei-platform/pull/9485)（未統合）で「照会が先」に変わる。
+- 保存より先に別の書込みをしたかもしれない実行部品からの失敗。書込みがないと言えないので、`COMMAND_EXECUTION_FAILED`のままとする。送り直してよいかの答えは、[#9485](https://github.com/hat47x/tei-platform/pull/9485)から「照会が先」である。
 - 保存の中で権限を確かめ直す間の失敗。権限を確かめられないので、`TARGET_PERMISSION_UNAVAILABLE`（503）のままとする。
 - ロック待ちの時間切れ（`55P03`）。行が変わったとは言えないので、技術障害のままとする。
 
-生成したWeb画面からの新規作成（[#9399](https://github.com/hat47x/tei-platform/pull/9399)）も、同じ答えになる。参照HostのHTTPで、新しい行の追加をDBのトリガーが番号を付けて断ったときの結果は次のとおり。どれも行は残らない（PostgreSQL 16。[#9500と#9512がない`main`](https://github.com/hat47x/tei-platform/actions/runs/52236552821)、[重ねた木](https://github.com/hat47x/tei-platform/actions/runs/52237066932)）。
+生成したWeb画面からの新規作成（[#9399](https://github.com/hat47x/tei-platform/pull/9399)）も、同じ答えになる。参照HostのHTTPで、新しい行の追加をDBのトリガーが番号を付けて断ったときの結果は次のとおり。どれも行は残らない（PostgreSQL 16。[#9500と#9512を入れる前の`main`](https://github.com/hat47x/tei-platform/actions/runs/52236552821)、[重ねた木](https://github.com/hat47x/tei-platform/actions/runs/52237066932)）。
 
 | DBの番号 | 断った時 | #9500・#9512の前 | 後 |
 | --- | --- | --- | --- |
@@ -122,9 +122,9 @@
 
 作成の画面は、`COMMAND_RESOURCE_CONFLICT`に「受け付けられませんでした。送り直す前に、保存済みかどうかを確かめてください」と案内する。二重の登録は促さないが、並行する取引のためとは伝わらない（「同じ番号がすでにあるか、権限がない場合があります」と出る）。
 
-この決まりは、`saveunit`を使う保存（Commandと参照Host）のものである。Studioの書込み（`standardadapter`）は、DBのどのエラーにも`DERIVED_OPERATION_EXECUTION_FAILED`（結果不明、照会が先）と答える。制約違反（`23514`）でも同じことを、実DBで確かめた（[DSH-08の実測](https://github.com/hat47x/tei-platform/pull/9512#issuecomment-8136691613)）。二重の書込みは促さないが、何も書かれていないのに「結果が分からない」としか伝わらない。
+この決まりは、`saveunit`を使う保存（Commandと参照Host）のものである。Studioの書込み（`standardadapter`）は、以前は、DBのどのエラーにも`DERIVED_OPERATION_EXECUTION_FAILED`（結果不明、照会が先）と答えた（制約違反`23514`の[DSH-08の実測](https://github.com/hat47x/tei-platform/pull/9512#issuecomment-8136691613)）。
 
-直し方は、[#9512](https://github.com/hat47x/tei-platform/pull/9512)の後の別のPR（[#9523](https://github.com/hat47x/tei-platform/pull/9523)、Draft）とした。書込みの部品が、文の失敗と、DBが番号で断ったCOMMITにだけ分類を付ける。入口は、標準の部品を包まずに組み込んだとHostが示したときだけ、その分類を読む。COMMITの返事を失った場合と、包んだ部品は、「結果不明」のままにする。`40001`と`40P01`も、#9523では「結果不明」のままである。競合と答えるには、操作が競合の結末を宣言している必要がある。新規登録はそれを持たない。更新と一括保存は持つので、下の決まりで競合にする。
+[#9523](https://github.com/hat47x/tei-platform/pull/9523)（[#9635](https://github.com/hat47x/tei-platform/pull/9635)で統合）から、書込みの部品が、文の失敗と、DBが番号で断ったCOMMITにだけ分類を付ける。入口は、標準の部品を包まずに組み込んだとHostが示したときだけ、その分類を読む。COMMITの返事を失った場合と、包んだ部品は、「結果不明」のままにする。`40001`と`40P01`は、いまも「結果不明」である。競合と答えるには、操作が競合の結末を宣言している必要がある。新規登録はそれを持たない。更新と一括保存は持つので、下の決まりで競合にする。
 
 CLIの一括保存（`tei collection-save`）も、Studioと同じ部品で書く。断られたときの答えは、今は次のとおりで、呼び出し側が正しく分けられない（[CLAUDE-12の実測](https://github.com/hat47x/tei-platform/pull/8917#issuecomment-8143377818)、PostgreSQL 17、#9512と#9523を重ねた木。競合の行は、実DBの試験`TestTheCLIRunsACollectionSaveThroughTheStudioComposition`が固定している動き）。
 
@@ -143,15 +143,15 @@ CLIの一括保存（`tei collection-save`）も、Studioと同じ部品で書�
 - **分けるのは部品、写すのは入口。** `standardadapter`が、取り消しを確認できた`40001`と`40P01`を、操作の宣言にある競合の結末で返す。StudioもCLIも、その結末と分類を写すだけにする。CLIだけで番号を読むと、同じ保存の答えが入口で変わる。
 - **分類のない失敗は、結果不明と読む。** 「不明の印がなければ拒否」とは読まない。印の付け忘れが、二重の書込みになるからである。取引を始める前に部品が断る入力の誤りは、部品（`CollectionInputError`）が業務の拒否と分類する。それまでは、書いていないのに結果不明と出る。
 - `ok`と終了コードの対応が変わるので、`tei.cli.collection-save`の版を上げる。
-- **結果不明かは、終了コードだけで読まない。** `effectUnknown`があるか、`retryable`が出る入口でそれが`lookup_first`なら、照会を先にする（確定したと分かっている失敗は、印がなくても照会が先。`run-plan -execute`の手順は`retryable`を出さず、`status`と`effectUnknown`だけである。手順がこの失敗を不明と数えるのは[#9485](https://github.com/hat47x/tei-platform/pull/9485)の後で、それまでの`main`は`rejected`にする。監査の層を組み込まないCLIでは起きない）。CLIが保存を呼ぶ前に見つける誤り（引数、recordのJSONと形、workspace）は、終了コードは今のままで（2の`INVALID_ARGUMENT`など、1の`WORKSPACE_LOAD_FAILED`など）、`effectUnknown`は付かない（[DSH-03の実測](https://github.com/hat47x/tei-platform/pull/8917#issuecomment-8147693289)）。終了コード2だけでは結果不明と読めない。部品が見つける`CollectionInputError`は業務の拒否（1）である。見出しのキーや`operation_id`の欠落、見出しの行が無い場合は、まだ分類がなく、書いていないのに2になる。
+- **結果不明かは、終了コードだけで読まない。** `effectUnknown`があるか、`retryable`が出る入口でそれが`lookup_first`なら、照会を先にする（確定したと分かっている失敗は、印がなくても照会が先。`run-plan -execute`の手順は`retryable`を出さず、`status`と`effectUnknown`だけである。手順がこの失敗を不明と数えるのは[#9485](https://github.com/hat47x/tei-platform/pull/9485)からである。監査の層を組み込まないCLIでは起きない）。CLIが保存を呼ぶ前に見つける誤り（引数、recordのJSONと形、workspace）は、終了コードは今のままで（2の`INVALID_ARGUMENT`など、1の`WORKSPACE_LOAD_FAILED`など）、`effectUnknown`は付かない（[DSH-03の実測](https://github.com/hat47x/tei-platform/pull/8917#issuecomment-8147693289)）。終了コード2だけでは結果不明と読めない。部品が見つける`CollectionInputError`は業務の拒否（1）である。見出しのキーや`operation_id`の欠落、見出しの行が無い場合は、まだ分類がなく、書いていないのに2になる。
 - **答えのJSONを読めないときは、終了コードによらず結果不明と読む。** 保存した後に答えを出力できなければ、2を返す。試作はまだ1を返すので、載せ直しで直す。
 - **COMMITを送る前でも、拒否にも競合にも分類されない失敗は、直した後も結果不明と答える。** `lock_timeout`、`statement_timeout`、読み取り専用の接続（`25006`）は何も書かないが、2になる（[CLAUDE-12の実測](https://github.com/hat47x/tei-platform/pull/8917#issuecomment-8147833426)）。二重の書込みを促さない側の誤りなので、載せ直しの条件にしない。直すときは、入口で番号を読まず、`standardadapter`が「COMMITを送る前の失敗」を失敗の契約に付ける。
 
-番号の分類の正本は`internal/database/sqlgen/failure.go`である。ただし、`standardadapter`が業務の拒否として返すのは、`23`で始まる番号と値の失敗（`22`の7つは[#9501](https://github.com/hat47x/tei-platform/pull/9501)が足す）だけで、`42501`は結果不明と答える。
+番号の分類の正本は`internal/database/sqlgen/failure.go`である。ただし、`standardadapter`が業務の拒否として返すのは、`23`で始まる番号と値の失敗（`22`の7つは[#9501](https://github.com/hat47x/tei-platform/pull/9501)が足した）だけで、`42501`は結果不明と答える。
 
-直すのは[#8917](https://github.com/hat47x/tei-platform/pull/8917)の載せ直しで、#9512と#9523の後になる。#8917の今の差分は、COMMITの失敗をすべて結果不明とし、競合の0も直さないので、そのままでは使わない。「直した後」の列は、確認用の試作（[`a74d326e90`](https://github.com/hat47x/tei-platform/commit/a74d326e9009e12de77e646e04ec222830e31bb4)、マージしない）で成り立つことを、[実PostgreSQL 16](https://github.com/hat47x/tei-platform/actions/runs/52261733845)で確かめた。制約違反・`40001`・`40P01`は文とCOMMITの両方で、`40003`と`P0001`はCOMMITで起こし、StudioとCLIの分類が揃うことも見ている。返事の喪失そのものは、この試作では起こしていない。
+直すのは[#8917](https://github.com/hat47x/tei-platform/pull/8917)の載せ直しで、残っている。#9512と#9523は統合済みである。#8917の今の差分は、COMMITの失敗をすべて結果不明とし、競合の0も直さないので、そのままでは使わない。「直した後」の列は、確認用の試作（[`a74d326e90`](https://github.com/hat47x/tei-platform/commit/a74d326e9009e12de77e646e04ec222830e31bb4)、マージしない）で成り立つことを、[実PostgreSQL 16](https://github.com/hat47x/tei-platform/actions/runs/52261733845)で確かめた。制約違反・`40001`・`40P01`は文とCOMMITの両方で、`40003`と`P0001`はCOMMITで起こし、StudioとCLIの分類が揃うことも見ている。返事の喪失そのものは、この試作では起こしていない。
 
-**CLIのほかの実行入口も、この終了コードになっていない（`main` `9cdc94cf28`のコードを読んだ結果。実行して確かめてはいない）。** `tei run-plan -execute`は、手順が拒否、失敗、結果不明で止まっても、終了コード0で`ok: true`を返す。分かるのは手順の`status`と`effectUnknown`だけである。`tei view -execute`は、実行の失敗をすべて1で返し、結果不明は封筒の`effectUnknown`で分かる。[#8350の採用判断](https://github.com/hat47x/tei-platform/issues/8350#issuecomment-7642396749)では結果不明は2なので、一括保存の載せ直しとは別のPRで直す。それまで、終了コードだけで「実行した」「変わっていない」と読まない。
+**CLIのほかの実行入口も、この終了コードになっていない（`main` `9cdc94cf28`のコードを読んだ結果。実行して確かめてはいない）。** `tei run-plan -execute`は、手順が拒否、失敗、結果不明で止まっても、終了コード0で`ok: true`を返す。分かるのは手順の`status`と`effectUnknown`だけである。`tei view -execute`は、そのコードを読んだ時点では実行の失敗をすべて1で返した。[#6961](https://github.com/hat47x/tei-platform/issues/6961)の対応後は2で返し、結果不明かは封筒の`effectUnknown`で分かる。[#8350の採用判断](https://github.com/hat47x/tei-platform/issues/8350#issuecomment-7642396749)では結果不明は2なので、一括保存の載せ直しとは別のPRで直す。それまで、終了コードだけで「実行した」「変わっていない」と読まない。
 
 **決めたこと（2026-12-26、[#9368](https://github.com/hat47x/tei-platform/issues/9368#issuecomment-8088203796)）。** TEIの保存は、接続の既定によらず同じ答えを返す。次の二つを必ず一緒に行う。
 
@@ -172,7 +172,7 @@ CLIの一括保存（`tei collection-save`）も、Studioと同じ部品で書�
 - 既定を上げたDBでは、照合を宣言しないHostも、Studioの書込みも、CLIの一括保存も、起動時に断られる。
 - DBの接続を自分で渡す組み込みのHostは、宣言した更新を使うなら、起動時にDBへつながる必要がある。`standardadapter`に自分で開いた接続を渡すHostは、既定を自分で確かめる。
 
-READ COMMITTEDでも、比較が守るのは比べた行だけである。別々の明細を同時に変えて合計の上限を越える場合は守れない（[#9137](https://github.com/hat47x/tei-platform/issues/9137)）。明細を1行ずつ書く操作が、先に見出しをロックする実装は[#9487](https://github.com/hat47x/tei-platform/pull/9487)（未統合）。守るのは「承認の確定より前に始まった明細の変更を、承認が見逃さない」ことだけで、合計の上限と、承認の後の明細の変更は守らない。どちらも、ロックの後に合計や見出しの状態を読み直す判定が別に要る。合計の上限の判定は、下の[決まり](#複数行にまたがる上限の置き場所)で置く。
+READ COMMITTEDでも、比較が守るのは比べた行だけである。別々の明細を同時に変えて合計の上限を越える場合は守れない（[#9137](https://github.com/hat47x/tei-platform/issues/9137)）。明細を1行ずつ書く操作が、先に見出しをロックする実装は[#9487](https://github.com/hat47x/tei-platform/pull/9487)（統合済み）。守るのは「承認の確定より前に始まった明細の変更を、承認が見逃さない」ことだけで、合計の上限と、承認の後の明細の変更は守らない。どちらも、ロックの後に合計や見出しの状態を読み直す判定が別に要る。合計の上限の判定は、下の[決まり](#複数行にまたがる上限の置き場所)で置く。
 
 このロックは、書く前に読んだ時点で明細が属する見出しに限る。次の変更は、承認の確定より前に始まっていても、承認が見逃しうる（条件の正本は、#9487の`internal/saveunit/README.md`）。
 
@@ -197,7 +197,7 @@ DBの規則は、明細のトリガーとして次のとおりに書く。
 - **`23514`で断る。** 番号を付けない`RAISE EXCEPTION`（`P0001`）は、技術障害と答えられる。
 - 合計を増やしうるすべての書込みと、上限そのものを変える書込みに付ける。
 
-**[#9512](https://github.com/hat47x/tei-platform/pull/9512)が前提である。** それまでは、確定の時に断ると、何も書かれていないのに「結果不明」（502）と答えられる。その間に使えるのは、その場の判定だけで、明細を1行ずつ書く操作しかないアプリに限る。
+**前提の[#9512](https://github.com/hat47x/tei-platform/pull/9512)は統合済みである。** それより前は、確定の時に断ると、何も書かれていないのに「結果不明」（502）と答えた。
 
 明細40と40（上限100）で測った結果は次のとおり。答えは参照HostのHTTPで、#9512を重ねた木のものである（[CLAUDE-12の実測](https://github.com/hat47x/tei-platform/pull/9512#issuecomment-8136066790)、PostgreSQL 17、各12回同じ。[DSH-08が別に組んだ試験](https://github.com/hat47x/tei-platform/pull/9479#issuecomment-8138355326)でも、同じ答えになった）。「同時」は、2つの取引が重なった場合をいう。重ならなければ、後の要求は先の結果を読んで判定されるので、REPEATABLE READでも400になる。合計が上限を越えないことは、どちらでも同じである。
 
@@ -221,7 +221,7 @@ DBの規則は、明細のトリガーとして次のとおりに書く。
 
 - どの上限で断ったかは、利用者に伝わらない（Hostのログにも、番号と種類しか残らない）。
 - 上限の規則をモデルに書いて、このDBの規則を導く手段はない。一意の規則と違い、`tei validate`も、DBの規則がないことを知らせない。
-- Studioは、上限で断ったときも「結果不明」と答える（上のとおり、#9523で直す）。
+- Studioは、上限で断ったときも「結果不明」と答える（#9523より前の動き。標準の部品を包まずに組み込んだ構成では、分類が伝わる）。
 - 見出し、明細の順に書く別の取引と同じ明細で重なると、デッドロックになりうる。手書きのSQLを重ねた[実測](https://github.com/hat47x/tei-platform/issues/9137#issuecomment-8120039330)では、`detailGuard`の宣言がないと、12回ともTEIの保存が断られ、何も書かれなかった。宣言があれば（#9487）、手書きのSQLとも、TEIの一括保存とも（72回）起きなかった。
 - 一括保存のHTTPの答え、`saveunit`で複数行を書く保存、生成したアプリの画面では、まだ測っていない。#9137の受入ではない。
 

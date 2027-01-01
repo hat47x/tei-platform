@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"math"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
@@ -399,6 +402,166 @@ func TestReadRowsStatesWhetherItSawEveryRow(t *testing.T) {
 	if strings.Contains(joined, "every row the table has was read") {
 		t.Fatalf("a bounded read claims to have seen every row: %v", dataset.NotCovered)
 	}
+
+	// One row past the bound tells whether the bound cut the table. Neither
+	// answer claims every row was seen.
+	for limit, want := range map[int]string{
+		2: "more rows exist beyond the bound of 2",
+		3: "no row beyond the bound of 3 was returned (3 read)",
+	} {
+		dataset, _, err = ReadRows(ctx, db, mapping, ReadOptions{RowsPerElement: limit})
+		if err != nil {
+			t.Fatalf("bound %d: %v", limit, err)
+		}
+		joined = strings.Join(dataset.NotCovered, "\n")
+		if len(dataset.Rows) != limit || !strings.Contains(joined, want) ||
+			strings.Contains(joined, "every row the table has was read") {
+			t.Fatalf("bound %d: %d row(s), %v", limit, len(dataset.Rows), dataset.NotCovered)
+		}
+	}
+
+	// The relation's own table, under, at and over the bound.
+	for _, statement := range []string{
+		`drop table if exists tei_three_element_lines`,
+		`create table tei_three_element_lines (order_id text)`,
+		`insert into tei_three_element_lines values ('o-1'), ('o-2')`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), "drop table if exists tei_three_element_lines")
+	})
+	related := mappedModelFor("tei_three_element_orders")
+	related.DataElements[0].Relations = []threeelement.DataRelation{{
+		ID: "lines", TargetID: "order", Kind: "composition", StorageTable: "tei_three_element_lines",
+		StorageColumns: []threeelement.RelationStorageColumn{{SourceAttribute: "orderId", Column: "order_id"}},
+	}}
+	for limit, want := range map[int]string{
+		1:           "relation table tei_three_element_lines: more rows exist beyond the bound of 1",
+		2:           "relation table tei_three_element_lines: no row beyond the bound of 2 was returned (2 read)",
+		3:           "relation table tei_three_element_lines: no row beyond the bound of 3 was returned (2 read)",
+		math.MaxInt: fmt.Sprintf("relation table tei_three_element_lines: no row beyond the bound of %d was returned (2 read)", math.MaxInt),
+	} {
+		dataset, _, err = ReadRows(ctx, db, related, ReadOptions{RowsPerElement: limit})
+		if err != nil {
+			t.Fatalf("relation bound %d: %v", limit, err)
+		}
+		if joined = strings.Join(dataset.NotCovered, "\n"); len(dataset.RelationRows) != min(limit, 2) || !strings.Contains(joined, want) {
+			t.Fatalf("relation bound %d: %d row(s), %v", limit, len(dataset.RelationRows), dataset.NotCovered)
+		}
+	}
+
+	// A commit that lands between two tables is in neither of them, bounded or not.
+	for _, statement := range []string{
+		`drop table if exists tei_three_element_pair`,
+		`create table tei_three_element_pair ("orderId" text, amount_cents numeric)`,
+		`insert into tei_three_element_pair values ('o-1', 1)`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), "drop table if exists tei_three_element_pair")
+	})
+	two := mappedModel()
+	lines := two.DataElements[0]
+	lines.ID, lines.Name, lines.Table = "line", "Line", "tei_three_element_pair"
+	two.DataElements = append(two.DataElements, lines)
+	for _, bound := range []int{0, 10} {
+		writer, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The lock holds the reader after the first table until both are written.
+		for _, statement := range []string{
+			`lock table tei_three_element_pair in access exclusive mode`,
+			`insert into tei_three_element_orders values ('o-new', 9)`,
+			`insert into tei_three_element_pair values ('o-new', 9)`,
+		} {
+			if _, err := writer.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
+		}
+		type answer struct {
+			rows int
+			err  error
+		}
+		done := make(chan answer, 1)
+		go func() {
+			dataset, _, err := ReadRows(ctx, db, two, ReadOptions{RowsPerElement: bound})
+			done <- answer{len(dataset.Rows), err}
+		}()
+		for waiting, tries := 0, 0; waiting == 0; tries++ {
+			if tries > 500 {
+				t.Fatal("the reader never waited for the locked table")
+			}
+			if err := db.QueryRowContext(ctx, `select count(*) from pg_locks
+				where not granted and relation = 'tei_three_element_pair'::regclass`).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err := writer.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-done; got.err != nil || got.rows != 4 {
+			t.Errorf("bound %d: %d row(s), %v; want the 4 that existed together before the commit", bound, got.rows, got.err)
+		}
+		for _, statement := range []string{
+			`delete from tei_three_element_orders where "orderId" = 'o-new'`,
+			`delete from tei_three_element_pair where "orderId" = 'o-new'`,
+		} {
+			if _, err := db.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
+			}
+		}
+	}
+
+	// A view, and a table under row level security, show this session a part of
+	// the rows and count the same part (#6093). Neither is every row.
+	for _, statement := range []string{
+		`drop view if exists tei_three_element_orders_view`,
+		`drop role if exists tei_three_element_rls_probe`,
+		`create view tei_three_element_orders_view as select * from tei_three_element_orders where "orderId" <> 'o-3'`,
+		`create role tei_three_element_rls_probe nologin`,
+		`grant select on tei_three_element_orders to tei_three_element_rls_probe`,
+		`alter table tei_three_element_orders enable row level security`,
+		`create policy probe on tei_three_element_orders for select using ("orderId" <> 'o-3')`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, statement := range []string{
+			`reset role`,
+			`drop table if exists tei_three_element_orders cascade`,
+			`drop role if exists tei_three_element_rls_probe`,
+		} {
+			_, _ = db.ExecContext(context.Background(), statement)
+		}
+	})
+	partial := func(name, table string) {
+		t.Helper()
+		dataset, _, err := ReadRows(ctx, db, mappedModelFor(table), ReadOptions{RowsPerElement: 0})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		joined := strings.Join(dataset.NotCovered, "\n")
+		if len(dataset.Rows) != 2 || strings.Contains(joined, "every row the table has was read") ||
+			!strings.Contains(joined, "2 row(s) were read; whether they are every row is not established") {
+			t.Fatalf("%s: %d row(s), %v", name, len(dataset.Rows), dataset.NotCovered)
+		}
+	}
+	partial("view", "tei_three_element_orders_view")
+	db.SetMaxOpenConns(1) // SET ROLE holds for one session
+	if _, err := db.ExecContext(ctx, "set role tei_three_element_rls_probe"); err != nil {
+		t.Fatal(err)
+	}
+	partial("row level security", "tei_three_element_orders")
 }
 
 // mappedModelFor is the probe model pointed at one table.

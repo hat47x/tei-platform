@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/database/sqlgen"
 	"tei/internal/failure"
 	"tei/internal/semantic"
 )
@@ -610,6 +611,10 @@ func (s *Saver) checkDetailDigests(ctx context.Context, unit *SaveUnit, tx Trans
 				Parent:    change.Data,
 				ParentKey: change.Key,
 			}, tx)
+			var refused *SaveError
+			if errors.As(err, &refused) {
+				return refused // a missing header is not a failed read
+			}
 			if err != nil {
 				return &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
 			}
@@ -693,6 +698,11 @@ func (s *Saver) attemptSave(ctx context.Context, unit *SaveUnit, plan *PlanResul
 
 	if err := tx.Commit(ctx); err != nil {
 		_ = tx.Rollback(ctx)
+		// Only the database's own answer proves the rollback. A transaction that
+		// says its effect is unknown keeps that, whatever error it wraps.
+		if sqlgen.RefusedAtCommit(err) && !failure.EffectMayBeUnknown(err) {
+			return NewSaveResultBuilder().BuildPtr(), classifyPostgresRefusal(err)
+		}
 		return NewSaveResultBuilder().BuildPtr(), &SaveError{Code: "SAVE_TRANSACTION_COMMIT_FAILED", Message: err.Error(), Cause: err, EffectUnknown: true}
 	}
 
