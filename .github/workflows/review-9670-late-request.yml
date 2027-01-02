@@ -1,0 +1,26 @@
+name: review-9670-late-request
+on: {push: {branches: [review/01-9670-late-request-20270102]}}
+permissions: {contents: read}
+jobs:
+  t:
+    name: ${{ matrix.product }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy: {fail-fast: false, matrix: {product: [candidate, guarded]}}
+    services:
+      pg:
+        image: postgres:17.12-alpine
+        env: {POSTGRES_PASSWORD: x}
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    env: {TEI_LATE_DSN: 'postgres://postgres:x@127.0.0.1:5432/postgres?sslmode=disable'}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - run: |
+          psql "$TEI_LATE_DSN" -c 'create role writer_reader' -c 'create role writer_dispatch'
+      - if: matrix.product == 'guarded'
+        run: python3 tools/reference-first-web-target/testdata/review-guard.py tools/reference-first-web-target/oidc_browser.go && git diff
+      - working-directory: tools/reference-first-web-target
+        run: go test -race -count=1 -v -run 'TestALateRequest|TestAnOrdinarySave|TestOIDCBrowser' .
