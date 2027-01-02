@@ -673,7 +673,7 @@ go run ./tools/reference-shared-acceptance map-resolution \
 
 1. Workspaceのコピーでブランチを切り、宣言を編集します。1つの規程変更は複数の宣言にまたがります（例: 属性を足すと、`persist` の列と契約と `rule` がそろって変わる）。それらは**同じコミットにまとめます**。
 2. PRを出し、レビューと必須CIを経て統合します。**基準はGitの木だけで、TEIに版を新設しません。**
-3. 統合後の木を `tei validate -workspace` で検査します。統合の際に、行ベースのマージでは競合しない**意味の競合**（例: 片方のブランチが属性の型を変え、もう片方がその型を前提とする `rule` を足す）が混ざることがあります。`validate` はそれを終了コード1と診断で返します（診断は `SEMANTIC_VALIDATION_NOT_AFTER_REQUIRES_DATE_ATTRIBUTES` のように、違反した `rule` の識別子と両属性を名指します）。診断の指示に従って統合木を直してから統合を完了します。
+3. 統合後の木を `tei validate -workspace` で検査します。統合の際に、行ベースのマージでは競合しない**意味の競合**（例: 片方のブランチが属性の型を変え、もう片方がその型を前提とする `rule` を足す）が混ざることがあります。`validate` はそれを終了コード1と診断で返します（診断は `SEMANTIC_VALIDATION_NOT_AFTER_REQUIRES_DATE_ATTRIBUTES` のように、違反した `rule` の識別子と両属性を名指します）。診断の指示に従って統合木を直してから統合を完了します。`validate` は行の値を読みません。初期データなどの行もGitで管理しているときは、統合後の木から確認用のDBを作り、規則を使う一覧を `tei view` で読んで、規則の答えも確かめます。
 
 この手順は、`tools/sharedacceptance/path_b_semantic_conflict_test.go` が実Workspaceの複製で機械的に再現しています（各ブランチ単独では検証が通り、競合なしにマージでき、統合木だけが診断で失敗する、という実測）。背景と判断は [並行編集設計 §4.5a](../plan/workstreams/SEMANTIC_MERGE_AND_PARALLEL_EDITING_DESIGN_2026-12.md) を参照してください。
 
