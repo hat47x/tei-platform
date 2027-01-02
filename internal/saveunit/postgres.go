@@ -1188,6 +1188,83 @@ func reversedRelationKeys(relation semantic.Relation) []relationKey {
 	return out
 }
 
+// refuseUnrestorableBlank refuses a closed-domain value that ends in U+0020 and
+// goes to a char(n) column (#9324): the column drops the blank, so the value read
+// back is not the declared one. The column's type is asked of the database only
+// when such a value is written.
+func (s *PostgresStore) refuseUnrestorableBlank(ctx context.Context, tx *sql.Tx, entry PostgresStoreMapping, change EntityChange, keyValues map[core.CanonicalID]string) error {
+	// The writes resolve a field by its full ID or its local name, so the check
+	// resolves them the same way.
+	fields, err := s.fieldColumns(change.Data, change.Fields)
+	if err != nil {
+		return err
+	}
+	sent := map[core.CanonicalID]string{}
+	if change.Kind == ChangeKindCreate {
+		for attribute, value := range keyValues {
+			sent[attribute] = value
+		}
+	}
+	for _, field := range fields {
+		if !field.change.Unchanged && field.change.Value != nil {
+			sent[field.mapped.Attribute] = *field.change.Value
+		}
+	}
+	for _, column := range entry.Mapping.Columns {
+		value := sent[column.Attribute]
+		if !strings.HasSuffix(value, " ") || !hasClosedDomain(s.world, change.Data, column.Attribute) {
+			continue
+		}
+		table, err := quotePostgresTable(entry.Mapping.Table)
+		if err != nil {
+			return err
+		}
+		name, err := quotePostgresIdentifier(column.Column)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, "SELECT "+name+" FROM "+table+" LIMIT 0")
+		if err != nil {
+			return &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+		}
+		padded, err := blankpadded.Columns(rows)
+		rows.Close()
+		if err != nil {
+			return &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+		}
+		if padded[0] {
+			return &SaveError{
+				Code: "SAVE_PG_TRAILING_BLANK_ON_CHAR",
+				Message: fmt.Sprintf("%s.%s is a char(n) column, which does not keep the trailing blank of this closed-domain value",
+					change.Data, column.Column),
+			}
+		}
+	}
+	return nil
+}
+
+// hasClosedDomain reports whether the attribute's type, or a type it aliases,
+// lists its values.
+func hasClosedDomain(world SemanticWorld, data, attribute core.CanonicalID) bool {
+	declared, ok := findData(world, data)
+	if !ok {
+		return false
+	}
+	types := map[core.CanonicalID]semantic.Type{}
+	for _, namespace := range world.Semantics() {
+		for _, typ := range namespace.Types {
+			types[typ.ID] = typ
+		}
+	}
+	for _, a := range declared.Attributes {
+		if a.ID == attribute {
+			_, closed := semantic.EffectiveTypeValues(types, a.TypeRef)
+			return closed
+		}
+	}
+	return false
+}
+
 // findData returns one Data of the world by canonical ID.
 func findData(world SemanticWorld, id core.CanonicalID) (semantic.Data, bool) {
 	for _, namespace := range world.Semantics() {
@@ -1204,6 +1281,11 @@ func (s *PostgresStore) applyChange(ctx context.Context, tx *sql.Tx, change Enti
 	entry, err := s.mappingFor(change.Data)
 	if err != nil {
 		return err
+	}
+	if change.Kind == ChangeKindCreate || change.Kind == ChangeKindUpdate {
+		if err := s.refuseUnrestorableBlank(ctx, tx, entry, change, keyValues); err != nil {
+			return err
+		}
 	}
 	if err := s.lockGuardedHeaders(ctx, tx, entry.Mapping, change, keyValues); err != nil {
 		return err
