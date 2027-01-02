@@ -450,7 +450,7 @@ C99では両方のコマンドで `go` の代わりに `c` を指定します。
 
 `-build` は、生成したアプリが実際に読んだ依存の閉包（`build-closure.json`）を記録します。結果の `closureStatus` は、記録できたかを機械可読に返します。
 
-- `recorded`：依存閉包を観測して記録した。生成した reader の外部 module 依存も、実行物の build info が示す linked module と `go.sum` の h1 で検証した module 一覧として記録する
+- `recorded`：依存閉包を観測して記録した。生成した reader の外部 module 依存も、実行物の build info が示す linked module と `go.sum` の h1 で検証した module 一覧として記録する。閉包が指す実行物と、これから公開する実行物が違えば、公開せずに止める
 - `not-recorded`：ビルドはできたが閉包は記録できない（ビルド報告が閉包を持たない場合。この場合 `warnings` にも理由が出ます）
 - `not-built`：ここではビルドしていない（`-plan` や C 束縛）
 
