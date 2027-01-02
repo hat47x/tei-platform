@@ -324,6 +324,6 @@ func migrationApplyFlagSet(args *migrationApplyArgs) *flag.FlagSet {
 	fs.StringVar(&args.instance, "instance", "", "name one database-instance when several environments instance the same definition")
 	fs.StringVar(&args.application, "application", "", "with -alias, the application whose binding names the database-instance the migration reaches")
 	fs.StringVar(&args.alias, "alias", "", "with -application, the binding alias whose instance the migration reaches")
-	fs.StringVar(&args.version, "version", "", "with -workspace, the declared migration ID to apply")
+	fs.StringVar(&args.version, "version", "", "with -workspace, the declared migration ID to apply; database/id when two databases declare the id")
 	return fs
 }
