@@ -1080,6 +1080,11 @@ func (r Resources) withinBinding(rule semantic.Validation) (*goemit.WithinBindin
 	if !ok {
 		return nil, fmt.Errorf("Rule %s uses Operator %s, which the Workspace gives no implementation", rule.ID, rule.Operator)
 	}
+	// Every implementation no other case lowers arrives here, so name it before
+	// asking for an upper bound it may never have (#6067).
+	if implementation != "tei.number.within" {
+		return nil, fmt.Errorf("Rule %s uses Operator %s (implementation %s), which the Go application target does not lower", rule.ID, rule.Operator, implementation)
+	}
 	high := highAttributeOf(rule)
 	if high == "" {
 		return nil, fmt.Errorf("Rule %s is an operator rule without a named upper bound", rule.ID)
