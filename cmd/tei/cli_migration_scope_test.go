@@ -10,6 +10,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"tei/internal/core"
+	"tei/internal/environment"
+	"tei/internal/permission"
+	"tei/internal/resource"
 )
 
 const eastInst = `    database-instance sales_core.east {
@@ -307,6 +311,37 @@ func TestPostgresImplicitInputReviewedNames(t *testing.T) {
 	for _, name := range []string{"MIGRATION_EAST", "PGHOST_BACKUP", "APPDATA_MIGRATION"} {
 		if postgresImplicitInput(name) {
 			t.Errorf("dedicated injection target %s was refused", name)
+		}
+	}
+}
+
+// The shipped environments share one variable and both omit the scope. Any
+// other form of the other side keeps the refusal, whichever side is selected.
+func TestConnectionTargetSharedVariableNeedsBothOmitted(t *testing.T) {
+	environmentOf := func(id, variable, scope string, instances ...environment.DatabaseInstance) environment.Environment {
+		e := environment.Environment{ID: core.CanonicalID(id), Instances: instances}
+		e.ResourceBindings = []environment.ResourceBinding{{Kind: permission.KindSecret, Scope: scope, ResourceID: core.CanonicalID(id + ".sales_core.migration_credential"), SecretDelivery: resource.SecretDeliveryEnvironment, SecretTarget: variable}}
+		return e
+	}
+	instance := func(id, definition, scope string) environment.DatabaseInstance {
+		return environment.DatabaseInstance{ID: core.CanonicalID(id), Definition: core.CanonicalID(definition), Provider: environment.ProviderPostgres, MigrationCredentialScope: scope}
+	}
+	t.Setenv("SHARED_DSN", "postgres://shared")
+	dev := environmentOf("development", "SHARED_DSN", "database-credential", instance("sales_core.dev", "sales_core", ""))
+	for name, c := range map[string]struct {
+		other  environment.Environment
+		accept bool
+	}{
+		"both omitted":        {environmentOf("production", "SHARED_DSN", "database-credential", instance("sales_core.prod", "sales_core", "")), true},
+		"explicit same name":  {environmentOf("production", "shared_dsn", "database-credential", instance("sales_core.prod", "sales_core", "database-credential")), false},
+		"explicit other name": {environmentOf("production", "SHARED_DSN", "prod-secret", instance("sales_core.prod", "sales_core", "prod-secret")), false},
+		"unused same name":    {environmentOf("production", "SHARED_DSN", "database-credential"), false},
+	} {
+		for _, envs := range [][]environment.Environment{{dev, c.other}, {c.other, dev}} {
+			_, err := resolveConnectionTarget(envs, "sales_core", "sales_core.dev")
+			if (err == nil) != c.accept {
+				t.Errorf("%s: %v", name, err)
+			}
 		}
 	}
 }

@@ -80,6 +80,19 @@ func ResolveMigrationCredential(e Environment, inst DatabaseInstance) (ResourceB
 	return *found, nil
 }
 
+// HasImplicitMigrationBinding reports whether an instance of this environment
+// takes b through the omitted migration-credential form.
+func (e Environment) HasImplicitMigrationBinding(b ResourceBinding) bool {
+	claimed := false
+	for _, inst := range e.Instances {
+		if inst.MigrationCredentialScope == b.Scope {
+			return false
+		}
+		claimed = claimed || e.isImplicitMigrationBinding(inst, b)
+	}
+	return claimed
+}
+
 func (e Environment) isImplicitMigrationBinding(inst DatabaseInstance, b ResourceBinding) bool {
 	return inst.MigrationCredentialScope == "" && b.Scope == "database-credential" && string(b.ResourceID) == fmt.Sprintf("%s.%s.migration_credential", e.ID, inst.Definition)
 }
