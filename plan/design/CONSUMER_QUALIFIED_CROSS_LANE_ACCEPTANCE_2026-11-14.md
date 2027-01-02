@@ -41,6 +41,23 @@ TEIでは、設計文書からモデルを読み、FunctionとProviderを選び�
 
 **Definition時点、Execution時点、Consumer受領時点の資格は独立に更新される。** 以前は許可されたデータでも、現在のGrantが失効した後に古い表示やAIの応答を新しい結果として再利用してはならない。SourceがA→B→Aと戻り、現時点のバイト列が以前と一致しても、途中の変更がなかったことや当時の権限が継続していることは証明できない。
 
+### 確認した範囲は、Consumerと操作の組ごとに一つの記録へ書く
+
+局所的な成果は、既存のIssueかPRへ書く。新しい台帳は作らない。所有者が2026-12-12に、単位と欄（[#6394](https://github.com/hat47x/tei-platform/issues/6394#issuecomment-7642844482)）と、段階の扱い（[#6389](https://github.com/hat47x/tei-platform/issues/6389#issuecomment-7642845601)）を決めた。
+
+| 必須の欄 | 書くこと |
+| --- | --- |
+| Consumer | 結果を受け取った側。CLI、Studio、外部Clientなどを分ける |
+| 操作 | 実際に動かした操作 |
+| 確認の段階 | Expected、Referenceの試験、Draft PR、mainのコード、製品受入のどこまでか |
+| 確認した範囲 | 実際に観測したこと |
+| 未確認の範囲 | 観測していないこと。この結果から言えない結論も、自由文で書く |
+
+- 正本は、その到達点のIssueである。同じ組の記録は一つにまとめ、段階が上がったら書き換える。PRが増えても記録は増やさない。
+- `NOT RUN` は、実行していないこと。`unqualified` は、実行したが、合格の条件を満たすと確かめていないこと。
+- mainが進んで古いCIの結果が対象から外れても、段階は下げない。SHAと日付を付けて残し、新しいSHAは改めて確かめる。このため、記録には初めからSHAと日付を書いておく。
+- CIの成功は機械的に記録する。製品の受入は所有者が判断する。
+
 ### Coverageは「見えた制限」と「完全性の証明」を分ける
 
 [#4647](https://github.com/hat47x/tei-platform/pull/4647)のW1〜W3 Draftでは、隔離PG16でRLS、LIMIT、JOIN、View等の観測から`partial`と理由を返す参照経路を検証した。反面、Native SQLの関数による暗黙の絞込みは、計画中の関係やLIMITに現れない場合がある。このため、計画上の制限が見つからないだけで`complete`や「本当に0件」を宣言しない。列の由来を追うW4やCurrent Grantも別の課題である。
@@ -49,7 +66,7 @@ Coverageは、**観測できた事実を保守的に説明するもの**であ�
 
 ### Toolchainと生成物の関係を省かない
 
-[#4648](https://github.com/hat47x/tei-platform/pull/4648)では、同じBuild計画でも異なるGo Toolchainで生成した実行ファイルのバイト列が異なり得ること、報告にある実行ファイルのDigest一致はそのToolchainで実際にBuildした証拠とは異なることを確認した。**ToolchainをBuildIntentの正式入力に含めるか**はOwner判断を残す。別HEADのCode試験がそれぞれ成功しても、生成TS→Frontend Bundle→Go埋込み→実Windows Stage2の受領までを一つの試行で通したことにはならない。
+[#4648](https://github.com/hat47x/tei-platform/pull/4648)では、同じBuild計画でも異なるGo Toolchainで生成した実行ファイルのバイト列が異なり得ること、報告にある実行ファイルのDigest一致はそのToolchainで実際にBuildした証拠とは異なることを確認した。**Build計画でGo Toolchainを固定するかは任意である**（[所有者の判断](https://github.com/hat47x/tei-platform/issues/6059#issuecomment-7642487902)）。計画が固定を持つときは、実際のToolchainと違えばビルドの前に止める。持たないときは照合せず、使ったToolchainを記録する。別HEADのCode試験がそれぞれ成功しても、生成TS→Frontend Bundle→Go埋込み→実Windows Stage2の受領までを一つの試行で通したことにはならない。
 
 ## 4. 横断する各領域の停止線
 
@@ -99,6 +116,6 @@ Coverageは、**観測できた事実を保守的に説明するもの**であ�
 
 この文書を[PRODUCT_COMPLETION_PLAN](../workstreams/PRODUCT_COMPLETION_PLAN.md)から参照し、各Ownerは自分のIssueで「次に何を実際に動かし、何を受け取れば検収するか」を管理する。レビュー時は別PRの成功や設計例を、製品の正式な受入へ昇格させない。
 
-採用を急がない事項は、ToolchainをBuildIntentの正規入力にする粒度、列の由来W4の実装方法、共通のAudience・Grant契約の公開形、Plugin Contributionの永続形式、共有Serverの隔離方式である。これらは実Reader・Builder・Consumerから得られた反例と測定に従ってOwnerが決める。
+採用を急がない事項は、Go以外のToolchain（Node、esbuild、Wailsなど）を固定する契約、列の由来W4の実装方法、共通のAudience・Grant契約の公開形、Plugin Contributionの永続形式、共有Serverの隔離方式である。これらは実Reader・Builder・Consumerから得られた反例と測定に従ってOwnerが決める。
 
 **製品完了の定義は、要求した仕事を実際の利用者と実Consumerが正しい対象・内容・現在の資格で終えられることである。** 宣言・構成・局所テストを増やすこと自体を完成条件にしない。
