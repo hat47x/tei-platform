@@ -338,6 +338,12 @@ func (s *studioSourceSave) Accept(workspaceID, candidateFingerprint, reviewFinge
 		return acceptFailure(rejection(codeCandidateUnknown,
 			"no reviewed candidate with this fingerprint exists for this Workspace in this Studio"))
 	}
+	// Before the state: a late Accept of an earlier Review is told nothing about
+	// what became of a later one.
+	if reviewFingerprint != p.change.ReviewFingerprint {
+		s.mu.Unlock()
+		return acceptFailure(rejection(codeReviewMismatch, "the review fingerprint is not the one shown for this candidate"))
+	}
 	switch p.state {
 	case pendingRefused:
 		s.mu.Unlock()
@@ -352,10 +358,6 @@ func (s *studioSourceSave) Accept(workspaceID, candidateFingerprint, reviewFinge
 		s.mu.Unlock()
 		return acceptFailure(lookupFirst(codeOutcomeUnknown,
 			"an earlier Accept of this candidate has no known outcome; look it up instead of resending"))
-	}
-	if reviewFingerprint != p.change.ReviewFingerprint {
-		s.mu.Unlock()
-		return acceptFailure(rejection(codeReviewMismatch, "the review fingerprint is not the one shown for this candidate"))
 	}
 	if !p.change.Acceptable {
 		s.mu.Unlock()

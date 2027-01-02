@@ -418,6 +418,11 @@ func TestStudioSaysNothingWasWrittenWhenTheReplanFails(t *testing.T) {
 	if got := f.bridge.AcceptRequiredCellChange("workspace-1", next.CandidateFingerprint, next.ReviewFingerprint); !got.OK {
 		t.Fatalf("Accept of the new Review: %+v", got.Failure)
 	}
+	// The late one still learns nothing about the new Review's outcome.
+	late = f.bridge.AcceptRequiredCellChange("workspace-1", plan.CandidateFingerprint, plan.ReviewFingerprint)
+	if late.OK || late.Value != nil || failureCode(late.Failure) != codeReviewMismatch {
+		t.Fatalf("late Accept after the new one was accepted: %+v", late)
+	}
 }
 
 // A restarted Studio reviews the same content to the same fingerprints; the

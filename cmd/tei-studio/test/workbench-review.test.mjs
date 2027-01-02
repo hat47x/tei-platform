@@ -48,9 +48,11 @@ test('a save receipt does not outlive its message', () => {
   s.showAccepted({saved, decisionRecord: 'd'});
   assert.equal(s.status.dataset.savedSourcePath, 'p');
   assert.doesNotMatch(s.status.textContent, /異なります/);
+  assert.equal(s.status.dataset.resultBasis, 'accept-response');
   s.showSaveStatus('next', 'refused');
   assert.deepEqual(s.status.dataset, {state: 'refused'});
   // A lookup that reads a later Source says so.
   s.showAccepted({saved}, {sourcePath: 'p', afterFingerprint: 'other'});
   assert.match(s.status.textContent, /異なります/);
+  assert.equal(s.status.dataset.resultBasis, 'candidate-lookup');
 });
