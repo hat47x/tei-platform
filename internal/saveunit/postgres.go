@@ -522,14 +522,39 @@ func postgresFieldValue(column persistence.ColumnMapping, value string) (any, er
 	return *canonical, nil
 }
 
-// storedDay is a day PostgreSQL reads the same way under every DateStyle.
-var storedDay = regexp.MustCompile(`^(\d{4,}-\d{2}-\d{2}(T00:00:00Z)?|-?infinity)$`)
+var storedDayText = regexp.MustCompile(`^(\d{4}|[1-9]\d{4,})-(\d{2}-\d{2})$`)
+
+// StoredDay reads the text of a day a column may already hold, including one a
+// caller may not write: a year after 9999, infinity, and the midnight a
+// time.Time day is rendered with. Its answer means the same day under every
+// DateStyle. An impossible day is not one.
+func StoredDay(value string) (string, bool) {
+	if value == "infinity" || value == "-infinity" {
+		return value, true
+	}
+	day := strings.TrimSuffix(value, "T00:00:00Z")
+	parts := storedDayText.FindStringSubmatch(day)
+	if parts == nil {
+		return "", false
+	}
+	year, err := strconv.Atoi(parts[1])
+	if err != nil || year == 0 {
+		return "", false
+	}
+	// Leap years repeat every 400 years, and time.Parse reads four digits.
+	if _, err := time.Parse(time.DateOnly, fmt.Sprintf("%04d-%s", 2000+year%400, parts[2])); err != nil {
+		return "", false
+	}
+	return day, true
+}
 
 // postgresExpectedValue is the value a stored column is compared with. A stored
 // day a caller may not write is still compared, so it can be corrected.
 func postgresExpectedValue(column persistence.ColumnMapping, value string) (any, error) {
-	if column.Storage == persistence.StorageDate && storedDay.MatchString(value) {
-		return value, nil
+	if column.Storage == persistence.StorageDate {
+		if day, ok := StoredDay(value); ok {
+			return day, nil
+		}
 	}
 	return postgresFieldValue(column, value)
 }

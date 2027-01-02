@@ -3,6 +3,7 @@ package studiohost_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -185,6 +186,136 @@ func TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres(t *testing.T) {
 	t.Run("execution_fixture_applies_and_refuses_stale_write", func(t *testing.T) {
 		testDerivedWriteAgainstRealPostgres(t, dsn, executionWorkspaceRoot(t), true)
 	})
+	t.Run("a_day_read_back_is_accepted_as_the_expected_value", func(t *testing.T) {
+		testReadDayAsExpectedValue(t, dsn)
+	})
+}
+
+// testReadDayAsExpectedValue sends a stored day back in the form a reader got
+// it, and looks at the rows on a connection whose DateStyle reads day first.
+func testReadDayAsExpectedValue(t *testing.T, dsn string) {
+	root := executionWorkspaceRoot(t)
+	for _, edit := range []struct{ file, old, new string }{
+		{"semantic/sales/order.tei", "attribute status type std.code", "attribute status type std.date"},
+		{"databases/sales-core/persistence/order.tei", "-> status storage varchar required", "-> status storage date optional"},
+		{"databases/sales-archive/persistence/order-archive.tei", "-> status storage varchar required", "-> status storage date optional"},
+	} {
+		path := filepath.Join(root, filepath.FromSlash(edit.file))
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), edit.old) != 1 {
+			t.Fatalf("%s no longer has the shape this test edits", edit.file)
+		}
+		if err := os.WriteFile(path, []byte(strings.Replace(string(raw), edit.old, edit.new, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatalf("load workspace with a date: %v", err)
+	}
+	writer, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { writer.Close() })
+	writer.SetMaxOpenConns(1) // so that the DateStyle below is the adapter's own
+	must := func(statement string, args ...any) {
+		t.Helper()
+		if _, err := writer.ExecContext(t.Context(), statement, args...); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	must(`DROP TABLE IF EXISTS public.orders`)
+	t.Cleanup(func() { _, _ = writer.ExecContext(context.Background(), `DROP TABLE IF EXISTS public.orders`) })
+	must(`CREATE TABLE public.orders (order_id bigint PRIMARY KEY, status date)`)
+	must(`SET DateStyle = 'SQL, DMY'`)
+
+	adapter, err := standardadapter.New(loaded.World, writer, standardadapter.PostgresDialect(), "sales_core")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter.OutcomeWords = standardadapter.Outcomes{Created: "created", Updated: "cancelled", Conflict: "conflict"}
+	host, err := studiohost.NewReadOnly([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.Execution = studiohost.DriverExecutionService{Resolver: driver.NewResolver(loaded.World), Adapters: singleAdapter{adapter: adapter}}
+
+	reader, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reader.Close() })
+	rows := func() string {
+		t.Helper()
+		var state string
+		if err := reader.QueryRowContext(t.Context(),
+			`SELECT string_agg(order_id || '=' || coalesce(to_char(status, 'YYYY-MM-DD'), 'null'), ' ' ORDER BY order_id) FROM public.orders`).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	const asRead = "as read" // the value as a JSON reader of the row receives it
+	for _, test := range []struct {
+		name     string
+		stored   any
+		expected any
+		answer   string // outcome, or the code of a refusal
+	}{
+		{"as read through JSON", "2026-11-05", asRead, "cancelled"},
+		{"as a day", "2026-11-05", "2026-11-05", "cancelled"},
+		{"no value", nil, asRead, "cancelled"},
+		{"after the writable years", "10000-01-02", "10000-01-02T00:00:00Z", "cancelled"},
+		{"infinity", "infinity", "infinity", "cancelled"},
+		{"another day", "2026-11-05", "2026-11-06T00:00:00Z", "conflict"},
+		{"ambiguous", "2026-11-05", "05/11/2026", "POSTGRES_VALUE_MALFORMED"},
+		{"impossible", "2026-11-05", "2026-99-99", "POSTGRES_VALUE_MALFORMED"},
+		{"a moment", "2026-11-05", "2026-11-05T09:00:00Z", "POSTGRES_VALUE_MALFORMED"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			must(`TRUNCATE public.orders`)
+			must(`INSERT INTO public.orders VALUES (1, $1::text::date), (2, '2026-11-05'::date)`, test.stored)
+			expected := test.expected
+			if expected == asRead {
+				var read any
+				if err := reader.QueryRowContext(t.Context(), `SELECT status FROM public.orders WHERE order_id = 1`).Scan(&read); err != nil {
+					t.Fatal(err)
+				}
+				encoded, err := json.Marshal(read)
+				if err != nil {
+					t.Fatal(err)
+				}
+				expected = nil
+				if err := json.Unmarshal(encoded, &expected); err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("read back as %s", encoded)
+			}
+			before := rows()
+			response := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order", map[string]any{
+				"sales.order.order_id": "1", "sales.order.status": "2026-12-25", "expected:sales.order.status": expected,
+			})
+			answer := ""
+			if response.Failure != nil {
+				answer = response.Failure.Code
+				if response.Failure.EffectUnknown {
+					t.Errorf("a refusal before any statement is reported as of unknown effect: %+v", response.Failure)
+				}
+			} else if response.Value != nil {
+				answer = string(response.Value.Outcome)
+			}
+			want := before
+			if test.answer == "cancelled" {
+				want = "1=2026-12-25 2=2026-11-05"
+			}
+			if answer != test.answer || rows() != want {
+				t.Fatalf("answer=%q rows=%q, want %q and %q (failure %+v)", answer, rows(), test.answer, want, response.Failure)
+			}
+		})
+	}
 }
 
 func testDerivedWriteAgainstRealPostgres(t *testing.T, dsn, root string, wantWrite bool) {

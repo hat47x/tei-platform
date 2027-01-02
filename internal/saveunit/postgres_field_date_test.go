@@ -51,13 +51,21 @@ func TestADateFieldIsCanonicalizedBeforeTheDateStyleSeesIt(t *testing.T) {
 	// writable range, and infinity, must still be comparable so that a caller
 	// can correct a row that already holds it; an ambiguous spelling is still
 	// refused before it reaches the connection's DateStyle.
-	for _, comparable := range []string{"2026-11-05", "2026-11-05T00:00:00Z", "10000-01-02T00:00:00Z", "infinity", "-infinity"} {
-		got, err := postgresExpectedValue(dateColumn, comparable)
-		if err != nil || got != comparable {
-			t.Fatalf("stored date expectation %q became %#v (%v), want it compared as sent", comparable, got, err)
+	for sent, want := range map[string]string{
+		"2026-11-05": "2026-11-05", "2026-11-05T00:00:00Z": "2026-11-05",
+		"10000-02-29T00:00:00Z": "10000-02-29", "infinity": "infinity", "-infinity": "-infinity",
+	} {
+		got, err := postgresExpectedValue(dateColumn, sent)
+		if err != nil || got != want {
+			t.Fatalf("stored date expectation %q became %#v (%v), want %q", sent, got, err, want)
 		}
 	}
-	if _, err := postgresExpectedValue(dateColumn, "05/11/2026"); err == nil {
-		t.Fatalf("ambiguous date expectation was accepted")
+	for _, sent := range []string{
+		"05/11/2026", "2026-99-99", "2026-02-29", "10001-02-29", "0000-01-01", "02026-11-05",
+		"2026-11-05T00:00:00+09:00", "2026-11-05T09:00:00Z", "infinityT00:00:00Z",
+	} {
+		if got, err := postgresExpectedValue(dateColumn, sent); err == nil {
+			t.Fatalf("%q was accepted as a stored day: %#v", sent, got)
+		}
 	}
 }

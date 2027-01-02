@@ -35,6 +35,20 @@ func TestADateAndAMomentValueUseTheCanonicalFormBeforeBinding(t *testing.T) {
 			t.Fatalf("the refusal of %s carries the value: %v", column.Column, err)
 		}
 	}
+	// A day is compared in the forms it is read back in; writing stays strict.
+	for sent, want := range map[any]string{
+		"2026-11-05": "2026-11-05", "2026-11-05T00:00:00Z": "2026-11-05", "10000-01-02T00:00:00Z": "10000-01-02",
+		"infinity": "infinity", time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC): "2026-11-05",
+	} {
+		if got, err := expectedAdapterValue(dateColumn, sent); err != nil || got != want {
+			t.Fatalf("expected day %v became %#v (%v), want %q", sent, got, err, want)
+		}
+	}
+	for _, sent := range []string{"2026-11-05T00:00:00Z", "10000-01-02", "infinity"} {
+		if _, err := canonicalAdapterValue(dateColumn, sent); err == nil {
+			t.Fatalf("%q was accepted for writing", sent)
+		}
+	}
 	// A typed day is held to the writable years; a stored one is still compared.
 	for _, year := range []int{0, 10000} {
 		day := time.Date(year, 1, 2, 0, 0, 0, 0, time.UTC)

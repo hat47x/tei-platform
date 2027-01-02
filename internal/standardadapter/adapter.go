@@ -846,13 +846,24 @@ var _ failure.Failure = (*unreadableValueError)(nil)
 // held as a time.Time means the same in every session, so a stored one before
 // the years a caller may write is still compared (C01 8080713430). A text
 // expected value keeps the canonical-moment rule; strings that do not name an
-// in-range UTC instant are refused (C01 8081850818). Date and other storages
-// keep the same canonicalization as a written value.
+// in-range UTC instant are refused (C01 8081850818). A day is compared in every
+// form it is read back in, as a save unit does, so a row can be corrected.
+// Other storages keep the same canonicalization as a written value.
 func expectedAdapterValue(column persistence.ColumnMapping, value any) (any, error) {
-	if _, typed := value.(time.Time); typed && (column.Storage == persistence.StorageDateTimeTZ || column.Storage == persistence.StorageDate) {
+	_, typed := value.(time.Time)
+	if typed && column.Storage == persistence.StorageDateTimeTZ {
 		return value, nil
 	}
-	return canonicalAdapterValue(column, value)
+	if text, ok := value.(string); ok && column.Storage == persistence.StorageDate {
+		if day, stored := saveunit.StoredDay(text); stored {
+			return day, nil
+		}
+	}
+	bound, err := canonicalAdapterValue(column, value)
+	if err != nil && typed && column.Storage == persistence.StorageDate {
+		return value, nil // a stored day outside the years a caller may write
+	}
+	return bound, err
 }
 
 // exec runs one statement in its own transaction and reports how many rows it
