@@ -166,20 +166,20 @@ func (s browserSession) checkIdentity(ctx context.Context, client *http.Client) 
 }
 
 func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (http.Handler, error) {
-	return newOIDCBrowserWithLimit(config, origin, app, 4096)
+	source, err := revocation.Configured(config.Session.Issuer)
+	if err != nil {
+		return nil, err
+	}
+	return newBrowserHandler(config, origin, app, 4096, source.Current, source != nil)
 }
 
-func newOIDCBrowserWithLimit(config declaredUpdateStartupConfig, origin, app string, limit int) (http.Handler, error) {
+func newBrowserHandler(config declaredUpdateStartupConfig, origin, app string, limit int, readCut func(context.Context) (revocation.Cut, bool), bufferBody bool) (http.Handler, error) {
 	cfg, err := declaredSessionConfig(config)
 	if err != nil {
 		return nil, err
 	}
 	if !browserURL(origin, false) || !browserURL(app, false) || !browserURL(cfg.ExpectedIssuer, true) || origin == app {
 		return nil, errors.New("invalid browser, application or Keycloak URL")
-	}
-	authority, err := revocation.Configured(cfg.ExpectedIssuer)
-	if err != nil {
-		return nil, err
 	}
 	key, err := base64.RawURLEncoding.DecodeString(config.CSRFKey)
 	if err != nil {
@@ -233,7 +233,7 @@ func newOIDCBrowserWithLimit(config declaredUpdateStartupConfig, origin, app str
 		// Do not pass the freshness check on a partially received request.
 		// The declared update Host accepts at most 64 KiB.
 		body := r.Body
-		if authority != nil && r.Method == http.MethodPost {
+		if bufferBody && r.Method == http.MethodPost {
 			data, e := io.ReadAll(io.LimitReader(r.Body, (64<<10)+1))
 			if e != nil || len(data) > 64<<10 {
 				reject(400)
@@ -241,7 +241,7 @@ func newOIDCBrowserWithLimit(config declaredUpdateStartupConfig, origin, app str
 			}
 			body = io.NopCloser(bytes.NewReader(data))
 		}
-		proof, current := authority.Current(r.Context())
+		proof, current := readCut(r.Context())
 		cut := proof.ID
 		if !current {
 			reject(http.StatusServiceUnavailable)
@@ -282,7 +282,7 @@ func newOIDCBrowserWithLimit(config declaredUpdateStartupConfig, origin, app str
 				reject(401)
 				return
 			}
-			if after, ok := authority.Current(r.Context()); !ok || after != proof {
+			if after, ok := readCut(r.Context()); !ok || after != proof {
 				reject(503)
 				return
 			}
@@ -304,7 +304,7 @@ func newOIDCBrowserWithLimit(config declaredUpdateStartupConfig, origin, app str
 		}
 		if ok {
 			mu.Unlock()
-			status := session.validateAt(r.Context(), client, proof, authority.Current)
+			status := session.validateAt(r.Context(), client, proof, readCut)
 			mu.Lock()
 			// Another request can retire this session while UserInfo runs.
 			_, ok = sessions[sid]
@@ -312,7 +312,7 @@ func newOIDCBrowserWithLimit(config declaredUpdateStartupConfig, origin, app str
 			// were unlocked. Never register its old login in the new maps.
 			if admitted != proof || status == http.StatusServiceUnavailable {
 				mu.Unlock()
-				reject(status)
+				reject(http.StatusServiceUnavailable)
 				return
 			}
 			if status != http.StatusOK || !session.expires.After(time.Now()) {

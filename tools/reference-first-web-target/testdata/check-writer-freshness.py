@@ -54,7 +54,7 @@ def verify(log):
                      "TestGeneratedWriterPair/legacy"])
     expected.extend(["TestLateGeneration", "TestAnOrdinarySaveIsHeldToTheSameFreshness"])
     expected.extend(f"TestLateGeneration/{phase}_{answer}"
-                    for phase in ("unchanged", "pending", "unseen", "seen")
+                    for phase in ("unchanged", "pending", "unseen", "seen", "relock")
                     for answer in (200, 401, 403, 1))
     package = "tei/tools/reference-first-web-target"
     assert re.findall(r"^ok\s+(\S+)", log, re.M) == [package + "/internal/revocation", package, package]

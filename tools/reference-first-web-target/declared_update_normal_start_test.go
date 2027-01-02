@@ -4241,7 +4241,7 @@ type lateWorld struct {
 	h                 http.Handler
 	local, outside    string
 	nonce             atomic.Value
-	hold              atomic.Pointer[lateHold]
+	hold, final       atomic.Pointer[lateHold]
 	forwarded, tokens atomic.Int64
 	answer            atomic.Int32
 }
@@ -4332,7 +4332,19 @@ func newLateWorld(t *testing.T) *lateWorld {
 	cfg.Session.HeaderName, cfg.Session.KeyID, cfg.Session.ProviderID = "X-Session", "fixture", "fixture"
 	cfg.Session.ClientID, cfg.Session.PrincipalPrefix, cfg.Session.Issuer = "browser", "principal-", issuer.URL
 	cfg.Session.PublicKey, cfg.CSRFKey = encode(pub), browserRandom()
-	if w.h, err = newOIDCBrowserWithLimit(cfg, lateOrigin, app.URL, 2); err != nil {
+	source, err := revocation.Configured(issuer.URL)
+	if err != nil || source == nil {
+		t.Fatal("missing authority")
+	}
+	readCut := func(ctx context.Context) (revocation.Cut, bool) {
+		cut, ok := source.Current(ctx)
+		if hold := w.final.Swap(nil); hold != nil {
+			close(hold.asked)
+			<-hold.release
+		}
+		return cut, ok
+	}
+	if w.h, err = newBrowserHandler(cfg, lateOrigin, app.URL, 2, readCut, true); err != nil {
 		t.Fatal(err)
 	}
 	return w
@@ -4437,19 +4449,45 @@ func (w *lateWorld) late(method, path string, cookies []*http.Cookie) func() *ht
 	return func() *httptest.ResponseRecorder { close(hold.release); return <-result }
 }
 
+// After UserInfo and the final real database read, allow a different
+// request to publish a newer generation before the old one takes the lock.
+func (w *lateWorld) afterRead(release func() *httptest.ResponseRecorder) func() *httptest.ResponseRecorder {
+	w.t.Helper()
+	hold := &lateHold{make(chan struct{}), make(chan struct{})}
+	w.final.Store(hold)
+	w.t.Cleanup(func() {
+		select {
+		case <-hold.release:
+		default:
+			close(hold.release)
+		}
+	})
+	result := make(chan *httptest.ResponseRecorder, 1)
+	go func() { result <- release() }()
+	select {
+	case <-hold.asked:
+	case <-time.After(10 * time.Second):
+		w.t.Fatal("missing final database read")
+	}
+	return func() *httptest.ResponseRecorder { close(hold.release); return <-result }
+}
+
 func TestLateGeneration(t *testing.T) {
 	if os.Getenv("TEI_REVOCATION_DSN") == "" {
 		t.Skip("isolated PostgreSQL required")
 	}
 	for _, answer := range []int32{200, 401, 403, 1} {
-		for _, stage := range []string{"unchanged", "pending", "unseen", "seen"} {
+		for _, stage := range []string{"unchanged", "pending", "unseen", "seen", "relock"} {
 			t.Run(fmt.Sprintf("%s_%d", stage, answer), func(t *testing.T) {
 				w := newLateWorld(t)
 				old := w.signIn()
 				release := w.late("GET", "/", old)
 				w.answer.Store(answer)
+				if stage == "relock" {
+					release = w.afterRead(release)
+				}
 				if stage != "unchanged" {
-					if stage == "seen" {
+					if stage == "seen" || stage == "relock" {
 						w.revoke("u1")
 					} else {
 						w.revoke("owner")
@@ -4460,7 +4498,7 @@ func TestLateGeneration(t *testing.T) {
 				}
 				var fresh []*http.Cookie
 				var login *httptest.ResponseRecorder
-				if stage == "seen" {
+				if stage == "seen" || stage == "relock" {
 					fresh = w.signIn()
 					login = w.send("GET", "/", nil)
 				}
@@ -4522,4 +4560,10 @@ func TestAnOrdinarySaveIsHeldToTheSameFreshness(t *testing.T) {
 	w.revoke("u2")
 	w.deliver()
 	expect("delivered while the provider was asked", release(), 503, 2)
+	release = w.afterRead(w.late("POST", "/save", w.signIn()))
+	w.revoke("u3")
+	w.deliver()
+	fresh := w.signIn()
+	expect("newer admission after final read", release(), 503, 2)
+	expect("fresh admission survives", w.send("POST", "/save", fresh), 204, 3)
 }
