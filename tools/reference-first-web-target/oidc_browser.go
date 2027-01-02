@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -10,12 +11,14 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"tei/tools/reference-first-web-target/internal/revocation"
 	"time"
 
 	"tei/internal/security/identitylink/oidclogin"
@@ -26,6 +29,7 @@ import (
 // discovery, authorization and acknowledgement remain behind the generated app.
 func runOIDCBrowser(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("oidc-browser", flag.ContinueOnError)
+	mode := fs.String("revocations", "", "enforce, status or deliver with configured revocation databases")
 	path := fs.String("declared-update-config", "", "same verifier configuration as the Host")
 	origin := fs.String("origin", "", "public browser origin")
 	app := fs.String("app", "", "private generated application origin")
@@ -41,6 +45,22 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if *mode != "" {
+		source, err := revocation.Configured(cfg.Session.Issuer)
+		if err != nil || source == nil {
+			return errors.New("revocation databases required")
+		}
+		switch *mode {
+		case "status":
+			fmt.Println(source.Observe(ctx).Reason)
+			return nil
+		case "deliver":
+			return source.Deliver(ctx)
+		case "enforce":
+		default:
+			return errors.New("unknown revocation mode")
+		}
+	}
 	handler, err := newOIDCBrowser(cfg, *origin, *app)
 	if err != nil {
 		return err
@@ -52,10 +72,12 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 }
 
 type browserLogin struct {
+	cut                                 string
 	expires                             time.Time
 	state, verifier, nonce, destination string
 }
 type browserSession struct {
+	cut           string
 	expires       time.Time
 	token, access string
 	principal     webcomposition.Principal
@@ -144,6 +166,14 @@ func (s browserSession) checkIdentity(ctx context.Context, client *http.Client) 
 }
 
 func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (http.Handler, error) {
+	source, err := revocation.Configured(config.Session.Issuer)
+	if err != nil {
+		return nil, err
+	}
+	return newBrowserHandler(config, origin, app, 4096, source.Current, source != nil)
+}
+
+func newBrowserHandler(config declaredUpdateStartupConfig, origin, app string, limit int, readCut func(context.Context) (revocation.Cut, bool), bufferBody bool) (http.Handler, error) {
 	cfg, err := declaredSessionConfig(config)
 	if err != nil {
 		return nil, err
@@ -165,7 +195,8 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 	var mu sync.Mutex
 	logins := map[string]browserLogin{}
 	sessions := map[string]browserSession{}
-	const limit = 4096
+
+	var admitted revocation.Cut
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -199,8 +230,30 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 		set := func(name, value string, expires time.Time) {
 			http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: public.Scheme == "https", Expires: expires})
 		}
+		// Do not pass the freshness check on a partially received request.
+		// The declared update Host accepts at most 64 KiB.
+		body := r.Body
+		if bufferBody && r.Method == http.MethodPost {
+			data, e := io.ReadAll(io.LimitReader(r.Body, (64<<10)+1))
+			if e != nil || len(data) > 64<<10 {
+				reject(400)
+				return
+			}
+			body = io.NopCloser(bytes.NewReader(data))
+		}
+		proof, current := readCut(r.Context())
+		cut := proof.ID
+		if !current {
+			reject(http.StatusServiceUnavailable)
+			return
+		}
 		now := time.Now()
 		mu.Lock()
+		if !advanceBrowser(&admitted, proof, logins, sessions) {
+			mu.Unlock()
+			reject(503)
+			return
+		}
 		for k, v := range logins {
 			if !v.expires.After(now) {
 				delete(logins, k)
@@ -220,7 +273,7 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 			mu.Unlock()
 			set("tei_login", "", time.Unix(1, 0))
 			q := r.URL.Query()
-			if !found || len(q["state"]) != 1 || q.Get("state") != tx.state || len(q["code"]) != 1 || q.Get("code") == "" || q.Has("error") || (q.Has("iss") && q.Get("iss") != cfg.ExpectedIssuer) {
+			if !found || tx.cut != cut || len(q["state"]) != 1 || q.Get("state") != tx.state || len(q["code"]) != 1 || q.Get("code") == "" || q.Has("error") || (q.Has("iss") && q.Get("iss") != cfg.ExpectedIssuer) {
 				reject(401)
 				return
 			}
@@ -229,10 +282,15 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 				reject(401)
 				return
 			}
+			if after, ok := readCut(r.Context()); !ok || after != proof {
+				reject(503)
+				return
+			}
+			value.cut = cut
 			value.principal.PrincipalID = config.Session.PrincipalPrefix + value.principal.Subject
 			sid := browserRandom()
 			mu.Lock()
-			if len(sessions) >= limit {
+			if admitted != proof || !browserRoom(len(sessions), limit) {
 				mu.Unlock()
 				reject(503)
 				return
@@ -246,13 +304,15 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 		}
 		if ok {
 			mu.Unlock()
-			status := session.checkIdentity(r.Context(), client)
+			status := session.validateAt(r.Context(), client, proof, readCut)
 			mu.Lock()
 			// Another request can retire this session while UserInfo runs.
 			_, ok = sessions[sid]
-			if status == http.StatusServiceUnavailable {
+			// A newer request may have retired this generation while we
+			// were unlocked. Never register its old login in the new maps.
+			if admitted != proof || status == http.StatusServiceUnavailable {
 				mu.Unlock()
-				reject(status)
+				reject(http.StatusServiceUnavailable)
 				return
 			}
 			if status != http.StatusOK || !session.expires.After(time.Now()) {
@@ -266,13 +326,13 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 				reject(401)
 				return
 			}
-			if len(logins) >= limit {
+			if !browserRoom(len(logins), limit) {
 				mu.Unlock()
 				reject(503)
 				return
 			}
 			id := browserRandom()
-			tx := browserLogin{expires: now.Add(5 * time.Minute), nonce: browserRandom(), state: browserRandom(), verifier: browserRandom(), destination: "/"}
+			tx := browserLogin{cut: cut, expires: now.Add(5 * time.Minute), nonce: browserRandom(), state: browserRandom(), verifier: browserRandom(), destination: "/"}
 			if r.URL.RawQuery != "" {
 				tx.destination += "?" + r.URL.RawQuery
 			}
@@ -287,7 +347,7 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 		mu.Unlock()
 		// Copy only the generated protocol fields. Never accept an identity,
 		// CSRF proof, destination or writer from browser headers.
-		upstream, e := http.NewRequestWithContext(r.Context(), r.Method, app+r.URL.RequestURI(), r.Body)
+		upstream, e := http.NewRequestWithContext(r.Context(), r.Method, app+r.URL.RequestURI(), body)
 		if e != nil {
 			reject(400)
 			return
@@ -324,3 +384,36 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 		_, _ = io.Copy(w, resp.Body)
 	}), nil
 }
+
+// Called under the map lock. Only a strictly newer observation can
+// retire a generation. An older in-flight login cannot repopulate it.
+func advanceBrowser(admitted *revocation.Cut, next revocation.Cut, logins map[string]browserLogin, sessions map[string]browserSession) bool {
+	if *admitted == next {
+		return true
+	}
+	if admitted.ID != "" && (next.Number <= admitted.Number || next.Origin != admitted.Origin || next.Issuer != admitted.Issuer) {
+		return false
+	}
+	clear(logins)
+	clear(sessions)
+	*admitted = next
+	return true
+}
+
+func (s browserSession) validateAt(ctx context.Context, client *http.Client, proof revocation.Cut, current func(context.Context) (revocation.Cut, bool)) int {
+	if s.cut != proof.ID {
+		return http.StatusUnauthorized
+	}
+	code := s.checkIdentity(ctx, client)
+	if code == http.StatusServiceUnavailable {
+		return code
+	}
+	// A stable 401 may start a new login. A 401 caused by a concurrent
+	// revocation cannot authorize a redirect under the original cut.
+	if after, ok := current(ctx); !ok || after != proof {
+		return http.StatusServiceUnavailable
+	}
+	return code
+}
+
+func browserRoom(count, limit int) bool { return count < limit }

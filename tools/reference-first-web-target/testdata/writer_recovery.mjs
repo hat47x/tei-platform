@@ -1,6 +1,7 @@
 // The Go test owns the relay and both DB observers. No response is supplied
 // by Playwright. Known-ID refusal probes additionally use the same page's
 // credentials and generated HTTP endpoint, without a discoverable button.
+import { randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -37,7 +38,11 @@ const navigate = async (page, destination, user) => {
   await form.locator("#username").fill(user);
   await form.locator("#password").fill(input.oidc[user]);
   await form.locator("#kc-login").click();
-  await page.waitForURL(destination.href);
+  await page.waitForURL(destination.href).catch(error => {
+    // The path tells a provider that did not answer from an entry that refused. Never print the query.
+    console.error("login stopped at " + new URL(page.url()).pathname);
+    throw error;
+  });
   const session = (await page.context().cookies(destination.origin)).find(c => c.name === "tei_session");
   assert.ok(session?.httpOnly && session.sameSite === "Lax" && /^[A-Za-z0-9_-]{43}$/.test(session.value));
   assert.ok(!sessions.has(session.value));
@@ -111,9 +116,9 @@ try {
   assert.equal(lost.status(), 502);
   assert.equal((await lost.json()).code, "HOST_OUTCOME_UNKNOWN");
   await unknown.waitFor();
-  const checkpoint = phase => {
+  const checkpoint = (phase, replies, saved) => {
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ phase, attempt }));
+    console.log(JSON.stringify({ phase, attempt, replies, saved }));
   };
   await page.reload();
   await unknown.waitFor();
@@ -201,7 +206,9 @@ try {
   checkpoint("listed");
   const lookups = phases.length + 3;
   const endpoint = input.route + "/result";
-  const assertPosts = n => assert.deepEqual(posts, [input.route, ...Array(n).fill(endpoint)]);
+  const blockedSaves = new Set();
+  const assertPosts = n => assert.deepEqual(posts, [input.route,
+    ...Array.from({length:n}, (_,i)=>blockedSaves.has(i) ? input.route : endpoint)]);
   assertPosts(lookups);
   await page.evaluate(() => { sessionStorage.clear(); localStorage.clear(); });
   await context.clearCookies();
@@ -255,6 +262,7 @@ try {
     }
     if (!ids?.length) assert.equal(await page.locator("button.operation-lookup").count(), 0);
   };
+  const nextSave = {order_line_id:"3", unit_price:"45", expected:{unit_price:"35"}, expectedVersion:"3"};
   let revokedPosts = 0;
   if (input.oidc) {
     const sessionCookie = async context =>
@@ -266,7 +274,7 @@ try {
       // requests during disable, so the other cookies cannot be invalidated
       // as a side effect of a failed request during that interval.
       for (const group of action === "disable" ? [active, dormant] : [active]) {
-        for (const body of [{pending:true}, {resume:true}, {acknowledge:true}]) {
+        for (const body of [{pending:true}, {resume:true}, {acknowledge:true}, ...(input.freshness ? [nextSave] : [])]) {
           await fresh(input.relogin);
           await discover([attempt]);
           revokedPosts++;
@@ -283,25 +291,37 @@ try {
         assert.ok((await sessionCookie(session.context)) === session.cookie);
         assert.equal(session.requests, 0);
       };
-      const rejectAll = async (phase, group) => {
+      const rejectAll = async (phase, group, status = 401) => {
+        const replies = [];
         assert.equal(await receive(), phase);
         for (const session of group) {
           if (group === dormant) await assertDormant(session);
+          const save = session.body === nextSave;
+          const route = save ? input.route : endpoint;
+          const requestID = save ? randomBytes(16).toString("hex") : attempt;
+          if (save) blockedSaves.add(lookups + revokedPosts);
           const observed = session.page.waitForRequest(r =>
-            r.method() === "POST" && r.url() === url.origin + endpoint);
-          const result = await session.page.evaluate(async ({ endpoint, attempt, body }) => {
-            const headers = { "Content-Type": "application/json", "X-Tei-Lookup": "1" };
+            r.method() === "POST" && r.url() === url.origin + route);
+          const result = await session.page.evaluate(async ({ endpoint, attempt, body, save }) => {
+            const headers = { "Content-Type": "application/json" };
+            if (save) headers["X-Tei-Resume-Required"] = "2";
+            else headers["X-Tei-Lookup"] = "1";
             if (!body.pending) headers["X-Tei-Attempt"] = attempt;
             const response = await fetch(endpoint, {
               method: "POST", credentials: "same-origin", redirect: "error",
               headers, body: JSON.stringify(body),
             });
             return {status: response.status, answer: await response.json()};
-          }, {endpoint, attempt, body: session.body});
-          assert.deepEqual(result, {status: 401, answer: {status: "rejected", code: "HOST_REFUSED"}});
+          }, {endpoint:route, attempt:requestID, body: session.body, save});
+          replies.push(result.status);
+          assert.deepEqual(result, {status, answer: {status: "rejected", code: "HOST_REFUSED"}});
           const request = await observed;
-          if (group === dormant) {
-            assert.equal(session.requests, 1);
+          if (save) {
+            assert.equal(request.headers()["x-tei-attempt"],requestID);
+            assert.equal(request.headers()["x-tei-lookup"],undefined);
+          }
+          if (save || group === dormant || status === 503) {
+            if (group === dormant) assert.equal(session.requests, 1);
             assert.deepEqual(request.postDataJSON(), session.body);
             const cookies = (await request.headerValue("cookie") || "").split(/;\s*/);
             assert.ok(cookies.includes("tei_session=" + session.cookie));
@@ -309,8 +329,13 @@ try {
           revokedPosts++;
         }
         if (group === active) for (const session of dormant) await assertDormant(session);
-        checkpoint(phase);
+        checkpoint(phase, replies);
       };
+      if (input.freshness) {
+        for (const fault of ["offline", "missing", "pending", "quarantined", "stale"]) {
+          await rejectAll(action + "-" + fault, active, 503);
+        }
+      }
       await rejectAll(action, active);
       if (action === "disable") {
         await rejectAll("enable", active);
@@ -318,7 +343,7 @@ try {
       }
       for (const session of [...active, ...dormant]) await session.context.close();
     }
-    assert.equal(revokedPosts, 21);
+    assert.equal(revokedPosts, input.freshness ? 68 : 21);
   }
   const refused = ["peer", "wrong", "copied", ...(input.rebound ? ["moved"] : []), "denied"];
   for (const phase of refused) {
@@ -344,7 +369,7 @@ try {
   assert.equal(await receive(), "discover");
   await fresh(input.relogin);
   await discover([attempt]);
-  const panel = page.locator("[data-recovery-list]");
+  let panel = page.locator("[data-recovery-list]");
   await panel.locator('.operation-answer[data-category="outcome-unknown"]').waitFor();
   assertPosts(negativeCount + 1);
   checkpoint("discover");
@@ -356,6 +381,35 @@ try {
   await panel.locator('.operation-answer[data-category="outcome-unknown"][data-lookup-failed="true"]').waitFor();
   assertPosts(negativeCount + 2);
   checkpoint("revoked-after-list");
+  // Hold the successful lookup at the relay until the real IdP has
+  // terminated the session. Only its automatic acknowledgement is refused.
+  let ackPosts = 0;
+  if (input.freshness) {
+    for (const [phase, status] of [["ack-pending",503],["ack-delivered",401]]) {
+      assert.equal(await receive(), phase);
+      const [ack, result] = await Promise.all([
+        page.waitForResponse(r => r.url() === url.origin + endpoint && r.request().postDataJSON()?.acknowledge === true),
+        click(panel.locator("button.operation-lookup"), endpoint),
+      ]);
+      assertRequest(result, { resume:true }, attempt);
+      assert.equal(result.status(),200);
+      assert.equal((await result.json()).code,"LOOKUP_CONFIRMED");
+      assert.equal(result.headers()["x-tei-attempt"],attempt);
+      assertRequest(ack, {acknowledge:true},attempt);
+      assert.equal(ack.status(),status);
+      assert.deepEqual(await ack.json(), {status:"rejected",code:"HOST_REFUSED"});
+      await panel.locator('.operation-answer[data-category="confirmed"][data-acknowledged="false"]').waitFor();
+      checkpoint(phase,[result.status(),ack.status()]);
+      assert.equal(await receive(),phase+"-fresh");
+      await fresh(input.relogin);
+      await discover([attempt]);
+      panel=page.locator("[data-recovery-list]");
+      await panel.locator('.operation-answer[data-category="outcome-unknown"]').waitFor();
+      ackPosts+=3;
+      assertPosts(negativeCount+2+ackPosts);
+      checkpoint(phase+"-fresh");
+    }
+  }
   assert.equal(await receive(), "original");
   const [ack, result] = await Promise.all([
     page.waitForResponse(r => r.url() === url.origin + endpoint && r.request().postDataJSON()?.acknowledge === true),
@@ -374,13 +428,35 @@ try {
   assert.equal(await page.locator("button.operation-lookup").count(), 0);
   assert.equal(await page.locator('.operation-answer[data-category="outcome-unknown"]').count(), 0);
   assert.equal(await page.evaluate(id => JSON.stringify(localStorage).includes(id), attempt), false);
-  assertPosts(negativeCount + 4);
+  assertPosts(negativeCount + 4 + ackPosts);
   checkpoint("original");
   assert.equal(await receive(), "empty");
   await fresh(input.relogin);
   await discover([]);
-  assertPosts(negativeCount + 5);
+  assertPosts(negativeCount + 5 + ackPosts);
   checkpoint("empty");
+  if (input.freshness) {
+    assert.equal(await receive(),"current-save");
+    await page.goto(url.href);
+    const active = page.locator("form.operation");
+    await active.locator('input[name="unit_price"]').fill("45");
+    const [ack, saved] = await Promise.all([
+      page.waitForResponse(r => r.url() === url.origin + endpoint && r.request().postDataJSON()?.acknowledge === true),
+      click(active.locator('button[type="submit"]'),input.route),
+    ]);
+    assert.deepEqual(saved.request().postDataJSON(),nextSave);
+    const savedAttempt = saved.request().headers()["x-tei-attempt"];
+    assert.match(savedAttempt, /^[0-9a-f]{32}$/);
+    assert.notEqual(savedAttempt,attempt);
+    assertRequest(ack, {acknowledge:true},savedAttempt);
+    assert.equal(ack.status(),200);
+    assert.equal(ack.headers()["x-tei-attempt"],savedAttempt);
+    assert.equal(saved.status(),200);
+    assert.equal((await saved.json()).status,"applied");
+    await active.locator('.operation-answer[data-category="confirmed"][data-acknowledged="true"]').waitFor();
+    assert.deepEqual(posts.slice(negativeCount+6+ackPosts),[input.route,endpoint]);
+    checkpoint("current-save",[saved.status()],savedAttempt);
+  }
 } catch (error) {
   // Playwright diagnostics can contain authorization URLs and form values.
   // Print it now: closing the device can fail too and would replace this error.
