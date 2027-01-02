@@ -61,7 +61,10 @@ TEIの英語展開は一つに定めません。次の表現は競合する正�
 | 版 | **行の版**は保存する側が行に持つ版（呼出し側は読んだ版を `expectedVersion` で述べる）。**モデル版**は `workspaceRevision`。**プラグイン定義の版**は同梱するプラグイン定義の版（`payload-definition`）。**移行の版**はDBの移行手順を定めるソースの版 | [行の版（§2.1）](../plan/design/DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)、[モデル版](../plan/design/ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)、[プラグインの版](plugins.md)、[移行の版（ADR-0049 §1）](../plan/adr/0049-native-versioned-migration-and-deployment-scope.md) |
 | 適用 | **規程の適用**は条項が対象の記録に掛かること。**移行の適用**はその版に宣言した構造変更・データ移行・検証を実行すること | [規程の適用](../plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md)、[移行の適用（§5.1）](../plan/design/DATA_MODEL_PHYSICAL_DB_ROUNDTRIP_2026-12.md) |
 | 受理 | **意味の受理**は人の判断。要求の受付、ファイルの読取り、構文の解析とは別 | [意味の受理](operation-execution-face.md)、この文書の[作業領域とファイルの識別](#作業領域とファイルの識別) |
-| 正本 | 規程の例では、規則の**意味の正本**はモデル、承認roleの**値の正本**は例外の記録や統制。既存資産では、読み取れたことと正本の管理権限が移ったことは別 | [規程の例](../plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md)、[正本の移管](architecture.md) |
+| 正本 | 規程の例では、規則の**意味の正本**はモデル、例外の承認に使う権限ロール（`承認role`）の**値の正本**は例外の記録や統制。既存資産では、読み取れたことと正本の管理権限が移ったことは別 | [規程の例](../plan/design/REGULATION_GOVERNANCE_MODEL_AND_EXECUTION_2026-12.md)、[正本の移管](architecture.md) |
+| Role | **担い手**は業務を担う人や組織（職種を含む）。**意味役割**は構造へ意味を与える役目。**権限ロール**は実行を許す範囲を決めるもの | [担い手と権限（§9）](business-system-design.md#9-actorとauthorityとresponsibilityを分ける)、[意味役割（RQ-032）](../requirements/TEI_PRODUCT_REQUIREMENTS.md#rq-032-plugin--dslで意味論を宣言合成できること)、[権限（RQ-019）](../requirements/TEI_PRODUCT_REQUIREMENTS.md#rq-019-実行時の権限とresourceを明示的に制約できること) |
+| Action | **業務の行為**は業務で行うこと。**Applicationの操作**はアプリケーションが提供する操作で、同じものとはみなさない | [業務の行為と機能（§5）](business-system-design.md#5-business-actionとapplication-functionを同一視しない) |
+| View | **CLIの`tei view`**はコマンドの出力、**ApplicationのView**はアプリケーションが宣言する見せ方、**Studioのビュー**はStudioの表示面 | [`tei view`の実行例](first-change.md)、[ApplicationのView](../internal/applicationview/application_view.go) |
 
 ## 標準の技術名称
 
