@@ -242,7 +242,10 @@ func testReadDayAsExpectedValue(t *testing.T, dsn string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.Execution = studiohost.DriverExecutionService{Resolver: driver.NewResolver(loaded.World), Adapters: singleAdapter{adapter: adapter}}
+	host.Execution = studiohost.DriverExecutionService{
+		Resolver: driver.NewResolver(loaded.World), Adapters: singleAdapter{adapter: adapter},
+		StandardWriteProvenance: studiohost.StandardWriteProof, // as writeentry composes it
+	}
 
 	reader, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -263,7 +266,7 @@ func testReadDayAsExpectedValue(t *testing.T, dsn string) {
 		name     string
 		stored   any
 		expected any
-		answer   string // outcome, or the code of a refusal
+		answer   string // outcome, or the kind of a refusal
 	}{
 		{"as read through JSON", "2026-11-05", asRead, "cancelled"},
 		{"as a day", "2026-11-05", "2026-11-05", "cancelled"},
@@ -271,9 +274,9 @@ func testReadDayAsExpectedValue(t *testing.T, dsn string) {
 		{"after the writable years", "10000-01-02", "10000-01-02T00:00:00Z", "cancelled"},
 		{"infinity", "infinity", "infinity", "cancelled"},
 		{"another day", "2026-11-05", "2026-11-06T00:00:00Z", "conflict"},
-		{"ambiguous", "2026-11-05", "05/11/2026", "POSTGRES_VALUE_MALFORMED"},
-		{"impossible", "2026-11-05", "2026-99-99", "POSTGRES_VALUE_MALFORMED"},
-		{"a moment", "2026-11-05", "2026-11-05T09:00:00Z", "POSTGRES_VALUE_MALFORMED"},
+		{"ambiguous", "2026-11-05", "05/11/2026", "business_rejection"},
+		{"impossible", "2026-11-05", "2026-99-99", "business_rejection"},
+		{"a moment", "2026-11-05", "2026-11-05T09:00:00Z", "business_rejection"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			must(`TRUNCATE public.orders`)
@@ -300,9 +303,9 @@ func testReadDayAsExpectedValue(t *testing.T, dsn string) {
 			})
 			answer := ""
 			if response.Failure != nil {
-				answer = response.Failure.Code
-				if response.Failure.EffectUnknown {
-					t.Errorf("a refusal before any statement is reported as of unknown effect: %+v", response.Failure)
+				answer = response.Failure.Kind
+				if sent, _ := expected.(string); response.Failure.EffectUnknown || strings.Contains(response.Failure.Message, sent) {
+					t.Errorf("the refusal calls its effect unknown or repeats the value: %+v", response.Failure)
 				}
 			} else if response.Value != nil {
 				answer = string(response.Value.Outcome)
