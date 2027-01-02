@@ -53,7 +53,7 @@ func TestADateFieldIsCanonicalizedBeforeTheDateStyleSeesIt(t *testing.T) {
 	// refused before it reaches the connection's DateStyle.
 	for sent, want := range map[string]string{
 		"2026-11-05": "2026-11-05", "2026-11-05T00:00:00Z": "2026-11-05",
-		"10000-02-29T00:00:00Z": "10000-02-29", "infinity": "infinity", "-infinity": "-infinity",
+		"10000-02-29T00:00:00Z": "10000-02-29", "5874897-12-31": "5874897-12-31", "infinity": "infinity", "-infinity": "-infinity",
 	} {
 		got, err := postgresExpectedValue(dateColumn, sent)
 		if err != nil || got != want {
@@ -63,6 +63,7 @@ func TestADateFieldIsCanonicalizedBeforeTheDateStyleSeesIt(t *testing.T) {
 	for _, sent := range []string{
 		"05/11/2026", "2026-99-99", "2026-02-29", "10001-02-29", "0000-01-01", "02026-11-05",
 		"2026-11-05T00:00:00+09:00", "2026-11-05T09:00:00Z", "infinityT00:00:00Z",
+		"5874898-01-01", "99999999999999999999-01-01",
 	} {
 		if got, err := postgresExpectedValue(dateColumn, sent); err == nil {
 			t.Fatalf("%q was accepted as a stored day: %#v", sent, got)

@@ -9,6 +9,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/failure"
+	"tei/internal/saveunit"
 )
 
 func TestADateAndAMomentValueUseTheCanonicalFormBeforeBinding(t *testing.T) {
@@ -57,6 +58,16 @@ func TestADateAndAMomentValueUseTheCanonicalFormBeforeBinding(t *testing.T) {
 		}
 		if got, err := expectedAdapterValue(dateColumn, day); err != nil || got != day {
 			t.Fatalf("a stored day of year %d became %#v (%v) as an expectation", year, got, err)
+		}
+	}
+	// PostgreSQL stores no day after this one, so comparing it can only fail there.
+	last := time.Date(saveunit.LastStoredYear, 12, 31, 0, 0, 0, 0, time.UTC)
+	if got, err := expectedAdapterValue(dateColumn, last); err != nil || got != last {
+		t.Fatalf("the last stored day became %#v (%v) as an expectation", got, err)
+	}
+	for _, sent := range []any{last.AddDate(0, 0, 1), "5874898-01-01", "5874898-01-01T00:00:00Z"} {
+		if got, err := expectedAdapterValue(dateColumn, sent); !failure.IsBusinessRejection(err) || strings.Contains(err.Error(), "5874898") {
+			t.Fatalf("%v became %#v (%v), want a business rejection without the value", sent, got, err)
 		}
 	}
 	if got, err := canonicalAdapterValue(momentColumn, "2026-11-05T09:00:00Z"); err != nil || got != "2026-11-05T09:00:00.000000Z" {

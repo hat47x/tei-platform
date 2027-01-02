@@ -522,12 +522,16 @@ func postgresFieldValue(column persistence.ColumnMapping, value string) (any, er
 	return *canonical, nil
 }
 
+// LastStoredYear is the last year of a PostgreSQL date. A comparison with a day
+// after it fails in the database instead of matching no row.
+const LastStoredYear = 5874897
+
 var storedDayText = regexp.MustCompile(`^(\d{4}|[1-9]\d{4,})-(\d{2}-\d{2})$`)
 
 // StoredDay reads the text of a day a column may already hold, including one a
 // caller may not write: a year after 9999, infinity, and the midnight a
 // time.Time day is rendered with. Its answer means the same day under every
-// DateStyle. An impossible day is not one.
+// DateStyle. An impossible day is not one, nor is one after LastStoredYear.
 func StoredDay(value string) (string, bool) {
 	if value == "infinity" || value == "-infinity" {
 		return value, true
@@ -538,7 +542,7 @@ func StoredDay(value string) (string, bool) {
 		return "", false
 	}
 	year, err := strconv.Atoi(parts[1])
-	if err != nil || year == 0 {
+	if err != nil || year == 0 || year > LastStoredYear {
 		return "", false
 	}
 	// Leap years repeat every 400 years, and time.Parse reads four digits.
