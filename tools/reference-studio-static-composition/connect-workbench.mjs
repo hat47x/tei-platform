@@ -276,6 +276,16 @@ export const WORKBENCH_KEPT_SELECTION_MAIN_BLOB = '2ea4f3032402a1693c6c008daa7ff
 export const WORKBENCH_STALE_LOOKUP_HEAD = '1b0cb09c2825f2fce2042c982a4263f72e3d2469';
 export const WORKBENCH_STALE_LOOKUP_MAIN_BLOB = 'd2e70cebca2e2ff1cd7e43f05ece2b24cda99c91';
 
+// #4583: the screen refuses a Review or a saved result about another cell than
+// the one asked for. main.ts and the save client differ.
+export const WORKBENCH_REPLY_CORRELATION_HEAD = '388141da02b27c80947e1afb2b36a658e718ccbc';
+export const WORKBENCH_REPLY_CORRELATION_MAIN_BLOB = '880a3b921fd9ef78454d2aa999da9e7bac725225';
+export const WORKBENCH_REPLY_CORRELATION_CLOSURE = Object.freeze({
+  ...WORKBENCH_UNKNOWN_ANSWER_CLOSURE,
+  'reference/tei-studio-workbench/source-save.ts': '4c32acc281173542beb72b5a3cabcda4bb1edf8a',
+  'reference/tei-studio-workbench/source-save.test.mjs': '6d6827c2c9e7bb07b467417a9d375357332aaa58',
+});
+
 export const WORKBENCH_PINS = Object.freeze([
   Object.freeze({head: WORKBENCH_HEAD, mainBlob: WORKBENCH_MAIN_BLOB,
     commandHead: '26f47772ed49f5c4a9e1c50026c335783bc5e153',
@@ -488,6 +498,13 @@ export const WORKBENCH_PINS = Object.freeze([
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
     graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
     closureBlobs: WORKBENCH_UNKNOWN_ANSWER_CLOSURE}),
+  Object.freeze({head: WORKBENCH_REPLY_CORRELATION_HEAD,
+    mainBlob: WORKBENCH_REPLY_CORRELATION_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_REPLY_CORRELATION_CLOSURE}),
 ]);
 const graphImport = 'import { mountReadonlyGraph } from "../tei-studio-graph/graph.ts";\n';
 const commandImport = 'import { mountCommandPanel } from "../tei-studio-command/command.ts";\n';

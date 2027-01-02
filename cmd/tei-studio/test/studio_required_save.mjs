@@ -163,7 +163,8 @@ const actual = after[sourcePath];
 result.sourceIsExpected = Buffer.compare(actual, expected) === 0;
 result.sourceFingerprint = sha(actual);
 result.manifestFingerprint = sha(before["tei.workspace.yaml"]);
-result.reportedMatchesDisk = result.saved.savedSourceFingerprint === result.sourceFingerprint &&
+result.reportedMatchesDisk = result.saved.resultBasis === "accept-response" &&
+  result.saved.savedSourceFingerprint === result.sourceFingerprint &&
   result.saved.savedSourcePath === sourcePath &&
   /^sha256:[a-f0-9]{64}$/.test(result.saved.savedSnapshotFingerprint ?? "");
 result.untouched = Object.keys(before).filter((p) => p !== sourcePath)

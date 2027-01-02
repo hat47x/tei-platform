@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -140,12 +141,16 @@ const (
 	pendingAccepting
 	pendingOutcomeUnknown
 	pendingAccepted
+	// Refused with nothing written. The candidate is spent, but the fact is
+	// kept: the renderer may never have received the refusal.
+	pendingRefused
 )
 
 type pendingChange struct {
 	change    RequiredCellChange
 	root      string
 	candidate []byte
+	review    string // Shared Acceptance's review fingerprint
 	state     pendingState
 	result    *RequiredCellAcceptance
 }
@@ -162,10 +167,19 @@ type studioSourceSave struct {
 
 	mu      sync.Mutex
 	pending map[pendingKey]*pendingChange
+	// The review fingerprint shown to the renderer carries this process's nonce
+	// and the refusal count, so that a late Accept of a refused Review, or of
+	// one shown before a restart, cannot pass for a new Review of the same
+	// content.
+	nonce    [8]byte
+	refusals int
 }
 
 func newStudioSourceSave(host *studiohost.ReadOnly, grantPath string, allowedRoots []string) (*studioSourceSave, error) {
 	s := &studioSourceSave{host: host, pending: map[pendingKey]*pendingChange{}}
+	if _, err := rand.Read(s.nonce[:]); err != nil {
+		return nil, fmt.Errorf("source write: %w", err)
+	}
 	if grantPath == "" {
 		return s, nil
 	}
@@ -253,13 +267,15 @@ func (s *studioSourceSave) Plan(workspaceID, dataID, attributeID, snapshot strin
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := pendingKey{workspaceID, change.CandidateFingerprint}
-	if prior, ok := s.pending[key]; ok && prior.state != pendingReviewed {
+	if prior, ok := s.pending[key]; ok && prior.state != pendingReviewed && prior.state != pendingRefused {
 		// The same candidate is being or was accepted. Do not hand out a second
 		// reviewable copy; the renderer must look the first one up.
 		return RequiredCellChangeResponse{Failure: rejection(codeAlreadyAccepted,
 			"this candidate was already submitted for Accept; look its outcome up instead")}
 	}
-	s.pending[key] = &pendingChange{change: change, root: plan.TrustedRoot, candidate: candidate}
+	review := change.ReviewFingerprint
+	change.ReviewFingerprint = fmt.Sprintf("%s.%x.%d", review, s.nonce, s.refusals)
+	s.pending[key] = &pendingChange{change: change, root: plan.TrustedRoot, candidate: candidate, review: review}
 	return RequiredCellChangeResponse{OK: true, Value: &change}
 }
 
@@ -316,14 +332,23 @@ func reviewPlan(plan studiohost.RequiredCellPlan, snapshot string, required bool
 // candidate fingerprint and repeats the review fingerprint it was shown.
 func (s *studioSourceSave) Accept(workspaceID, candidateFingerprint, reviewFingerprint string) RequiredCellAcceptanceResponse {
 	s.mu.Lock()
-	key := pendingKey{workspaceID, candidateFingerprint}
-	p, ok := s.pending[key]
+	p, ok := s.pending[pendingKey{workspaceID, candidateFingerprint}]
 	if !ok {
 		s.mu.Unlock()
 		return acceptFailure(rejection(codeCandidateUnknown,
 			"no reviewed candidate with this fingerprint exists for this Workspace in this Studio"))
 	}
+	// Before the state: a late Accept of an earlier Review is told nothing about
+	// what became of a later one.
+	if reviewFingerprint != p.change.ReviewFingerprint {
+		s.mu.Unlock()
+		return acceptFailure(rejection(codeReviewMismatch, "the review fingerprint is not the one shown for this candidate"))
+	}
 	switch p.state {
+	case pendingRefused:
+		s.mu.Unlock()
+		return acceptFailure(rejection(codeCandidateUnknown,
+			"this candidate was refused with nothing written; observe the Workspace and review again"))
 	case pendingAccepted:
 		result := *p.result
 		s.mu.Unlock()
@@ -333,10 +358,6 @@ func (s *studioSourceSave) Accept(workspaceID, candidateFingerprint, reviewFinge
 		s.mu.Unlock()
 		return acceptFailure(lookupFirst(codeOutcomeUnknown,
 			"an earlier Accept of this candidate has no known outcome; look it up instead of resending"))
-	}
-	if reviewFingerprint != p.change.ReviewFingerprint {
-		s.mu.Unlock()
-		return acceptFailure(rejection(codeReviewMismatch, "the review fingerprint is not the one shown for this candidate"))
 	}
 	if !p.change.Acceptable {
 		s.mu.Unlock()
@@ -354,8 +375,10 @@ func (s *studioSourceSave) Accept(workspaceID, candidateFingerprint, reviewFinge
 		return RequiredCellAcceptanceResponse{OK: true, Value: result}
 	case settled:
 		// Refused before or by Accept with nothing written: the candidate is
-		// spent. A new observation and plan are needed.
-		delete(s.pending, key)
+		// spent. A new observation and plan are needed, and a Lookup can still
+		// say that this one was not recorded.
+		p.state = pendingRefused
+		s.refusals++
 	default:
 		p.state = pendingOutcomeUnknown
 	}
@@ -372,7 +395,12 @@ func (s *studioSourceSave) accept(p *pendingChange) (*RequiredCellAcceptance, *s
 		if denied.Code == operations.InspectionStaleSnapshot {
 			return nil, rejection(codeSourceChanged, "the Workspace changed after the Review; observe it again"), true
 		}
-		return nil, denied, true
+		// acceptCandidate has not run, so nothing was written whatever stopped
+		// the replan. The candidate is spent: a lookup could only say unknown.
+		refused := *denied
+		refused.EffectUnknown, refused.Retryable = false, string(failure.NotRetryable)
+		refused.Message += "; nothing was written; observe the Workspace and review again"
+		return nil, &refused, true
 	}
 	if again.TrustedRoot != p.root {
 		return nil, rejection("WORKSPACE_ROOT_CHANGED", "the Workspace ID resolves to another root than the reviewed one"), true
@@ -388,7 +416,7 @@ func (s *studioSourceSave) accept(p *pendingChange) (*RequiredCellAcceptance, *s
 	if g := s.grantFor(p.root, c.SourcePath); g != nil {
 		return nil, g, true
 	}
-	decision, err := acceptCandidate(p.root, p.candidate, c.ReviewFingerprint)
+	decision, err := acceptCandidate(p.root, p.candidate, p.review)
 	// These two are returned before anything is read or written.
 	if errors.Is(err, sharedacceptance.ErrReferenceBaseline) || errors.Is(err, sharedacceptance.ErrReviewFingerprintRequired) {
 		return nil, rejection(codeAcceptRefused, "Shared Acceptance refused the candidate: "+err.Error()), true
@@ -446,7 +474,9 @@ func (s *studioSourceSave) Lookup(workspaceID, candidateFingerprint string) Requ
 			"no candidate with this fingerprint was reviewed for this Workspace in this Studio"))
 	}
 	record, found, err := sharedacceptance.LookupDecision(p.root, candidateFingerprint)
-	if err != nil {
+	// A refusal already known to have written nothing stays known when the
+	// ledger cannot be read.
+	if err != nil && state != pendingRefused {
 		return acceptFailure(technical("REQUIRED_CELL_LOOKUP_FAILED", "the Decision ledger could not be read"))
 	}
 	// No record is not proof that nothing was written: it answers only for a

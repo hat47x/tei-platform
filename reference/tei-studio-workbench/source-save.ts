@@ -67,9 +67,34 @@ export type RequiredCellAcceptance = {
 const RETRY_POLICIES = ["retryable", "not_retryable", "lookup_first"];
 const SAVED_TEXT = ["dataId", "attributeId", "sourcePath", "sourceFingerprint", "modelRevision", "snapshotFingerprint"] as const;
 
-function savedIn(saved: SavedSource | undefined, workspaceID: string): boolean {
-  return !!saved && saved.workspaceId === workspaceID && typeof saved.required === "boolean" &&
+/** The cell a Review was asked for or shown for: an answer about any other is not an answer. */
+export type RequiredCell = Pick<RequiredCellChange, "dataId" | "attributeId" | "required">;
+
+/** What an Accept must have written: the Host checks the same two before it answers. */
+export type ReviewedCell = RequiredCell & Pick<RequiredCellChange, "sourcePath" | "afterFingerprint">;
+
+function savedIn(saved: SavedSource | undefined, workspaceID: string, cell: RequiredCell): boolean {
+  return !!saved && saved.workspaceId === workspaceID &&
+    saved.dataId === cell.dataId && saved.attributeId === cell.attributeId && saved.required === cell.required &&
     SAVED_TEXT.every((key) => typeof saved[key] === "string" && saved[key] !== "");
+}
+
+// The screen reads these after it has stopped tracking the save, so a wrong
+// type must be refused here, not thrown there.
+function recordReadable(value: RequiredCellAcceptance): boolean {
+  return (value.warnings === undefined || (Array.isArray(value.warnings) && value.warnings.every((w) => typeof w === "string"))) &&
+    (value.decisionRecord === undefined || typeof value.decisionRecord === "string");
+}
+
+// A Review is shown and then accepted by these; one missing or mistyped is no
+// Review. writerGrant is left to the screen, which allows only "granted".
+const REVIEW_TEXT = ["providerId", "sourcePath", "before", "after", "reviewText"] as const;
+const REVIEW_IDS = ["sourcePath", "afterFingerprint", "candidateFingerprint", "reviewFingerprint"] as const;
+
+function reviewReadable(change: RequiredCellChange): boolean {
+  return typeof change.acceptable === "boolean" &&
+    REVIEW_TEXT.every((key) => typeof change[key] === "string") &&
+    REVIEW_IDS.every((key) => typeof change[key] === "string" && change[key] !== "");
 }
 
 type CallByName = (name: string, ...args: unknown[]) => Promise<unknown>;
@@ -96,22 +121,40 @@ export function createSourceSaveClient(callByName: CallByName) {
   }
   // Only a complete answer about this candidate, or a Host failure that says
   // how to retry, settles anything. Everything else may follow a write.
-  async function outcome(recorded: boolean, name: string, workspaceID: string, candidate: string, ...rest: unknown[]): Promise<HostReply<RequiredCellAcceptance>> {
+  async function outcome(recorded: boolean, name: string, cell: RequiredCell | ReviewedCell, workspaceID: string, candidate: string, ...rest: unknown[]): Promise<HostReply<RequiredCellAcceptance>> {
     const reply = await call<RequiredCellAcceptance>(name, workspaceID, candidate, ...rest);
     const value = reply.value;
-    const answered = reply.ok
-      ? value?.candidateFingerprint === candidate &&
-        ((value.state === "accepted" && savedIn(value.saved, workspaceID)) || (recorded && value.state === "not-recorded"))
-      : reply.failure?.effectUnknown === true || RETRY_POLICIES.includes(reply.failure?.retryable ?? "");
+    // Success carries no failure. A refusal carries no receipt, except the
+    // Host's answer to a repeated Accept: nothing written now, saved before.
+    const coherent = reply.ok ? reply.failure === undefined
+      : value === undefined || (!recorded && reply.failure?.code === "REQUIRED_CELL_ALREADY_ACCEPTED" &&
+        value?.candidateFingerprint === candidate && value.state === "accepted" && savedIn(value.saved, workspaceID, cell));
+    const answered = coherent && (reply.ok
+      ? value?.candidateFingerprint === candidate && recordReadable(value) &&
+        ((value.state === "accepted" && savedIn(value.saved, workspaceID, cell) &&
+          // A lookup reads the Source as it is now, which later edits may have changed.
+          (recorded || (value.saved!.sourcePath === (cell as ReviewedCell).sourcePath &&
+            value.saved!.sourceFingerprint === (cell as ReviewedCell).afterFingerprint))) || (recorded && value.state === "not-recorded" &&
+          // The Host sends the candidate alone: a receipt beside "not recorded" contradicts it.
+          value.saved === undefined && value.decisionRecord === undefined && value.warnings === undefined))
+      : reply.failure?.effectUnknown === true || RETRY_POLICIES.includes(reply.failure?.retryable ?? ""));
     return answered ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host answered neither saved nor refused", effectUnknown: true } };
   }
   return Object.freeze({
-    plan: (workspaceID: string, dataID: string, attributeID: string, snapshot: string, required: boolean) =>
-      call<RequiredCellChange>(SOURCE_SAVE_CALLS.plan, workspaceID, dataID, attributeID, snapshot, required),
-    accept: (workspaceID: string, candidateFingerprint: string, reviewFingerprint: string) =>
-      outcome(false, SOURCE_SAVE_CALLS.accept, workspaceID, candidateFingerprint, reviewFingerprint),
-    lookup: (workspaceID: string, candidateFingerprint: string) =>
-      outcome(true, SOURCE_SAVE_CALLS.lookup, workspaceID, candidateFingerprint),
+    async plan(workspaceID: string, dataID: string, attributeID: string, snapshot: string, required: boolean): Promise<HostReply<RequiredCellChange>> {
+      const reply = await call<RequiredCellChange>(SOURCE_SAVE_CALLS.plan, workspaceID, dataID, attributeID, snapshot, required);
+      const change = reply.value;
+      // A plan writes nothing and leaves nothing to look up, whatever stopped it.
+      if (!reply.ok) return { ok: false, failure: { ...reply.failure!, effectUnknown: false, retryable: "not_retryable" } };
+      return (reply.failure === undefined && change?.workspaceId === workspaceID && change.dataId === dataID &&
+          change.attributeId === attributeID && change.snapshotFingerprint === snapshot && change.required === required &&
+          reviewReadable(change))
+        ? reply : { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host reviewed another change than the one asked for" } };
+    },
+    accept: (workspaceID: string, candidateFingerprint: string, reviewFingerprint: string, cell: ReviewedCell) =>
+      outcome(false, SOURCE_SAVE_CALLS.accept, cell, workspaceID, candidateFingerprint, reviewFingerprint),
+    lookup: (workspaceID: string, candidateFingerprint: string, cell: RequiredCell) =>
+      outcome(true, SOURCE_SAVE_CALLS.lookup, cell, workspaceID, candidateFingerprint),
   });
 }
 

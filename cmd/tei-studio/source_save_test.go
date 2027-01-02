@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/failure"
 	"tei/internal/inspectoradapter"
 	"tei/internal/operations"
 	"tei/internal/studiohost"
@@ -366,6 +367,80 @@ func TestStudioRefusesSourceChangedAfterReview(t *testing.T) {
 	if retry.OK || failureCode(retry.Failure) != codeCandidateUnknown {
 		t.Fatalf("retry of a spent candidate: %+v", retry.Failure)
 	}
+}
+
+// A replan that fails before the write is a known refusal, not an unknown
+// outcome: the candidate is gone, so no lookup could ever settle it (#4583).
+func TestStudioSaysNothingWasWrittenWhenTheReplanFails(t *testing.T) {
+	root := copyDefinition(t)
+	f := newSaveFixture(t, []string{root}, writeGrant(t, root, nil))
+	plan := mustPlan(t, f, "workspace-1")
+	acceptCandidate = func(string, []byte, string) (sharedacceptance.Decision, error) {
+		t.Error("acceptCandidate ran although the replan failed")
+		return sharedacceptance.Decision{}, nil
+	}
+	t.Cleanup(func() { acceptCandidate = sharedacceptance.Accept })
+	manifest := filepath.Join(root, "tei.workspace.yaml")
+	raw, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := f.bridge.AcceptRequiredCellChange("workspace-1", plan.CandidateFingerprint, plan.ReviewFingerprint)
+	if got.OK || got.Failure == nil || got.Failure.EffectUnknown || got.Failure.Retryable != string(failure.NotRetryable) {
+		t.Fatalf("Accept while the Workspace does not load: %+v", got.Failure)
+	}
+	if err := os.WriteFile(manifest, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.unchanged(t, root)
+	// The refusal may never reach the renderer. It then asks, and must be told
+	// that nothing was recorded; the same candidate is still not accepted again.
+	look := f.bridge.LookupRequiredCellChange("workspace-1", plan.CandidateFingerprint)
+	if !look.OK || look.Value == nil || look.Value.State != "not-recorded" {
+		t.Fatalf("Lookup after a refusal: %+v", look)
+	}
+	again := f.bridge.AcceptRequiredCellChange("workspace-1", plan.CandidateFingerprint, plan.ReviewFingerprint)
+	if again.OK || failureCode(again.Failure) != codeCandidateUnknown {
+		t.Fatalf("retry of a refused candidate: %+v", again.Failure)
+	}
+	// A new Review of the same content is possible once it loads again, and the
+	// refused Accept arriving late is not taken for the new one.
+	next := mustPlan(t, f, "workspace-1")
+	late := f.bridge.AcceptRequiredCellChange("workspace-1", plan.CandidateFingerprint, plan.ReviewFingerprint)
+	if late.OK || failureCode(late.Failure) != codeReviewMismatch {
+		t.Fatalf("late Accept of the refused Review: %+v", late)
+	}
+	f.unchanged(t, root)
+	acceptCandidate = sharedacceptance.Accept
+	if got := f.bridge.AcceptRequiredCellChange("workspace-1", next.CandidateFingerprint, next.ReviewFingerprint); !got.OK {
+		t.Fatalf("Accept of the new Review: %+v", got.Failure)
+	}
+	// The late one still learns nothing about the new Review's outcome.
+	late = f.bridge.AcceptRequiredCellChange("workspace-1", plan.CandidateFingerprint, plan.ReviewFingerprint)
+	if late.OK || late.Value != nil || failureCode(late.Failure) != codeReviewMismatch {
+		t.Fatalf("late Accept after the new one was accepted: %+v", late)
+	}
+}
+
+// A restarted Studio reviews the same content to the same fingerprints; the
+// arguments shown before the restart must not accept it (#4583).
+func TestStudioRefusesAnAcceptShownBeforeARestart(t *testing.T) {
+	root := copyDefinition(t)
+	grant := writeGrant(t, root, nil)
+	old := mustPlan(t, newSaveFixture(t, []string{root}, grant), "workspace-1")
+	f := newSaveFixture(t, []string{root}, grant)
+	next := mustPlan(t, f, "workspace-1")
+	if next.CandidateFingerprint != old.CandidateFingerprint {
+		t.Fatalf("the same content got another candidate: %s / %s", old.CandidateFingerprint, next.CandidateFingerprint)
+	}
+	got := f.bridge.AcceptRequiredCellChange("workspace-1", old.CandidateFingerprint, old.ReviewFingerprint)
+	if got.OK || failureCode(got.Failure) != codeReviewMismatch {
+		t.Fatalf("Accept with arguments from before the restart: %+v", got)
+	}
+	f.unchanged(t, root)
 }
 
 func TestStudioRefusesAReviewFingerprintItDidNotShow(t *testing.T) {
