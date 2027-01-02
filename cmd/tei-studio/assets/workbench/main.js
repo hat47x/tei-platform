@@ -19644,6 +19644,7 @@ function showSaveStatus(text, state) {
   delete status.dataset.savedSourceFingerprint;
   delete status.dataset.savedSnapshotFingerprint;
   delete status.dataset.decisionRecord;
+  delete status.dataset.resultBasis;
 }
 async function reviewRequired() {
   const serial = ++reviewSerial;
@@ -19698,6 +19699,7 @@ function showAccepted(result, reviewed) {
   status.dataset.savedSourceFingerprint = saved.sourceFingerprint;
   status.dataset.savedSnapshotFingerprint = saved.snapshotFingerprint;
   status.dataset.decisionRecord = result.decisionRecord ?? "";
+  status.dataset.resultBasis = reviewed ? "candidate-lookup" : "accept-response";
 }
 async function reloadAfterSave(workspaceID) {
   if (workspace.value === workspaceID) await loadWorkspace();
