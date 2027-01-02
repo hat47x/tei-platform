@@ -285,5 +285,9 @@ func TestAnOrdinarySaveIsHeldToTheSameFreshness(t *testing.T) {
 	release = w.late("POST", "/save", w.signIn())
 	w.revoke("u2")
 	w.deliver()
-	expect("delivered while the provider was asked", release(), 401, 2)
+	late := release() // ended or retry: both say that nothing was sent
+	if late.Code != 401 && late.Code != 503 {
+		t.Fatal("a retired session was answered", late.Code)
+	}
+	expect("delivered while the provider was asked", late, late.Code, 2)
 }

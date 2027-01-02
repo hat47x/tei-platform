@@ -6,7 +6,7 @@ jobs:
     name: ${{ matrix.product }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    strategy: {fail-fast: false, matrix: {product: [candidate, guarded]}}
+    strategy: {fail-fast: false, matrix: {product: [candidate, guarded, both]}}
     services:
       pg:
         image: postgres:17.12-alpine
@@ -20,7 +20,7 @@ jobs:
         with: {go-version-file: go.mod}
       - run: |
           psql "$TEI_LATE_DSN" -c 'create role writer_reader' -c 'create role writer_dispatch'
-      - if: matrix.product == 'guarded'
-        run: python3 tools/reference-first-web-target/testdata/review-guard.py tools/reference-first-web-target/oidc_browser.go && git diff
+      - if: matrix.product != 'candidate'
+        run: python3 tools/reference-first-web-target/testdata/review-guard.py ${{ matrix.product }} && git diff
       - working-directory: tools/reference-first-web-target
         run: go test -race -count=1 -v -run 'TestALateRequest|TestAnOrdinarySave|TestOIDCBrowser' .
