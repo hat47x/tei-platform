@@ -18,7 +18,7 @@
 | Kind | 許される Join / Role | 備考 |
 | --- | --- | --- |
 | authentication / authorization / inspection | `before-effect` / `guard` | 認可は`after-effect`に置けない（効果後の判断は止められない） |
-| audit | `before-effect` / `guard`（事前記録）、`after-effect` / `observer`（結果記録） | 効果後の監査失敗はCommitを取り消さない |
+| audit | `before-effect` / `guard`（事前記録）、`after-effect` / `observer`（結果記録） | 効果後の監査失敗はCommitを取り消さない。業務や法令の上で必須の監査はこの枠で扱わず、効果と同じ取引で書き、失敗を操作の失敗にする（[#5880](https://github.com/hat47x/tei-platform/issues/5880) の2026-12-12の判断）。この鎖では未対応 |
 | notification / metrics | `after-effect` / `observer` | `before-effect`には置けない |
 | transaction | `transaction` / `boundary` | 1操作に1つだけ。任意指定は拒否 |
 
