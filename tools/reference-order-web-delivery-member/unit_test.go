@@ -140,6 +140,19 @@ func TestMemberQueryAppliesScopeAndSnapshotFirst(t *testing.T) {
 	}
 }
 
+// A wait that is already over when the slot is looked at stands for a goroutine
+// that was descheduled longer than AdmitWait: a free slot still admits.
+func TestLimiterAdmitsWhenASlotIsFreeHoweverShortTheWait(t *testing.T) {
+	l := NewLimiter(LimitConfig{PerPrincipalRate: 1, PerPrincipalBurst: 1000, TierRate: 1, TierBurst: 1000, TierConcurrency: 1})
+	for i := 0; i < 1000; i++ {
+		d := l.Admit("a")
+		if !d.Admitted {
+			t.Fatalf("request %d was shed while the slot was free: %+v", i, d)
+		}
+		d.Release()
+	}
+}
+
 func TestLimiterShedsWithRetryAfter(t *testing.T) {
 	now := time.Unix(0, 0)
 	l := NewLimiter(LimitConfig{PerPrincipalRate: 2, PerPrincipalBurst: 2, TierRate: 100, TierBurst: 100, TierConcurrency: 1, AdmitWait: time.Millisecond})
