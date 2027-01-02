@@ -111,3 +111,30 @@ test keeps trusted copies and restores them between probes. No VM, live
 directory or full cluster rollback is implied. The final verifier checks
 the emitted observations, including both sides of each refusal and the
 one pending-owner change per authorized confirmation.
+
+## What the additional timing checks establish
+
+The reader checks the current generation again after UserInfo, including
+401, 403 and subject mismatch. A stable denial can start a fresh login.
+A generation that changes during the check, an unverifiable result, or a
+newer observation under the session lock yields 503 without setting a login
+cookie or redirecting. These races run against the real handler and two
+disposable databases with a controlled IdP and application. They also check
+that a valid login in the new generation survives.
+
+The browser fixture uses the real provider and distinct attempts. For each
+refusal it sends list, resume, acknowledge and an ordinary save with the
+current version. It compares both business databases before and after each
+administrative change, delivery and simulated restore, including audit IDs,
+the sequence and all receipt owners. The earlier forced rollback consumes
+audit ID 2. The selected writer has audit IDs 1 and 3 through recovery.
+The other writer has none.
+
+In two more trials the relay holds a real successful resume response while
+the provider logs the user out. The original result remains confirmed even
+if the automatic acknowledgement receives 503 (pending delivery) or 401
+(delivered). The owner notification remains pending. Only after a new login
+can the browser acknowledge it. A separate ordinary save of 45 using version
+3 then commits once on the selected writer as version 4, audit ID 4. This
+positive control is a new edit, never a resend of the lost save. These tests
+do not retract responses already authorized and forwarded.

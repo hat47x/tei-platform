@@ -45,6 +45,7 @@ for scenario in forward reverse legacy; do
         if [[ "$scenario:$side" == forward:a || "$scenario:$side" == reverse:b || "$scenario:$side" == legacy:b ]]; then
             # Giving an attempt up runs only without the external login.
             expected=$'0|25|2\n25|35|3'
+            [[ -z "${TEI_REVOCATION_ORIGIN:-}" ]] || expected+=$'\n35|45|4'
             [[ -n "${TEI_OIDC_ISSUER:-}" ]] || expected+=$'\n35|50|4\n50|55|5\n55|60|6\n60|65|7\n65|70|8\n70|75|9\n75|80|10\n80|90|11\n90|100|12'
         fi
         echo "$db: ${history:-no updates}"

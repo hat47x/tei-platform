@@ -1511,7 +1511,10 @@ func TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart(t *testing.T) {
 // writerProbe drives an actual generated application through a relay to one of
 // two normal Host processes. The independent SQL connections never use the
 // application's writer selection or read route.
+type resumeHold struct{ ready, release chan struct{} }
+
 type writerProbe struct {
+	resumeHold             atomic.Pointer[resumeHold]
 	edgeBinary, edgeConfig string
 	oidc                   map[string]string
 	changeAccount          func(*testing.T, string)
@@ -1763,6 +1766,9 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount
 		if count == 2 {
 			want[2] = "3|1001|2|C-300|5.00|35.00||v3"
 		}
+		if count == 3 {
+			want[2] = "3|1001|2|C-300|5.00|45.00||v4"
+		}
 		var got []string
 		if legacy && db == selectedDB {
 			got = legacyWriterSnapshot(t, db)
@@ -2009,6 +2015,16 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount
 				t.Error("unexpected repeated lookup")
 			}
 		}
+		if !save && resp.StatusCode == 200 && reply.Code == "LOOKUP_CONFIRMED" {
+			if hold := p.resumeHold.Swap(nil); hold != nil {
+				close(hold.ready)
+				select {
+				case <-hold.release:
+				case <-r.Context().Done():
+					return
+				}
+			}
+		}
 		t.Logf("normal Host reply HTTP %d status=%s", resp.StatusCode, reply.Status)
 		if save && p.drop.Load() {
 			if r.Header.Get("X-Tei-Resume-Required") != "2" {
@@ -2234,9 +2250,16 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount
 	p.outOfScopeHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1002", authzPath)
 	p.relogin = func() http.Header { return sessionHeaders("editor") }
 	checkWriterRecovery(t, p)
-	read("35", "3")
-	p.assertDB(2)
-	if p.attempts.Load() != 6 || p.dropped.Load() != 1 {
+	writes := int64(6)
+	if p.oidc != nil && os.Getenv("TEI_REVOCATION_ORIGIN") != "" {
+		read("45", "4")
+		p.assertDB(3)
+		writes++
+	} else {
+		read("35", "3")
+		p.assertDB(2)
+	}
+	if p.attempts.Load() != writes || p.dropped.Load() != 1 {
 		t.Fatalf("unexpected writes=%d or lost replies=%d", p.attempts.Load(), p.dropped.Load())
 	}
 	// Giving an attempt up is checked with the signed headers of the other lane.
@@ -2705,6 +2728,13 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		if event.Attempt != attempt || !regexp.MustCompile("^[0-9a-f]{32}$").MatchString(attempt) {
 			t.Fatal("browser did not preserve its save attempt")
 		}
+		if phase == "current-save" {
+			if p.attempts.Load() != before+2 || p.dropped.Load() != 1 {
+				t.Fatal("current save count")
+			}
+			p.assertDB(3)
+			return
+		}
 		if p.attempts.Load() != before+1 || p.dropped.Load() != 1 {
 			t.Fatal("missing save, retry, or response not dropped")
 		}
@@ -3029,7 +3059,11 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 			if strings.Contains(phase, "-") {
 				status = 503
 			}
-			if !reflect.DeepEqual(replies, []int{status, status, status}) || p.resultRequests.Load() != start || p.attempts.Load() != posts {
+			want := []int{status, status, status}
+			if freshness {
+				want = append(want, status)
+			}
+			if !reflect.DeepEqual(replies, want) || p.resultRequests.Load() != start || p.attempts.Load() != posts {
 				t.Fatalf("unexpected %s delivery", phase)
 			}
 			if freshness {
@@ -3051,8 +3085,11 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 				send(phase)
 				read(phase)
 				count := 3
+				if freshness {
+					count++
+				}
 				if action == "disable" {
-					count += 3 // Keep the second group idle until after re-enabling the account.
+					count *= 2 // Keep the second group idle until after re-enabling the account.
 				}
 				for i := 0; i < count; i++ {
 					checkHost(phase, "200 pending")
@@ -3065,14 +3102,16 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 				t.Logf("Keycloak %s: %d independent owner sessions listed the same attempt", phase, count)
 			}
 			if freshness && action != "enable" {
-				freshAccountChange(t, p, action, rejectSessions)
+				freshAccountChange(t, p, action, attempt, rejectSessions)
+			} else if freshness {
+				p.observeChange(t, attempt, "enable", func() { p.changeAccount(t, action) })
 			} else {
 				p.changeAccount(t, action)
 			}
 			rejectSessions(action)
 		}
 		rejectSessions("dormant")
-		t.Log("Keycloak: three owner contexts made zero requests during disable; first requests after enable sent their original cookies")
+		t.Log("Keycloak: dormant owner contexts made zero requests during disable; first requests after enable sent their original cookies")
 	}
 	refuse("peer", p.selectedHost, "200 pending", "409 LOOKUP_NOT_RECORDED", false)
 	refuse("wrong", p.otherHost, "409 WRITER_MISMATCH", "409 WRITER_MISMATCH", false)
@@ -3090,6 +3129,21 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	p.target.Store(p.deniedHost)
 	lookup("revoked-after-list", "403", true, false)
 	p.target.Store(p.selectedHost)
+	if freshness {
+		for _, phase := range []string{"ack-pending", "ack-delivered"} {
+			hold := &resumeHold{ready: make(chan struct{}), release: make(chan struct{})}
+			p.resumeHold.Store(hold)
+			send(phase)
+			select {
+			case <-hold.ready:
+			case <-time.After(20 * time.Second):
+				t.Fatal("no confirmed Host result to hold")
+			}
+			checkHost(phase, "200 LOOKUP_CONFIRMED")
+			p.interruptAck(t, attempt, phase, hold, func() []int { read(phase); return replies })
+			lookup(phase+"-fresh", "200 pending", true, false)
+		}
+	}
 	var original []writerObservation
 	results := p.resultRequests.Load()
 	if freshness {
@@ -3123,11 +3177,25 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	}
 	t.Log("browser: fresh login confirmed the original attempt, automatic acknowledgement changed pending_owner to NULL only")
 	lookup("empty", "200 pending", true, false)
+	finalCount := before + 1
+	if freshness {
+		prior := p.observePair(t, attempt)
+		send("current-save")
+		read("current-save")
+		checkHost("current-save", "200 acknowledged")
+		finalCount++
+		after := p.observePair(t, attempt)
+		if !reflect.DeepEqual(prior[1], after[1]) || len(after[0].Receipts) != 2 || !reflect.DeepEqual(prior[0].Receipts[attempt], after[0].Receipts[attempt]) {
+			t.Fatal("positive control changed original proof or other DB")
+		}
+		data, _ := json.Marshal(map[string]any{"before": prior, "after": after, "posts": p.attempts.Load() - before - 1, "status": replies})
+		t.Logf("current-save %s", data)
+	}
 	_ = input.Close()
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("browser: %v", err)
 	}
-	if p.attempts.Load() != before+1 || len(p.lookupResults) != 0 {
+	if p.attempts.Load() != finalCount || len(p.lookupResults) != 0 {
 		t.Fatal("extra save or lookup")
 	}
 	t.Log("browser: only authorized lookup on original target confirmed the saved operation; reopening order 1001 showed 35 without a pending lookup")
@@ -3881,7 +3949,79 @@ func checkpointFault(t *testing.T, sql string) {
 	}
 }
 
-func freshAccountChange(t *testing.T, p *writerProbe, action string, reject func(string)) {
+func (p *writerProbe) observeChange(t *testing.T, attempt, phase string, change func()) {
+	t.Helper()
+	prior := p.observePair(t, attempt)
+	saves, lookups := p.attempts.Load(), p.resultRequests.Load()
+	change()
+	after := p.observePair(t, attempt)
+	if !reflect.DeepEqual(prior, after) || saves != p.attempts.Load() || lookups != p.resultRequests.Load() {
+		t.Fatalf("business state changed at %s", phase)
+	}
+	data, err := json.Marshal(map[string]any{"phase": phase, "before": prior, "after": after, "posts": p.attempts.Load() - saves, "lookups": p.resultRequests.Load() - lookups})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("authority-step %s", data)
+}
+
+// The relay has the actual successful Host response, but the generated
+// browser has yet to see it. Revoke now, without editing the response.
+func (p *writerProbe) interruptAck(t *testing.T, attempt, phase string, hold *resumeHold, read func() []int) {
+	t.Helper()
+	released := false
+	defer func() {
+		if !released {
+			close(hold.release)
+		}
+	}()
+	r, err := revocation.Configured(os.Getenv("TEI_OIDC_ISSUER"))
+	if err != nil || r == nil {
+		t.Fatal("missing authority")
+	}
+	start := r.Observe(t.Context())
+	if start.Reason != "current" {
+		t.Fatal("not current before ACK test")
+	}
+	p.observeChange(t, attempt, phase+"-logout", func() { p.changeAccount(t, "logout") })
+	waiting := r.Observe(t.Context())
+	if waiting.Reason != "pending" || waiting.Next.Previous != start.Head.ID || waiting.Outside != start.Head {
+		t.Fatal("no pending revocation")
+	}
+	deliver := func() {
+		p.observeChange(t, attempt, phase+"-delivery", func() {
+			if err := p.edgeCommand(t, "deliver").Run(); err != nil {
+				t.Fatal("delivery failed")
+			}
+		})
+		if s := r.Observe(t.Context()); s.Reason != "current" || s.Outside != waiting.Head {
+			t.Fatal("lost revocation before retry")
+		}
+	}
+	status := 503
+	if phase == "ack-delivered" {
+		deliver()
+		status = 401
+	}
+	atRelease := r.Observe(t.Context())
+	var codes []int
+	p.observeChange(t, attempt, phase+"-release", func() {
+		close(hold.release)
+		released = true
+		codes = read()
+		if !reflect.DeepEqual(codes, []int{200, status}) || len(p.lookupResults) != 0 {
+			t.Fatalf("unexpected ACK at %s", phase)
+		}
+	})
+	if phase == "ack-pending" {
+		deliver()
+	}
+	data, _ := json.Marshal(map[string]any{"phase": phase, "start": start, "pending": waiting, "release": atRelease, "final": r.Observe(t.Context()), "http": codes, "attempt": attempt})
+	t.Logf("interrupted-ack %s", data)
+}
+
+func freshAccountChange(t *testing.T, p *writerProbe, action, attempt string, reject func(string)) {
+	measure := func(phase string, f func()) { p.observeChange(t, attempt, action+"-"+phase, f) }
 	t.Helper()
 	ctx := t.Context()
 	reader, err := revocation.Configured(os.Getenv("TEI_OIDC_ISSUER"))
@@ -3910,20 +4050,24 @@ func freshAccountChange(t *testing.T, p *writerProbe, action string, reject func
 		if reason == "quarantined" {
 			boot = "update writer_incarnation set admitted_boot='-infinity';"
 		}
-		run(`begin;
+		measure(reason+"-restore", func() {
+			run(`begin;
  create temp table saved_head as select * from writer_incarnation;
  create temp table saved_pending as select * from writer_pending;
  delete from writer_pending;delete from writer_incarnation;
  insert into writer_incarnation select * from old_head;` + boot + "commit")
+		})
 		restored := reader.Observe(ctx)
 		if restored.Reason != reason || restored.Head != before.Head || deliver() == nil {
 			t.Fatalf("restored %s: %s", reason, restored.Reason)
 		}
 		reject(action + "-" + reason)
-		run(`begin;delete from writer_incarnation;
+		measure(reason+"-recover", func() {
+			run(`begin;delete from writer_incarnation;
  insert into writer_incarnation select * from saved_head;
  insert into writer_pending select * from saved_pending;
  drop table saved_head,saved_pending;commit`)
+		})
 		verified := reader.Observe(ctx)
 		if verified != beforeRestore {
 			t.Fatal("did not recover exact trusted state")
@@ -3932,7 +4076,7 @@ func freshAccountChange(t *testing.T, p *writerProbe, action string, reject func
 		t.Logf("restoration %s %s", action, data)
 	}
 	checkpointFault(t, "alter role writer_reader nologin; alter role writer_dispatch nologin")
-	p.changeAccount(t, action)
+	measure("admin", func() { p.changeAccount(t, action) })
 	offline := reader.Observe(ctx)
 	if offline.Reason != "unreachable" || offline.Head.Number <= before.Head.Number || offline.Next.Previous != before.Head.ID || deliver() == nil {
 		t.Fatalf("%s did not commit independently: %s", action, offline.Reason)
@@ -3950,9 +4094,11 @@ func freshAccountChange(t *testing.T, p *writerProbe, action string, reject func
 	}
 	reject(action + "-pending")
 	restore("quarantined")
-	if err := deliver(); err != nil {
-		t.Fatal(err)
-	}
+	measure("delivery", func() {
+		if err := deliver(); err != nil {
+			t.Fatal(err)
+		}
+	})
 	after := reader.Observe(ctx)
 	if after.Reason != "current" || after.Head != offline.Head || after.Outside != offline.Head {
 		t.Fatal("not the original committed cut")
@@ -3963,10 +4109,10 @@ func freshAccountChange(t *testing.T, p *writerProbe, action string, reject func
 }
 
 type writerObservation struct {
-	DB, Schema, Role, System string
-	Orders, Lines, Audit     json.RawMessage
-	Receipt, Pending         bool
-	Receipts                 map[string][2]*string
+	DB, Schema, Role, System                 string
+	Orders, Lines, Audit, AuditIDs, Sequence json.RawMessage
+	Receipt, Pending                         bool
+	Receipts                                 map[string][2]*string
 }
 
 func (p *writerProbe) observePair(t *testing.T, attempt string) []writerObservation {
@@ -3984,12 +4130,14 @@ func (p *writerProbe) observePair(t *testing.T, attempt string) []writerObservat
  (select jsonb_agg(to_jsonb(o) order by order_id) from public.orders o),
  (select jsonb_agg(to_jsonb(l) order by to_jsonb(l)) from `+table+` l),
  (select coalesce(jsonb_agg(jsonb_build_array(prior_price,price,version) order by id),'[]') from writer_audit),
+ (select coalesce(jsonb_agg(id order by id),'[]') from writer_audit),
+ (select jsonb_build_array(last_value,is_called) from public.writer_audit_id_seq),
  coalesce((select jsonb_object_agg(operation_id,jsonb_build_array(
  encode(sha256(convert_to((to_jsonb(r)-'pending_owner')::text,'UTF8')),'hex'),
  encode(sha256(convert_to(pending_owner,'UTF8')),'hex'))) from public.tei_update_receipts r),'{}'),
  exists(select from public.tei_update_receipts where operation_id=$1),
  exists(select from public.tei_update_receipts where operation_id=$1 and pending_owner is not null)`, attempt).
-			Scan(&row.DB, &row.Schema, &row.Role, &row.System, &row.Orders, &row.Lines, &row.Audit, &receipts, &row.Receipt, &row.Pending)
+			Scan(&row.DB, &row.Schema, &row.Role, &row.System, &row.Orders, &row.Lines, &row.Audit, &row.AuditIDs, &row.Sequence, &receipts, &row.Receipt, &row.Pending)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -4078,9 +4226,300 @@ func TestOIDCBrowserRechecksAfterUserInfo(t *testing.T) {
 			if stage == "after" {
 				latest.Store(&b)
 			}
-			if stage == "during" && got != 401 || stage == "after" && got != 200 {
+			if stage == "during" && got != 503 || stage == "after" && got != 200 {
 				t.Fatalf("admission at %s: %d", stage, got)
 			}
 		})
 	}
+}
+
+// Adapted from the independent #9670 reproducer at 8299db7cb8.
+// Use the real edge and two disposable databases. Only UserInfo, token
+// exchange and the application are test doubles.
+type lateWorld struct {
+	t                 *testing.T
+	h                 http.Handler
+	local, outside    string
+	nonce             atomic.Value
+	hold              atomic.Pointer[lateHold]
+	forwarded, tokens atomic.Int64
+	answer            atomic.Int32
+}
+type lateHold struct{ asked, release chan struct{} }
+
+const lateOrigin = "https://app.example"
+
+func newLateWorld(t *testing.T) *lateWorld {
+	admin := os.Getenv("TEI_REVOCATION_DSN")
+	if admin == "" {
+		t.Skip("TEI_REVOCATION_DSN unset")
+	}
+	w := &lateWorld{t: t}
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := base64.RawURLEncoding.EncodeToString
+	issuer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/userinfo") {
+			if hold := w.hold.Swap(nil); hold != nil {
+				close(hold.asked)
+				<-hold.release
+			}
+			switch code := w.answer.Load(); code {
+			case 401, 403, 503:
+				rw.WriteHeader(int(code))
+			case 1:
+				io.WriteString(rw, `{"sub":"other"}`)
+			default:
+				io.WriteString(rw, `{"sub":"owner"}`)
+			}
+			return
+		}
+		w.tokens.Add(1)
+		now := time.Now()
+		payload, _ := json.Marshal(map[string]any{"iss": "http://" + r.Host, "sub": "owner", "azp": "browser", "aud": "browser", "iat": now.Add(-30 * time.Second).Unix(), "exp": now.Unix() + 60, "nonce": w.nonce.Load()})
+		data := encode([]byte(`{"alg":"EdDSA","kid":"fixture","typ":"JWT"}`)) + "." + encode(payload)
+		_ = json.NewEncoder(rw).Encode(map[string]string{"access_token": "live", "id_token": data + "." + encode(ed25519.Sign(priv, []byte(data)))})
+	}))
+	t.Cleanup(issuer.Close)
+	app := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		w.forwarded.Add(1)
+		rw.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(app.Close)
+
+	const origin, anchor = "00000000-1111-4444-8000-000000000001", "00000000-2222-4444-8000-000000000001"
+	db := fixtureAdmin(t, "TEI_REVOCATION_DSN")
+	prefix := "late_" + fmt.Sprintf("%x", pub[:10])
+	create := func(name string) string {
+		id := prefix + name
+		if _, e := db.Exec(t.Context(), "create database "+id); e != nil {
+			t.Fatal("cannot provision late fixture")
+		}
+		t.Cleanup(func() {
+			if _, e := db.Exec(context.Background(), "drop database "+id); e != nil {
+				t.Error("late cleanup")
+			}
+		})
+		return id
+	}
+	dsn := func(db string) string {
+		u, err := url.Parse(admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u.Path = "/" + db
+		return u.String()
+	}
+	w.local, w.outside = dsn(create("identity")), dsn(create("outside"))
+	w.exec(w.local, `create table user_entity(id text primary key, enabled boolean not null);
+ create table offline_user_session(user_session_id text, offline_flag text);
+ insert into user_entity values ('owner',true);
+ insert into user_entity select 'u' || n, true from generate_series(1, 9) n`)
+	for db, path := range map[string]string{w.local: "revocations", w.outside: "checkpoint"} {
+		b, err := os.ReadFile("keycloak/" + path + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.exec(db, strings.NewReplacer(":'issuer'", "'"+issuer.URL+"'", ":'origin'", "'"+origin+"'", ":'anchor'", "'"+anchor+"'").Replace(string(b)))
+	}
+	t.Setenv("TEI_REVOCATION_ORIGIN", origin)
+	t.Setenv("TEI_REVOCATION_LOCAL", w.local)
+	t.Setenv("TEI_REVOCATION_OUTSIDE", w.outside)
+
+	var cfg declaredUpdateStartupConfig
+	cfg.Session.HeaderName, cfg.Session.KeyID, cfg.Session.ProviderID = "X-Session", "fixture", "fixture"
+	cfg.Session.ClientID, cfg.Session.PrincipalPrefix, cfg.Session.Issuer = "browser", "principal-", issuer.URL
+	cfg.Session.PublicKey, cfg.CSRFKey = encode(pub), browserRandom()
+	if w.h, err = newOIDCBrowserWithLimit(cfg, lateOrigin, app.URL, 2); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func (w *lateWorld) exec(dsn, sql string) {
+	w.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	db, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		w.t.Fatal("late database unavailable")
+	}
+	defer db.Close(ctx)
+	if _, err := db.PgConn().Exec(ctx, sql).ReadAll(); err != nil {
+		w.t.Fatal("late database unavailable")
+	}
+}
+
+// Delivery is deliberately separate from the local change.
+func (w *lateWorld) revoke(user string) {
+	w.exec(w.local, "update user_entity set enabled=false where id='"+user+"'")
+}
+func (w *lateWorld) deliver() {
+	w.t.Helper()
+	source, err := revocation.Configured(w.issuerOf())
+	if err != nil {
+		w.t.Fatal("late database unavailable")
+	}
+	if err := source.Deliver(context.Background()); err != nil {
+		w.t.Fatal("late database unavailable")
+	}
+}
+func (w *lateWorld) issuerOf() (issuer string) {
+	w.t.Helper()
+	db, err := pgx.Connect(context.Background(), w.local)
+	if err != nil {
+		w.t.Fatal("late database unavailable")
+	}
+	defer db.Close(context.Background())
+	if err := db.QueryRow(context.Background(), "select issuer from writer_incarnation").Scan(&issuer); err != nil {
+		w.t.Fatal("late database unavailable")
+	}
+	return issuer
+}
+
+func (w *lateWorld) send(method, path string, cookies []*http.Cookie) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, lateOrigin+path, strings.NewReader("{}"))
+	for _, c := range cookies {
+		if c.Value != "" {
+			r.AddCookie(c)
+		}
+	}
+	if method == "POST" {
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", lateOrigin)
+	}
+	got := httptest.NewRecorder()
+	w.h.ServeHTTP(got, r)
+	return got
+}
+
+// finish answers a login the way the provider and the browser would.
+func (w *lateWorld) finish(login *httptest.ResponseRecorder) *httptest.ResponseRecorder {
+	w.t.Helper()
+	to, err := url.Parse(login.Header().Get("Location"))
+	if err != nil || login.Code != http.StatusFound {
+		w.t.Fatal("no login", login.Code)
+	}
+	w.nonce.Store(to.Query().Get("nonce"))
+	return w.send("GET", "/callback?code=valid&state="+to.Query().Get("state"), login.Result().Cookies())
+}
+func (w *lateWorld) signIn() []*http.Cookie {
+	w.t.Helper()
+	done := w.finish(w.send("GET", "/", nil))
+	if done.Code != http.StatusSeeOther {
+		w.t.Fatal("login failed", done.Code)
+	}
+	return done.Result().Cookies()
+}
+
+// late starts a request of the old session and stops it at UserInfo. The
+// returned function lets it go on.
+func (w *lateWorld) late(method, path string, cookies []*http.Cookie) func() *httptest.ResponseRecorder {
+	w.t.Helper()
+	hold := &lateHold{make(chan struct{}), make(chan struct{})}
+	w.hold.Store(hold)
+	w.t.Cleanup(func() {
+		select {
+		case <-hold.release:
+		default:
+			close(hold.release)
+		}
+	})
+	result := make(chan *httptest.ResponseRecorder, 1)
+	go func() { result <- w.send(method, path, cookies) }()
+	select {
+	case <-hold.asked:
+	case <-time.After(10 * time.Second):
+		w.t.Fatal("the request did not reach UserInfo")
+	}
+	return func() *httptest.ResponseRecorder { close(hold.release); return <-result }
+}
+
+func TestLateGeneration(t *testing.T) {
+	if os.Getenv("TEI_REVOCATION_DSN") == "" {
+		t.Skip("isolated PostgreSQL required")
+	}
+	for _, answer := range []int32{200, 401, 403, 1} {
+		for _, stage := range []string{"unchanged", "pending", "unseen", "seen"} {
+			t.Run(fmt.Sprintf("%s_%d", stage, answer), func(t *testing.T) {
+				w := newLateWorld(t)
+				old := w.signIn()
+				release := w.late("GET", "/", old)
+				w.answer.Store(answer)
+				if stage != "unchanged" {
+					if stage == "seen" {
+						w.revoke("u1")
+					} else {
+						w.revoke("owner")
+					}
+					if stage != "pending" {
+						w.deliver()
+					}
+				}
+				var fresh []*http.Cookie
+				var login *httptest.ResponseRecorder
+				if stage == "seen" {
+					fresh = w.signIn()
+					login = w.send("GET", "/", nil)
+				}
+				count := w.tokens.Load()
+				got := release()
+				if stage == "unchanged" {
+					if answer == 200 {
+						if got.Code != 204 || w.forwarded.Load() != 1 {
+							t.Fatal("current request lost")
+						}
+					} else if got.Code != 302 || w.finish(got).Code != 303 || w.forwarded.Load() != 0 {
+						t.Fatal("expected usable login")
+					}
+					return
+				}
+				if got.Code != 503 || got.Header().Get("Location") != "" || len(got.Result().Cookies()) != 0 ||
+					got.Body.String() != "Service Unavailable\n" || w.tokens.Load() != count || w.forwarded.Load() != 0 {
+					t.Fatalf("late GET %d cookies=%d forwarded=%d tokens=%d", got.Code, len(got.Result().Cookies()), w.forwarded.Load(), w.tokens.Load()-count)
+				}
+				w.answer.Store(200)
+				if stage == "pending" {
+					w.deliver()
+				}
+				// Re-enable the subject. The cut must not revert.
+				w.exec(w.local, "update user_entity set enabled=true where id='owner'")
+				if login != nil && w.finish(login).Code != 303 {
+					t.Fatal("lost new login")
+				}
+				if fresh == nil {
+					fresh = w.signIn()
+				}
+				if w.send("POST", "/save", old).Code != 401 || w.forwarded.Load() != 0 ||
+					w.send("POST", "/save", fresh).Code != 204 || w.forwarded.Load() != 1 {
+					t.Fatal("wrong session after recovery")
+				}
+			})
+		}
+	}
+}
+
+func TestAnOrdinarySaveIsHeldToTheSameFreshness(t *testing.T) {
+	w := newLateWorld(t)
+	old := w.signIn()
+	expect := func(name string, got *httptest.ResponseRecorder, code int, sent int64) {
+		t.Helper()
+		if got.Code != code || w.forwarded.Load() != sent || (code != http.StatusNoContent && got.Body.String() != `{"status":"rejected","code":"HOST_REFUSED"}`) {
+			t.Fatalf("%s: %d %s, forwarded %d; want %d, forwarded %d", name, got.Code, got.Body, w.forwarded.Load(), code, sent)
+		}
+	}
+	expect("current", w.send("POST", "/save", old), 204, 1)
+	release := w.late("POST", "/save", old)
+	w.revoke("u1")
+	expect("committed, not delivered", w.send("POST", "/save", old), 503, 1)
+	expect("revoked while the provider was asked", release(), 503, 1)
+	w.deliver()
+	expect("delivered, old session", w.send("POST", "/save", old), 401, 1)
+	expect("delivered, new session", w.send("POST", "/save", w.signIn()), 204, 2)
+	release = w.late("POST", "/save", w.signIn())
+	w.revoke("u2")
+	w.deliver()
+	expect("delivered while the provider was asked", release(), 503, 2)
 }

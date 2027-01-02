@@ -166,6 +166,10 @@ func (s browserSession) checkIdentity(ctx context.Context, client *http.Client) 
 }
 
 func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (http.Handler, error) {
+	return newOIDCBrowserWithLimit(config, origin, app, 4096)
+}
+
+func newOIDCBrowserWithLimit(config declaredUpdateStartupConfig, origin, app string, limit int) (http.Handler, error) {
 	cfg, err := declaredSessionConfig(config)
 	if err != nil {
 		return nil, err
@@ -191,7 +195,7 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 	var mu sync.Mutex
 	logins := map[string]browserLogin{}
 	sessions := map[string]browserSession{}
-	const limit = 4096
+
 	var admitted revocation.Cut
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -304,7 +308,9 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 			mu.Lock()
 			// Another request can retire this session while UserInfo runs.
 			_, ok = sessions[sid]
-			if status == http.StatusServiceUnavailable {
+			// A newer request may have retired this generation while we
+			// were unlocked. Never register its old login in the new maps.
+			if admitted != proof || status == http.StatusServiceUnavailable {
 				mu.Unlock()
 				reject(status)
 				return
@@ -398,16 +404,16 @@ func (s browserSession) validateAt(ctx context.Context, client *http.Client, pro
 	if s.cut != proof.ID {
 		return http.StatusUnauthorized
 	}
-	if code := s.checkIdentity(ctx, client); code != http.StatusOK {
+	code := s.checkIdentity(ctx, client)
+	if code == http.StatusServiceUnavailable {
 		return code
 	}
-	after, ok := current(ctx)
-	if !ok {
+	// A stable 401 may start a new login. A 401 caused by a concurrent
+	// revocation cannot authorize a redirect under the original cut.
+	if after, ok := current(ctx); !ok || after != proof {
 		return http.StatusServiceUnavailable
 	}
-	if after != proof {
-		return http.StatusUnauthorized
-	}
-	return http.StatusOK
+	return code
 }
+
 func browserRoom(count, limit int) bool { return count < limit }
