@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { auditImportGraph } from './audit-imports.mjs';
+import { auditImportGraph, forbiddenDependency } from './audit-imports.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const defaultRoot = resolve(here, '../../');
@@ -116,7 +116,7 @@ function verifyBundle(root, componentSources, errors) {
       errors.push(`built bundle does not include ${dependency}`);
     }
   }
-  if (provenance.inputModules?.some(path => /(?:^|\/)(?:internal\/(?:operations|desktophost|servicehost)|workspace|acceptance|semantic-subject)(?:\/|$)/i.test(path))) {
+  if (provenance.inputModules?.some(forbiddenDependency)) {
     errors.push('built bundle includes a forbidden TEI-specific module');
   }
   return { lockSha256, inputs: provenance.inputModules?.length ?? 0, bundler: provenance.bundler };

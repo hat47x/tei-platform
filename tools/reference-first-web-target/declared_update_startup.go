@@ -67,6 +67,9 @@ type declaredUpdateStartupConfig struct {
 	// request body. Any other business key is authorized per target and must not
 	// state it.
 	ScopeOrderID string `json:"scopeOrderId"`
+	// ReferenceEnvironment is the Environment whose executor binding reads the
+	// row a reference item of a create selects. Needed only for such a create.
+	ReferenceEnvironment string `json:"referenceEnvironment,omitempty"`
 }
 
 type declaredUpdateBindingAdapters func(context.Context, realization.CustomGoBinding) (capabilityinvoke.Adapter, error)
@@ -631,7 +634,8 @@ func buildDeclaredUpdateWiring(
 		return nil, err
 	}
 	if creates {
-		host, err = withDeclaredCreatePage(host, loaded.World, create, verifier.VerifySession, webcomposition.CSRFConfig{Key: csrfKey})
+		host, err = withDeclaredCreatePage(host, loaded.World, create, verifier.VerifySession, webcomposition.CSRFConfig{Key: csrfKey},
+			declaredReferenceReads(loaded.World, create.Application, core.CanonicalID(config.ReferenceEnvironment), policy, deps.Authorize, os.Getenv(readDSNEnv)))
 		if err != nil {
 			return nil, err
 		}

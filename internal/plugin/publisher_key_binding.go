@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"fmt"
+	"strings"
 )
 
 // KeyBindingSchemaVersion identifies the read-only projection produced by
@@ -37,11 +38,11 @@ type TrustedPublisherKey struct {
 type KeyBindingStatus string
 
 const (
-	// KeyBindingBound means the evidence's key is one of the keys the caller
-	// vouched for.
+	// KeyBindingBound means the caller vouched for the evidence's key under
+	// the publisher name the evidence carries.
 	KeyBindingBound KeyBindingStatus = "bound"
-	// KeyBindingUnbound means the evidence's key matches nothing the caller
-	// vouched for. An unbound key is not an error: it is an honest answer to a
+	// KeyBindingUnbound means the caller vouched for no entry with both the
+	// evidence's publisher name and its key. An unbound key is not an error: it is an honest answer to a
 	// question the caller asked about its own trust set.
 	KeyBindingUnbound KeyBindingStatus = "unbound"
 	// KeyBindingNotApplicable means there is nothing to bind: the caller
@@ -102,7 +103,9 @@ func ProjectPublisherKeyBinding(evidence SignatureEvidence, trusted []TrustedPub
 	}
 	for i := range trusted {
 		entry := trusted[i]
-		if entry.PublicKey == evidence.PublicKey {
+		// The sidecar's publisher name is not covered by the signature, so a
+		// key trusted for one publisher must not bind under another's name.
+		if entry.Publisher != "" && entry.Publisher == evidence.Publisher && samePublicKey(entry.PublicKey, evidence.PublicKey) {
 			out.Status = KeyBindingBound
 			out.BoundTo = &entry
 			return out
@@ -111,6 +114,11 @@ func ProjectPublisherKeyBinding(evidence SignatureEvidence, trusted []TrustedPub
 	out.Status = KeyBindingUnbound
 	return out
 }
+
+// samePublicKey reports whether two hex spellings name the same key bytes.
+// Hex digits are read without regard to case everywhere a key is verified, so
+// a comparison that honoured case would let a withdrawn key through (#7155).
+func samePublicKey(a, b string) bool { return strings.EqualFold(a, b) }
 
 // ParseTrustedPublisherKey parses a caller-supplied "publisher=hexkey" entry,
 // the form a CLI flag takes. The key must be a valid ed25519 public key; a

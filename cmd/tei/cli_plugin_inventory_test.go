@@ -4,11 +4,16 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"tei/internal/plugin"
+	"tei/internal/plugin/management"
 )
 
 // TestPluginInventoryEnvelopeAndModes covers the CLI boundary of
@@ -256,4 +261,179 @@ func hasReason(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestPluginInventoryUsesResolvedVersionFacts(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	const id = "tei.inventory.probe"
+	type revision struct {
+		version, cap, role, dependency, digest, external string
+	}
+	old := revision{"1.0.0", "database.old", "database-provider", "tei.dep.old", strings.Repeat("a", 64), "old"}
+	minor := revision{"1.1.0", "editor.new", "editor-intelligence", "tei.dep.new", strings.Repeat("b", 64), "new"}
+	major := revision{"2.0.0", "database.other", "database-provider", "tei.dep.other", strings.Repeat("c", 64), "other"}
+	write := func(root string, revs []revision, majorVersion int) {
+		t.Helper()
+		writeWorkspaceFile(t, root, "tei.workspace.yaml", "workspace: inventory_probe\nformatVersion: 1\nsources:\n  - plugins\n  - environments\n")
+		writeWorkspaceFile(t, root, "environments/test/environment.tei", fmt.Sprintf("environment test { plugin %s ^%d }\n", id, majorVersion))
+		for i, r := range revs {
+			body := "provider postgres"
+			if r.role == "editor-intelligence" {
+				body = "feature editor.sql_analysis"
+			}
+			writeWorkspaceFile(t, root, fmt.Sprintf("plugins/p%d/%s/plugin.tei", i, r.version), fmt.Sprintf("plugin %s v%s { runtime builtin artifact { digest %q } requires plugin %s ^1 provides %s %s { %s } external editor runtime %s }\n", id, r.version, "sha256:"+r.digest, r.dependency, r.role, r.cap, body, r.external))
+		}
+		for i, r := range []revision{old, minor, major} {
+			writeWorkspaceFile(t, root, fmt.Sprintf("plugins/d%d/1.0.0/plugin.tei", i), fmt.Sprintf("plugin %s v1.0.0 { runtime builtin }\n", r.dependency))
+		}
+	}
+	run := func(root string, args ...string) ([]byte, error) {
+		t.Helper()
+		return exec.Command(binary, append(args, "-workspace", root)...).CombinedOutput()
+	}
+	ok := func(root string, args ...string) []byte {
+		t.Helper()
+		raw, err := run(root, args...)
+		if err != nil {
+			t.Fatalf("%v: %v: %s", args, err, raw)
+		}
+		return raw
+	}
+	result := func(raw []byte, dst any) {
+		t.Helper()
+		var envelope cliResultEnvelope
+		if err := json.Unmarshal(raw, &envelope); err != nil || !envelope.OK {
+			t.Fatalf("result envelope: %v: %s", err, raw)
+		}
+		if err := reMarshal(envelope.Result, dst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lock := func(root string) []byte {
+		t.Helper()
+		return lockJSONBytes(t, ok(root, "plugin-lock"))
+	}
+	single := t.TempDir()
+	write(single, []revision{old}, 1)
+	ok(single, "validate")
+	oldLock := lock(single)
+	for _, tc := range []struct {
+		name                 string
+		revs                 []revision
+		want                 revision
+		useOldLock, unlocked bool
+	}{
+		{"single", []revision{old}, old, false, false},
+		{"other-major", []revision{old, major}, old, false, false},
+		{"other-major-reversed", []revision{major, old}, old, false, false},
+		{"minor", []revision{old, minor}, minor, false, false},
+		{"minor-reversed", []revision{minor, old}, minor, false, false},
+		{"old-lock", []revision{old, minor}, old, true, false},
+		{"old-lock-reversed", []revision{minor, old}, old, true, false},
+		{"unlocked", []revision{old, minor}, minor, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			write(root, tc.revs, 1)
+			ok(root, "validate")
+			rawLock := lock(root)
+			if tc.useOldLock {
+				rawLock = oldLock
+			}
+			var pins plugin.Lock
+			if err := json.Unmarshal(rawLock, &pins); err != nil {
+				t.Fatal(err)
+			}
+			var pin plugin.LockedPlugin
+			for _, p := range pins.Environments[0].Plugins {
+				if string(p.ID) == id {
+					pin = p
+				}
+			}
+			if pin.Version != tc.want.version || pin.ArtifactDigest != "sha256:"+tc.want.digest {
+				t.Fatalf("lock pin = %+v", pin)
+			}
+			selection := []string{"-environment", "test"}
+			if !tc.unlocked {
+				path := filepath.Join(root, "lock.json")
+				if err := os.WriteFile(path, rawLock, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				selection = append(selection, "-plugin-lock", path)
+			}
+			var resolved plugin.ResolvedSet
+			result(ok(root, append([]string{"plugin-resolve"}, selection...)...), &resolved)
+			if !slices.ContainsFunc(resolved.Plugins, func(p plugin.Identity) bool {
+				return string(p.ID) == id && p.Version == tc.want.version
+			}) {
+				t.Fatalf("resolution = %+v", resolved)
+			}
+			var detail pluginInventoryDetail
+			result(ok(root, append([]string{"plugin-inventory", "-plugin", id}, selection...)...), &detail)
+			row := detail.Row
+			if !row.Declared || !row.Resolved || !row.EnvSelected || row.Version != tc.want.version ||
+				row.ArtifactDigest != pin.ArtifactDigest || !slices.Equal(row.Roles, []string{tc.want.role}) ||
+				len(row.Capabilities) != 1 || row.Capabilities[0].ID != tc.want.cap ||
+				len(row.Requires) != 1 || row.Requires[0].Plugin != tc.want.dependency ||
+				len(row.External) != 1 || row.External[0].Name != tc.want.external ||
+				!slices.ContainsFunc(row.Evidence, func(e management.Evidence) bool {
+					return e.Kind == "declaration" && e.Fingerprint == pin.Fingerprint
+				}) {
+				t.Fatalf("mixed or missing version facts: %+v", row)
+			}
+			doc := detail.DocumentReadPreflight
+			expectedStatus := "exact-version-pinned"
+			if tc.unlocked {
+				expectedStatus = "lock-unknown"
+				if row.LockPinned != nil || doc.LockPinned != nil {
+					t.Fatalf("unlocked row and preflight claim a pin: %+v %+v", row, doc)
+				}
+			} else if row.LockPinned == nil || !*row.LockPinned || doc.LockPinned == nil || !*doc.LockPinned {
+				t.Fatalf("the selected version is not pinned: %+v %+v", row, doc)
+			}
+			if doc.SelectionStatus != expectedStatus || doc.ResolvedVersion != tc.want.version ||
+				len(doc.Upstream) != 1 || doc.Upstream[0].PluginID != tc.want.dependency ||
+				doc.SourceBinding != "unbound" || doc.Disclosure != "not-checked" || doc.ReadEligibility != "not-assessed" {
+				t.Fatalf("preflight = %+v", doc)
+			}
+		})
+	}
+
+	t.Run("incompatible-old-lock", func(t *testing.T) {
+		root := t.TempDir()
+		write(root, []revision{old, major}, 2)
+		ok(root, "validate")
+		path := filepath.Join(root, "lock.json")
+		if err := os.WriteFile(path, oldLock, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		flags := []string{"-environment", "test", "-plugin-lock", path}
+		if raw, err := run(root, append([]string{"plugin-resolve"}, flags...)...); err == nil {
+			t.Fatalf("old major resolved: %s", raw)
+		}
+		var detail pluginInventoryDetail
+		result(ok(root, append([]string{"plugin-inventory", "-plugin", id}, flags...)...), &detail)
+		if detail.Resolver.Resolved || detail.Row.Resolved || detail.Row.LockPinned != nil ||
+			detail.DocumentReadPreflight.SelectionStatus == "exact-version-pinned" {
+			t.Fatalf("incompatible selection claimed a pin: %+v", detail)
+		}
+	})
+
+	t.Run("duplicate-exact-identity", func(t *testing.T) {
+		root := t.TempDir()
+		write(root, []revision{old, old}, 1)
+		if raw, err := run(root, "validate"); err == nil {
+			t.Fatalf("duplicate accepted: %s", raw)
+		}
+		if raw, err := run(root, "plugin-resolve", "-environment", "test"); err == nil {
+			t.Fatalf("duplicate resolved: %s", raw)
+		}
+		if raw, err := run(root, "plugin-inventory", "-environment", "test", "-plugin", id); err == nil {
+			var detail pluginInventoryDetail
+			result(raw, &detail)
+			if detail.Resolver.Resolved || detail.Row.Resolved || detail.Row.Declared || detail.Row.LockPinned != nil {
+				t.Fatalf("duplicate claimed a declaration or selection: %+v", detail)
+			}
+		}
+	})
 }

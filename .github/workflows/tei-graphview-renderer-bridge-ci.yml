@@ -16,6 +16,7 @@ on:
       - 'internal/graphview/**'
       - 'internal/operations/graph_projection.go'
       - 'cmd/tei/**'
+      - 'internal/referenceread/**'
       - 'reference/tei-studio-graph/graph.ts'
       - 'reference/tei-studio-graph/placement-browser.py'
       - 'reference/tei-studio-graph/placement-coordinates.mjs'

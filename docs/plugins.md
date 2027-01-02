@@ -486,7 +486,8 @@ tei plugin-package-sign \
 - **正規形でないバイト列には署名しません**（署名は正確なバイト列に対するものであり、どの検証も通らないパッケージに保証を添えると利用者を誤らせます）。拒否は `INVALID_ARGUMENT` で、検証の拒否コードを名指します
 - **秘密鍵は決して出力されません。** 応答が返すのは公開鍵の**指紋**だけです。`-key` は**ファイルのパス**であり、内容は読み取るだけで、引数やログに残しません
 - **既存の sidecar は置き換えません。** 利用者が既に握っている写しを黙って替えると、その記録が指す中身が変わります（`INPUT_LOAD_FAILED`「refusing to write … (remove it first to replace it)」）
-- `-signed-at`（RFC3339）は任意で、省略時は現在UTCです。**記録であり、検査ではありません**——どの検査でも時刻は比較されません
+- `-package`、`-publisher`、`-key`、`-out`、`-signed-at` はすべて単値です。同値でも二重指定は `INVALID_ARGUMENT` で拒否し、sidecarを作りません
+- `-signed-at`（RFC3339）は任意で、省略時は現在UTCです。明示的な空文字は `INVALID_ARGUMENT` で拒否します。**記録であり、検査ではありません**——どの検査でも時刻は比較されません
 - **鍵の生成と保管はこの入口の仕事ではありません。** 運用で用意した鍵を渡します
 
 **私は main で実測しました**: 署名 → `plugin-package-verify -signature` が `verified` と `publisher` を返し、同じ sidecar に `-trusted-keys`（作者の鍵を台帳に載せたもの）を付けると `keyBinding.status:"bound"` になりました。正規形でないパッケージは `INVALID_ARGUMENT` で sidecar を作らず、長さの違う鍵は「a 32-byte seed or a 64-byte private key is expected」で拒否され、既存の `-out` は `INPUT_LOAD_FAILED` で置き換えませんでした。
@@ -516,6 +517,11 @@ tei plugin-package-adoption -package <パッケージ> -workspace <作業領域>
   -trusted-keys <台帳JSON> -revocations <失効一覧JSON>
 ```
 
+- 公開鍵は16進の大文字小文字が違っても同じ鍵として照合します。失効一覧に32バイトの公開鍵でない項目、または同じ鍵の二重の項目があれば、一覧全体を`INVALID_ARGUMENT`で拒否します。信頼一覧（`-trusted-keys`）と`-trusted-key`も同じ規則で、同じ発行者と鍵を大文字小文字だけ変えて二度書くと拒否します。以前の版で作れた、そのような信頼一覧は作り直してください。
+- 鍵の束縛（`keyBinding`）が`bound`になるのは、署名ファイルの発行者名と鍵の両方が、信頼一覧か`-trusted-key`の同じ項目に一致するときだけです。署名はパッケージのバイトだけを覆うため、別の発行者として信頼した鍵では`unbound`になります。
+- `-signature`・`-trusted-keys`・`-revocations`に空の値を渡すと、または二回渡すと、確認を省いたり片方を捨てたりせずに`INVALID_ARGUMENT`で拒否します（繰り返せるのは`-trusted-key`だけです）。
+- 信頼一覧・失効一覧を作る2命令（`plugin-trust-directory`・`plugin-revocation-list`）も、`-from`の二回指定と空指定を拒否します。新しく作るときは`-from`を省きます。
+- 発行者名が空の項目は、署名ファイルの発行者名が空でも`bound`になりません。
 - 失効鍵の署名はverification内で`SIGNATURE_KEY_REVOKED`・`status:"refused"`として観測されます。adoptionは別のselection/dependency/grant条件を報告し、trust evidenceを許可に昇格させません。
 - 信頼の証拠は共有Lockに載りません。信頼材料は呼び手の供給であり共有解決pinの代替ではありません。
 

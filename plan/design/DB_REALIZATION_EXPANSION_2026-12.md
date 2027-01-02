@@ -250,7 +250,7 @@ Contractが変わったとき、realizationが**古い契約に対して書か�
 - `internal/driver/queryruntime/callable/executor.go`（callable realizationの選択・検証・写像・実行境界）
 - `internal/driver/queryruntime/postgres/callable.go`（PostgreSQL database functionのcall-text runner。procedureは明示拒否）
 - `internal/driver/contract_query_sql_result.go`（native SQLとcallableで共有するraw result→Semantic row写像）
-- `internal/syntax/contract_query_executor_binding.go`（Bindingの`form`宣言）・`internal/realization/contract_query_binding.go`（`EffectiveForm`）・`cmd/tei/cli_contract_query_executor_composition.go`（formからのexecutor組成）
+- `internal/syntax/contract_query_executor_binding.go`（Bindingの`form`宣言）・`internal/realization/contract_query_binding.go`（`EffectiveForm`）・`internal/referenceread/executor.go`（formからのexecutor組成）
 - `cmd/tei/cli_db_call.go`（`tei db-call` の直接入口。read-only transaction・環境変数DSN・JSON入力）
 - `cmd/tei/cli_db_call_inputs.go`（宣言型に従うCLI入力の変換。未対応std型は拒否、custom型は推測しない）
 - `cmd/tei/cli_db_measure.go`（`tei db-measure` の測定producer。Expected照合・formごとの測定レコード）

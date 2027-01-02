@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -168,6 +169,7 @@ func TestDesignTestCountMatchesTheTestFiles(t *testing.T) {
 	if len(entries) == 0 {
 		t.Fatalf("the tests section names no test file with a count")
 	}
+	seenPaths := make(map[string]string, len(entries))
 	var total int
 	for _, match := range entries {
 		name := match[1]
@@ -175,17 +177,26 @@ func TestDesignTestCountMatchesTheTestFiles(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: declared count %q is not a number", name, match[2])
 		}
-		base := name
-		if slash := strings.LastIndexAny(base, "/\\"); slash >= 0 {
-			base = base[slash+1:]
+		// An explicitly named repository path must be resolved as written, not
+		// collapsed to a basename that could select an unrelated local test.
+		path := name
+		if strings.ContainsAny(name, "/\\") {
+			path = filepath.Join("..", "..", filepath.FromSlash(name))
+		} else if _, err := os.Stat(path); err != nil {
+			path = "cli_" + name
 		}
-		path := base
 		if _, err := os.Stat(path); err != nil {
-			path = "cli_" + base
-			if _, err := os.Stat(path); err != nil {
-				t.Fatalf("the section names %q, which is not a test file next to this test", name)
-			}
+			t.Fatalf("the section names %q, which is not a test file at the declared path", name)
 		}
+		// Count each resolved test file once, including the legacy basename alias.
+		resolved, err := filepath.Abs(path)
+		if err != nil {
+			t.Fatalf("resolve %s: %v", name, err)
+		}
+		if previous, exists := seenPaths[resolved]; exists {
+			t.Fatalf("the section names the same test file twice: %q and %q", previous, name)
+		}
+		seenPaths[resolved] = name
 		actual := countTestFunctions(t, path)
 		if actual != declared {
 			t.Errorf("%s: the doc says %d tests; the file has %d", name, declared, actual)

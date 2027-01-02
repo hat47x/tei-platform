@@ -254,6 +254,7 @@ func Derive(in Input) (Report, error) {
 
 	// One resolution, through the existing resolver.
 	var resolved plugin.ResolvedSet
+	var lockedDefinitions []plugin.Definition
 	var resolveErr error
 	var plan runtime.EnvironmentPlan
 	var planErr error
@@ -263,7 +264,7 @@ func Derive(in Input) (Report, error) {
 		if fp, err := plugin.EnvironmentLockFingerprint(*in.Lock, env.ID); err == nil {
 			report.Resolver.LockFingerprint = fp
 		}
-		resolved, resolveErr = catalog.ResolveEnvironmentWithLock(env, *in.Lock)
+		resolved, lockedDefinitions, resolveErr = plugin.ResolveEnvironmentWithLockedDefinitions(catalog, env, *in.Lock)
 		if resolveErr == nil {
 			if p, err := runtime.BuildPlan(catalog, env, *in.Lock); err == nil {
 				plan = p
@@ -343,7 +344,14 @@ func Derive(in Input) (Report, error) {
 	}
 	for id := range rowIDs {
 		row := Row{PluginID: id}
-		definition, declared := exactDefinition(in.World.Plugins, id)
+		definitions := in.World.Plugins
+		version := resolvedIDs[id].Version
+		if version != "" && in.Lock != nil {
+			// The resolver already checked the pinned declaration. Do not
+			// select it again from the original catalog.
+			definitions = lockedDefinitions
+		}
+		definition, declared := exactDefinition(definitions, id, version)
 		if declared {
 			row.Declared = true
 			row.Version = definition.Version
@@ -416,14 +424,13 @@ func findEnvironment(envs []environment.Environment, id core.CanonicalID) (envir
 	return environment.Environment{}, false
 }
 
-// exactDefinition returns the single definition of id. A repeated id is not
-// chosen: the resolver reports it as a duplicate, and the inventory must not
-// pick one of them.
-func exactDefinition(defs []plugin.Definition, id string) (plugin.Definition, bool) {
+// exactDefinition returns the unique declaration for the resolved identity, or
+// the unique declaration of an id when no version was resolved.
+func exactDefinition(defs []plugin.Definition, id, version string) (plugin.Definition, bool) {
 	var found plugin.Definition
 	count := 0
 	for _, d := range defs {
-		if string(d.ID) == id {
+		if string(d.ID) == id && (version == "" || d.Version == version) {
 			found = d
 			count++
 		}

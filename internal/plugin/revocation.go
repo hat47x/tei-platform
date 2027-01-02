@@ -2,8 +2,11 @@ package plugin
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // Publisher key revocation list.
@@ -172,9 +175,19 @@ func ReadPluginRevocationList(listBytes []byte) (RevocationListEvidence, []Revoc
 	}
 	seen := map[string]bool{}
 	withdrawn := make([]RevocationEntry, 0, len(list.Entries))
-	duplicated := false
+	duplicated, badKey := false, false
 	for _, entry := range list.Entries {
-		if seen[entry.PublicKey] {
+		if raw, hexErr := hex.DecodeString(entry.PublicKey); hexErr != nil || len(raw) != ed25519.PublicKeySize {
+			badKey = true
+			out.Findings = append(out.Findings, RevocationListFinding{
+				Code:    RevocationListCodeBadKey,
+				Subject: entry.PublicKey,
+				Message: fmt.Sprintf("revocation list key %q is not a 32-byte hex encoded ed25519 public key", entry.PublicKey),
+			})
+			continue
+		}
+		key := strings.ToLower(entry.PublicKey)
+		if seen[key] {
 			duplicated = true
 			out.Findings = append(out.Findings, RevocationListFinding{
 				Code:    RevocationListCodeDuplicateEntry,
@@ -183,10 +196,10 @@ func ReadPluginRevocationList(listBytes []byte) (RevocationListEvidence, []Revoc
 			})
 			continue
 		}
-		seen[entry.PublicKey] = true
+		seen[key] = true
 		withdrawn = append(withdrawn, entry)
 	}
-	if duplicated {
+	if duplicated || badKey {
 		return out, nil
 	}
 	out.Accepted = true
@@ -209,7 +222,7 @@ func ApplyRevocation(evidence *SignatureEvidence, withdrawn []RevocationEntry) b
 		return false
 	}
 	for _, entry := range withdrawn {
-		if entry.PublicKey == evidence.PublicKey {
+		if samePublicKey(entry.PublicKey, evidence.PublicKey) {
 			evidence.Status = SignatureRefused
 			evidence.Findings = append(evidence.Findings, SignatureFinding{
 				Code:    signatureRevokedCode,
