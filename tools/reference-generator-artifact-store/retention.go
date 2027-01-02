@@ -246,6 +246,7 @@ func Prune(opts PruneOptions) (PruneReceipt, error) {
 		previousDigest = records[len(records)-1].RecordDigest
 	}
 	found := map[string]bool{}
+	remove := []StoredObject{}
 	for _, object := range list.Objects {
 		if keep[object.SourceDigest] {
 			found[object.SourceDigest] = true
@@ -256,11 +257,7 @@ func Prune(opts PruneOptions) (PruneReceipt, error) {
 			receipt.WouldDelete = append(receipt.WouldDelete, object.SourceDigest)
 			continue
 		}
-		if err := os.RemoveAll(object.Path); err != nil {
-			receipt.Reason = "deleting " + object.SourceDigest + ": " + err.Error()
-			return receipt, nil
-		}
-		receipt.Deleted = append(receipt.Deleted, object.SourceDigest)
+		remove = append(remove, object)
 	}
 	for _, sourceDigest := range receipt.Keep {
 		if !found[sourceDigest] {
@@ -270,6 +267,15 @@ func Prune(opts PruneOptions) (PruneReceipt, error) {
 	if len(receipt.MissingKeep) > 0 {
 		receipt.Reason = "keep set contains a digest that is not in the store"
 		return receipt, nil
+	}
+	// Delete only after the whole keep set is known to be in the store: a
+	// mistyped digest must not cost the object it was meant to keep.
+	for _, object := range remove {
+		if err := os.RemoveAll(object.Path); err != nil {
+			receipt.Reason = "deleting " + object.SourceDigest + ": " + err.Error()
+			return receipt, nil
+		}
+		receipt.Deleted = append(receipt.Deleted, object.SourceDigest)
 	}
 	sort.Strings(receipt.Kept)
 	sort.Strings(receipt.Deleted)

@@ -1,4 +1,4 @@
-package main
+package referenceread
 
 import (
 	"fmt"
@@ -9,10 +9,10 @@ import (
 	"tei/internal/ir"
 )
 
-// declaredEnvironmentIDs returns the Environment IDs the Workspace declares,
+// DeclaredEnvironmentIDs returns the Environment IDs the Workspace declares,
 // sorted. Everything that refuses an Environment names the alternatives with
 // this list, so two commands cannot disagree about what is declared.
-func declaredEnvironmentIDs(world ir.World) []string {
+func DeclaredEnvironmentIDs(world ir.World) []string {
 	declared := make([]string, 0, len(world.Environments))
 	seen := map[string]bool{}
 	for i := range world.Environments {
@@ -27,26 +27,26 @@ func declaredEnvironmentIDs(world ir.World) []string {
 	return declared
 }
 
-// environmentNotDeclared refuses an Environment the Workspace does not declare
+// EnvironmentNotDeclared refuses an Environment the Workspace does not declare
 // and names the ones it does.
 //
 // The guide passes `-environment development`; a caller that mistypes it has no
 // way to recover from "not declared" alone, because the ID is not derivable from
 // what it typed. The alternatives are exactly the Workspace's Environments.
-func environmentNotDeclared(world ir.World, environmentID core.CanonicalID) error {
-	declared := declaredEnvironmentIDs(world)
+func EnvironmentNotDeclared(world ir.World, environmentID core.CanonicalID) error {
+	declared := DeclaredEnvironmentIDs(world)
 	if len(declared) == 0 {
 		return fmt.Errorf("environment %s is not declared; the workspace declares no environment", environmentID)
 	}
 	return fmt.Errorf("environment %s is not declared; declared environments: %s", environmentID, strings.Join(declared, ", "))
 }
 
-// noEnvironmentMessage names the Environments for the lifecycle and deployment
+// NoEnvironmentMessage names the Environments for the lifecycle and deployment
 // commands, which phrase the same refusal as "workspace declares no environment".
 // The leading phrase is kept because callers and tests key on it.
-func noEnvironmentMessage(world ir.World, environmentID core.CanonicalID) string {
+func NoEnvironmentMessage(world ir.World, environmentID core.CanonicalID) string {
 	base := fmt.Sprintf("workspace declares no environment %s", environmentID)
-	declared := declaredEnvironmentIDs(world)
+	declared := DeclaredEnvironmentIDs(world)
 	if len(declared) == 0 {
 		return base
 	}

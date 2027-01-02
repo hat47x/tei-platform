@@ -161,3 +161,29 @@ func TestKeyBindingSchemaIdentifierIsNamed(t *testing.T) {
 		t.Fatalf("the key binding schema identifier changed: %q", plugin.KeyBindingSchemaVersion)
 	}
 }
+
+// The signature does not cover the publisher name, so a key the caller trusts
+// for one publisher does not bind a sidecar that names another (#7155).
+func TestKeyBindingRequiresThePublisherTheKeyIsTrustedFor(t *testing.T) {
+	evidence, pub := bindingFixture(t)
+	other := []plugin.TrustedPublisherKey{{Publisher: "publisher.other", PublicKey: hexKey(t, pub)}}
+	report := plugin.ProjectPublisherKeyBinding(evidence, other)
+	if report.Status != plugin.KeyBindingUnbound || report.BoundTo != nil {
+		t.Fatalf("a key trusted for another publisher must not bind: %+v", report)
+	}
+	both := append(other, plugin.TrustedPublisherKey{Publisher: "publisher.example", PublicKey: hexKey(t, pub)})
+	report = plugin.ProjectPublisherKeyBinding(evidence, both)
+	if report.Status != plugin.KeyBindingBound || report.BoundTo.Publisher != "publisher.example" {
+		t.Fatalf("the entry for the sidecar's own publisher must bind: %+v", report)
+	}
+}
+
+// An unnamed publisher is not a publisher: two empty names do not bind (#7155).
+func TestKeyBindingDoesNotBindAnUnnamedPublisher(t *testing.T) {
+	evidence, pub := bindingFixture(t)
+	evidence.Publisher = ""
+	report := plugin.ProjectPublisherKeyBinding(evidence, []plugin.TrustedPublisherKey{{PublicKey: hexKey(t, pub)}})
+	if report.Status != plugin.KeyBindingUnbound || report.BoundTo != nil {
+		t.Fatalf("an unnamed publisher must not bind: %+v", report)
+	}
+}

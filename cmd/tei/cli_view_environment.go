@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"tei/internal/core"
-	"tei/internal/database/persistence"
 	"tei/internal/decisiontable"
 	"tei/internal/driver"
 	"tei/internal/driver/queryresult"
@@ -1115,10 +1113,6 @@ func viewDecisionItem(world ir.World, detail *validationread.Detail, name string
 	return "", false
 }
 
-// errViewEnvironmentInput marks an -input the Contract Query cannot take. It
-// is an argument error of the caller, not a failure of the read.
-var errViewEnvironmentInput = errors.New("invalid -input")
-
 // environmentHeaderSource uses the Contract Query input bindings and the
 // selected source Data's storage declarations. Numeric-looking text is never
 // converted to an integer unless its column explicitly declares int64.
@@ -1153,68 +1147,6 @@ func environmentHeaderSource(world ir.World, resolved driver.ResolvedHeaderDetai
 		}
 	}
 	return source, nil
-}
-
-// environmentHeaderInputValue does not use the appearance of a literal to
-// select its Go type. A physical int64 column gives an explicit conversion
-// rule; text-like and unknown storage retain the original string. Conversion
-// failure is reported rather than silently changing or truncating the input.
-func environmentHeaderInputValue(world ir.World, databaseID, dataID, attributeID core.CanonicalID, raw string) (any, error) {
-	found := false
-	var storage persistence.StorageType
-	for _, mapping := range world.Persistence {
-		if mapping.Database != databaseID || mapping.SemanticData != dataID {
-			continue
-		}
-		for _, column := range mapping.Columns {
-			if column.Attribute != attributeID {
-				continue
-			}
-			if found {
-				return nil, fmt.Errorf("source attribute %s has multiple persistence column mappings", attributeID)
-			}
-			found = true
-			storage = column.Storage
-		}
-	}
-	if !found {
-		// An external source need not declare physical storage. Keep the
-		// input as written; a SQL/provider boundary may reject its type.
-		return raw, nil
-	}
-	switch storage {
-	case persistence.StorageInt64:
-		number, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("source attribute %s needs an int64 value", attributeID)
-		}
-		return number, nil
-	case persistence.StorageDate:
-		// A date input is a calendar day, not an arbitrary string. Section 7
-		// fixes its spelling as YYYY-MM-DD; the provider binds the written text
-		// to the date column, so validation belongs here rather than in a
-		// provider-specific error after the command has started.
-		if _, err := semantic.ParseCalendarDate(raw); err != nil {
-			return nil, fmt.Errorf("source attribute %s needs a calendar date: %w", attributeID, err)
-		}
-		return raw, nil
-	case persistence.StorageBoolean:
-		// A truth input is written the way the reader accepts it: the text
-		// `true` or `false`. Refusing anything else here keeps the provider
-		// from receiving a value the rule could not decide (section 8.4).
-		switch raw {
-		case "true":
-			return true, nil
-		case "false":
-			return false, nil
-		}
-		return nil, fmt.Errorf("source attribute %s needs the truth true or false, not %q", attributeID, raw)
-	case persistence.StorageVarchar, persistence.StorageText, persistence.StorageDateTimeTZ,
-		persistence.StorageDecimal, persistence.StorageJSON:
-		return raw, nil
-	default:
-		return nil, fmt.Errorf("source attribute %s has unsupported storage type %s", attributeID, storage)
-	}
 }
 
 // environmentRowKey returns the primary key the persistence mapping of data
