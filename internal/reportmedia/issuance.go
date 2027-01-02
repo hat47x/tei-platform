@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 // The issuance contract answers a question the document itself cannot: was this
@@ -198,18 +199,31 @@ func (c *IssuanceChain) Append(issuance Issuance) error {
 }
 
 // Latest returns the issuance that is currently in force for a medium, and
-// whether one exists. A report issued as XLSX and as PDF has one in force for
-// each; the chain does not answer for the other.
+// whether one can be told. A report issued as XLSX and as PDF has one in force
+// for each; the chain does not answer for the other. Only an initial issue and
+// a revision can be in force: a redelivery hands an issue over again, and an
+// unknown kind is not an issuance this contract builds.
+//
+// Moments are compared as instants, so an offset does not reorder them, and the
+// later record wins at one instant. Records that are all in another form keep
+// being compared as text. A mix of the two has no order that holds across the
+// chain, so it is not answered.
 func (c IssuanceChain) Latest(media string) (Issuance, bool) {
 	var latest Issuance
-	found := false
+	var latestAt time.Time
+	found, instants := false, false
 	for _, issuance := range c.Issues {
-		if issuance.Media != media {
+		if issuance.Media != media || (issuance.Kind != IssuanceInitial && issuance.Kind != IssuanceRevision) {
 			continue
 		}
-		if !found || issuance.IssuedAt >= latest.IssuedAt {
-			latest = issuance
-			found = true
+		at, err := time.Parse(time.RFC3339, issuance.IssuedAt)
+		isInstant := err == nil
+		if found && isInstant != instants {
+			return Issuance{}, false
+		}
+		older := isInstant && at.Before(latestAt) || !isInstant && issuance.IssuedAt < latest.IssuedAt
+		if !found || !older {
+			latest, latestAt, found, instants = issuance, at, true, isInstant
 		}
 	}
 	return latest, found
