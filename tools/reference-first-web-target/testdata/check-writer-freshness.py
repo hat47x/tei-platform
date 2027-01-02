@@ -187,8 +187,10 @@ def verify(log):
         want["Sequence"] = [4, True]
         line, = [r for r in want["Lines"] if r["item_code"] == "C-300"]
         line.update(unit_price=45, row_version=4)
-        new_id, = set(positive["Receipts"]) - {attempt}
-        assert re.fullmatch("[0-9a-f]{32}", new_id)
+        # The ID the browser sent, not whichever receipt happens to be new.
+        new_id = control["attempt"]
+        assert re.fullmatch("[0-9a-f]{32}", new_id) and new_id != attempt
+        assert new_id in positive["Receipts"]
         digest, owner = positive["Receipts"][new_id]
         assert re.fullmatch("[0-9a-f]{64}", digest) and owner is None
         want["Receipts"][new_id] = [digest, owner]
@@ -231,6 +233,8 @@ def negative_controls(log):
     change("writer-observation", ["status", 3], 200)
     change("interrupted-ack", ["http", 1], 200)
     change("current-save", ["posts"], 0)
+    saved = records(log, "current-save")[0]["attempt"]
+    bad.append(log.replace(f'"{saved}":', '"' + "d" * 32 + '":'))
     bad.append(log.replace('"Receipts":{}', '"Receipts":{"unrelated":["x",null]}'))
     bad.append(re.sub(r"^ok\s+tei/tools/.*$", "", log, count=1, flags=re.M))
     run = next(x for x in log.splitlines() if x.startswith("=== RUN   TestRevocationLiveness/S0"))
@@ -247,4 +251,4 @@ if __name__ == "__main__":
     log = Path(sys.argv[1]).read_text(encoding="utf-8")
     verify(log)
     negative_controls(log)
-    print("verified ordered delivery, parallel ACK, 42 denied quartets, 6 interrupted acknowledgements, 3 confirmations, 3 saves and 18 negative controls")
+    print("verified ordered delivery, parallel ACK, 42 denied quartets, 6 interrupted acknowledgements, 3 confirmations, 3 saves and 19 negative controls")

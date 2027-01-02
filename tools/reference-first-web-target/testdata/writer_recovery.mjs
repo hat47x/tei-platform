@@ -38,7 +38,11 @@ const navigate = async (page, destination, user) => {
   await form.locator("#username").fill(user);
   await form.locator("#password").fill(input.oidc[user]);
   await form.locator("#kc-login").click();
-  await page.waitForURL(destination.href);
+  await page.waitForURL(destination.href).catch(error => {
+    // The path tells a provider that did not answer from an entry that refused. Never print the query.
+    console.error("login stopped at " + new URL(page.url()).pathname);
+    throw error;
+  });
   const session = (await page.context().cookies(destination.origin)).find(c => c.name === "tei_session");
   assert.ok(session?.httpOnly && session.sameSite === "Lax" && /^[A-Za-z0-9_-]{43}$/.test(session.value));
   assert.ok(!sessions.has(session.value));
@@ -112,9 +116,9 @@ try {
   assert.equal(lost.status(), 502);
   assert.equal((await lost.json()).code, "HOST_OUTCOME_UNKNOWN");
   await unknown.waitFor();
-  const checkpoint = (phase, replies) => {
+  const checkpoint = (phase, replies, saved) => {
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ phase, attempt, replies }));
+    console.log(JSON.stringify({ phase, attempt, replies, saved }));
   };
   await page.reload();
   await unknown.waitFor();
@@ -436,14 +440,22 @@ try {
     await page.goto(url.href);
     const active = page.locator("form.operation");
     await active.locator('input[name="unit_price"]').fill("45");
-    const saved = await click(active.locator('button[type="submit"]'),input.route);
+    const [ack, saved] = await Promise.all([
+      page.waitForResponse(r => r.url() === url.origin + endpoint && r.request().postDataJSON()?.acknowledge === true),
+      click(active.locator('button[type="submit"]'),input.route),
+    ]);
     assert.deepEqual(saved.request().postDataJSON(),nextSave);
-    assert.notEqual(saved.request().headers()["x-tei-attempt"],attempt);
+    const savedAttempt = saved.request().headers()["x-tei-attempt"];
+    assert.match(savedAttempt, /^[0-9a-f]{32}$/);
+    assert.notEqual(savedAttempt,attempt);
+    assertRequest(ack, {acknowledge:true},savedAttempt);
+    assert.equal(ack.status(),200);
+    assert.equal(ack.headers()["x-tei-attempt"],savedAttempt);
     assert.equal(saved.status(),200);
     assert.equal((await saved.json()).status,"applied");
     await active.locator('.operation-answer[data-category="confirmed"][data-acknowledged="true"]').waitFor();
     assert.deepEqual(posts.slice(negativeCount+6+ackPosts),[input.route,endpoint]);
-    checkpoint("current-save",[saved.status()]);
+    checkpoint("current-save",[saved.status()],savedAttempt);
   }
 } catch (error) {
   // Playwright diagnostics can contain authorization URLs and form values.

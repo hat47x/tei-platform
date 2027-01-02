@@ -2710,18 +2710,18 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	}
 	send(initial)
 	events := json.NewDecoder(output)
-	var attempt string
+	var attempt, saved string
 	var replies []int
 	read := func(phase string) {
 		t.Helper()
 		var event struct {
-			Phase, Attempt string
-			Replies        []int
+			Phase, Attempt, Saved string
+			Replies               []int
 		}
 		if err := events.Decode(&event); err != nil || event.Phase != phase {
 			t.Fatalf("browser at %q, want %q: %v", event.Phase, phase, err)
 		}
-		replies = event.Replies
+		replies, saved = event.Replies, event.Saved
 		if attempt == "" {
 			attempt = event.Attempt
 		}
@@ -3185,10 +3185,14 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		checkHost("current-save", "200 acknowledged")
 		finalCount++
 		after := p.observePair(t, attempt)
+		receipt, recorded := after[0].Receipts[saved]
+		if saved == attempt || !recorded || receipt[1] != nil {
+			t.Fatal("the browser's new save has no acknowledged receipt of its own")
+		}
 		if !reflect.DeepEqual(prior[1], after[1]) || len(after[0].Receipts) != 2 || !reflect.DeepEqual(prior[0].Receipts[attempt], after[0].Receipts[attempt]) {
 			t.Fatal("positive control changed original proof or other DB")
 		}
-		data, _ := json.Marshal(map[string]any{"before": prior, "after": after, "posts": p.attempts.Load() - before - 1, "status": replies})
+		data, _ := json.Marshal(map[string]any{"before": prior, "after": after, "posts": p.attempts.Load() - before - 1, "status": replies, "attempt": saved})
 		t.Logf("current-save %s", data)
 	}
 	_ = input.Close()
@@ -3198,7 +3202,7 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	if p.attempts.Load() != finalCount || len(p.lookupResults) != 0 {
 		t.Fatal("extra save or lookup")
 	}
-	t.Log("browser: only authorized lookup on original target confirmed the saved operation; reopening order 1001 showed 35 without a pending lookup")
+	t.Log("browser: only authorized lookup on original target confirmed the saved operation; reopening order 1001 before any new save showed 35 without a pending lookup")
 }
 
 // startOIDC pins the public signing key selected by run-oidc-writer.sh
