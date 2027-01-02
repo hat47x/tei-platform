@@ -126,6 +126,7 @@ function showSaveStatus(text: string, state: string) {
   delete status.dataset.savedSourceFingerprint;
   delete status.dataset.savedSnapshotFingerprint;
   delete status.dataset.decisionRecord;
+  delete status.dataset.resultBasis;
 }
 async function reviewRequired() {
   const serial = ++reviewSerial;
@@ -185,6 +186,7 @@ function showAccepted(result: RequiredCellAcceptance, reviewed?: RequiredCellCha
   status.dataset.savedSourceFingerprint = saved.sourceFingerprint;
   status.dataset.savedSnapshotFingerprint = saved.snapshotFingerprint;
   status.dataset.decisionRecord = result.decisionRecord ?? "";
+  status.dataset.resultBasis = reviewed ? "candidate-lookup" : "accept-response";
 }
 // The saved World changed; every projection of the old one is stale. Another
 // Workspace chosen meanwhile is left as it is.
