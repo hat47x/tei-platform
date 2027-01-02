@@ -1815,7 +1815,7 @@ jobs:
           receipts() {
             local kind="$1" found wanted
             shift
-            found="$( (grep -aF -- "$kind" "$log" || true) | sed "s/^.*${kind}/${kind}/" | sed 's/[[:space:]]*$//' | LC_ALL=C sort)"
+            found="$( (grep -aF -- "$kind" "$log" || true) | sed -E 's/^[[:space:]]+[A-Za-z0-9_]+_test\.go:[0-9]+: //; t; s/^/not a test log line: /' | sed 's/[[:space:]]*$//' | LC_ALL=C sort)"
             wanted="$(printf '%s\n' "$@" | LC_ALL=C sort)"
             test "$found" = "$wanted" || {
               printf 'receipts for "%s" differ.\nexpected:\n%s\nfound:\n%s\n' "$kind" "$wanted" "$found" >&2
