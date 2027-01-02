@@ -1525,7 +1525,7 @@ type writerProbe struct {
 	selectedDB, otherDB                                                 *sql.DB
 	target                                                              atomic.Value
 	drop                                                                atomic.Bool
-	dropped, attempts                                                   atomic.Int64
+	dropped, attempts, resultRequests                                   atomic.Int64
 	relogin                                                             func() http.Header
 	headers, peerHeaders                                                http.Header
 	lookupResults                                                       chan string
@@ -1549,6 +1549,7 @@ func TestGeneratedWriterPair(t *testing.T) {
 		binary := filepath.Join(t.TempDir(), "binary")
 		cmd := exec.Command("go", "build", "-o", binary, pkg)
 		cmd.Dir = repo
+		cmd.Env = writerChildEnv()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("build %s: %v\n%s", pkg, err, out)
 		}
@@ -1886,7 +1887,7 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount
 			"-serve-read-from-db",
 			"-declared-update-config", configPath,
 		)
-		host.Env = append(os.Environ(), "TEI_WEB_READ_PG_DSN="+dsn)
+		host.Env = append(writerChildEnv(), "TEI_WEB_READ_PG_DSN="+dsn)
 		var hostStderr bytes.Buffer
 		host.Stderr = &hostStderr
 		if err := host.Start(); err != nil {
@@ -1934,6 +1935,9 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount
 	p.target.Store(p.otherHost)
 	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		save := r.URL.Path == p.route
+		if r.URL.Path == p.route+"/result" {
+			p.resultRequests.Add(1)
+		}
 		if save {
 			p.attempts.Add(1)
 		} else if r.URL.Path != p.route+"/result" {
@@ -2030,11 +2034,13 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount
 	generate := func(root string) []byte {
 		t.Helper()
 		dest := filepath.Join(t.TempDir(), "app")
-		out, err := exec.Command(cli, "target",
+		gen := exec.Command(cli, "target",
 			"-workspace", root, "-out", dest, "-module", "example.com/normal-command-proof",
 			"-reader", reader,
 			"-operation", normalStartOperationID, "-writer", selectedWriter, "-build", "-no-checkout",
-		).CombinedOutput()
+		)
+		gen.Env = writerChildEnv()
+		out, err := gen.CombinedOutput()
 		if err != nil {
 			t.Fatalf("normal tei target -operation: %v\n%s", err, out)
 		}
@@ -2069,7 +2075,7 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount
 			t.Fatal(err)
 		}
 		app := exec.Command(appBinary, "-serve")
-		app.Env = append(os.Environ(),
+		app.Env = append(writerChildEnv(),
 			"TEI_TARGET_ADDR="+behind,
 			"TEI_TARGET_PG_DSN=dbname="+selectedName,
 			"TEI_TARGET_HOST_URL=http://"+address,
@@ -2668,7 +2674,8 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 			t.Fatal(err)
 		}
 	}
-	initial := map[string]any{"url": p.appURL, "route": p.route, "rebound": p.reboundHost != ""}
+	freshness := p.oidc != nil && os.Getenv("TEI_REVOCATION_ORIGIN") != ""
+	initial := map[string]any{"url": p.appURL, "route": p.route, "rebound": p.reboundHost != "", "freshness": freshness}
 	if p.oidc != nil {
 		initial["oidc"], initial["initial"], initial["peer"] = p.oidc, "editor", "viewer"
 	} else {
@@ -2677,12 +2684,17 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	send(initial)
 	events := json.NewDecoder(output)
 	var attempt string
+	var replies []int
 	read := func(phase string) {
 		t.Helper()
-		var event struct{ Phase, Attempt string }
+		var event struct {
+			Phase, Attempt string
+			Replies        []int
+		}
 		if err := events.Decode(&event); err != nil || event.Phase != phase {
 			t.Fatalf("browser at %q, want %q: %v", event.Phase, phase, err)
 		}
+		replies = event.Replies
 		if attempt == "" {
 			attempt = event.Attempt
 		}
@@ -2997,6 +3009,11 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		p.target.Store(p.selectedHost)
 		rejectSessions := func(phase string) {
 			t.Helper()
+			var prior []writerObservation
+			start, posts := p.resultRequests.Load(), p.attempts.Load()
+			if freshness {
+				prior = p.observePair(t, attempt)
+			}
 			send(phase)
 			read(phase)
 			if len(p.lookupResults) != 0 {
@@ -3004,7 +3021,25 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 			}
 			expect(p.selectedDB, true)
 			expect(p.otherDB, false)
-			t.Logf("Keycloak %s: pending, resume and acknowledge each returned 401; no Host lookup, both DBs unchanged", phase)
+			status := 401
+			if strings.Contains(phase, "-") {
+				status = 503
+			}
+			if !reflect.DeepEqual(replies, []int{status, status, status}) || p.resultRequests.Load() != start || p.attempts.Load() != posts {
+				t.Fatalf("unexpected %s delivery", phase)
+			}
+			if freshness {
+				after := p.observePair(t, attempt)
+				if !reflect.DeepEqual(prior, after) {
+					t.Fatal("business rows changed during refusal")
+				}
+				b, e := json.Marshal(map[string]any{"phase": phase, "before": prior, "after": after, "status": replies, "lookup": p.resultRequests.Load() - start, "save": p.attempts.Load() - posts, "attempt": attempt})
+				if e != nil {
+					t.Fatal(e)
+				}
+				t.Logf("writer-observation %s", b)
+			}
+			t.Logf("Keycloak %s: pending, resume and acknowledge each returned %d; no Host lookup, both DBs unchanged", phase, status)
 		}
 		for _, action := range []string{"logout", "disable", "enable"} {
 			if action != "enable" {
@@ -3025,7 +3060,11 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 				expect(p.otherDB, false)
 				t.Logf("Keycloak %s: %d independent owner sessions listed the same attempt", phase, count)
 			}
-			p.changeAccount(t, action)
+			if freshness && action != "enable" {
+				freshAccountChange(t, p, action, rejectSessions)
+			} else {
+				p.changeAccount(t, action)
+			}
 			rejectSessions(action)
 		}
 		rejectSessions("dormant")
@@ -3047,6 +3086,11 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	p.target.Store(p.deniedHost)
 	lookup("revoked-after-list", "403", true, false)
 	p.target.Store(p.selectedHost)
+	var original []writerObservation
+	results := p.resultRequests.Load()
+	if freshness {
+		original = p.observePair(t, attempt)
+	}
 	send("original")
 	read("original")
 	checkHost("original", "200 LOOKUP_CONFIRMED")
@@ -3054,6 +3098,19 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 	expectedReceipt = acknowledged
 	expect(p.selectedDB, true)
 	expect(p.otherDB, false)
+	if freshness {
+		current := p.observePair(t, attempt)
+		observed := p.resultRequests.Load() - results
+		if !original[0].Pending || !original[0].Receipt || original[1].Receipt || observed != 2 {
+			t.Fatal("wrong receipt or request count")
+		}
+		data, _ := json.Marshal(map[string]any{"attempt": attempt, "before": original, "after": current, "lookup": observed, "posts": p.attempts.Load() - before, "lost": p.dropped.Load()})
+		original[0].Pending = false
+		if !reflect.DeepEqual(original, current) {
+			t.Fatal("unexpected change at confirmation")
+		}
+		t.Logf("writer-confirmation %s", data)
+	}
 	t.Log("browser: fresh login confirmed the original attempt, automatic acknowledgement changed pending_owner to NULL only")
 	lookup("empty", "200 pending", true, false)
 	_ = input.Close()

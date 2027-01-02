@@ -1,0 +1,447 @@
+//go:build !tei_order_only && !tei_repair_only
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Port of the ten cases from 6f982b7672 (review fixture, #9415).
+// #9669 uses direct read and delivery connections and a transactional number.
+// Only run on the disposable, marked server in run-oidc-writer.sh --freshness.
+type revocationWorld struct {
+	t             *testing.T
+	admin, prefix string
+	source        revocationSource
+}
+
+func (w *revocationWorld) dsn(db string) string {
+	u, err := url.Parse(w.admin)
+	if err != nil {
+		w.t.Fatal("invalid TEI_REVOCATION_DSN")
+	}
+	if db != "" {
+		u.Path = "/" + w.prefix + db
+	}
+	return u.String()
+}
+
+func (w *revocationWorld) try(db, sql string) (string, error) {
+	conn, err := pgx.Connect(w.t.Context(), w.dsn(db))
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close(context.Background())
+	results, err := conn.PgConn().Exec(w.t.Context(), sql).ReadAll()
+	if err != nil {
+		return "", err
+	}
+	if n := len(results); n > 0 && len(results[n-1].Rows) > 0 {
+		return string(results[n-1].Rows[0][0]), nil
+	}
+	return "", nil
+}
+
+// must is for steps whose failure means a broken fixture, not a finding.
+func (w *revocationWorld) must(db, sql string) string {
+	w.t.Helper()
+	got, err := w.try(db, sql)
+	if err != nil {
+		w.t.Fatalf("fixture %s: %v", db, err)
+	}
+	return got
+}
+
+const fixtureOrigin = "00000000-1111-4444-8000-000000000001"
+
+func newRevocationWorld(t *testing.T) *revocationWorld {
+	dsn := os.Getenv("TEI_REVOCATION_DSN")
+	if dsn == "" {
+		t.Skip("requires disposable PostgreSQL")
+	}
+	marker := os.Getenv("TEI_REVOCATION_MARKER")
+	w := &revocationWorld{t: t, admin: dsn, prefix: fmt.Sprintf("tei_rev_%x_", rand.Uint64())}
+	if marker == "" || w.must("", "select marker from public.revocation_fixture") != marker {
+		t.Fatal("missing disposable marker")
+	}
+	for _, db := range []string{"identity", "outside"} {
+		name := w.prefix + db
+		w.must("", "create database "+name)
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			c, e := pgx.Connect(ctx, dsn)
+			if e != nil {
+				t.Error("cleanup connection")
+				return
+			}
+			defer c.Close(ctx)
+			if _, e = c.Exec(ctx, "drop database "+name); e != nil {
+				t.Error("cleanup database")
+			}
+		})
+	}
+	w.must("identity", `create table user_entity(id text primary key, enabled boolean not null);
+ create table offline_user_session(user_session_id text,offline_flag text);
+ create table writer_seal(issuer text,subject text,generation bigint,seal bytea not null,primary key(issuer,subject,generation));
+ insert into user_entity values ('a',true),('b',true),('c',true);
+ insert into offline_user_session values ('s','0');`)
+	for db, path := range map[string]string{"identity": "revocations", "outside": "checkpoint"} {
+		b, err := os.ReadFile("keycloak/" + path + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.must(db, strings.NewReplacer(":'issuer'", "'i'", ":'origin'", "'"+fixtureOrigin+"'", ":'anchor'", "'00000000-2222-4444-8000-000000000001'").Replace(string(b)))
+	}
+	w.must("identity", `create trigger directory_change after insert on writer_seal for each row execute function record_writer_revocation();
+ insert into writer_seal values ('i','',1,'\x01')`)
+	w.source = revocationSource{"i", fixtureOrigin, w.dsn("identity"), w.dsn("outside")}
+	if e := w.deliver(); e != nil {
+		t.Fatal(e)
+	}
+	return w
+}
+func (w *revocationWorld) deliver() error { return w.source.deliver(w.t.Context()) }
+func (w *revocationWorld) reachable(ok bool) {
+	w.source.outside = w.dsn("outside")
+	if !ok {
+		u, _ := url.Parse(w.source.outside)
+		u.Host = "127.0.0.1:1"
+		w.source.outside = u.String()
+	}
+}
+
+func (w *revocationWorld) local() string {
+	return w.must("identity", "select incarnation from writer_incarnation")
+}
+func (w *revocationWorld) witness() string {
+	return w.must("outside", "select incarnation from writer_checkpoint")
+}
+
+func (w *revocationWorld) open() bool             { _, ok := w.source.current(w.t.Context()); return ok }
+func (w *revocationWorld) state() revocationState { return w.source.observe(w.t.Context()) }
+
+type revocation struct{ name, sql, done string }
+
+func disable(id string) revocation {
+	return revocation{"disable " + id, "update user_entity set enabled=false where id='" + id + "'",
+		"select not enabled from user_entity where id='" + id + "'"}
+}
+
+var (
+	endSession    = revocation{"end session", "delete from offline_user_session", "select count(*)=0 from offline_user_session"}
+	nextDirectory = revocation{"next directory generation", `insert into writer_seal values ('i','',2,'\x02')`, "select count(*)=1 from writer_seal where generation=2"}
+)
+
+// revoke reads the outcome back: a statement without an error is no evidence.
+func (w *revocationWorld) revoke(r revocation) error {
+	_, err := w.try("identity", r.sql)
+	if w.must("identity", r.done) != "t" {
+		return fmt.Errorf("%s did not take effect: %v", r.name, err)
+	}
+	return err
+}
+
+func (w *revocationWorld) settled(r revocation) error {
+	if err := w.revoke(r); err != nil {
+		return err
+	}
+	if err := w.deliver(); err != nil {
+		return fmt.Errorf("%s was not delivered: %w", r.name, err)
+	}
+	if !w.open() {
+		return fmt.Errorf("admission stays closed after %s reached the witness", r.name)
+	}
+	return nil
+}
+
+// Restore the head and account to before "b"
+// was disabled. Only the external row keeps the newer cut.
+func (w *revocationWorld) restoreBeforeB() error {
+	w.must("identity", "create table old_cut as select * from writer_incarnation")
+	if err := w.settled(disable("b")); err != nil {
+		return err
+	}
+	w.must("identity", `begin; set local session_replication_role=replica;
+update user_entity set enabled=true where id='b';
+delete from writer_incarnation; insert into writer_incarnation select * from old_cut;
+commit`)
+	if w.local() == "" {
+		w.t.Fatal("empty restored head")
+	}
+	return nil
+}
+
+func offlineCase(r revocation) func(*revocationWorld) error {
+	return func(w *revocationWorld) error {
+		w.reachable(false)
+		if err := w.revoke(r); err != nil {
+			return err
+		}
+		if w.open() {
+			return errors.New("admission open while the witness has not seen the revocation")
+		}
+		return nil
+	}
+}
+
+var revocationCases = []struct {
+	name string
+	run  func(*revocationWorld) error
+}{
+	{"S0 witness reachable", func(w *revocationWorld) error {
+		for _, r := range []revocation{disable("a"), endSession, nextDirectory, disable("b")} {
+			if err := w.settled(r); err != nil {
+				return err
+			}
+		}
+		return nil
+	}},
+	{"S1 restored state stays closed", func(w *revocationWorld) error {
+		if err := w.restoreBeforeB(); err != nil {
+			return err
+		}
+		if w.open() {
+			return errors.New("restored state admitted")
+		}
+		// A later revocation must not make the restored row look current.
+		_ = w.revoke(disable("c"))
+		_ = w.deliver()
+		if w.open() {
+			return errors.New("restored state admitted after a later revocation")
+		}
+		return nil
+	}},
+	{"L1 disable while witness is unreachable", offlineCase(disable("b"))},
+	{"L1 end session while witness is unreachable", offlineCase(endSession)},
+	{"L1 next directory generation while witness is unreachable", offlineCase(nextDirectory)},
+	{"L2 revocation resumes when the witness returns", func(w *revocationWorld) error {
+		w.reachable(false)
+		first := w.revoke(disable("b"))
+		owed := w.local()
+		w.reachable(true)
+		if first != nil { // the only recovery left is to ask again
+			if err := w.revoke(disable("b")); err != nil {
+				return fmt.Errorf("asked again after the witness returned: %w", err)
+			}
+		}
+		if err := w.deliver(); err != nil {
+			return err
+		}
+		if first == nil && w.witness() != owed {
+			return errors.New("witness recorded another identifier than the revocation's own")
+		}
+		for _, r := range []revocation{disable("c"), endSession, nextDirectory} {
+			if err := w.settled(r); err != nil {
+				return err
+			}
+		}
+		return nil
+	}},
+	{"L2 witness refuses at commit once", func(w *revocationWorld) error {
+		w.must("outside", `create function refuse() returns trigger language plpgsql as 'begin raise exception ''injected''; end';
+create constraint trigger refuse after insert or update on writer_checkpoint deferrable initially deferred for each row execute function refuse()`)
+		first := w.revoke(disable("b"))
+		if w.deliver() == nil {
+			w.t.Fatal("fixture: the injected refusal did not fire")
+		}
+		w.must("outside", "drop trigger refuse on writer_checkpoint")
+		if first != nil {
+			if err := w.revoke(disable("b")); err != nil {
+				return fmt.Errorf("asked again after the refusal ended: %w", err)
+			}
+		}
+		if err := w.deliver(); err != nil {
+			return err
+		}
+		return w.settled(disable("c"))
+	}},
+	{"L2 acknowledgement lost after the witness committed", func(w *revocationWorld) error {
+		w.reachable(false)
+		if err := w.revoke(disable("b")); err != nil {
+			return err
+		}
+		row := w.must("identity", "select format('%L,%L,%s,%L',issuer,incarnation,cut_number,origin) from writer_incarnation")
+		part := strings.SplitN(row, ",", 2)
+		w.must("outside", "insert into writer_checkpoint(issuer,previous,incarnation,cut_number,origin) select "+part[0]+",incarnation,"+part[1]+" from writer_checkpoint")
+		w.reachable(true)
+		if err := w.deliver(); err != nil {
+			return err
+		}
+		if !w.open() {
+			return errors.New("admission stays closed although the witness holds this cut")
+		}
+		return w.settled(disable("c"))
+	}},
+	{"L2 an aborted revocation does not stop the next one", func(w *revocationWorld) error {
+		w.must("identity", "begin; update user_entity set enabled=false where id='b'; rollback")
+		return w.settled(disable("c"))
+	}},
+	{"L3 operator can tell the causes apart", func(w *revocationWorld) error {
+		note := func(cause string) error {
+			got := w.state().Reason
+			if got != cause {
+				return fmt.Errorf("want %s, got %s", cause, got)
+			}
+			return nil
+		}
+		var errs []error
+		errs = append(errs, note("current"))
+		w.reachable(false)
+		errs = append(errs, w.revoke(disable("a")), note("unreachable"))
+		w.reachable(true)
+		errs = append(errs, note("pending"), w.deliver(), w.restoreBeforeB(), note("stale"))
+		return errors.Join(errs...)
+	}},
+}
+
+func TestRevocationLiveness(t *testing.T) {
+	for _, c := range revocationCases {
+		t.Run(c.name, func(t *testing.T) {
+			if err := c.run(newRevocationWorld(t)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// Race two independent authorities' requests against one aborted transaction.
+// Capture the real queue order, never infer it from goroutine launch order.
+func TestRevocationDelivery(t *testing.T) {
+	w := newRevocationWorld(t)
+	ctx := t.Context()
+	initial := w.state()
+	w.reachable(false)
+	start := make(chan struct{})
+	done := make(chan error, 3)
+	for _, q := range []string{disable("a").sql, disable("b").sql, "begin;" + disable("c").sql + ";rollback"} {
+		go func() { <-start; _, err := w.try("identity", q); done <- err }()
+	}
+	close(start)
+	for range 3 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w.must("identity", "select string_agg(id,',' order by id) from user_entity where not enabled") != "a,b" || w.deliver() == nil {
+		t.Fatal("revocations must commit without delivery")
+	}
+	w.reachable(true)
+	trace := []revocationState{initial}
+	check := func(reason string, ids ...string) revocationState {
+		t.Helper()
+		s := w.state()
+		got := w.must("identity", "select coalesce(string_agg(incarnation::text,',' order by cut_number),'') from writer_pending")
+		if s.Reason != reason || got != strings.Join(ids, ",") || s.Outside.ID != w.witness() || s.Head.ID != w.local() {
+			t.Fatalf("got %+v and queue %s; want %s and %v", s, got, reason, ids)
+		}
+		trace = append(trace, s)
+		return s
+	}
+	s := w.state()
+	a, b := s.Next, s.Head
+	if a.Number != initial.Head.Number+1 || b.Number != a.Number+1 || a.Previous != initial.Head.ID || b.Previous != a.ID || a.ID == b.ID || s.Outside != initial.Head {
+		t.Fatal("incorrect order or rollback gap")
+	}
+	check("pending", a.ID, b.ID)
+	if w.source.publish(ctx, b) {
+		t.Fatal("B accepted before A")
+	}
+	s = check("pending", a.ID, b.ID)
+	if err := w.source.advance(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	// Stop after COMMIT, before an ACK. Retry must not mint a new ID.
+	if w.source.publish(ctx, a) {
+		t.Fatal("duplicate advanced checkpoint")
+	}
+	if check("unacknowledged", a.ID, b.ID).Outside != a {
+		t.Fatal("first cut absent")
+	}
+	w.must("outside", "create table correct as select * from writer_checkpoint")
+	for _, field := range []string{"issuer='other'", "origin=gen_random_uuid()", "previous=gen_random_uuid()", "cut_number=cut_number+1"} {
+		w.must("outside", "update writer_checkpoint set "+field)
+		if w.deliver() == nil || w.open() {
+			t.Fatal("inexact ACK accepted: " + field)
+		}
+		w.must("outside", "update writer_checkpoint w set (issuer,origin,previous,cut_number)=(select issuer,origin,previous,cut_number from correct)")
+		check("unacknowledged", a.ID, b.ID)
+	}
+	if err := w.source.advance(ctx, w.state()); err != nil {
+		t.Fatal(err)
+	}
+	s = check("pending", b.ID)
+	if s.Outside != a || s.Next != b {
+		t.Fatal("first ACK skipped the second cut")
+	}
+	if err := w.source.advance(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if check("unacknowledged", b.ID).Outside != b || w.source.publish(ctx, a) {
+		t.Fatal("late A")
+	}
+	if err := w.deliver(); err != nil {
+		t.Fatal(err)
+	}
+	if check("current").Outside != b {
+		t.Fatal("not the second committed cut")
+	}
+	data, _ := json.Marshal(trace)
+	t.Logf("ordered-delivery %s", data)
+}
+
+func TestRevocationIsolation(t *testing.T) {
+	w := newRevocationWorld(t)
+	blocked := func(reason string) {
+		t.Helper()
+		if s := w.state(); s.Reason != reason || w.deliver() == nil || w.open() {
+			t.Fatalf("want %s, got %+v", reason, s)
+		}
+	}
+	w.must("identity", "update writer_incarnation set cut_number=cut_number+1")
+	blocked("number-drift")
+	w.must("identity", "update writer_incarnation set cut_number=cut_number-1; create table saved as select * from writer_incarnation")
+	w.reachable(false)
+	if err := w.revoke(disable("a")); err != nil {
+		t.Fatal(err)
+	}
+	w.must("identity", `create table real_head as select * from writer_incarnation;
+ create table real_queue as select * from writer_pending;
+ delete from writer_pending;delete from writer_incarnation;
+ insert into writer_incarnation select * from saved;
+ update writer_incarnation set admitted_boot='-infinity';
+ update user_entity set enabled=true`)
+	w.reachable(true)
+	if w.local() != w.witness() {
+		t.Fatal("expected equal old evidence")
+	}
+	blocked("quarantined")
+	// Only the fixture has independent copies of the committed state.
+	w.must("identity", `begin;update user_entity set enabled=false where id='a';
+ delete from writer_pending;delete from writer_incarnation;
+ insert into writer_incarnation select * from real_head;
+ insert into writer_pending select * from real_queue;commit`)
+	if w.open() || w.deliver() != nil || !w.open() || w.must("identity", disable("a").done) != "t" {
+		t.Fatal("verified recovery failed")
+	}
+	w.must("outside", "delete from writer_checkpoint")
+	blocked("missing")
+	if err := w.revoke(disable("b")); err != nil {
+		t.Fatal(err)
+	}
+	blocked("missing")
+	if w.witness() != "" {
+		t.Fatal("missing row recreated")
+	}
+}

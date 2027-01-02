@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 // discovery, authorization and acknowledgement remain behind the generated app.
 func runOIDCBrowser(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("oidc-browser", flag.ContinueOnError)
+	mode := fs.String("revocations", "", "enforce, status or deliver with configured revocation databases")
 	path := fs.String("declared-update-config", "", "same verifier configuration as the Host")
 	origin := fs.String("origin", "", "public browser origin")
 	app := fs.String("app", "", "private generated application origin")
@@ -41,6 +43,22 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if *mode != "" {
+		source, err := configuredRevocations(cfg.Session.Issuer)
+		if err != nil || source == nil {
+			return errors.New("revocation databases required")
+		}
+		switch *mode {
+		case "status":
+			fmt.Println(source.observe(ctx).Reason)
+			return nil
+		case "deliver":
+			return source.deliver(ctx)
+		case "enforce":
+		default:
+			return errors.New("unknown revocation mode")
+		}
+	}
 	handler, err := newOIDCBrowser(cfg, *origin, *app)
 	if err != nil {
 		return err
@@ -52,10 +70,12 @@ func runOIDCBrowser(ctx context.Context, args []string) error {
 }
 
 type browserLogin struct {
+	cut                                 string
 	expires                             time.Time
 	state, verifier, nonce, destination string
 }
 type browserSession struct {
+	cut           string
 	expires       time.Time
 	token, access string
 	principal     webcomposition.Principal
@@ -151,6 +171,10 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 	if !browserURL(origin, false) || !browserURL(app, false) || !browserURL(cfg.ExpectedIssuer, true) || origin == app {
 		return nil, errors.New("invalid browser, application or Keycloak URL")
 	}
+	authority, err := configuredRevocations(cfg.ExpectedIssuer)
+	if err != nil {
+		return nil, err
+	}
 	key, err := base64.RawURLEncoding.DecodeString(config.CSRFKey)
 	if err != nil {
 		return nil, err
@@ -199,6 +223,11 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 		set := func(name, value string, expires time.Time) {
 			http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: public.Scheme == "https", Expires: expires})
 		}
+		cut, current := authority.current(r.Context())
+		if !current {
+			reject(http.StatusServiceUnavailable)
+			return
+		}
 		now := time.Now()
 		mu.Lock()
 		for k, v := range logins {
@@ -220,7 +249,7 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 			mu.Unlock()
 			set("tei_login", "", time.Unix(1, 0))
 			q := r.URL.Query()
-			if !found || len(q["state"]) != 1 || q.Get("state") != tx.state || len(q["code"]) != 1 || q.Get("code") == "" || q.Has("error") || (q.Has("iss") && q.Get("iss") != cfg.ExpectedIssuer) {
+			if !found || tx.cut != cut || len(q["state"]) != 1 || q.Get("state") != tx.state || len(q["code"]) != 1 || q.Get("code") == "" || q.Has("error") || (q.Has("iss") && q.Get("iss") != cfg.ExpectedIssuer) {
 				reject(401)
 				return
 			}
@@ -229,6 +258,11 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 				reject(401)
 				return
 			}
+			if after, ok := authority.current(r.Context()); !ok || after != cut {
+				reject(503)
+				return
+			}
+			value.cut = cut
 			value.principal.PrincipalID = config.Session.PrincipalPrefix + value.principal.Subject
 			sid := browserRandom()
 			mu.Lock()
@@ -246,7 +280,18 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 		}
 		if ok {
 			mu.Unlock()
-			status := session.checkIdentity(r.Context(), client)
+			status := http.StatusUnauthorized
+			if session.cut == cut {
+				status = session.checkIdentity(r.Context(), client)
+				if status == http.StatusOK {
+					after, ok := authority.current(r.Context())
+					if !ok {
+						status = http.StatusServiceUnavailable
+					} else if after != cut {
+						status = http.StatusUnauthorized
+					}
+				}
+			}
 			mu.Lock()
 			// Another request can retire this session while UserInfo runs.
 			_, ok = sessions[sid]
@@ -272,7 +317,7 @@ func newOIDCBrowser(config declaredUpdateStartupConfig, origin, app string) (htt
 				return
 			}
 			id := browserRandom()
-			tx := browserLogin{expires: now.Add(5 * time.Minute), nonce: browserRandom(), state: browserRandom(), verifier: browserRandom(), destination: "/"}
+			tx := browserLogin{cut: cut, expires: now.Add(5 * time.Minute), nonce: browserRandom(), state: browserRandom(), verifier: browserRandom(), destination: "/"}
 			if r.URL.RawQuery != "" {
 				tx.destination += "?" + r.URL.RawQuery
 			}

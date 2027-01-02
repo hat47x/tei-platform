@@ -20,9 +20,26 @@ PY
 )
 export TEI_OIDC_EDITOR_PASSWORD TEI_OIDC_VIEWER_PASSWORD TEI_OIDC_REDIRECT_URI
 image=$(docker build --quiet ./keycloak)
-cid=$(docker create --rm -p 127.0.0.1::8080 "$image" \
+cid= network= localdb= outside= report= provider=()
+cleanup() {
+    if [[ -n $report ]]; then rm -f "$report"; fi
+    for id in "$cid" "$localdb" "$outside"; do
+        if [[ -n $id ]]; then docker rm -fv "$id" >/dev/null 2>&1 || true; fi
+    done
+    if [[ -n $network ]]; then docker network rm "$network" >/dev/null; fi
+}
+trap cleanup EXIT
+unset TEI_REVOCATION_LOCAL TEI_REVOCATION_OUTSIDE TEI_REVOCATION_ORIGIN TEI_REVOCATION_DSN TEI_REVOCATION_MARKER
+if [[ $# == 1 && $1 == --freshness ]]; then
+    source testdata/writer-freshness.sh
+    report=$(mktemp)
+    start_freshness
+elif (( $# )); then
+    echo "usage: $0 [--freshness]" >&2; exit 1
+fi
+cid=$(docker create --rm -p 127.0.0.1::8080 "${provider[@]}" "$image" \
     start-dev --cache=local --import-realm)
-trap 'docker rm -fv "$cid" >/dev/null 2>&1 || true' EXIT
+unset KC_DB_PASSWORD
 # Stream a per-run realm into the disposable container. Never write credentials
 # to the checkout or pass them on the Docker command line.
 python3 - <<'PY' | docker cp - "$cid:/opt/keycloak/data/"
@@ -80,4 +97,10 @@ PY
 read -r TEI_OIDC_KID TEI_OIDC_N TEI_OIDC_E <<<"$keys"
 export TEI_OIDC_KID TEI_OIDC_N TEI_OIDC_E
 echo "Disposable Keycloak is ready for authorization code + PKCE (S256), RS256"
-bash run-writer-pair.sh
+if [[ -n $outside ]]; then
+    install_freshness
+    bash run-writer-pair.sh | tee -a "$report"
+    python3 testdata/check-writer-freshness.py "$report"
+else
+    bash run-writer-pair.sh
+fi
