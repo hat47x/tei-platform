@@ -1,0 +1,27 @@
+name: review-9425-read-day
+on: {push: {branches: [review/01-9425-read-day-20270102]}}
+permissions: {contents: read}
+jobs:
+  t:
+    name: ${{ matrix.adapter }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy: {fail-fast: false, matrix: {adapter: [fixed, before]}}
+    services:
+      pg:
+        image: postgres:17.12-alpine
+        env: {POSTGRES_PASSWORD: x}
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - if: matrix.adapter == 'before'
+        run: git fetch -q --depth=1 origin 50fc59104167e93c75d142b22d5f86e27e578954 && git checkout FETCH_HEAD -- internal/standardadapter/adapter.go
+      - if: matrix.adapter == 'fixed'
+        run: go test -count=1 ./internal/saveunit ./internal/standardadapter ./internal/studiohost
+      - run: go test -count=1 -v -run 'TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres' ./internal/studiohost
+        env:
+          TEI_STUDIO_PG_DSN: postgres://postgres:x@127.0.0.1:5432/postgres?sslmode=disable
+          TEI_STUDIO_PG_CONFIRM_ISOLATED: tei_studio_e2e
