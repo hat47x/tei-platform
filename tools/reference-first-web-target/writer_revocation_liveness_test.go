@@ -153,17 +153,49 @@ func (w *revocationWorld) revoke(r revocation) error {
 	return err
 }
 
-func (w *revocationWorld) settled(r revocation) error {
-	if err := w.revoke(r); err != nil {
-		return err
+// Check the exact committed successor before allowing another action.
+// Admission alone could succeed if the trigger silently ignored this event.
+func (w *revocationWorld) record(r revocation, offline bool) (revocationCut, error) {
+	before := w.state()
+	if before.Reason != "current" {
+		return revocationCut{}, errors.New("initial cut unavailable")
 	}
+	if offline {
+		w.reachable(false)
+	}
+	if err := w.revoke(r); err != nil {
+		return revocationCut{}, err
+	}
+	if offline && w.open() {
+		return revocationCut{}, errors.New("admission open while the witness has not seen the revocation")
+	}
+	w.reachable(true)
+	s := w.state()
+	if s.Reason != "pending" || s.Outside != before.Head || s.Next != s.Head || s.Head.Previous != before.Head.ID || s.Head.Number != before.Head.Number+1 || s.Head.ID == before.Head.ID {
+		return revocationCut{}, fmt.Errorf("%s did not queue its own successor: %s", r.name, s.Reason)
+	}
+	return s.Head, nil
+}
+
+func (w *revocationWorld) converge(r revocation, owed revocationCut) error {
 	if err := w.deliver(); err != nil {
 		return fmt.Errorf("%s was not delivered: %w", r.name, err)
 	}
 	if !w.open() {
 		return fmt.Errorf("admission stays closed after %s reached the witness", r.name)
 	}
+	if s := w.state(); s.Head != owed || s.Outside != owed || s.Next != (revocationCut{}) {
+		return fmt.Errorf("%s did not converge on its original ID", r.name)
+	}
 	return nil
+}
+
+func (w *revocationWorld) settled(r revocation) error {
+	owed, err := w.record(r, false)
+	if err != nil {
+		return err
+	}
+	return w.converge(r, owed)
 }
 
 // Restore the head and account to before "b"
@@ -185,14 +217,8 @@ commit`)
 
 func offlineCase(r revocation) func(*revocationWorld) error {
 	return func(w *revocationWorld) error {
-		w.reachable(false)
-		if err := w.revoke(r); err != nil {
-			return err
-		}
-		if w.open() {
-			return errors.New("admission open while the witness has not seen the revocation")
-		}
-		return nil
+		_, err := w.record(r, true)
+		return err
 	}
 }
 
@@ -227,20 +253,12 @@ var revocationCases = []struct {
 	{"L1 end session while witness is unreachable", offlineCase(endSession)},
 	{"L1 next directory generation while witness is unreachable", offlineCase(nextDirectory)},
 	{"L2 revocation resumes when the witness returns", func(w *revocationWorld) error {
-		w.reachable(false)
-		first := w.revoke(disable("b"))
-		owed := w.local()
-		w.reachable(true)
-		if first != nil { // the only recovery left is to ask again
-			if err := w.revoke(disable("b")); err != nil {
-				return fmt.Errorf("asked again after the witness returned: %w", err)
-			}
-		}
-		if err := w.deliver(); err != nil {
+		owed, err := w.record(disable("b"), true)
+		if err != nil {
 			return err
 		}
-		if first == nil && w.witness() != owed {
-			return errors.New("witness recorded another identifier than the revocation's own")
+		if err = w.converge(disable("b"), owed); err != nil {
+			return err
 		}
 		for _, r := range []revocation{disable("c"), endSession, nextDirectory} {
 			if err := w.settled(r); err != nil {
@@ -252,35 +270,35 @@ var revocationCases = []struct {
 	{"L2 witness refuses at commit once", func(w *revocationWorld) error {
 		w.must("outside", `create function refuse() returns trigger language plpgsql as 'begin raise exception ''injected''; end';
 create constraint trigger refuse after insert or update on writer_checkpoint deferrable initially deferred for each row execute function refuse()`)
-		first := w.revoke(disable("b"))
+		owed, err := w.record(disable("b"), false)
+		if err != nil {
+			return err
+		}
 		if w.deliver() == nil {
 			w.t.Fatal("fixture: the injected refusal did not fire")
 		}
-		w.must("outside", "drop trigger refuse on writer_checkpoint")
-		if first != nil {
-			if err := w.revoke(disable("b")); err != nil {
-				return fmt.Errorf("asked again after the refusal ended: %w", err)
-			}
+		if s := w.state(); s.Reason != "pending" || s.Next != owed || s.Outside.ID != owed.Previous {
+			return errors.New("refusal lost or advanced the cut")
 		}
-		if err := w.deliver(); err != nil {
+		w.must("outside", "drop trigger refuse on writer_checkpoint")
+		if err = w.converge(disable("b"), owed); err != nil {
 			return err
 		}
 		return w.settled(disable("c"))
 	}},
 	{"L2 acknowledgement lost after the witness committed", func(w *revocationWorld) error {
-		w.reachable(false)
-		if err := w.revoke(disable("b")); err != nil {
+		owed, err := w.record(disable("b"), true)
+		if err != nil {
 			return err
 		}
-		row := w.must("identity", "select format('%L,%L,%s,%L',issuer,incarnation,cut_number,origin) from writer_incarnation")
-		part := strings.SplitN(row, ",", 2)
-		w.must("outside", "insert into writer_checkpoint(issuer,previous,incarnation,cut_number,origin) select "+part[0]+",incarnation,"+part[1]+" from writer_checkpoint")
-		w.reachable(true)
-		if err := w.deliver(); err != nil {
-			return err
+		if !w.source.publish(w.t.Context(), owed) {
+			w.t.Fatal("checkpoint never committed")
 		}
-		if !w.open() {
-			return errors.New("admission stays closed although the witness holds this cut")
+		if s := w.state(); s.Reason != "unacknowledged" || s.Next != owed || s.Outside != owed {
+			return errors.New("did not reach ACK loss")
+		}
+		if err = w.converge(disable("b"), owed); err != nil {
+			return err
 		}
 		return w.settled(disable("c"))
 	}},
