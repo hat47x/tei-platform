@@ -1521,6 +1521,7 @@ type writerProbe struct {
 	// regenerate puts it and the application generated with it in place.
 	regenerate                                                          func()
 	nextHost, nextRevision                                              string
+	redeploy                                                            func() string
 	appURL, route, selectedHost, otherHost, selectedWriter, otherWriter string
 	selectedDB, otherDB                                                 *sql.DB
 	target                                                              atomic.Value
@@ -1530,6 +1531,7 @@ type writerProbe struct {
 	headers, peerHeaders                                                http.Header
 	lookupResults                                                       chan string
 	assertDB                                                            func(int)
+	assertOther                                                         func()
 }
 
 // Run with bash tools/reference-first-web-target/run-writer-pair.sh.
@@ -1777,6 +1779,7 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount
 	}
 
 	p.assertDB = func(count int) { t.Helper(); assertDB(selectedDB, count); assertDB(otherDB, 0) }
+	p.assertOther = func() { t.Helper(); assertDB(otherDB, 0) }
 	p.assertDB(0)
 	root := dualWriterWorkspace(t, legacy)
 	loaded, err := workspace.Load(root)
@@ -2232,6 +2235,13 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount
 	// Giving an attempt up is checked with the signed headers of the other lane.
 	// The login entry accepts none of them.
 	if p.oidc == nil {
+		first := root
+		p.redeploy = func() string {
+			now := root
+			root = first
+			defer func() { root = now }()
+			return start(selectedWriter, selectedName, "dbname="+selectedName, "", "1001", authzPath)
+		}
 		root = dualWriterWorkspace(t, legacy)
 		source := filepath.Join(root, "databases", "sales-core", "database.tei")
 		raw, err := os.ReadFile(source)
@@ -2474,6 +2484,10 @@ func checkWriterRelease(t *testing.T, p *writerProbe) {
 		t.Fatal("the late save is not a candidate for the list")
 	}
 	checkNextGeneration(t, p, late)
+	// The first generation is deployed again, as a new process. The list, the
+	// lookup, the acknowledgement and the saves below are answered by it.
+	p.target.Store(p.redeploy())
+	t.Log("generation A was deployed again after B had refused the same attempt")
 	if receipt("{}") != kept {
 		t.Fatal("the next generation changed the receipt")
 	}
@@ -2535,6 +2549,98 @@ create constraint trigger refuse_commit after insert on public.tei_update_receip
 	if err := p.otherDB.QueryRow("select count(*) from public.writer_audit").Scan(&others); err != nil || others != 0 {
 		t.Fatalf("the other database was updated %d times: %v", others, err)
 	}
+}
+
+// checkValueThatCameBack makes two more legitimate saves, so that the row holds
+// the price of the first attempt again under a later version. The receipt alone
+// decides about that attempt: with it the save is confirmed, without it the same
+// row confirms nothing. The row is put back for the steps that follow.
+func checkValueThatCameBack(t *testing.T, p *writerProbe, attempt string, stated func() map[string]any, resume map[string]any, remove, insert, unchanged func()) {
+	t.Helper()
+	table, key := "public.order_lines", "order_line_id"
+	if p.legacy {
+		table, key = "public.legacy_items", "legacy_line_id"
+	}
+	send := func(path, id string, lookup bool, body map[string]any) (int, string) {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, p.appURL+p.route+path, bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header = p.headers.Clone()
+		r.Header.Set("X-Tei-Attempt", id)
+		if lookup {
+			r.Header.Set("X-Tei-Lookup", "1")
+		}
+		response, err := (&http.Client{Timeout: 30 * time.Second}).Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		answer, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response.StatusCode, strings.TrimSpace(string(answer))
+	}
+	row := func(want string) {
+		t.Helper()
+		var got string
+		if err := p.selectedDB.QueryRow("select trim_scale(unit_price)||'/v'||row_version||' after '||(select count(*) from public.writer_audit) from " + table + " where " + key + "=3").Scan(&got); err != nil || got != want {
+			t.Fatalf("row %s, want %s: %v", got, want, err)
+		}
+	}
+	ask := func(body map[string]any, want string) string {
+		t.Helper()
+		before := p.attempts.Load()
+		_, answer := send("/result", attempt, true, body)
+		if got := <-p.lookupResults; got != want || p.attempts.Load() != before {
+			t.Fatalf("the Host answered %s, want %s, saves %d: %s", got, want, p.attempts.Load()-before, answer)
+		}
+		row("35/v5 after 4")
+		return answer
+	}
+	row("35/v3 after 2")
+	_, original := send("/result", attempt, true, stated())
+	if got := <-p.lookupResults; got != "200 LOOKUP_CONFIRMED" {
+		t.Fatal(got)
+	}
+	other := []string{strings.Repeat("c", 32), strings.Repeat("d", 32)}
+	for i, save := range []struct{ price, read, version string }{{"40", "35", "3"}, {"35", "40", "4"}} {
+		if status, answer := send("", other[i], false, map[string]any{"order_line_id": "3", "unit_price": save.price, "expectedVersion": save.version, "expected": map[string]string{"unit_price": save.read}}); status != http.StatusOK {
+			t.Fatalf("save %s: %d %s", save.price, status, answer)
+		}
+	}
+	p.attempts.Add(-2) // the caller counts the browser's saves
+	row("35/v5 after 4")
+	unchanged()
+	for _, body := range []map[string]any{stated(), resume} {
+		if got := ask(body, "200 LOOKUP_CONFIRMED"); got != original {
+			t.Fatalf("the answer about the first save changed with the row: %s, before %s", got, original)
+		}
+	}
+	// The original price at the current version was never saved by this attempt.
+	later := stated()
+	later["expectedVersion"], later["expected"] = "4", map[string]string{"unit_price": "40"}
+	ask(later, "409 LOOKUP_NOT_RECORDED")
+	unchanged()
+	remove()
+	for _, body := range []map[string]any{stated(), resume} {
+		ask(body, "409 LOOKUP_NOT_RECORDED")
+	}
+	insert()
+	unchanged()
+	p.assertOther()
+	if _, err := p.selectedDB.Exec("begin; set local session_replication_role=replica; update " + table + " set unit_price=35, row_version=3 where " + key + "=3; delete from public.writer_audit where id in (select id from public.writer_audit order by id desc limit 2); delete from public.tei_update_receipts where operation_id in ('" + other[0] + "','" + other[1] + "'); commit"); err != nil {
+		t.Fatal(err)
+	}
+	row("35/v3 after 2")
+	p.assertDB(2)
+	t.Logf("35/v3 -> 40/v4 -> 35/v5 by other attempts: with the receipt the first save is confirmed as %s, without it nothing is", original)
 }
 
 // checkNextGeneration asks the Host of a regenerated screen about a save that an
@@ -2954,6 +3060,7 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		}
 		list(attempt)
 		ask(resume, http.StatusOK, "200 LOOKUP_CONFIRMED")
+		checkValueThatCameBack(t, p, attempt, stated, resume, func() { remove(p.selectedDB) }, func() { insert(p.selectedDB) }, func() { expect(p.selectedDB, true) })
 		t.Log("cleared resume_request: another tab gets no result, the original request still confirms")
 		lookup("signed-out", "401", true, false)
 	}
