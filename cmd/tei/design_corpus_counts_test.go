@@ -169,6 +169,7 @@ func TestDesignTestCountMatchesTheTestFiles(t *testing.T) {
 	if len(entries) == 0 {
 		t.Fatalf("the tests section names no test file with a count")
 	}
+	seenPaths := make(map[string]string, len(entries))
 	var total int
 	for _, match := range entries {
 		name := match[1]
@@ -187,6 +188,15 @@ func TestDesignTestCountMatchesTheTestFiles(t *testing.T) {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("the section names %q, which is not a test file at the declared path", name)
 		}
+		// Count each resolved test file once, including the legacy basename alias.
+		resolved, err := filepath.Abs(path)
+		if err != nil {
+			t.Fatalf("resolve %s: %v", name, err)
+		}
+		if previous, exists := seenPaths[resolved]; exists {
+			t.Fatalf("the section names the same test file twice: %q and %q", previous, name)
+		}
+		seenPaths[resolved] = name
 		actual := countTestFunctions(t, path)
 		if actual != declared {
 			t.Errorf("%s: the doc says %d tests; the file has %d", name, declared, actual)
