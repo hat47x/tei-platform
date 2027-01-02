@@ -269,7 +269,7 @@ func (e *InvalidPlanActionError) Error() string {
 }
 
 // declaredGraph is the reverse required-dependency view of the declared
-// plugins. It is a dependency analysis over declarations, not a resolver: it
+// plugins, or of the selected versions once readDependenciesOf narrows it. It is a dependency analysis over declarations, not a resolver: it
 // selects no version and builds no runtime set. The resolver is reused
 // separately for the active set.
 type declaredGraph struct {
@@ -318,14 +318,20 @@ func buildGraph(plugins []plugin.Definition) declaredGraph {
 	return g
 }
 
-// addCapabilityDependents makes a plugin that requires a capability a dependent
-// of the plugin providing it in this selection, when there is exactly one. The
-// resolver adds no other provider when that one is stopped.
-func (g declaredGraph) addCapabilityDependents(plugins []plugin.Definition, selection plugin.ResolvedSet) {
+// readDependenciesOf narrows the graph to the versions this selection resolves
+// to: another declared version's requirement is not this environment's. A plugin
+// that requires a capability also depends on the plugin providing it, when there
+// is exactly one; the resolver adds no other provider when that one is stopped.
+func (g *declaredGraph) readDependenciesOf(plugins []plugin.Definition, selection plugin.ResolvedSet) {
+	var selected []plugin.Definition
 	for _, p := range plugins {
-		if !slices.Contains(selection.Plugins, plugin.Identity{ID: p.ID, Version: p.Version}) {
-			continue
+		if slices.Contains(selection.Plugins, plugin.Identity{ID: p.ID, Version: p.Version}) {
+			selected = append(selected, p)
 		}
+	}
+	resolved := buildGraph(selected)
+	g.dependents, g.requires = resolved.dependents, resolved.requires
+	for _, p := range selected {
 		for _, need := range p.RequiresCapabilities {
 			if provider, ok := selection.Capability(need.Kind, need.ID); ok && !need.Optional && provider.Plugin.ID != p.ID {
 				id := string(provider.Plugin.ID)
@@ -415,7 +421,8 @@ func (g declaredGraph) findCycle(subset map[string]bool) []string {
 
 // PluginPlan derives a read-only preview. It never edits a selection, writes a
 // lock, starts a plugin or grants permission, and never mutates input: every
-// definition is worked on through a deep copy.
+// definition is worked on through a deep copy. When the current lock does not fit
+// the declarations, the error comes with the snapshot alone.
 func PluginPlan(in PluginPlanInput) (Plan, error) {
 	if !IsPlanAction(in.Action) {
 		return Plan{}, &InvalidPlanActionError{Action: in.Action}
@@ -460,21 +467,28 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 		Permission:                  "unknown",
 	}
 	catalog := plugin.Catalog{Plugins: plugins, Bundles: in.Bundles}
+	// A stop or a data change is planned on the versions the current lock pins;
+	// without a lock, on the versions the declarations select next.
+	var lockErr error
+	if in.Lock != nil && slices.Contains([]string{PlanActionDisable, PlanActionRemove, PlanActionDeleteData, PlanActionConvertData}, in.Action) {
+		var locked []plugin.Definition
+		if _, locked, lockErr = plugin.ResolveEnvironmentWithLockedDefinitions(catalog, env, *in.Lock); lockErr == nil {
+			catalog.Plugins = locked
+		}
+	}
 	g := buildGraph(plugins)
 	active, resolvedSelection, selectionErr := activePluginIDs(catalog, env, plugins)
-	// The selection can be unresolved while planning the remaining literal row
-	// graph. Only carry runtime facts for a fully resolved selection; do not let
-	// declaration order stand in for a selected version.
-	var resolvedIdentities []plugin.Identity
-	if selectionErr == nil {
-		resolvedIdentities = resolvedSelection.Plugins
+	// A selection refused only for a capability still says which versions it holds.
+	selection, idErr := resolveWithoutCapabilityNeeds(catalog, env)
+	if idErr == nil {
+		g.readDependenciesOf(plugins, selection)
+		active = map[string]bool{}
+		for _, identity := range selection.Plugins {
+			active[string(identity.ID)] = true
+		}
 	}
-	// A selection refused for one capability still has the dependents of others.
-	if selection, err := resolveWithoutCapabilityNeeds(catalog, env); err == nil {
-		g.addCapabilityDependents(plugins, selection)
-	}
-	runtimeKind := runtimeKindByResolvedIdentities(plugins, resolvedIdentities)
-	if selectionErr != nil {
+	runtimeKind := runtimeKindByResolvedIdentities(plugins, selection.Plugins)
+	if idErr != nil {
 		// The literal-row fallback can still yield stop/data candidates, but a
 		// failed environment resolution cannot tell us which version is active.
 		// Conservatively require a restart for an ID if any declaration could be
@@ -503,6 +517,15 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 	switch in.Action {
 	case PlanActionDisable, PlanActionRemove:
 		planStopClosure(&plan, g, active, runtimeKind, in.Plugin)
+		if idErr == nil && len(plan.Candidates) > 0 {
+			remaining, err := resolveWithoutPlugins(catalog, env, plan.Candidates)
+			if err != nil {
+				appendResolveFailureReasons(&plan, err, in.Plugin)
+				plan.ConfirmationRequired = true
+			} else {
+				planLeavingDependencies(&plan, plugins, selection, remaining, runtimeKind)
+			}
+		}
 	case PlanActionDeleteData, PlanActionConvertData:
 		planDataChange(&plan, g, active, runtimeKind, in.Plugin, in.Action)
 	case PlanActionUpdate:
@@ -515,6 +538,10 @@ func PluginPlan(in PluginPlanInput) (Plan, error) {
 		if fp, err := plugin.EnvironmentLockFingerprint(*in.Lock, env.ID); err == nil {
 			plan.Snapshot.PluginLockFingerprint = fp
 		}
+	}
+	if lockErr != nil {
+		// A lock that does not fit is an input problem, not a planning outcome.
+		return Plan{Snapshot: plan.Snapshot}, lockErr
 	}
 	// An update is made from two locks. The diff describes what those two said,
 	// so the target lock rides in the snapshot the same way the current one
@@ -676,8 +703,8 @@ func capabilityKeyString(rc plugin.ResolvedCapability) string {
 }
 
 // planStopClosure computes the candidate set for disable/remove: the target
-// plus every plugin that transitively requires it. Unrelated plugins and pure
-// dependencies of the target are left unchanged.
+// plus every plugin that transitively requires it. planLeavingDependencies then
+// takes out the dependencies that leave with them.
 func planStopClosure(plan *Plan, g declaredGraph, active map[string]bool, runtimeKind map[string]string, target core.CanonicalID) {
 	tid := string(target)
 	refuse := func(reason PlanReason) {
@@ -972,6 +999,68 @@ func resolveWithoutCapabilityNeeds(catalog plugin.Catalog, env environment.Envir
 		catalog.Plugins[i].RequiresCapabilities = nil
 	}
 	return catalog.ResolveEnvironment(env)
+}
+
+// resolveWithoutPlugins returns what the environment still selects, directly or
+// through a Bundle, once the stopped plugins are taken out. Capability needs are
+// left unchecked, as in resolveWithoutCapabilityNeeds.
+func resolveWithoutPlugins(catalog plugin.Catalog, env environment.Environment, stopped []string) (plugin.ResolvedSet, error) {
+	env.Plugins = slices.DeleteFunc(slices.Clone(env.Plugins), func(row environment.ExtensionRequirement) bool {
+		return slices.Contains(stopped, string(row.ID))
+	})
+	catalog.Bundles = slices.Clone(catalog.Bundles)
+	for i, bundle := range catalog.Bundles {
+		catalog.Bundles[i].Plugins = slices.DeleteFunc(slices.Clone(bundle.Plugins), func(row plugin.Requirement) bool {
+			return slices.Contains(stopped, string(row.Plugin))
+		})
+	}
+	return resolveWithoutCapabilityNeeds(catalog, env)
+}
+
+// planLeavingDependencies accounts for the dependencies that only the stopped
+// plugins brought in. They leave the environment, so they are not unchanged, a
+// builtin one needs the restart too, and a remaining plugin that loses its only
+// provider of a required capability is named.
+func planLeavingDependencies(plan *Plan, plugins []plugin.Definition, selection, remaining plugin.ResolvedSet, runtimeKind map[string]string) {
+	stays := map[string]bool{}
+	for _, identity := range remaining.Plugins {
+		stays[string(identity.ID)] = true
+	}
+	var unchanged, leaving []string
+	for _, id := range plan.Unchanged {
+		if stays[id] {
+			unchanged = append(unchanged, id)
+		} else {
+			leaving = append(leaving, id)
+		}
+	}
+	plan.Unchanged = unchanged
+	plan.RestartRequired = append(plan.RestartRequired, builtinCandidates(leaving, runtimeKind)...)
+	for _, p := range plugins {
+		if !slices.Contains(remaining.Plugins, plugin.Identity{ID: p.ID, Version: p.Version}) {
+			continue
+		}
+		for _, need := range p.RequiresCapabilities {
+			before := capabilityProviders(selection, need)
+			if need.Optional || len(before) == 0 || len(capabilityProviders(remaining, need)) > 0 {
+				continue
+			}
+			plan.Reasons = append(plan.Reasons, planReasonWithResolverCode(PlanReasonDependencyUnresolved, plugin.DiagnosticNoCompatiblePlugin, string(p.ID),
+				"plugin "+string(p.ID)+" requires capability "+need.Key()+", and its provider leaves with the stopped plugins: "+strings.Join(before, ", ")))
+			plan.ConfirmationRequired = true
+		}
+	}
+}
+
+// capabilityProviders names the plugins of a set that provide one capability.
+func capabilityProviders(set plugin.ResolvedSet, need plugin.CapabilityRequirement) []string {
+	var ids []string
+	for _, rc := range set.Capabilities {
+		if rc.Capability.Kind == need.Kind && rc.Capability.ID == need.ID {
+			ids = append(ids, string(rc.Plugin.ID))
+		}
+	}
+	return ids
 }
 
 // multipleProviderConflicts reports provider overlap in the current selected

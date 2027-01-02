@@ -3,6 +3,7 @@ package operations
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -568,6 +569,55 @@ func TestPluginPlanUpdateRestartRequirementUsesTargetLockVersion(t *testing.T) {
 	}
 }
 
+// A stop is planned on the versions the current lock pins, not on the version
+// the declarations would select next. A lock that no longer matches the
+// declarations cannot say what stays, so it is an input problem.
+func TestPluginPlanStopsTheVersionsTheCurrentLockPins(t *testing.T) {
+	target := pbuiltin(t, "target")
+	env := penv(t, "development", "r", "target")
+	for _, tc := range []struct {
+		name           string
+		oldUses, nowOn bool // whether r@1.0.0 and r@1.1.0 require the target
+	}{{"only the pinned version uses the target", true, false}, {"only the next version uses the target", false, true}} {
+		pinned, next := pbuiltin(t, "r"), pbuiltin(t, "r")
+		next.Version = "1.1.0"
+		if tc.oldUses {
+			pinned.Requires = []plugin.Requirement{preq(t, "target", 1)}
+		}
+		if tc.nowOn {
+			next.Requires = []plugin.Requirement{preq(t, "target", 1)}
+		}
+		lock, err := (plugin.Catalog{Plugins: []plugin.Definition{pinned, target}}).BuildLockScoped([]environment.Environment{env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := PluginPlanInput{Plugins: []plugin.Definition{pinned, next, target}, Environments: []environment.Environment{env},
+			Environment: env.ID, Action: PlanActionDisable, Plugin: target.ID}
+		for _, with := range []struct {
+			lock *plugin.Lock
+			uses bool
+		}{{&lock, tc.oldUses}, {nil, tc.nowOn}} {
+			input.Lock = with.lock
+			plan, err := PluginPlan(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stops := slices.Contains(plan.Additional, "r"); stops != with.uses || slices.Contains(plan.Unchanged, "r") == with.uses {
+				t.Errorf("%s, lock=%t: additional=%v unchanged=%v", tc.name, with.lock != nil, plan.Additional, plan.Unchanged)
+			}
+		}
+
+		pinned.Provides = []plugin.Capability{pdbProvider(t, "database.x", environment.ProviderPostgres)}
+		input.Plugins, input.Lock = []plugin.Definition{pinned, next, target}, &lock
+		for _, action := range []string{PlanActionDisable, PlanActionRemove, PlanActionDeleteData, PlanActionConvertData} {
+			input.Action = action
+			if plan, err := PluginPlan(input); !plugin.IsLockMismatch(err) || plan.Snapshot.PluginLockFingerprint == "" {
+				t.Errorf("%s with a stale lock: %v, %+v", action, err, plan)
+			}
+		}
+	}
+}
+
 func TestPluginPlanTargetLockIsIgnoredOutsideUpdate(t *testing.T) {
 	p := pbuiltin(t, "p")
 	env := penv(t, "development", "p")
@@ -652,6 +702,124 @@ func TestPluginPlanFollowsRequiredCapabilities(t *testing.T) {
 	}
 	if got := plan(PlanActionEnable, user, "user"); len(got.Reasons) == 0 || len(got.Unchanged) != 0 {
 		t.Fatalf("a refused selection must not look like a no-op: %+v", got)
+	}
+}
+
+// Only the selected versions say what depends on what. Another declared version
+// neither adds a plugin to stop nor blocks the plan.
+func TestPluginPlanReadsTheSelectedVersionsDependencies(t *testing.T) {
+	builtin := plugin.Runtime{Kind: plugin.RuntimeBuiltin}
+	target := plugin.Definition{ID: pcid(t, "target"), Version: "1.0.0", Runtime: builtin}
+	free := plugin.Definition{ID: pcid(t, "r"), Version: "1.0.0", Runtime: builtin}
+	bound := plugin.Definition{ID: pcid(t, "r"), Version: "2.0.0", Runtime: builtin,
+		Requires: []plugin.Requirement{{Plugin: target.ID, CompatibleMajor: 1}, {Plugin: pcid(t, "absent"), CompatibleMajor: 1}}}
+	for _, plugins := range [][]plugin.Definition{{target, free, bound}, {bound, free, target}} {
+		plan, err := PluginPlan(PluginPlanInput{
+			Plugins:      plugins,
+			Environments: []environment.Environment{penv(t, "development", "target", "r")},
+			Environment:  pcid(t, "development"), Action: PlanActionDisable, Plugin: target.ID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(plan.Candidates, ",") != "target" || strings.Join(plan.Unchanged, ",") != "r" || len(plan.Reasons) != 0 {
+			t.Fatalf("an unselected version changed the plan: %+v", plan)
+		}
+	}
+}
+
+// Stopping a plugin also drops the dependencies only it brought in. When one of
+// them provided a required capability, the plan names the plugin that loses it.
+func TestPluginPlanReportsAProviderThatLeavesWithTheTarget(t *testing.T) {
+	builtin := plugin.Runtime{Kind: plugin.RuntimeBuiltin}
+	lib := plugin.Definition{ID: pcid(t, "lib"), Version: "1.0.0", Runtime: builtin, Provides: []plugin.Capability{pdbProvider(t, "database.x", environment.ProviderPostgres)}}
+	app := plugin.Definition{ID: pcid(t, "app"), Version: "1.0.0", Runtime: plugin.Runtime{Kind: plugin.RuntimeProcess}, Requires: []plugin.Requirement{{Plugin: lib.ID, CompatibleMajor: 1}}}
+	user := plugin.Definition{ID: pcid(t, "user"), Version: "1.0.0", Runtime: builtin, RequiresCapabilities: []plugin.CapabilityRequirement{{Kind: plugin.CapabilityDatabaseProvider, ID: pcid(t, "database.x")}}}
+	bundle := plugin.Bundle{ID: pcid(t, "suite"), Version: "1.0.0", Plugins: []plugin.Requirement{{Plugin: app.ID, CompatibleMajor: 1}, {Plugin: user.ID, CompatibleMajor: 1}}}
+	bundled := penv(t, "development")
+	bundled.Bundles = []environment.ExtensionRequirement{{ID: bundle.ID, CompatibleMajor: 1}}
+	for _, tc := range []struct {
+		name string
+		env  environment.Environment
+		want bool
+		// The dependency stays only when the environment selects it another way.
+		unchanged, restart string
+	}{
+		{"brought in by the target alone", penv(t, "development", "app", "user"), true, "user", "lib"},
+		{"brought in through a bundle", bundled, true, "user", "lib"},
+		{"also selected directly", penv(t, "development", "app", "user", "lib"), false, "lib,user", ""},
+	} {
+		plan, err := PluginPlan(PluginPlanInput{
+			Plugins: []plugin.Definition{lib, app, user}, Bundles: []plugin.Bundle{bundle},
+			Environments: []environment.Environment{tc.env},
+			Environment:  pcid(t, "development"), Action: PlanActionDisable, Plugin: app.ID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reported := len(plan.Reasons) == 1 && strings.Contains(plan.Reasons[0].Message, "user requires capability") &&
+			strings.Contains(plan.Reasons[0].Message, "lib") && plan.ConfirmationRequired
+		if strings.Join(plan.Candidates, ",") != "app" || reported != tc.want || (!tc.want && len(plan.Reasons) != 0) ||
+			strings.Join(plan.Unchanged, ",") != tc.unchanged || strings.Join(plan.RestartRequired, ",") != tc.restart {
+			t.Fatalf("%s: %+v", tc.name, plan)
+		}
+	}
+}
+
+// A selection refused only for a capability still says which versions it holds.
+func TestPluginPlanReadsASelectionRefusedForACapability(t *testing.T) {
+	builtin := plugin.Runtime{Kind: plugin.RuntimeBuiltin}
+	needs := func(id string) []plugin.CapabilityRequirement {
+		return []plugin.CapabilityRequirement{{Kind: plugin.CapabilityDatabaseProvider, ID: pcid(t, id)}}
+	}
+	on := func(id string) []plugin.Requirement {
+		return []plugin.Requirement{{Plugin: pcid(t, id), CompatibleMajor: 1}}
+	}
+	broken := plugin.Definition{ID: pcid(t, "broken"), Version: "1.0.0", Runtime: builtin, RequiresCapabilities: needs("database.none")}
+	target := plugin.Definition{ID: pcid(t, "target"), Version: "1.0.0", Runtime: builtin}
+	mid := plugin.Definition{ID: pcid(t, "mid"), Version: "1.0.0", Runtime: builtin, Requires: on("target")}
+	r1 := plugin.Definition{ID: pcid(t, "r"), Version: "1.0.0", Runtime: builtin}
+	r2 := plugin.Definition{ID: pcid(t, "r"), Version: "2.0.0", Runtime: plugin.Runtime{Kind: plugin.RuntimeProcess}}
+	r1OnMid, r2OnTarget := r1, r2
+	r1OnMid.Requires, r2OnTarget.Requires = on("mid"), on("target")
+	lib := plugin.Definition{ID: pcid(t, "lib"), Version: "1.0.0", Runtime: builtin, Provides: []plugin.Capability{pdbProvider(t, "database.x", environment.ProviderPostgres)}}
+	app := plugin.Definition{ID: pcid(t, "app"), Version: "1.0.0", Runtime: builtin, Requires: on("lib")}
+	user := plugin.Definition{ID: pcid(t, "user"), Version: "1.0.0", Runtime: builtin, RequiresCapabilities: needs("database.x")}
+	for _, tc := range []struct {
+		name       string
+		plugins    []plugin.Definition
+		rows       []string
+		stop       plugin.Definition
+		candidates string
+		code       string
+		subject    string
+		confirm    bool
+	}{
+		{"only another version needs the target", []plugin.Definition{target, r1, r2OnTarget, broken}, []string{"r", "broken"}, target, "", PlanReasonEnvNotSelected, "target", false},
+		{"the selected version needs it through another", []plugin.Definition{target, mid, r1OnMid, r2, broken}, []string{"r", "target", "broken"}, target, "mid,r,target", PlanReasonDependentMustBeStopped, "r", true},
+		{"the provider leaves with the target", []plugin.Definition{lib, app, user, broken}, []string{"app", "user", "broken"}, app, "app", PlanReasonDependencyUnresolved, "user", true},
+	} {
+		plan, err := PluginPlan(PluginPlanInput{
+			Plugins: tc.plugins, Environments: []environment.Environment{penv(t, "development", tc.rows...)},
+			Environment: pcid(t, "development"), Action: PlanActionDisable, Plugin: tc.stop.ID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		named := slices.ContainsFunc(plan.Reasons, func(reason PlanReason) bool { return reason.Code == tc.code && reason.Subject == tc.subject })
+		if strings.Join(plan.Candidates, ",") != tc.candidates || !named || plan.ConfirmationRequired != tc.confirm {
+			t.Fatalf("%s: %+v", tc.name, plan)
+		}
+	}
+	// The version that is not selected is builtin; the selected one is not.
+	major2 := penv(t, "development", "broken")
+	major2.Plugins = append(major2.Plugins, environment.ExtensionRequirement{ID: r2.ID, CompatibleMajor: 2})
+	plan, err := PluginPlan(PluginPlanInput{
+		Plugins: []plugin.Definition{r1, r2, broken}, Environments: []environment.Environment{major2},
+		Environment: pcid(t, "development"), Action: PlanActionDisable, Plugin: r2.ID,
+	})
+	if err != nil || strings.Join(plan.Candidates, ",") != "r" || len(plan.RestartRequired) != 0 {
+		t.Fatalf("restart must follow the selected version: %+v %v", plan, err)
 	}
 }
 
