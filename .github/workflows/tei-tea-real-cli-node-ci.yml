@@ -9,6 +9,7 @@ on:
     paths:
       - 'reference/tei-three-element-method/**'
       - 'cmd/tei/**'
+      - 'internal/referenceread/**'
       - 'internal/operations/**'
       - 'internal/workspace/**'
       - 'internal/sourceindex/**'
@@ -22,6 +23,7 @@ on:
     paths:
       - 'reference/tei-three-element-method/**'
       - 'cmd/tei/**'
+      - 'internal/referenceread/**'
       - 'internal/operations/**'
       - 'internal/workspace/**'
       - 'internal/sourceindex/**'

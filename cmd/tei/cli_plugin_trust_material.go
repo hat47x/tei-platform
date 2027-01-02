@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 
 	"tei/internal/plugin"
 )
@@ -88,7 +89,7 @@ func loadPluginTrustMaterial(command string, out io.Writer, packageBytes []byte,
 			return fail(emitResult(out, resultFailure(command, resultCodeInvalidArgument, trustDirectoryError(directoryEvidence)), 2))
 		}
 		for _, entry := range supply {
-			seen[entry.Publisher+"="+entry.PublicKey] = true
+			seen[entry.Publisher+"="+strings.ToLower(entry.PublicKey)] = true
 			trusted = append(trusted, entry)
 		}
 	}
@@ -163,5 +164,5 @@ func trustDirectoryError(evidence plugin.TrustDirectoryEvidence) error {
 }
 
 func parseErrKey(parsed plugin.TrustedPublisherKey) string {
-	return parsed.Publisher + "=" + parsed.PublicKey
+	return parsed.Publisher + "=" + strings.ToLower(parsed.PublicKey)
 }

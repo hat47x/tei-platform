@@ -1,4 +1,4 @@
-package main
+package referenceread
 
 import (
 	"fmt"
@@ -12,7 +12,7 @@ import (
 	"tei/internal/realization"
 )
 
-// composeContractQueryExecutor builds the executor one explicit Contract Query
+// ComposeExecutor builds the executor one explicit Contract Query
 // executor binding selects.
 //
 // The binding names the execution form; this function does not choose a form
@@ -20,7 +20,7 @@ import (
 // not compose is an error, not a fallback to another form: a PostgreSQL stored
 // procedure invoked with CALL does not return a rowset, so the stored-procedure
 // form is refused here instead of being approximated by a function call.
-func composeContractQueryExecutor(
+func ComposeExecutor(
 	world ir.World,
 	binding realization.ContractQueryExecutorBinding,
 	provider environment.DatabaseProvider,

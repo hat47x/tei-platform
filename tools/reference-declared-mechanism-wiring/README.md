@@ -97,3 +97,4 @@ go run ./tools/reference-declared-mechanism-wiring -write-baseline tools/referen
   `receiptExecutor` の interface 経由で呼ぶ（このグラフが辿れない）。もとからある3つ（`Execute`・`Observe`・`ObservePersistence`）も同じ理由である。
 - #1127: `internal/application` 6→7（`InstantIn`）、`internal/applicationview` 2→3（`MomentZone`）。
   どちらも参照Hostの新規作成の受け口（`reference/web-composition/go-host`、測定の起点の外）が、時差のない日時を宣言した時間帯で読むために呼ぶ。`tei target` の生成物からは、まだ呼ばれない。
+- #1127: `internal/referenceread` 0→1（`QueryContext`）。偽陽性。読取りで `postgresquery.Runner` に渡した `PhysicalColumns` のメソッドで、Runner が interface 経由で呼ぶ。

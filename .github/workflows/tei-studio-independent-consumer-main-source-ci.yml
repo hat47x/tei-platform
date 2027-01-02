@@ -70,6 +70,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          npm ci --no-audit --no-fund
           node --test audit-workbench-reuse.test.mjs
           npm run audit:workbench-reuse -- "$STUDIO_SOURCE_ROOT" "$STUDIO_MAIN_SOURCE_SHA"
 

@@ -1,4 +1,4 @@
-package main
+package referenceread
 
 import (
 	"context"
@@ -12,15 +12,15 @@ import (
 	"tei/internal/realization"
 )
 
-// physicalColumns passes the declared SQL through unchanged and notes the type
+// PhysicalColumns passes the declared SQL through unchanged and notes the type
 // the database itself reports for each result column. The declared storage says
 // varchar for character(n) and uuid, whose equality is not that of their text.
-type physicalColumns struct {
+type PhysicalColumns struct {
 	DB    postgresquery.Queryer
 	Types map[string]string
 }
 
-func (q physicalColumns) QueryContext(ctx context.Context, source string, args ...any) (*sql.Rows, error) {
+func (q PhysicalColumns) QueryContext(ctx context.Context, source string, args ...any) (*sql.Rows, error) {
 	rows, err := q.DB.QueryContext(ctx, source, args...)
 	if err != nil {
 		return nil, err
@@ -38,7 +38,7 @@ func (q physicalColumns) QueryContext(ctx context.Context, source string, args .
 
 // attributes maps the noted columns through the result mapping of the one
 // realization the binding executes; another provider's or form's is not read.
-func (q physicalColumns) attributes(world ir.World, binding realization.ContractQueryExecutorBinding, provider environment.DatabaseProvider) map[core.CanonicalID]string {
+func (q PhysicalColumns) Attributes(world ir.World, binding realization.ContractQueryExecutorBinding, provider environment.DatabaseProvider) map[core.CanonicalID]string {
 	physical := map[core.CanonicalID]string{}
 	note := func(columns []query.ResultColumnMapping) {
 		for _, column := range columns {

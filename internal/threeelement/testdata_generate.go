@@ -3,6 +3,7 @@ package threeelement
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 )
@@ -198,7 +199,7 @@ func GenerateTestData(model ThreeElementModel, rowsPerData int) (GeneratedDatase
 				value := GeneratedValue{
 					Attribute: attribute.ID,
 					Type:      attribute.Type,
-					Value:     generatedValueForStrided(id, attribute, row, sameTypeIndex(element.Attributes, attribute.ID, attribute.Type)),
+					Value:     generatedValueForStrided(id, attribute, row, generatorRadices(element, keys, attribute)),
 					Distinct:  isDistinctAt(attribute, row, keys),
 					Saturated: isSaturatedAt(attribute, row),
 				}
@@ -229,19 +230,15 @@ func GenerateTestData(model ThreeElementModel, rowsPerData int) (GeneratedDatase
 				if cardinality <= 0 {
 					continue
 				}
-				// The attribute repeats only once the rows exceed the span of its own
-				// mixed-radix digit: digit k changes every cardinality^k rows, so the
-				// span is cardinality^(k+1). The earlier note compared the row count to
-				// the cardinality alone, which understated the span of any digit above
-				// the least significant one and announced a repeat that had not happened.
-				span := powInt(cardinality, sameTypeIndex(element.Attributes, attribute.ID, attribute.Type)+1)
-				if int64(rowsPerData) > int64(span) {
+				// A complete digit cycle spans its lower radix product times its own cardinality.
+				span, fits := radixProductUpTo(append(generatorRadices(element, keys, attribute), cardinality), rowsPerData)
+				if fits && rowsPerData > span {
 					consequence := fmt.Sprintf(
-						"%s.%s: type %q renders at most %d distinct values, and this attribute's digit changes every %d rows, so at least one of %d rows repeats it",
+						"%s.%s: type %q renders at most %d distinct values, and the digit completes a cycle every %d rows, so at least one of %d rows repeats it",
 						id, attribute.ID, attribute.Type, cardinality, span, rowsPerData)
 					if len(keys) == 1 {
 						consequence += "; the key is that one attribute, so the key repeats too"
-					} else if tupleSpace := keyTupleSpace(element, keys); tupleSpace >= 0 && rowsPerData > tupleSpace {
+					} else if tupleSpace := keyTupleSpace(element, keys, rowsPerData); tupleSpace >= 0 && rowsPerData > tupleSpace {
 						// The tuple space is bounded too, and the rows exceed it, so the key
 						// definitely repeats. Saying "may still be unique" here would hedge on
 						// a fact the types settle.
@@ -381,63 +378,41 @@ func TestDataNotCoveredValues() []string {
 	}
 }
 
-// sameTypeIndex returns how many attributes of the same declared type appear before
-// this one. It is the stride a value needs so that two attributes of one type vary
-// independently: without it, every boolean renders the same row%2 and a key of two
-// booleans can never reach its four possible tuples.
-func sameTypeIndex(attributes []DataAttribute, id, targetType string) int {
-	// Count only attributes of the SAME type that will take a LOWER digit than this one.
-	//
-	// Two rules decide the order, and both matter:
-	//
-	//   - Key attributes take the faster digits. A model may declare a non-key boolean
-	//     before the key boolean; ordering by declaration then gave the key only 2
-	//     values over 4 rows while the non-keys varied, and the key collided although
-	//     the generator had room to keep it distinct. Keys cycle fastest.
-	//   - Within one class, declaration order decides, so the output is deterministic.
-	//
-	// Counting every typed attribute (rather than same-typed ones) made the digit index
-	// and the function's name disagree, which understated the span of the second digit.
-	index := 0
-	for _, attribute := range attributes {
-		if attribute.ID == id {
+// generatorRadices returns the lower digits for this attribute. Declared keys
+// use one mixed radix across bounded types; non-keys cannot consume a key digit.
+func generatorRadices(element DataElement, keys []string, target DataAttribute) []int {
+	var radices []int
+	if slices.Contains(keys, target.ID) {
+		for _, key := range keys {
+			if key == target.ID {
+				break
+			}
+			for _, attr := range element.Attributes {
+				if attr.ID == key {
+					if cardinality := typeCardinality(attr.Type); cardinality > 0 {
+						radices = append(radices, cardinality)
+					}
+					break
+				}
+			}
+		}
+		return radices
+	}
+	for _, attr := range element.Attributes {
+		if attr.ID == target.ID {
 			break
 		}
-		if attribute.Type == "" || attribute.Type != targetType {
-			continue
-		}
-		if takesLowerDigit(attribute, attributes, id) {
-			index++
+		if attr.Type == target.Type && !slices.Contains(keys, attr.ID) {
+			if cardinality := typeCardinality(attr.Type); cardinality > 0 {
+				radices = append(radices, cardinality)
+			}
 		}
 	}
-	return index
+	return radices
 }
 
-// takesLowerDigit reports whether earlier takes a lower mixed-radix digit than the
-// attribute named id. Keys sort before non-keys; within that, declaration order decides.
-func takesLowerDigit(earlier DataAttribute, attributes []DataAttribute, id string) bool {
-	self := DataAttribute{}
-	for _, attribute := range attributes {
-		if attribute.ID == id {
-			self = attribute
-			break
-		}
-	}
-	if earlier.Key == self.Key {
-		// Same class: the earlier one is earlier by declaration, so it gets the lower digit.
-		return true
-	}
-	// A key takes the lower digit.
-	return earlier.Key
-}
-
-// generatedValueForStrided renders one candidate value from the declared type, with a
-// per-attribute stride so two attributes of the same type do not move in lockstep.
-//
-// A boolean at stride 0 alternates every row; at stride 1 it alternates every two rows,
-// so a pair reaches (true,true), (true,false), (false,true), (false,false) before
-// repeating instead of only two of the four.
-func generatedValueForStrided(dataID string, attribute DataAttribute, row, stride int) string {
+// generatedValueForStrided renders a bounded attribute from the row index divided by its lower radices.
+func generatedValueForStrided(dataID string, attribute DataAttribute, row int, radices []int) string {
 	if attribute.Type == "" {
 		return ""
 	}
@@ -454,7 +429,15 @@ func generatedValueForStrided(dataID string, attribute DataAttribute, row, strid
 		if attribute.Type == "date" {
 			cardinality = 28
 		}
-		digit := (row / powInt(cardinality, stride)) % cardinality
+		// Divide the row itself, rather than build a potentially overflowing
+		// radix power. A higher digit is zero as soon as the quotient is zero.
+		for _, radix := range radices {
+			if row == 0 {
+				break
+			}
+			row /= radix
+		}
+		digit := row % cardinality
 		if attribute.Type == "boolean" {
 			if digit == 0 {
 				return "false"
@@ -467,9 +450,9 @@ func generatedValueForStrided(dataID string, attribute DataAttribute, row, strid
 }
 
 // keyTupleSpace returns how many distinct tuples the declared keys can form, or -1 when
-// any key type is unbounded. A bounded tuple space lets the exhaustion note say the key
-// definitely repeats rather than hedging.
-func keyTupleSpace(element DataElement, keys []string) int {
+// any key type is unbounded or the capacity exceeds the requested row count.
+// The exact product is needed only when the capacity can cause exhaustion.
+func keyTupleSpace(element DataElement, keys []string, limit int) int {
 	total := 1
 	for _, key := range keys {
 		for _, attribute := range element.Attributes {
@@ -481,20 +464,26 @@ func keyTupleSpace(element DataElement, keys []string) int {
 				// Unbounded (or no declared type): the tuple space is not bounded either.
 				return -1
 			}
+			if total > limit/cardinality {
+				return -1
+			}
 			total *= cardinality
 		}
 	}
 	return total
 }
 
-// powInt returns base**exp for the small exponents this generator uses. It is local so
-// the package does not import math for one call.
-func powInt(base, exp int) int {
+// radixProductUpTo returns the product only when it fits within limit.
+// A larger span cannot cycle within the requested rows.
+func radixProductUpTo(radices []int, limit int) (int, bool) {
 	out := 1
-	for i := 0; i < exp; i++ {
-		out *= base
+	for _, radix := range radices {
+		if out > limit/radix {
+			return 0, false
+		}
+		out *= radix
 	}
-	return out
+	return out, out <= limit
 }
 
 // RelationRow is one row of a relation's declared storage: the values its columns hold for

@@ -170,6 +170,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"plugin-runtime-plan":                    {},
 	"plugin-inventory":                       {},
 	"plugin-plan":                            {},
+	"plugin-package-sign":                    {},
 	"plugin-package-verify":                  {"trusted-key": true},
 	"plugin-package-adoption":                {"trusted-key": true},
 	"plugin-package-switch":                  {"trusted-key": true},
@@ -311,6 +312,16 @@ func validateNoEmptyStringArguments(fs *flag.FlagSet, command string) error {
 // stays out of this list, because "" there already means "not given" and the
 // command reports its own required-argument error.
 var emptyStringGuardedFlags = map[string]map[string]bool{
+	"plugin-package-sign": {"signed-at": true},
+	// An empty -from would drop the existing list from the new document (#7155).
+	"plugin-trust-directory": {"from": true},
+	"plugin-revocation-list": {"from": true},
+	// Trust material given as "" would be dropped, and the check it asks for
+	// silently not made (#7155).
+	"plugin-package-verify":      {"signature": true, "trusted-keys": true, "revocations": true},
+	"plugin-package-adoption":    {"signature": true, "trusted-keys": true, "revocations": true},
+	"plugin-package-switch":      {"signature": true, "trusted-keys": true, "revocations": true},
+	"plugin-package-conformance": {"signature": true, "trusted-keys": true, "revocations": true},
 	"external-candidates": {
 		"expected-evidence-id": true, "expected-received-digest": true, "expected-source-revision": true,
 	},

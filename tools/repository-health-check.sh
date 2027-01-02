@@ -200,6 +200,14 @@ else
     go test -count=1 -timeout 5m \
       -run '^TestSecondChangeRegeneratesWithOnlyThePriceRuleReplaced$' \
       ./tools/reference-first-web-target
+  # The same documents are checked against their measured workload record.
+  # #9345 added a bash block to first-change.md and left workload.json at nine
+  # blocks; #9365 fixed the record after main went red. This test reads only
+  # those files, so it belongs to the docs-only checks beside the sync test.
+  run_step "guide documents match the recorded shell block counts" \
+    go test -count=1 -timeout 5m \
+      -run '^TestTheChangeWorkloadRecordMatchesTheHandbooksAndFixtures$' \
+      ./tools/reference-first-web-target
 fi
 # Requalification is a synthetic decision-table fixture, not a live Source/
 # Consumer closure probe. Run it directly so its negative controls cannot
