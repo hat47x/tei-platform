@@ -1268,6 +1268,12 @@ func TestTheDeclaredDetailGuardComparesDaysAndMoments(t *testing.T) {
 			detailGuardApplied(t, independent, before, code, answer)
 		})
 	}
+
+	// C01 8085252717: the generated page shows a stored day as its first UTC
+	// instant. Changing the day must let that stored expectation compare, while
+	// the newly typed day is still the strict YYYY-MM-DD input.
+	t.Run("a generated page can change a stored date", theNormalGeneratedPageCanChangeADate)
+
 }
 
 // A declared update of one line meets a session that holds the line's header.

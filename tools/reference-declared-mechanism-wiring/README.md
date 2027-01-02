@@ -92,6 +92,7 @@ go run ./tools/reference-declared-mechanism-wiring -write-baseline tools/referen
 - #9368: `internal/saveunit` 69→70（`LockGuardedHeaders`）、`internal/standardadapter` 11→12（`Semantics`）。どちらも偽陽性。
   1つ目は `PostgresStore.ApplyChanges` と `Adapter` の1行の書込みが呼び、2つ目は1つ目が `SemanticWorld` として呼ぶ（どれも interface 経由で、このグラフが辿れない）。
 - #8350: `internal/saveunit` 63→64（`IsConcurrentAbort`）。`internal/command` の `saveRefusalCode` が呼ぶので、偽陽性。
+- #9425: `internal/saveunit` 71→72（`StoredDay`）。偽陽性。保存済みの日付を読む規則で、`PostgresStore` の保存と `standardadapter` の1行の更新が期待値の比較に使う（どちらも interface 経由で、このグラフが辿れない）。
 - #9368: `internal/database/blankpadded` 0→3（`Columns`・`Text`・`Values`）。偽陽性。`CollectionAdapter` の保存と要約値の読取りが呼ぶ（adapterのメソッド経由で、このグラフが辿れない）。
 - #8350: `internal/security/effectcommit/commandadapter` 3→5（`AnswersRepeat`・`RefusalCode`）。偽陽性。`command.Invoker` の `mayRepeat` と `receiptRefusalCode` が、
   `receiptExecutor` の interface 経由で呼ぶ（このグラフが辿れない）。もとからある3つ（`Execute`・`Observe`・`ObservePersistence`）も同じ理由である。

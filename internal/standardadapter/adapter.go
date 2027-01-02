@@ -38,6 +38,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"slices"
 	"strings"
+	"time"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
@@ -376,9 +377,13 @@ func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, m
 			// refusal, not this adapter's, so it is not silently filled.
 			continue
 		}
+		boundValue, canonicalErr := canonicalAdapterValue(column, value)
+		if canonicalErr != nil {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf("bind %s.%s: %w", mapping.SemanticData, column.Column, canonicalErr)
+		}
 		columns = append(columns, column.Column)
 		args = append(args, column.Column)
-		bound[column.Column] = value
+		bound[column.Column] = boundValue
 	}
 	if len(columns) == 0 {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("create of %s carries no value the persistence mapping stores", mapping.SemanticData)
@@ -504,7 +509,11 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		if declaredImmutable(a.World, mapping.SemanticData, column.Attribute) {
 			return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s names %s, which is declared immutable", mapping.SemanticData, column.Attribute)
 		}
-		assignments[column.Column] = value
+		boundValue, canonicalErr := canonicalAdapterValue(column, value)
+		if canonicalErr != nil {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf("bind %s.%s: %w", mapping.SemanticData, column.Column, canonicalErr)
+		}
+		assignments[column.Column] = boundValue
 		changed = append(changed, column)
 		written = append(written, column.Attribute)
 	}
@@ -512,16 +521,20 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		if !isExpectedStateName(attribute) {
 			continue
 		}
-		column, ok := columnForAttribute(mapping, core.CanonicalID(trimExpectedPrefix(attribute)))
+		column, ok := columnMappingForAttribute(mapping, core.CanonicalID(trimExpectedPrefix(attribute)))
 		if !ok {
 			return capabilityinvoke.BusinessResult{}, fmt.Errorf("expected state names %s, which mapping %s does not store", attribute, mapping.ID)
 		}
 		if value == nil {
 			// The caller read no value; "= NULL" would never match that row.
-			where = append(where, sqlgen.Condition{Column: column, Operator: "IS NULL"})
+			where = append(where, sqlgen.Condition{Column: column.Column, Operator: "IS NULL"})
 			continue
 		}
-		where = append(where, sqlgen.Condition{Column: column, Operator: "=", Value: value})
+		boundValue, canonicalErr := expectedAdapterValue(column, value)
+		if canonicalErr != nil {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf("bind expected %s: %w", attribute, canonicalErr)
+		}
+		where = append(where, sqlgen.Condition{Column: column.Column, Operator: "=", Value: boundValue})
 	}
 	if len(assignments) == 0 {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s names no column to change", mapping.SemanticData)
@@ -621,7 +634,7 @@ func (a *Adapter) rowHolds(ctx context.Context, table string, changed []persiste
 	}
 	held, err := detaildigest.RowHolds(ctx, a.Writer, table+" WHERE "+strings.Join(conditions, " AND "), names, columns, values, args...)
 	if err != nil {
-		return false, fmt.Errorf("compare the update with the stored row of %s: %w", table, err)
+		return false, fmt.Errorf("compare the update with the stored row of %s: %w", table, failureAtStatement(err))
 	}
 	return held, nil
 }
@@ -775,6 +788,82 @@ func (a *Adapter) keyConditions(mapping persistence.Mapping, values map[string]a
 		conditions = append(conditions, sqlgen.Condition{Column: column, Operator: "=", Value: value})
 	}
 	return conditions, nil
+}
+
+// canonicalAdapterValue returns the value the single-row adapter binds for one
+// column. A calendar day and a moment are canonicalized by the same definition
+// as the detail-set digest: the connection's DateStyle or TimeZone must not
+// decide what a value means. Other storages keep the caller's value unchanged.
+// The primary-key conditions and the version preconditions do not go through
+// this helper; their accepted spellings stay unchanged.
+func canonicalAdapterValue(column persistence.ColumnMapping, value any) (any, error) {
+	switch column.Storage {
+	case persistence.StorageDate, persistence.StorageDateTimeTZ:
+		canonical, err := canonicalInputValue(column, value)
+		// A time.Time day is held to the years a caller may write, as a text
+		// day is: its canonical text is read once more.
+		if err == nil && canonical != nil && column.Storage == persistence.StorageDate {
+			canonical, err = canonicalInputValue(column, *canonical)
+		}
+		if err != nil {
+			return nil, &unreadableValueError{storage: column.Storage, cause: err}
+		}
+		if canonical == nil {
+			return nil, nil
+		}
+		return *canonical, nil
+	default:
+		return value, nil
+	}
+}
+
+// unreadableValueError refuses a day or a moment before any statement is sent.
+// It keeps the answer the database's own refusal of such a value gets (#8350),
+// so an entrance does not report an unsent write as one of unknown effect.
+// An entrance publishes its text, so the text names the form and not the value.
+type unreadableValueError struct {
+	storage persistence.StorageType
+	cause   error
+}
+
+func (e *unreadableValueError) Error() string {
+	if e.storage == persistence.StorageDate {
+		return "the value is not a day written as YYYY-MM-DD"
+	}
+	return "the value is not a moment written with a time zone (RFC 3339)"
+}
+func (e *unreadableValueError) Unwrap() error                  { return e.cause }
+func (e *unreadableValueError) FailureCode() string            { return "POSTGRES_VALUE_MALFORMED" }
+func (e *unreadableValueError) FailureMessage() string         { return e.Error() }
+func (e *unreadableValueError) FailureCause() error            { return e.cause }
+func (e *unreadableValueError) Kind() failure.Kind             { return failure.BusinessRejection }
+func (e *unreadableValueError) Retryable() failure.RetryPolicy { return failure.NotRetryable }
+func (e *unreadableValueError) HasEffectUnknown() bool         { return false }
+
+var _ failure.Failure = (*unreadableValueError)(nil)
+
+// expectedAdapterValue is the value a stored column is compared with. A moment
+// held as a time.Time means the same in every session, so a stored one before
+// the years a caller may write is still compared (C01 8080713430). A text
+// expected value keeps the canonical-moment rule; strings that do not name an
+// in-range UTC instant are refused (C01 8081850818). A day is compared in every
+// form it is read back in, as a save unit does, so a row can be corrected.
+// Other storages keep the same canonicalization as a written value.
+func expectedAdapterValue(column persistence.ColumnMapping, value any) (any, error) {
+	instant, typed := value.(time.Time)
+	if typed && column.Storage == persistence.StorageDateTimeTZ {
+		return value, nil
+	}
+	if text, ok := value.(string); ok && column.Storage == persistence.StorageDate {
+		if day, stored := saveunit.StoredDay(text); stored {
+			return day, nil
+		}
+	}
+	bound, err := canonicalAdapterValue(column, value)
+	if err != nil && typed && column.Storage == persistence.StorageDate && instant.Year() <= saveunit.LastStoredYear {
+		return value, nil // a stored day outside the years a caller may write
+	}
+	return bound, err
 }
 
 // exec runs one statement in its own transaction and reports how many rows it

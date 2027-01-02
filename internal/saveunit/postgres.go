@@ -501,6 +501,68 @@ func postgresValue(column persistence.ColumnMapping, value string) (any, error) 
 	}
 }
 
+// postgresFieldValue is postgresValue plus the calendar-day canonical form for
+// a field value. The connection's DateStyle must not decide which day an
+// ambiguous spelling means. Key conditions and version preconditions keep using
+// postgresValue directly: their accepted spellings are a separate decision.
+func postgresFieldValue(column persistence.ColumnMapping, value string) (any, error) {
+	if column.Storage != persistence.StorageDate {
+		return postgresValue(column, value)
+	}
+	canonical, err := detaildigest.CanonicalValue(
+		detaildigest.Column{Attribute: string(column.Attribute), Storage: column.Storage}, value)
+	if err != nil {
+		// No Cause and no value: an entrance publishes this text.
+		return nil, &SaveError{Code: "SAVE_PG_VALUE_TYPE",
+			Message: fmt.Sprintf("column %s stores a day written as YYYY-MM-DD and the value is not one", column.Column)}
+	}
+	if canonical == nil {
+		return nil, nil
+	}
+	return *canonical, nil
+}
+
+// LastStoredYear is the last year of a PostgreSQL date. A comparison with a day
+// after it fails in the database instead of matching no row.
+const LastStoredYear = 5874897
+
+var storedDayText = regexp.MustCompile(`^(\d{4}|[1-9]\d{4,})-(\d{2}-\d{2})$`)
+
+// StoredDay reads the text of a day a column may already hold, including one a
+// caller may not write: a year after 9999, infinity, and the midnight a
+// time.Time day is rendered with. Its answer means the same day under every
+// DateStyle. An impossible day is not one, nor is one after LastStoredYear.
+func StoredDay(value string) (string, bool) {
+	if value == "infinity" || value == "-infinity" {
+		return value, true
+	}
+	day := strings.TrimSuffix(value, "T00:00:00Z")
+	parts := storedDayText.FindStringSubmatch(day)
+	if parts == nil {
+		return "", false
+	}
+	year, err := strconv.Atoi(parts[1])
+	if err != nil || year == 0 || year > LastStoredYear {
+		return "", false
+	}
+	// Leap years repeat every 400 years, and time.Parse reads four digits.
+	if _, err := time.Parse(time.DateOnly, fmt.Sprintf("%04d-%s", 2000+year%400, parts[2])); err != nil {
+		return "", false
+	}
+	return day, true
+}
+
+// postgresExpectedValue is the value a stored column is compared with. A stored
+// day a caller may not write is still compared, so it can be corrected.
+func postgresExpectedValue(column persistence.ColumnMapping, value string) (any, error) {
+	if column.Storage == persistence.StorageDate {
+		if day, ok := StoredDay(value); ok {
+			return day, nil
+		}
+	}
+	return postgresFieldValue(column, value)
+}
+
 // PostgresTransaction is one database transaction of a save unit.
 type PostgresTransaction struct {
 	tx     *sql.Tx
@@ -1339,7 +1401,7 @@ func (s *PostgresStore) insertChange(ctx context.Context, tx *sql.Tx, entry Post
 					change.Data, field.mapped.Column),
 			}
 		case field.change.Value != nil:
-			bound, err := postgresValue(field.mapped, *field.change.Value)
+			bound, err := postgresFieldValue(field.mapped, *field.change.Value)
 			if err != nil {
 				return err
 			}
@@ -1517,7 +1579,7 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 						change.Data, field.mapped.Column),
 				}
 			}
-			bound, err := postgresValue(field.mapped, *field.change.Value)
+			bound, err := postgresFieldValue(field.mapped, *field.change.Value)
 			if err != nil {
 				return err
 			}
@@ -1799,7 +1861,7 @@ func (s *PostgresStore) expectedStateCondition(change EntityChange, firstPlaceho
 			parts = append(parts, quoted+" is null")
 			continue
 		}
-		bound, err := postgresValue(mapped, change.ExpectedState[attribute])
+		bound, err := postgresExpectedValue(mapped, change.ExpectedState[attribute])
 		if err != nil {
 			return "", nil, err
 		}
