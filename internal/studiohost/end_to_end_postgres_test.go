@@ -204,7 +204,7 @@ func testReadDayAsExpectedValue(t *testing.T, dsn string, versioned bool) {
 	}
 	if versioned {
 		edits = append(edits, []struct{ file, old, new string }{
-			{"semantic/sales/order.tei", "attribute orderedOn type std.date", "attribute orderedOn type std.date\n    attribute revision type std.integer"},
+			{"semantic/sales/order.tei", "attribute status type std.date", "attribute status type std.date\n    attribute revision type std.integer"},
 			{"databases/sales-core/persistence/order.tei", "    primary-key sales.order.order_id", "    column sales.order.revision -> revision storage int64 required\n    version sales.order.revision\n    primary-key sales.order.order_id"},
 		}...)
 	}
@@ -265,7 +265,7 @@ func testReadDayAsExpectedValue(t *testing.T, dsn string, versioned bool) {
 		t.Helper()
 		var state string
 		if err := reader.QueryRowContext(t.Context(),
-			`SELECT string_agg(order_id || '=' || coalesce(to_char(status, 'YYYY-MM-DD'), 'null') || '/' || revision, ' ' ORDER BY order_id) FROM public.orders`).Scan(&state); err != nil {
+			`SELECT string_agg(order_id || '=' || coalesce(status::text, 'null') || '/' || revision, ' ' ORDER BY order_id) FROM public.orders`).Scan(&state); err != nil {
 			t.Fatal(err)
 		}
 		return state
@@ -312,7 +312,7 @@ func testReadDayAsExpectedValue(t *testing.T, dsn string, versioned bool) {
 			before := rows()
 			inputs := map[string]any{"sales.order.order_id": "1", "sales.order.status": "2026-12-25", "expected:sales.order.status": expected}
 			if versioned {
-				inputs["expected:sales.order.revision"] = "3"
+				inputs["expectedVersion"] = "3"
 			}
 			response := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order", inputs)
 			answer := ""
@@ -341,7 +341,7 @@ func testReadDayAsExpectedValue(t *testing.T, dsn string, versioned bool) {
 		before := rows()
 		inputs := map[string]any{"sales.order.order_id": "99999999999999999999", "sales.order.status": "2026-12-25", "expected:sales.order.status": "2026-11-05"}
 		if versioned {
-			inputs["expected:sales.order.revision"] = "3"
+			inputs["expectedVersion"] = "3"
 		}
 		response := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order", inputs)
 		if response.Failure == nil || response.Failure.Kind != "business_rejection" || response.Failure.EffectUnknown || rows() != before {
