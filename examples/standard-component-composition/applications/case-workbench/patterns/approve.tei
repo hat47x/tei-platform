@@ -1,3 +1,0 @@
-pattern case_workbench.approve command {
-    capability org.approval.decide
-}

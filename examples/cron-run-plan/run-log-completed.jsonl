@@ -1,1 +1,0 @@
-{"runKey":"sales.monthly_close\u001f2027-07","planId":"sales.monthly_close","key":["2027-07"],"attempt":1,"fenceEpoch":1,"status":"completed","steps":["sales.close"],"planRevision":"sha256:example","sourceRevision":"sha256:example"}

@@ -1,3 +1,0 @@
-contract shop_core.product v1.0 {
-    read shop.product
-}

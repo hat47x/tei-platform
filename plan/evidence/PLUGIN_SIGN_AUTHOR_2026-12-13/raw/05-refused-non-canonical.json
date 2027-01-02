@@ -1,8 +1,0 @@
-{
-  "schemaVersion": "tei.cli.plugin-package-sign/v0",
-  "ok": false,
-  "error": {
-    "code": "INVALID_ARGUMENT",
-    "message": "the package is not a canonical SB-1 package, so there is nothing to sign: PACKAGE_TRAILING_BYTES"
-  }
-}

@@ -1,4 +1,0 @@
-relation-storage stock_core.stock_item {
-    relation stock.warehouse.stock
-    component stock.warehouse.warehouse_id -> warehouse_id storage int64 required
-}

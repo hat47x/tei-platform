@@ -1,8 +1,0 @@
-query shop_catalog.categories {
-    datasource shop
-    sql postgres file "categories.sql"
-    result {
-        column product_id -> shop.product.product_id
-        column category -> shop.product.category
-    }
-}

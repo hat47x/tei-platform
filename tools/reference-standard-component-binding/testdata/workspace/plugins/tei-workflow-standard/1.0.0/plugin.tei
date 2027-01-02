@@ -1,3 +1,0 @@
-plugin tei.workflow.standard v1.0.0 {
-    runtime builtin
-}

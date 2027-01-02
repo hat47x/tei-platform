@@ -1,8 +1,0 @@
-workspace: standard_binding_reference
-formatVersion: 1
-sources:
-  - semantic
-  - databases
-  - plugins
-  - environments
-  - applications

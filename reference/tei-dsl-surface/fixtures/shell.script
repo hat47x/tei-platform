@@ -1,7 +1,0 @@
-:show rules
-:decide sales.order_line.quantity_positive fixtures/rows.json
-:decide sales.order_line.quantity_positive fixtures/rows.satisfied.json
-:decide sales.order.lines.line_number_unique fixtures/rows.json
-:decide sales.order_line.unit_price_non_negative fixtures/rows.json
-:show roles
-:quit

@@ -1,1 +1,0 @@
-{"code":"UNSUPPORTED_ATTRIBUTE_TYPE","message":"validationgen lowers positive rules over numeric attributes; the design states std.text for sales.order_line.note"}

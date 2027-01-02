@@ -1,8 +1,0 @@
-{"evidence_id":"ev_16fb8cd4b854f983b4e5aea1461d5a3b1fa4a19ad7d46e618fee2a548eca3e8d","name":"rea-t005-fact-1","value":"ok"}
-{"evidence_id":"ev_16fb8cd4b854f983b4e5aea1461d5a3b1fa4a19ad7d46e618fee2a548eca3e8d","name":"rea-t005-fact-2","value":"ok"}
-{"evidence_id":"ev_16fb8cd4b854f983b4e5aea1461d5a3b1fa4a19ad7d46e618fee2a548eca3e8d","name":"rea-t005-fact-3","value":"ok"}
-{"evidence_id":"ev_16fb8cd4b854f983b4e5aea1461d5a3b1fa4a19ad7d46e618fee2a548eca3e8d","name":"rea-t005-fact-4","value":"ok"}
-{"evidence_id":"ev_16fb8cd4b854f983b4e5aea1461d5a3b1fa4a19ad7d46e618fee2a548eca3e8d","name":"rea-t005-fact-5","value":"ok"}
-{"evidence_id":"ev_16fb8cd4b854f983b4e5aea1461d5a3b1fa4a19ad7d46e618fee2a548eca3e8d","name":"rea-t005-fact-6","value":"ok"}
-{"evidence_id":"ev_16fb8cd4b854f983b4e5aea1461d5a3b1fa4a19ad7d46e618fee2a548eca3e8d","name":"rea-t005-fact-7","value":"ok"}
-$rea=jsonl/v1,type=metadata,emitted=7,source_count=1

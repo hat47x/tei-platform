@@ -1,3 +1,0 @@
-plugin tei.job.standard v1.0.0 {
-    runtime builtin
-}

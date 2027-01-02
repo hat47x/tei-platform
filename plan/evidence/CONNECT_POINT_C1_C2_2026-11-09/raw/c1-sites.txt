@@ -1,1 +1,0 @@
-tools/reference-binding-to-execution/bindingexecution.go

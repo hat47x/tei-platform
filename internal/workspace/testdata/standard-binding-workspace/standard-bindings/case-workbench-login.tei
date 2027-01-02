@@ -1,9 +1,0 @@
-bind standard-component tei.std.login v1.0.0 {
-    application case_workbench
-    item principal.principalId -> auth.principal.principal_id
-    item principal.displayName -> auth.principal.display_name
-    item session.sessionId -> auth.session.session_id
-    item session.principalId -> auth.session.principal_id
-    item session.startedAt -> auth.session.started_at
-    context clock "clock.utc"
-}

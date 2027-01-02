@@ -1,3 +1,0 @@
-pattern stock_ledger.record_movement command {
-    capability stock.movement.record
-}

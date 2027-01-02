@@ -1,5 +1,0 @@
-pattern order_entry.lines browse {
-    data sales.order
-    query order_entry.lines
-    print-template order-lines
-}

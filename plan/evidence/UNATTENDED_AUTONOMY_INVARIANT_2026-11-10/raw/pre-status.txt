@@ -1,3 +1,0 @@
-?? aw/proof.sh
-?? aw/t.sh
-?? internal/operations/surface_autonomy_test.go

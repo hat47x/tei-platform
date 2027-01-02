@@ -1,5 +1,0 @@
-database sale_core {
-    kind relational
-    ownership managed-here
-    uses semantic sale
-}

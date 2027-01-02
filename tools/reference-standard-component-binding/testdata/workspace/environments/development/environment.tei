@@ -1,6 +1,0 @@
-environment development {
-    plugin tei.auth.standard ^1
-    plugin tei.org.standard ^1
-    plugin tei.workflow.standard ^1
-    plugin tei.job.standard ^1
-}

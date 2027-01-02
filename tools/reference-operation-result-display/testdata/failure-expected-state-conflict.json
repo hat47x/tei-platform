@@ -1,7 +1,0 @@
-{
-  "code": "SAVE_EXPECTED_STATE_CONFLICT",
-  "message": "the row changed since it was read",
-  "kind": "business_rejection",
-  "retryable": "not_retryable",
-  "effectUnknown": false
-}

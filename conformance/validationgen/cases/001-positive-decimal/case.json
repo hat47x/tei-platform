@@ -1,5 +1,0 @@
-{
-  "schema": "tei.codegen.conformance-case/draft.1",
-  "generator": "validationgen",
-  "checks": ["diagnostics", "output", "execution", "determinism", "formatting", "isolation"]
-}

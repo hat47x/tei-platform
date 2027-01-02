@@ -1,3 +1,0 @@
-application case_workbench {
-    uses semantic auth
-}

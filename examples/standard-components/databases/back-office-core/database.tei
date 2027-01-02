@@ -1,5 +1,0 @@
-database back_office_core {
-    kind relational
-    ownership managed-here
-    uses semantic auth
-}

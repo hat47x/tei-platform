@@ -1,7 +1,0 @@
-{
-  "code": "COMMAND_RESOURCE_CONFLICT",
-  "message": "resource version changed",
-  "kind": "business_rejection",
-  "retryable": "not_retryable",
-  "effectUnknown": false
-}

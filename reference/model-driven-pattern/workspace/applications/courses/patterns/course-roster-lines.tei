@@ -1,3 +1,0 @@
-pattern courses.course_roster_lines header-detail {
-    relation school.course.roster
-}

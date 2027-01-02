@@ -1,5 +1,0 @@
-database org_store {
-    kind relational
-    ownership managed-here
-    uses semantic organization
-}

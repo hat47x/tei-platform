@@ -1,8 +1,0 @@
-workspace: standard_components_example
-formatVersion: 1
-sources:
-  - semantic
-  - applications
-  - databases
-  - standard-components
-  - standard-bindings

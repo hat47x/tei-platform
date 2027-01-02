@@ -1,6 +1,0 @@
-{
-  "version": "tei.ael/v0",
-  "name": "undeclared-fixture",
-  "components": [{"id": "owned", "layer": "base", "paths": ["owned"]}],
-  "dependencies": {"layers": [{"id": "base", "mayDependOn": []}]}
-}

@@ -1,3 +1,0 @@
-application stock_desk {
-    uses semantic warehouse
-}

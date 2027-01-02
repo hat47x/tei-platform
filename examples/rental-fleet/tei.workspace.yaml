@@ -1,9 +1,0 @@
-workspace: rental_fleet_example
-formatVersion: 1
-sources:
-  - semantic
-languages:
-  - tei.authoring/v1
-limits:
-  overlapMaxRows: 8
-  uniqueMaxKeys: 8

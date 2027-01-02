@@ -1,4 +1,0 @@
-pattern order_entry.plain browse {
-    data sales.order
-    query order_entry.lines
-}

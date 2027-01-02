@@ -1,0 +1,17 @@
+name: review-9415-revocation-liveness
+on: {push: {branches: [review/01-9415-revocation-liveness-20270102]}}
+permissions: {contents: read}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      pg:
+        image: postgres:17.12-alpine
+        env: {POSTGRES_PASSWORD: x}
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash run.sh
+        env: {PGPASSWORD: x}

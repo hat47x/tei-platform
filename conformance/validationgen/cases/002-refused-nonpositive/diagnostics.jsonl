@@ -1,1 +1,0 @@
-{"code":"UNSUPPORTED_RULE","message":"validationgen lowers only positive rules; the design states relation-unique for sales.order.lines.max_unique"}

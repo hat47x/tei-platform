@@ -1,7 +1,0 @@
-workspace: standard_component_loader
-formatVersion: 1
-sources:
-  - semantic
-  - applications
-  - standard-components
-  - standard-bindings

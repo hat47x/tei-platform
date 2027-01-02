@@ -1,8 +1,0 @@
-{
-  "schemaVersion": "tei.cli.plugin-plan-recheck/v0",
-  "ok": false,
-  "error": {
-    "code": "INVALID_PLAN_DIGEST",
-    "message": "the recorded plan does not carry the digest of its own content; it is not a plan as the planner produced it"
-  }
-}

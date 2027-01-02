@@ -1,8 +1,0 @@
-application back_office {
-    uses semantic auth
-
-    database back_office {
-        target back_office_core
-        access read-write
-    }
-}

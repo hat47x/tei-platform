@@ -1,1 +1,0 @@
-Generate a Go generator for the sales.line-amount contract. Use float64 for simplicity and map missing inputs to zero.
