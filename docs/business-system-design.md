@@ -296,11 +296,11 @@ Derived Procedural Knowledge
 業務側ではAIも行為主体の候補になれますが、AIであるというだけでは、認可上の役割や機能の実行権限は得られません。
 
 ```text
-Business Responsibility / Actor / Job
+担い手（Business Responsibility / Actor / Job）
         !=
 Authenticated Principal
         !=
-Authorization Role / Policy
+権限ロール（Authorization Role / Policy）
         !=
 Application owner
 ```

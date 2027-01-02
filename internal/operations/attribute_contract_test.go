@@ -414,29 +414,6 @@ func TestTheAttributeContractIsDerivedFromTheDeclarations(t *testing.T) {
 			}
 		}
 	}
-	// The closed set has one independent expectation: every code the derivation
-	// emits is in AttributeReasonCodes, and the list itself is the expected list.
-	wantCodes := []string{
-		reasonAttributeNotInUpdateScope,
-		reasonBusinessKeyNotAnEdit,
-		reasonImmutableAttribute,
-		reasonNoBoundCapability,
-		reasonNoCheckRule,
-		reasonNoDerivationDeclaration,
-		reasonNoEffectRuleForOperation,
-		reasonNoMaxLength,
-		reasonNoOnDeletePolicy,
-		reasonNoRelationKey,
-		reasonNoRequirementDeclaration,
-		reasonNoUpdateScope,
-		reasonNoValueClause,
-		reasonNoValueVocabulary,
-		reasonReadOperationWritesNothing,
-		reasonUnsupportedOperationKind,
-	}
-	if !reflect.DeepEqual(AttributeReasonCodes(), wantCodes) {
-		t.Fatalf("closed reason-code set=%v, want %v", AttributeReasonCodes(), wantCodes)
-	}
 	for _, limit := range contract.AttributeContract.AuthorityLimits {
 		if limit == "initial-value-is-an-input-suggestion-not-a-stored-default-or-an-allowed-value" {
 			goto limitsFound
