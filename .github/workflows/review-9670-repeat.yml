@@ -1,0 +1,26 @@
+name: review-only repeat of the freshness suite (#9670)
+on:
+  push:
+    branches: ['review/01-9670-repeat-20270103']
+permissions:
+  contents: read
+jobs:
+  repeat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5]
+    env: { GOENV: 'off', GOWORK: 'off', GOTOOLCHAIN: local, CGO_ENABLED: '0' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { fetch-depth: 1, persist-credentials: false }
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with: { go-version-file: go.mod, cache: false }
+      - run: npm install --prefix "$RUNNER_TEMP/pw" --no-audit --no-fund --ignore-scripts --no-save --no-package-lock playwright-core@1.56.1
+      - shell: bash
+        run: |
+          set -euo pipefail
+          export TEI_PLAYWRIGHT_ROOT="$RUNNER_TEMP/pw" TEI_BROWSER_BINARY="$(command -v google-chrome)"
+          bash tools/reference-first-web-target/run-oidc-writer.sh --freshness
