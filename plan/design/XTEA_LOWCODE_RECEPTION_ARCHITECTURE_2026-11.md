@@ -915,7 +915,7 @@ PoC #2521が実装した範囲と、まだ実装していない範囲を分け�
 | Query入力と絞り込みの結びつけ | 実装済み（`query input <name> <type>`、`filter ... parameter <name>`、型一致を検査） |
 | 絞り込みの日付初期値 | 実装済み（#6070、PoC採用。`filter ... parameter <name> initial date <日付設定> minus <日数設定>`。`tei target -initial-filter-pattern` で結んだ生成一覧だけが未検索の入力欄に表示。固定の暦日数を引く規則で、前年同日ではない。CLI・JSON `/read`・未結線の画面は補わない） |
 | Query入力のSQL参照検査 | 実装済み（`:name`・`$name`・`@name`の参照を警告） |
-| 一覧の並び順（`sort`） | 実装済み（`sort <attribute> asc`・`desc`、HTMLの並び順表示） |
+| 一覧の並び順（`sort`） | 実装済み（`sort <attribute> asc`・`desc`、HTMLの並び順表示）。問合せの並び順を宣言する欄で、今の実装では画面への表示に使う。生成したアプリの実際の並びは結び付けた問合せのSQLが決め、宣言との一致は検査しない。未設定の位置とコード順は宣言できない（[#6057](https://github.com/hat47x/tei-platform/issues/6057)） |
 | 一覧のページ件数（`page-size`） | 実装済み（1..1000、HTMLの件数表示） |
 | 対話からのCommand起動（宣言・契約解決） | 実装済み（`interaction`の`command`、入力・結末・効果の解決。実行は未実装） |
 | Command入力の対話項目への結びつけ | 実装済み（`command { input <name> <attribute> }`、項目の表示名へ解決） |
@@ -1096,3 +1096,17 @@ PoC #2521が実装した範囲と、まだ実装していない範囲を分け�
 
 
 
+
+### 一覧の並び順の責務（#6057、2026-12-31の設計案）
+
+- **全体の順は、問合せのSQLの `ORDER BY` が決める。** 件数の上限やページ分けより前に並べ切る。取得済みの行だけをブラウザで並べ替えて、全体の順を満たしたとしない。
+- **`ORDER BY` は行を一つに決め切る。** 業務のキー、NULLの位置の明示、第2キー、最後に結果の行を一意にするキーを書く。
+- **受付台帳の例。** 優先度のコード順、次に受付時刻の昇順、最後に依頼番号の昇順。宣言のないコードとNULLは、末尾の同じ群にする（[#6057の暫定判断](https://github.com/hat47x/tei-platform/issues/6057#issuecomment-8224449313)）。今の宣言にはコード順を持たせる欄がないので、SQLの `CASE` に書き、`ELSE` に両方をまとめる。
+
+```sql
+ORDER BY CASE r.priority WHEN 'urgent' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
+         r.received_at, r.request_id
+```
+
+- **Patternの `sort` は表示の宣言。** SQLと一致するかは検査していない。一致を確かめられない並び（コード順など）は、`sort` で表せたことにしない。
+- **`sort` の宣言がない問合せの順は、変えない。**
