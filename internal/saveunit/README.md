@@ -72,6 +72,8 @@ type Transaction interface {
 - `Saver.Save` は `UnitOfWorkTx.Begin` でトランザクションを開始する
 - 適用中にエラーが発生した場合、`Rollback` を実行し、変更を破棄する
 - すべての変更が正常に適用された後、`Commit` で確定する
+- `Commit` がエラーを返し、取り消されたことを確かめられないときは、`SAVE_TRANSACTION_COMMIT_FAILED` を結果不明（`EffectUnknown`）として返す。保存されたとも、されていないとも決めない。行を読んで、行がある、値が同じ、と分かっても、この保存が確定した証拠にはならない（ほかの保存が同じ値を書いたこともある）。この保存の結果だと確かめられなければ、不明のまま扱い、新しい保存として送り直さない（今は `Commit` のエラーをすべてこう返す。DBが確定を断ったと分かるものを分けるのは #9512）
+- `PostgresStore` の `UnitOfWork` と `ReadCommittedUnitOfWork` には、取引の最初に実行する確認を渡せる。確認がエラーを返すと、何も書かずにロールバックする。確認と保存を同じ取引で行う場合（保存の直前の権限確認など）に使う
 
 ## 楽観的排他制御
 
@@ -119,7 +121,8 @@ type Store interface {
 - 永続化マッピングが `version <属性>` を宣言した必須 int64 列は、更新の `EntityChange.ExpectedVersion` を必須にする。Store は旧版の一致を同じ UPDATE の WHERE に置き、その文の SET で版を1進める。旧版が合わない0行更新は `SAVE_EXPECTED_STATE_CONFLICT`、版を渡さない更新は `SAVE_PG_VERSION_REQUIRED` で、どちらも書かない。版が合い、送った値がすべて保存値と同じ更新は、行をロックするだけで書かず、版も進めない。版列を通常の変更欄や expected state として渡すことは拒否する。
 - 削除で `ExpectedState`・`ExpectedNullState`・`ExpectedVersion` を渡すと、キーと同じ DELETE の WHERE で比べる。合わなければ `SAVE_EXPECTED_STATE_CONFLICT` で、何も消さない。版列を宣言したマッピングでは、更新と同じく版が必須で、渡さない削除は `SAVE_PG_VERSION_REQUIRED` で拒否する。版列がなければ、キーだけで削除できる。版列を宣言しないマッピングに版を渡すと `SAVE_PG_VERSION_NOT_DECLARED` で拒否する。
 - `Save` は意味の `immutable` を検査しない。直接呼ぶ側は、先に `PostgresStore.CheckImmutableChange` を呼び、版か読んだ値も事前条件で渡す。比べ方と、判定から書込みまでの隙間は[属性操作契約 §3.4](../../plan/design/ATTRIBUTE_OPERATION_CONTRACT_2026-12.md)にある。
-- 制約はDBが執行する。一意違反は業務拒否 `RECORD_EXISTS`、更新・削除が0行なら `RECORD_MISSING`、それ以外のDB拒否は技術障害として扱う。
+- `char(n)` の列は、末尾の空白を除いて読み、比べる。規則は[型と保存の対応 §7.9](../../plan/design/STANDARD_TYPE_STORAGE_CORRESPONDENCE_2026-12.md)にある。
+- 制約はDBが執行する。一意違反は業務拒否 `RECORD_EXISTS`、更新・削除が0行なら `RECORD_MISSING`、それ以外の制約違反（SQLSTATEのクラス23：必須・外部キー・検査・排他）は業務拒否の `SAVE_PG_WRITE_FAILED` として扱う。値が列に入らない、ロック、接続、DBの権限不足は、同じ `SAVE_PG_WRITE_FAILED` でも技術障害になる。呼ぶ側はコードだけで決めず、`Kind()` で区別する。
 
 実DBでの検収は `internal/saveunit/postgres_pg_test.go`（`TEI_SAVEUNIT_PG_DSN`）が行う。DSN未設定ならSKIPし、SKIPを成功とみなさない。
 

@@ -346,9 +346,8 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 
 	t.Run("a database refusal that is not a key collision is a write failure", func(t *testing.T) {
 		// The line references order 999, which the foreign key refuses. The
-		// refusal is NOT the business answer "the record exists"; it is a fault of
-		// the write and must keep that classification so a caller does not read it
-		// as a business condition it can resolve by changing the request.
+		// refusal is NOT the business answer "the record exists", so it keeps a code
+		// of its own.
 		unit := &saveunit.SaveUnit{
 			Application: "order_entry",
 			Pattern:     "order_entry.order_edit",
