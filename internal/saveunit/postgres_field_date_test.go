@@ -1,10 +1,12 @@
 package saveunit
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	"tei/internal/failure"
 )
 
 // A date field is canonicalized before PostgreSQL can read it under the
@@ -14,6 +16,10 @@ func TestADateFieldIsCanonicalizedBeforeTheDateStyleSeesIt(t *testing.T) {
 
 	if _, err := postgresFieldValue(dateColumn, "05/11/2026"); err == nil {
 		t.Fatalf("ambiguous date was accepted as a field value")
+	}
+	_, refusedErr := postgresFieldValue(dateColumn, "secret-date-probe")
+	if !failure.IsBusinessRejection(refusedErr) || strings.Contains(refusedErr.Error(), "secret-date-probe") {
+		t.Fatalf("a refused day is not a business rejection that leaves the value out: %v", refusedErr)
 	}
 	got, err := postgresFieldValue(dateColumn, "2026-11-05")
 	if err != nil || got != "2026-11-05" {

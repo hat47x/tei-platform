@@ -2,6 +2,7 @@ package standardadapter
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,22 @@ func TestADateAndAMomentValueUseTheCanonicalFormBeforeBinding(t *testing.T) {
 	_, err := expectedAdapterValue(dateColumn, "05/11/2026")
 	if refused, ok := failure.AsFailure(fmt.Errorf("bind: %w", err)); !ok || refused.Kind() != failure.BusinessRejection || refused.HasEffectUnknown() {
 		t.Fatalf("the refusal is not classified as a business rejection: %v", err)
+	}
+	for _, column := range []persistence.ColumnMapping{dateColumn, momentColumn} {
+		_, err := canonicalAdapterValue(column, "secret-date-probe")
+		if refused, ok := failure.AsFailure(err); !ok || strings.Contains(err.Error()+refused.FailureMessage(), "secret-date-probe") {
+			t.Fatalf("the refusal of %s carries the value: %v", column.Column, err)
+		}
+	}
+	// A typed day is held to the writable years; a stored one is still compared.
+	for _, year := range []int{0, 10000} {
+		day := time.Date(year, 1, 2, 0, 0, 0, 0, time.UTC)
+		if _, err := canonicalAdapterValue(dateColumn, day); err == nil {
+			t.Fatalf("a typed day of year %d was accepted for writing", year)
+		}
+		if got, err := expectedAdapterValue(dateColumn, day); err != nil || got != day {
+			t.Fatalf("a stored day of year %d became %#v (%v) as an expectation", year, got, err)
+		}
 	}
 	if got, err := canonicalAdapterValue(momentColumn, "2026-11-05T09:00:00Z"); err != nil || got != "2026-11-05T09:00:00.000000Z" {
 		t.Fatalf("offset moment became %#v (%v), want the canonical text", got, err)

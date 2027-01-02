@@ -512,7 +512,9 @@ func postgresFieldValue(column persistence.ColumnMapping, value string) (any, er
 	canonical, err := detaildigest.CanonicalValue(
 		detaildigest.Column{Attribute: string(column.Attribute), Storage: column.Storage}, value)
 	if err != nil {
-		return nil, err
+		// No Cause and no value: an entrance publishes this text.
+		return nil, &SaveError{Code: "SAVE_PG_VALUE_TYPE",
+			Message: fmt.Sprintf("column %s stores a day written as YYYY-MM-DD and the value is not one", column.Column)}
 	}
 	if canonical == nil {
 		return nil, nil

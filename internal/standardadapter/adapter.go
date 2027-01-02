@@ -800,8 +800,13 @@ func canonicalAdapterValue(column persistence.ColumnMapping, value any) (any, er
 	switch column.Storage {
 	case persistence.StorageDate, persistence.StorageDateTimeTZ:
 		canonical, err := canonicalInputValue(column, value)
+		// A time.Time day is held to the years a caller may write, as a text
+		// day is: its canonical text is read once more.
+		if err == nil && canonical != nil && column.Storage == persistence.StorageDate {
+			canonical, err = canonicalInputValue(column, *canonical)
+		}
 		if err != nil {
-			return nil, &unreadableValueError{err}
+			return nil, &unreadableValueError{storage: column.Storage, cause: err}
 		}
 		if canonical == nil {
 			return nil, nil
@@ -815,12 +820,21 @@ func canonicalAdapterValue(column persistence.ColumnMapping, value any) (any, er
 // unreadableValueError refuses a day or a moment before any statement is sent.
 // It keeps the answer the database's own refusal of such a value gets (#8350),
 // so an entrance does not report an unsent write as one of unknown effect.
-type unreadableValueError struct{ cause error }
+// An entrance publishes its text, so the text names the form and not the value.
+type unreadableValueError struct {
+	storage persistence.StorageType
+	cause   error
+}
 
-func (e *unreadableValueError) Error() string                  { return e.cause.Error() }
+func (e *unreadableValueError) Error() string {
+	if e.storage == persistence.StorageDate {
+		return "the value is not a day written as YYYY-MM-DD"
+	}
+	return "the value is not a moment written with a time zone (RFC 3339)"
+}
 func (e *unreadableValueError) Unwrap() error                  { return e.cause }
 func (e *unreadableValueError) FailureCode() string            { return "POSTGRES_VALUE_MALFORMED" }
-func (e *unreadableValueError) FailureMessage() string         { return e.cause.Error() }
+func (e *unreadableValueError) FailureMessage() string         { return e.Error() }
 func (e *unreadableValueError) FailureCause() error            { return e.cause }
 func (e *unreadableValueError) Kind() failure.Kind             { return failure.BusinessRejection }
 func (e *unreadableValueError) Retryable() failure.RetryPolicy { return failure.NotRetryable }
@@ -835,7 +849,7 @@ var _ failure.Failure = (*unreadableValueError)(nil)
 // in-range UTC instant are refused (C01 8081850818). Date and other storages
 // keep the same canonicalization as a written value.
 func expectedAdapterValue(column persistence.ColumnMapping, value any) (any, error) {
-	if _, instant := value.(time.Time); instant && column.Storage == persistence.StorageDateTimeTZ {
+	if _, typed := value.(time.Time); typed && (column.Storage == persistence.StorageDateTimeTZ || column.Storage == persistence.StorageDate) {
 		return value, nil
 	}
 	return canonicalAdapterValue(column, value)
