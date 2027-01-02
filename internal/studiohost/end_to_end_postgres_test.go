@@ -270,6 +270,14 @@ func testReadDayAsExpectedValue(t *testing.T, dsn string, versioned bool) {
 		}
 		return state
 	}
+	// Every write of a row, even of the same values, gives it another xmin.
+	lastWrite := func() (xmin string) {
+		t.Helper()
+		if err := reader.QueryRowContext(t.Context(), `SELECT xmin::text FROM public.orders WHERE order_id = 1`).Scan(&xmin); err != nil {
+			t.Fatal(err)
+		}
+		return xmin
+	}
 	const asRead = "as read" // the value as a JSON reader of the row receives it
 	for _, test := range []struct {
 		name     string
@@ -309,7 +317,7 @@ func testReadDayAsExpectedValue(t *testing.T, dsn string, versioned bool) {
 				}
 				t.Logf("read back as %s", encoded)
 			}
-			before := rows()
+			before, written := rows(), lastWrite()
 			inputs := map[string]any{"sales.order.order_id": "1", "sales.order.status": "2026-12-25", "expected:sales.order.status": expected}
 			if versioned {
 				inputs["expectedVersion"] = "3"
@@ -333,6 +341,9 @@ func testReadDayAsExpectedValue(t *testing.T, dsn string, versioned bool) {
 			}
 			if answer != test.answer || rows() != want {
 				t.Fatalf("answer=%q rows=%q, want %q and %q (failure %+v)", answer, rows(), test.answer, want, response.Failure)
+			}
+			if (versioned || test.answer != "cancelled") && want == before && lastWrite() != written {
+				t.Fatal("the row was written although nothing changed")
 			}
 		})
 	}

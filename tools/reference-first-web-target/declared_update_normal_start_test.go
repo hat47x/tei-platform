@@ -3828,6 +3828,7 @@ func theNormalGeneratedPageCanChangeADate(t *testing.T) {
 		{"a date typed ambiguously is refused", "2026-11-05", "05/11/2026", "400", "2026-11-05 v1"},
 		{"a change after the page was shown conflicts", "2026-11-05", "changed after shown", "409", "2026-11-07 v1"},
 		{"a moment is not a writable spelling of a day", "2026-11-05", "2026-11-05T00:00:00Z", "400", "2026-11-05 v1"},
+		{"a read value no date column holds is refused", "2026-11-05", "read 5874898-01-01", "400", "2026-11-05 v1"},
 	} {
 		t.Run(scene.name, func(t *testing.T) {
 			if _, err := db.Exec(`update public.order_lines set shipped_on = $1::text::date, row_version = 1 where order_line_id = 3`, scene.stored); err != nil {
@@ -3855,6 +3856,15 @@ func theNormalGeneratedPageCanChangeADate(t *testing.T) {
 				if _, err := db.Exec(`update public.order_lines set shipped_on = '2026-11-07' where order_line_id = 3`); err != nil {
 					t.Fatal(err)
 				}
+			case "read 5874898-01-01":
+				body["shipped_on"] = "2026-11-06"
+				read, _ := body["expected"].(map[string]any)
+				if len(read) != 1 {
+					t.Fatalf("the form does not state one value it read: %v", body)
+				}
+				for name := range read {
+					read[name] = "5874898-01-01"
+				}
 			default:
 				body["shipped_on"] = scene.entered
 			}
@@ -3880,6 +3890,9 @@ func theNormalGeneratedPageCanChangeADate(t *testing.T) {
 			}
 			if fmt.Sprint(answered.StatusCode) != scene.wantStatus || after != scene.wantRow {
 				t.Fatalf("POST %s: status=%d want=%s, row=%q want=%q, body=%s", scene.entered, answered.StatusCode, scene.wantStatus, after, scene.wantRow, answer)
+			}
+			if strings.Contains(string(answer), "5874898") {
+				t.Fatalf("the refusal repeats the value: %s", answer)
 			}
 			t.Logf("stored=%s entered=%s: %d, row %s, answer=%s", scene.stored, scene.entered, answered.StatusCode, after, answer)
 		})
