@@ -53,23 +53,25 @@ go run ./cmd/tei view \
 
 ### 期間の閉塞
 
-`sales.month`は`update`を閉期間で拒否します。
+`sales.month`は20日締めで、月を前半（`sales.month#1`）と後半（`sales.month#2`）に分けます。閉じた側を変更できるのは、訂正能力`sales.correct_order`だけです。どちらの側かは、業務日付`order_date`で決まります。
 
 ```bash
-printf '{"sales.month":"closed"}' > /tmp/xtea-periods.json
+printf '{"sales.month#1":"closed","sales.month#2":"open"}' > /tmp/xtea-periods.json
 
 go run ./cmd/tei view \
   -workspace examples/xtea-lowcode \
   -application order_entry \
-  -pattern order_entry.order_record \
-  -command sales.submit_order \
-  -input order=1001 \
+  -pattern order_entry.order_create \
+  -command sales.create_order \
+  -input order_id=1001 -input status=open -input order_date=2026-12-09 \
   -execute \
   -period-state /tmp/xtea-periods.json \
   -format text
 ```
 
-`COMMAND_PERIOD_CLOSED`で拒否されます。
+`COMMAND_PERIOD_CORRECTION_REQUIRED`で拒否されます。`order_date=2026-12-25`にすると開いた側なので通ります。
+
+`sales.submit_order`は`order_date`の入力を持たないため、`-execute`は`COMMAND_PERIOD_SCOPE_UNKNOWN`で止まります。
 
 ## 範囲
 
