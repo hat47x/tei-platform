@@ -1,0 +1,30 @@
+name: review-9415-revocation-liveness
+# Review branch only. "candidate" is expected to be red; "control" must be green.
+on: {push: {branches: [review/01-9415-revocation-red-20270102]}}
+permissions: {contents: read}
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: candidate (expected red), run: '^TestRevocationLiveness$'}
+          - {name: control and mutations, run: '^TestRevocationLiveness(Control|Mutations)$'}
+    services:
+      pg:
+        image: postgres:17.12-alpine
+        env: {POSTGRES_PASSWORD: x}
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - run: test -z "$(gofmt -l tools/reference-first-web-target/writer_revocation_liveness_test.go)"
+      - run: go vet ./tools/reference-first-web-target
+      - run: go test ./tools/reference-first-web-target -run '${{ matrix.run }}' -v -count=1 -timeout=8m
+        env:
+          TEI_REVOCATION_DSN: postgres://postgres:x@127.0.0.1:5432/postgres?sslmode=disable
