@@ -2,35 +2,22 @@ name: review-only
 on: {push: {branches: [review/02-7154-20261224]}}
 permissions: {contents: read}
 jobs:
-  all:
+  fix:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    services:
-      postgres:
-        image: postgres:16
-        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 5s --health-timeout 5s --health-retries 20
-      peer:
-        image: postgres:16
-        env: {POSTGRES_USER: tei, POSTGRES_PASSWORD: tei_integration_only, POSTGRES_DB: tei_fixture}
-        ports: ["5433:5432"]
-        options: >-
-          --health-cmd "pg_isready -U tei -d tei_fixture" --health-interval 5s --health-timeout 5s --health-retries 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: "b0d814558a76c95b9b7632b5b145c80e324ad646", fetch-depth: 0}
+        with: {ref: "4a2299952b9c956836cc8142c23f439239055ee3", fetch-depth: 0}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with: {go-version-file: go.mod, cache-dependency-path: go.sum}
       - shell: bash
         run: |
           set +e
-          go build -o /tmp/tei ./cmd/tei || exit 1
-          git fetch -q origin review/02-7154-20261224
-          git show FETCH_HEAD:outcome/two.sh > /tmp/two.sh
-          bash /tmp/two.sh
-          echo "count all gofmt [$(gofmt -l cmd internal)]"; go vet ./cmd/tei ./internal/environment; echo "count all vet=$?"
-          export TEI_TEST_POSTGRES_DSN="postgres://tei:tei_integration_only@localhost:5432/tei_fixture?sslmode=disable" TEI_TEST_POSTGRES_CONFIRM_ISOLATED=tei_fixture
-          export TEI_TEST_POSTGRES_SECOND_DSN="postgres://tei:tei_integration_only@localhost:5433/tei_fixture?sslmode=disable" TEI_TEST_POSTGRES_SECOND_CONFIRM_ISOLATED=tei_fixture
-          go test -p 1 -count=1 -v -run 'TestDeclared|TestConnectionTarget|Migration' ./cmd/tei >/tmp/p 2>&1; echo "count all pg exit=$? pass=$(grep -c -- '^--- PASS' /tmp/p) skip=$(grep -c -- '^--- SKIP' /tmp/p)"; grep -E -- "--- (FAIL|SKIP)|--- PASS: TestDeclared(SameName|Reference)|_test.go:[0-9]+:" /tmp/p | sed "s/^ */count all p /" | head -30
+          go test -count=1 -run "ConnectionTarget|PlannedDeclaration|ShippedWorkflows|CiSelection" ./cmd/tei ./internal/environment >/tmp/t 2>&1; echo "count fix test exit=$?"; grep -E -- "--- FAIL|_test.go:[0-9]+:|^FAIL" /tmp/t | sed "s/^ */count fix f /" | head
+          echo "count fix gofmt [$(gofmt -l cmd internal)]"; go vet ./cmd/tei ./internal/environment; echo "count fix vet=$?"
+          go test -count=1 ./tools/repository-architecture-check ./tools/repository-ci-selection >/tmp/a 2>&1; echo "count fix tools exit=$?"; grep -E -- "--- FAIL|_test.go:[0-9]+:|^FAIL" /tmp/a | sed "s/^ */count fix a /" | head
+          git checkout -q e9cfb69859efc01d8b22a16afe3a0bfe8691515d
+          g="git -c user.name=r -c user.email=r@invalid merge -q --no-edit"
+          $g 6f39439067aa781a6edc01d6b27f3d53ab1c5fec && $g 12eb60692cc8a8bc57fd996a58e137e015ad0dfe; echo "count comp merge exit=$?"
+          go build ./... ; echo "count comp build=$?"
+          go test -count=1 ./cmd/tei ./internal/operations ./internal/plugin >/tmp/c 2>&1; echo "count comp test exit=$?"; grep -E -- "--- FAIL|_test.go:[0-9]+:|^FAIL|^ok" /tmp/c | sed "s/^ */count comp f /" | head
