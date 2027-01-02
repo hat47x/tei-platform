@@ -60,6 +60,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader 
 		// error.
 		b.WriteString("\t\"context\"\n\t\"crypto/sha256\"\n")
 		b.WriteString("\t\"encoding/json\"\n")
+		b.WriteString("\t\"errors\"\n")
 		b.WriteString("\t\"fmt\"\n")
 		b.WriteString("\t\"html/template\"\n")
 		b.WriteString("\t\"io\"\n")
@@ -71,6 +72,7 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader, detailReader 
 		b.WriteString("\t\"sort\"\n")
 		b.WriteString("\t\"strconv\"\n")
 		b.WriteString("\t\"strings\"\n")
+		b.WriteString("\t\"syscall\"\n")
 		b.WriteString("\t\"time\"\n")
 		b.WriteString(")\n\n")
 	} else {
@@ -255,6 +257,62 @@ func readRecord(input io.Reader) (record, error) {
 		writeRelationEmitter(&b, relationEntries)
 	}
 	if reader != nil {
+		b.WriteString(`// readError is a failed read. Message is this program's own sentence and holds
+// declared names only. The text of Cause can hold a stored value, a submitted
+// one or the connection.
+type readError struct {
+	Message string
+	Cause   error
+}
+
+func (e *readError) Error() string {
+	if e.Cause == nil {
+		return e.Message
+	}
+	return e.Message + ": " + e.Cause.Error()
+}
+
+func (e *readError) Unwrap() error { return e.Cause }
+
+// readFailure is what the caller of a page or a JSON route is told about a
+// failed read. The log adds the kind of the cause, not its text.
+func readFailure(err error) string {
+	var failed *readError
+	if !errors.As(err, &failed) {
+		fmt.Fprintf(os.Stderr, "the read failed: %T\n", err)
+		return "the read failed"
+	}
+	if failed.Cause == nil {
+		fmt.Fprintln(os.Stderr, failed.Message)
+	} else {
+		fmt.Fprintf(os.Stderr, "%s: %s\n", failed.Message, causeKind(failed.Cause))
+	}
+	return failed.Message
+}
+
+// causeKind names a cause by an error whose text is fixed, by its SQLSTATE or
+// by its type. SQL can raise any five characters as its code, so only these are
+// shown.
+func causeKind(err error) string {
+	var system syscall.Errno
+	var refused interface{ SQLState() string }
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.As(err, &system):
+		return system.Error()
+	case errors.As(err, &refused):
+		switch refused.SQLState() {
+		case "22007", "22008", "22P02", "25006", "28000", "28P01", "3D000", "40001", "42501", "42601",
+			"42703", "42804", "42846", "42883", "42P01", "53300", "57014", "57P01", "57P03":
+			return "SQLSTATE " + refused.SQLState()
+		}
+		return "SQLSTATE not listed"
+	}
+	return fmt.Sprintf("%T", err)
+}
+
+`)
 		// serve() calls serveRoutes, and the routes it adds differ by whether
 		// this application carries a reader. The variable is emitted here so
 		// serve() stays one template and a program without a reader never
@@ -311,13 +369,13 @@ func queryValues(w http.ResponseWriter, r *http.Request, inputs []string) (map[s
 		b.WriteString("\t\tdefer cancel()\n")
 		b.WriteString("\t\tdb, err := openReader(ctx)\n")
 		b.WriteString("\t\tif err != nil {\n")
-		b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusServiceUnavailable)\n")
+		b.WriteString("\t\t\thttp.Error(w, readFailure(err), http.StatusServiceUnavailable)\n")
 		b.WriteString("\t\t\treturn\n")
 		b.WriteString("\t\t}\n")
 		b.WriteString("\t\tdefer db.Close()\n")
 		b.WriteString("\t\treading, err := readRows(ctx, db, values, nullable)\n")
 		b.WriteString("\t\tif err != nil {\n")
-		b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusBadGateway)\n")
+		b.WriteString("\t\t\thttp.Error(w, readFailure(err), http.StatusBadGateway)\n")
 		b.WriteString("\t\t\treturn\n")
 		b.WriteString("\t\t}\n")
 		b.WriteString("\t\tw.Header().Set(\"TEI-Coverage\", reading.Coverage)\n")
@@ -359,13 +417,13 @@ func queryValues(w http.ResponseWriter, r *http.Request, inputs []string) (map[s
 			b.WriteString("\t\tdefer cancel()\n")
 			b.WriteString("\t\tdb, err := openReader(ctx)\n")
 			b.WriteString("\t\tif err != nil {\n")
-			b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusServiceUnavailable)\n")
+			b.WriteString("\t\t\thttp.Error(w, readFailure(err), http.StatusServiceUnavailable)\n")
 			b.WriteString("\t\t\treturn\n")
 			b.WriteString("\t\t}\n")
 			b.WriteString("\t\tdefer db.Close()\n")
 			b.WriteString("\t\treading, err := readRows(ctx, db, values, nullable)\n")
 			b.WriteString("\t\tif err != nil {\n")
-			b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusBadGateway)\n")
+			b.WriteString("\t\t\thttp.Error(w, readFailure(err), http.StatusBadGateway)\n")
 			b.WriteString("\t\t\treturn\n")
 			b.WriteString("\t\t}\n")
 			b.WriteString("\t\tanswers, reasons, abouts := evaluateRelations(reading.Rows, reading.Coverage)\n")

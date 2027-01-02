@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -72,6 +73,66 @@ func TestTheGeneratedApplicationNamesWhyItsPageCannotRead(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The page and the log name why a read failed and nothing of the connection or
+// of what the server said, whichever error the driver returns.
+func TestAFailedReadOfTheGeneratedApplicationShowsNoConnectionOrServerText(t *testing.T) {
+	binary := buildGeneratedAppForStartupErrors(t)
+	for _, scenario := range []struct{ name, dsn, log string }{
+		{"a setting with a line break", "host=marker-host\nuser=marker-user password=marker-secret port=marker-port", "*pgconn.ParseConfigError"},
+		{"nothing listens", "postgres://marker-user:marker-secret@127.0.0.1:1/marker-db?sslmode=disable", "refused"},
+		{"the server refuses the login", refusingPostgres(t, "28P01"), "SQLSTATE 28P01"},
+		{"the server answers a code of its own", refusingPostgres(t, "MARK1"), "SQLSTATE not listed"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			server := startGeneratedServer(t, binary, scenario.dsn)
+			defer server.stop()
+			for _, path := range []string{"/?order_id=1001", "/read?order_id=1001", "/identity?order_id=1001"} {
+				status, body := generatedAppGet(t, server.url+path)
+				if status != http.StatusServiceUnavailable || !strings.Contains(body, "could not reach the database\n") {
+					t.Errorf("%s answered %d %q, want 503 and only the program's sentence", path, status, body)
+				}
+			}
+			logged, err := os.ReadFile(server.errFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(logged), "could not reach the database: ") || !strings.Contains(string(logged), scenario.log) {
+				t.Errorf("the log does not name the cause (%q): %s", scenario.log, logged)
+			}
+			for _, marker := range []string{"marker", "MARK1", "127.0.0.1:1"} {
+				if strings.Contains(string(logged), marker) {
+					t.Errorf("the log shows %q: %s", marker, logged)
+				}
+			}
+		})
+	}
+}
+
+// refusingPostgres answers every connection with one PostgreSQL error message
+// and returns a connection string for it.
+func refusingPostgres(t *testing.T, code string) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	fields := "SFATAL\x00VFATAL\x00C" + code + "\x00Mmarker-message\x00Dmarker-detail\x00\x00"
+	answer := append([]byte{'E', 0, 0, 0, byte(len(fields) + 4)}, fields...)
+	go func() {
+		for {
+			connection, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = connection.Read(make([]byte, 1024))
+			_, _ = connection.Write(answer)
+			_ = connection.Close()
+		}
+	}()
+	return "postgres://marker-user:marker-secret@" + listener.Addr().String() + "/marker-db?sslmode=disable"
 }
 
 // buildGeneratedAppForStartupErrors generates and builds the application the

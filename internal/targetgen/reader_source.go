@@ -269,15 +269,15 @@ type readerRow map[string]*string
 func openReader(ctx context.Context) (*sql.DB, error) {
 	dsn := os.Getenv(readerDSNEnv)
 	if dsn == "" {
-		return nil, fmt.Errorf("reader %s needs a PostgreSQL connection in %s", readerID, readerDSNEnv)
+		return nil, &readError{Message: fmt.Sprintf("reader %s needs a PostgreSQL connection in %s", readerID, readerDSNEnv)}
 	}
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("reader %s could not open the database: %w", readerID, err)
+		return nil, &readError{Message: "reader " + readerID + " could not open the database", Cause: err}
 	}
 	if err := db.PingContext(ctx); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("reader %s could not reach the database: %w", readerID, err)
+		return nil, &readError{Message: "reader " + readerID + " could not reach the database", Cause: err}
 	}
 	// The connection must reach the declared database. The Workspace says
 	// which one this reader belongs to; a DSN pointed at another database
@@ -286,12 +286,11 @@ func openReader(ctx context.Context) (*sql.DB, error) {
 	var reached string
 	if err := db.QueryRowContext(ctx, "select current_database()").Scan(&reached); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("reader %s could not read which database it reached: %w", readerID, err)
+		return nil, &readError{Message: "reader " + readerID + " could not read which database it reached", Cause: err}
 	}
 	if expected := readerDatabaseName(); expected != "" && reached != expected {
 		db.Close()
-		return nil, fmt.Errorf("reader %s belongs to database %q but the connection reached %q; refusing to read another database's rows",
-			readerID, expected, reached)
+		return nil, &readError{Message: "reader " + readerID + ": the connection reached another database than TEI_TARGET_PG_DATABASE names; refusing to read another database's rows"}
 	}
 	return db, nil
 }
@@ -326,7 +325,7 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 		// sends every field, and "" is not a value of a date or a number.
 		if !present || value == nil || (nullable[parameter] && value == "") {
 			if !nullable[parameter] {
-				return readerRead{}, fmt.Errorf("reader %s needs the input %q", readerID, parameter)
+				return readerRead{}, &readError{Message: fmt.Sprintf("reader %s needs the input %q", readerID, parameter)}
 			}
 			args = append(args, nil)
 			continue
@@ -338,16 +337,16 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	// from a different moment.
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return readerRead{}, fmt.Errorf("reader %s could not open a read-only transaction: %w", readerID, err)
+		return readerRead{}, &readError{Message: "reader " + readerID + " could not open a read-only transaction", Cause: err}
 	}
 	defer func() { _ = tx.Rollback() }()
 	rows, err := tx.QueryContext(ctx, readerQuery, args...)
 	if err != nil {
-		return readerRead{}, fmt.Errorf("reader %s could not read the database: %w", readerID, err)
+		return readerRead{}, &readError{Message: "reader " + readerID + " could not read the database", Cause: err}
 	}
 	columns, err := rows.Columns()
 	if err != nil {
-		return readerRead{}, fmt.Errorf("reader %s could not read the result columns: %w", readerID, err)
+		return readerRead{}, &readError{Message: "reader " + readerID + " could not read the result columns", Cause: err}
 	}
 	columnTypes, err := rows.ColumnTypes()
 	if err != nil {
@@ -369,12 +368,12 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 		switch occurrences[column.Column] {
 		case 0:
 			rows.Close()
-			return readerRead{}, fmt.Errorf("reader %s: the query does not return the declared column %q", readerID, column.Column)
+			return readerRead{}, &readError{Message: fmt.Sprintf("reader %s: the query does not return the declared column %q", readerID, column.Column)}
 		case 1:
 		default:
 			rows.Close()
-			return readerRead{}, fmt.Errorf("reader %s: the query returns the declared column %q %d times, so the read cannot say which value the declaration means",
-				readerID, column.Column, occurrences[column.Column])
+			return readerRead{}, &readError{Message: fmt.Sprintf("reader %s: the query returns the declared column %q %d times, so the read cannot say which value the declaration means",
+				readerID, column.Column, occurrences[column.Column])}
 		}
 	}
 	var out []readerRow
@@ -387,7 +386,7 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 		}
 		if err := rows.Scan(destinations...); err != nil {
 			rows.Close()
-			return readerRead{}, fmt.Errorf("reader %s could not read a row: %w", readerID, err)
+			return readerRead{}, &readError{Message: "reader " + readerID + " could not read a row", Cause: err}
 		}
 		row := readerRow{}
 		for _, column := range readerColumns {
@@ -410,7 +409,7 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 				value, present := row[attribute]
 				if !present || value == nil {
 					rows.Close()
-					return readerRead{}, fmt.Errorf("reader %s: result row %d has no value for declared detail key attribute %q", readerID, len(out)+1, attribute)
+					return readerRead{}, &readError{Message: fmt.Sprintf("reader %s: result row %d has no value for declared detail key attribute %q", readerID, len(out)+1, attribute)}
 				}
 				// Length framing keeps distinct composite keys distinct even
 				// when the values contain separators or empty strings.
@@ -419,7 +418,7 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 			identity := key.String()
 			if _, repeated := seenKeys[identity]; repeated {
 				rows.Close()
-				return readerRead{}, fmt.Errorf("reader %s: result row %d repeats a declared detail key", readerID, len(out)+1)
+				return readerRead{}, &readError{Message: fmt.Sprintf("reader %s: result row %d repeats a declared detail key", readerID, len(out)+1)}
 			}
 			seenKeys[identity] = struct{}{}
 		}
@@ -427,7 +426,7 @@ func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable m
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return readerRead{}, fmt.Errorf("reader %s stopped mid-read: %w", readerID, err)
+		return readerRead{}, &readError{Message: "reader " + readerID + " stopped mid-read", Cause: err}
 	}
 	// The rows are consumed; release the statement before the catalog query
 	// below runs in the same transaction.

@@ -1715,6 +1715,7 @@ func generateTarget(t *testing.T, cli, workspace, out, module string, rules ...s
 type generatedServer struct {
 	process  *exec.Cmd
 	url      string
+	errFile  string
 	done     chan struct{}
 	stopOnce sync.Once
 }
@@ -1743,7 +1744,7 @@ func startGeneratedServer(t *testing.T, binary, dsn string) *generatedServer {
 		// The child holds its own handle; the parent closes its copy so the test
 		// directory can be removed after the process is killed.
 		_ = errOut.Close()
-		server := &generatedServer{process: command, url: "http://" + addr, done: make(chan struct{})}
+		server := &generatedServer{process: command, url: "http://" + addr, errFile: errFile, done: make(chan struct{})}
 		go func() {
 			_ = command.Wait()
 			close(server.done)
