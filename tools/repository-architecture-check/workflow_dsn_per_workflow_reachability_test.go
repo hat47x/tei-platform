@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -283,7 +284,10 @@ func packageGates(pkg string, paths []string) ([]dsnGate, error) {
 	}
 	var gates []dsnGate
 	for _, test := range tests {
-		if vars := reachedDSNVars(test.name, test.fn, funcs); len(vars) > 0 {
+		vars := slices.DeleteFunc(reachedDSNVars(test.name, test.fn, funcs), func(v string) bool {
+			return dsnRunByScript[[2]string{pkg, v}] != ""
+		})
+		if len(vars) > 0 {
 			gates = append(gates, dsnGate{Test: test.name, Package: pkg, DSN: vars})
 		}
 	}
