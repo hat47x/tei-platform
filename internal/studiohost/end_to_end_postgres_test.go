@@ -187,19 +187,28 @@ func TestTheStudioEntranceRunsADerivedWriteAgainstRealPostgres(t *testing.T) {
 		testDerivedWriteAgainstRealPostgres(t, dsn, executionWorkspaceRoot(t), true)
 	})
 	t.Run("a_day_read_back_is_accepted_as_the_expected_value", func(t *testing.T) {
-		testReadDayAsExpectedValue(t, dsn)
+		// A row with a version is compared by its own statement before the update.
+		t.Run("without_a_version", func(t *testing.T) { testReadDayAsExpectedValue(t, dsn, false) })
+		t.Run("with_a_version", func(t *testing.T) { testReadDayAsExpectedValue(t, dsn, true) })
 	})
 }
 
 // testReadDayAsExpectedValue sends a stored day back in the form a reader got
 // it, and looks at the rows on a connection whose DateStyle reads day first.
-func testReadDayAsExpectedValue(t *testing.T, dsn string) {
+func testReadDayAsExpectedValue(t *testing.T, dsn string, versioned bool) {
 	root := executionWorkspaceRoot(t)
-	for _, edit := range []struct{ file, old, new string }{
+	edits := []struct{ file, old, new string }{
 		{"semantic/sales/order.tei", "attribute status type std.code", "attribute status type std.date"},
 		{"databases/sales-core/persistence/order.tei", "-> status storage varchar required", "-> status storage date optional"},
 		{"databases/sales-archive/persistence/order-archive.tei", "-> status storage varchar required", "-> status storage date optional"},
-	} {
+	}
+	if versioned {
+		edits = append(edits, []struct{ file, old, new string }{
+			{"semantic/sales/order.tei", "attribute status type std.date", "attribute status type std.date\n    attribute revision type std.integer"},
+			{"databases/sales-core/persistence/order.tei", "    primary-key sales.order.order_id", "    column sales.order.revision -> revision storage int64 required\n    version sales.order.revision\n    primary-key sales.order.order_id"},
+		}...)
+	}
+	for _, edit := range edits {
 		path := filepath.Join(root, filepath.FromSlash(edit.file))
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -230,7 +239,7 @@ func testReadDayAsExpectedValue(t *testing.T, dsn string) {
 	}
 	must(`DROP TABLE IF EXISTS public.orders`)
 	t.Cleanup(func() { _, _ = writer.ExecContext(context.Background(), `DROP TABLE IF EXISTS public.orders`) })
-	must(`CREATE TABLE public.orders (order_id bigint PRIMARY KEY, status date)`)
+	must(`CREATE TABLE public.orders (order_id bigint PRIMARY KEY, status date, revision bigint NOT NULL DEFAULT 3)`)
 	must(`SET DateStyle = 'SQL, DMY'`)
 
 	adapter, err := standardadapter.New(loaded.World, writer, standardadapter.PostgresDialect(), "sales_core")
@@ -256,7 +265,7 @@ func testReadDayAsExpectedValue(t *testing.T, dsn string) {
 		t.Helper()
 		var state string
 		if err := reader.QueryRowContext(t.Context(),
-			`SELECT string_agg(order_id || '=' || coalesce(to_char(status, 'YYYY-MM-DD'), 'null'), ' ' ORDER BY order_id) FROM public.orders`).Scan(&state); err != nil {
+			`SELECT string_agg(order_id || '=' || coalesce(status::text, 'null') || '/' || revision, ' ' ORDER BY order_id) FROM public.orders`).Scan(&state); err != nil {
 			t.Fatal(err)
 		}
 		return state
@@ -272,15 +281,18 @@ func testReadDayAsExpectedValue(t *testing.T, dsn string) {
 		{"as a day", "2026-11-05", "2026-11-05", "cancelled"},
 		{"no value", nil, asRead, "cancelled"},
 		{"after the writable years", "10000-01-02", "10000-01-02T00:00:00Z", "cancelled"},
+		{"the last day a date holds", "5874897-12-31", "5874897-12-31", "cancelled"},
 		{"infinity", "infinity", "infinity", "cancelled"},
+		{"the value already stored", "2026-12-25", asRead, "cancelled"},
 		{"another day", "2026-11-05", "2026-11-06T00:00:00Z", "conflict"},
 		{"ambiguous", "2026-11-05", "05/11/2026", "business_rejection"},
 		{"impossible", "2026-11-05", "2026-99-99", "business_rejection"},
 		{"a moment", "2026-11-05", "2026-11-05T09:00:00Z", "business_rejection"},
+		{"after the last day", "2026-11-05", "5874898-01-01", "business_rejection"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			must(`TRUNCATE public.orders`)
-			must(`INSERT INTO public.orders VALUES (1, $1::text::date), (2, '2026-11-05'::date)`, test.stored)
+			must(`INSERT INTO public.orders (order_id, status) VALUES (1, $1::text::date), (2, '2026-11-05'::date)`, test.stored)
 			expected := test.expected
 			if expected == asRead {
 				var read any
@@ -298,9 +310,11 @@ func testReadDayAsExpectedValue(t *testing.T, dsn string) {
 				t.Logf("read back as %s", encoded)
 			}
 			before := rows()
-			response := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order", map[string]any{
-				"sales.order.order_id": "1", "sales.order.status": "2026-12-25", "expected:sales.order.status": expected,
-			})
+			inputs := map[string]any{"sales.order.order_id": "1", "sales.order.status": "2026-12-25", "expected:sales.order.status": expected}
+			if versioned {
+				inputs["expectedVersion"] = "3"
+			}
+			response := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order", inputs)
 			answer := ""
 			if response.Failure != nil {
 				answer = response.Failure.Kind
@@ -312,13 +326,28 @@ func testReadDayAsExpectedValue(t *testing.T, dsn string) {
 			}
 			want := before
 			if test.answer == "cancelled" {
-				want = "1=2026-12-25 2=2026-11-05"
+				want = "1=2026-12-25/3 2=2026-11-05/3"
+				if versioned && before != want { // writing nothing new keeps the version
+					want = "1=2026-12-25/4 2=2026-11-05/3"
+				}
 			}
 			if answer != test.answer || rows() != want {
 				t.Fatalf("answer=%q rows=%q, want %q and %q (failure %+v)", answer, rows(), test.answer, want, response.Failure)
 			}
 		})
 	}
+	// Not a date: whatever value PostgreSQL refuses to compare, nothing was written.
+	t.Run("a key the column cannot hold", func(t *testing.T) {
+		before := rows()
+		inputs := map[string]any{"sales.order.order_id": "99999999999999999999", "sales.order.status": "2026-12-25", "expected:sales.order.status": "2026-11-05"}
+		if versioned {
+			inputs["expectedVersion"] = "3"
+		}
+		response := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order", inputs)
+		if response.Failure == nil || response.Failure.Kind != "business_rejection" || response.Failure.EffectUnknown || rows() != before {
+			t.Fatalf("failure=%+v rows=%q, want a business rejection with a known effect and %q", response.Failure, rows(), before)
+		}
+	})
 }
 
 func testDerivedWriteAgainstRealPostgres(t *testing.T, dsn, root string, wantWrite bool) {

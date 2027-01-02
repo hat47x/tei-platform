@@ -634,7 +634,7 @@ func (a *Adapter) rowHolds(ctx context.Context, table string, changed []persiste
 	}
 	held, err := detaildigest.RowHolds(ctx, a.Writer, table+" WHERE "+strings.Join(conditions, " AND "), names, columns, values, args...)
 	if err != nil {
-		return false, fmt.Errorf("compare the update with the stored row of %s: %w", table, err)
+		return false, fmt.Errorf("compare the update with the stored row of %s: %w", table, failureAtStatement(err))
 	}
 	return held, nil
 }
@@ -850,7 +850,7 @@ var _ failure.Failure = (*unreadableValueError)(nil)
 // form it is read back in, as a save unit does, so a row can be corrected.
 // Other storages keep the same canonicalization as a written value.
 func expectedAdapterValue(column persistence.ColumnMapping, value any) (any, error) {
-	_, typed := value.(time.Time)
+	instant, typed := value.(time.Time)
 	if typed && column.Storage == persistence.StorageDateTimeTZ {
 		return value, nil
 	}
@@ -860,7 +860,7 @@ func expectedAdapterValue(column persistence.ColumnMapping, value any) (any, err
 		}
 	}
 	bound, err := canonicalAdapterValue(column, value)
-	if err != nil && typed && column.Storage == persistence.StorageDate {
+	if err != nil && typed && column.Storage == persistence.StorageDate && instant.Year() <= saveunit.LastStoredYear {
 		return value, nil // a stored day outside the years a caller may write
 	}
 	return bound, err
