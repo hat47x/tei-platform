@@ -177,6 +177,41 @@ func TestPruneRefusesMissingKeep(t *testing.T) {
 	}
 }
 
+func TestPruneMissingKeepDeletesNothing(t *testing.T) {
+	missing := "sha256:" + strings.Repeat("0", 64)
+	for _, dryRun := range []bool{false, true} {
+		storeDir := t.TempDir()
+		template := putCandidate(t, storeDir, "template")
+		alternative := putCandidate(t, storeDir, "alternative")
+		prune, err := Prune(PruneOptions{
+			StoreDir: storeDir, Keep: []string{template.SourceDigest, missing}, DryRun: dryRun,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if prune.Passed || prune.AuditRecorded || len(prune.Deleted) != 0 ||
+			len(prune.Kept) != 1 || prune.Kept[0] != template.SourceDigest ||
+			len(prune.MissingKeep) != 1 || prune.MissingKeep[0] != missing {
+			t.Errorf("dryRun=%v: unexpected receipt: %+v", dryRun, prune)
+		}
+		if dryRun && (len(prune.WouldDelete) != 1 || prune.WouldDelete[0] != alternative.SourceDigest) {
+			t.Errorf("dry-run lost its candidates: %+v", prune)
+		}
+		for _, put := range []Receipt{template, alternative} {
+			if _, err := Get(storeDir, put.SourceDigest); err != nil {
+				t.Errorf("dryRun=%v: %s was deleted despite an unknown keep digest: %v", dryRun, put.SourceDigest, err)
+			}
+		}
+		audit, err := Audit(storeDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !audit.Passed || len(audit.Records) != 0 {
+			t.Errorf("dryRun=%v: refused prune reached the audit: %+v", dryRun, audit)
+		}
+	}
+}
+
 func TestPruneRefusesTamperedObject(t *testing.T) {
 	storeDir := t.TempDir()
 	put := putCandidate(t, storeDir, "template")

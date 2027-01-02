@@ -5,8 +5,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"flag"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -175,5 +177,65 @@ func TestVerifyCLIWithoutTrustedKeysAnswersNoBinding(t *testing.T) {
 	signature := result["signature"].(map[string]any)
 	if _, present := signature["keyBinding"]; present {
 		t.Fatalf("no keyBinding field without -trusted-key: %s", raw)
+	}
+}
+
+// An empty value for trust material must stop the command, not drop the
+// question; and -trusted-key repeats on every command that declares it so.
+func TestPluginTrustMaterialFlagsAreNotDroppedSilently(t *testing.T) {
+	for _, command := range []string{"plugin-package-verify", "plugin-package-adoption", "plugin-package-switch", "plugin-package-conformance"} {
+		for _, name := range []string{"signature", "trusted-keys", "revocations"} {
+			fs := flag.NewFlagSet(command, flag.ContinueOnError)
+			fs.String(name, "", "")
+			if err := fs.Parse([]string{"-" + name, ""}); err != nil {
+				t.Fatal(err)
+			}
+			if err := validateSelectedReadOnlyFlags(fs, command); err == nil || !strings.Contains(err.Error(), name) {
+				t.Fatalf("%s must refuse an empty -%s, got %v", command, name, err)
+			}
+		}
+		if err := validateRepeatableArguments(command, []string{"-trusted-key", "a=1", "-trusted-key", "b=2"}); err != nil {
+			t.Fatalf("%s declares -trusted-key repeatable: %v", command, err)
+		}
+		// Through the built CLI: these commands dispatch early, so calling the
+		// check above directly does not show that it is reached.
+		got := runCLIProcessWithStreams(t, sharedCLIBinary(t), command, "-revocations", "a", "-revocations", "b")
+		if got.code != 2 || !strings.Contains(declExecutionCombined(got), "more than once") {
+			t.Fatalf("%s must refuse a second -revocations: exit=%d stdout=%q stderr=%q", command, got.code, got.stdout, got.stderr)
+		}
+	}
+}
+
+// The commands that write trust material take one -from: a second or an empty
+// one would leave the existing entries out of the new document (#7155).
+func TestPluginTrustAuthoringDoesNotDropTheExistingList(t *testing.T) {
+	binary := sharedCLIBinary(t)
+	for command, repeated := range map[string]string{"plugin-trust-directory": "-entry", "plugin-revocation-list": "-revoked-key"} {
+		for _, args := range [][]string{{"-from", "a", "-from", "b"}, {"-from", "a", "-from", ""}, {"-from", ""}} {
+			out := t.TempDir() + "/out.json"
+			got := runCLIProcessWithStreams(t, binary, append([]string{command, "-out", out}, args...)...)
+			if got.code != 2 || !strings.Contains(declExecutionCombined(got), "-from") {
+				t.Fatalf("%s %q must be refused: exit=%d stdout=%q stderr=%q", command, args, got.code, got.stdout, got.stderr)
+			}
+			if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Fatalf("%s %q wrote a document: %v", command, args, err)
+			}
+		}
+		var args []string
+		for i := 0; i < 2; i++ {
+			pub, _, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			value := hex.EncodeToString(pub)
+			if repeated == "-entry" {
+				value = "publisher.example=" + value
+			}
+			args = append(args, repeated, value)
+		}
+		got := runCLIProcessWithStreams(t, binary, append([]string{command, "-out", t.TempDir() + "/out.json"}, args...)...)
+		if got.code != 0 {
+			t.Fatalf("%s must keep repeating %s: exit=%d stdout=%q stderr=%q", command, repeated, got.code, got.stdout, got.stderr)
+		}
 	}
 }

@@ -92,6 +92,7 @@ jobs:
           bash tools/reference-first-web-target/run-writer-pair.sh
           # 使い捨てのKeycloakにログインし、別の端末から照会する。
           bash tools/reference-first-web-target/run-oidc-writer.sh
+          bash tools/reference-first-web-target/run-oidc-writer.sh --freshness
       - name: 検証後の対象版と作業領域を確認
         if: always()
         shell: bash

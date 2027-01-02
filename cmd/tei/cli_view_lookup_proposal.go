@@ -13,67 +13,11 @@ import (
 	"tei/internal/applicationview"
 	"tei/internal/core"
 	"tei/internal/ir"
+	"tei/internal/referenceread"
 )
 
 // The three answers a proposal can give for one item. A value the database holds
 // as NULL is not the same answer as an attribute the Query left out.
-const (
-	lookupValue     = "value"
-	lookupNoValue   = "no-value"
-	lookupNotLoaded = "not-returned"
-)
-
-// lookupProposalItem is the value one lookup output proposes for one item.
-// Value is present, even when it is an empty string, only in the state "value".
-type lookupProposalItem struct {
-	Item            core.CanonicalID `json:"item"`
-	SourceAttribute core.CanonicalID `json:"sourceAttribute"`
-	State           string           `json:"state"`
-	Value           any              `json:"value,omitempty"`
-}
-
-// lookupProposal is the read-only result of `tei view -environment` on a record
-// Pattern whose lookup declares outputs. Items is empty when the selection
-// reached no row; a failed read is an error and never an empty proposal.
-type lookupProposal struct {
-	Application core.CanonicalID     `json:"application"`
-	Pattern     core.CanonicalID     `json:"pattern"`
-	Environment core.CanonicalID     `json:"environment"`
-	Lookup      core.CanonicalID     `json:"lookup"`
-	Keys        []referenceKeyRead   `json:"keys"`
-	RowCount    int                  `json:"rowCount"`
-	Items       []lookupProposalItem `json:"items"`
-	Note        string               `json:"note"`
-}
-
-const lookupProposalNote = "these are input proposals the user may change; nothing was written, and saving them is a separate explicit command"
-
-// lookupOutputs collects the declared outputs of a record Pattern by the
-// reference Pattern that selects the row, in declaration order.
-func lookupOutputs(world ir.World, appID, patternID core.CanonicalID) (order []core.CanonicalID, outputs map[core.CanonicalID][]application.InteractionLookupOutput) {
-	outputs = map[core.CanonicalID][]application.InteractionLookupOutput{}
-	for _, app := range world.Applications {
-		if app.ID != appID {
-			continue
-		}
-		for _, pattern := range app.Patterns {
-			if pattern.ID != patternID || pattern.Interaction == nil {
-				continue
-			}
-			for _, item := range pattern.Interaction.Items {
-				if item.Lookup == nil || len(item.Lookup.Outputs) == 0 {
-					continue
-				}
-				if !slices.Contains(order, item.Lookup.Pattern) {
-					order = append(order, item.Lookup.Pattern)
-				}
-				outputs[item.Lookup.Pattern] = append(outputs[item.Lookup.Pattern], item.Lookup.Outputs...)
-			}
-		}
-	}
-	return order, outputs
-}
-
 // readLookupProposal reads the one row each given key selects, with the existing
 // reference read, and answers only the declared outputs of those lookups. Only a
 // page holds several selections; validation keeps two lookups off one item.
@@ -160,49 +104,6 @@ func selectedLookups(world ir.World, appID core.CanonicalID, order []core.Canoni
 	return selected, nil
 }
 
-// relationSourceKeys gives, per Relation, the attributes that hold its key on the page's side.
-func relationSourceKeys(world ir.World) map[core.CanonicalID][]string {
-	keys := map[core.CanonicalID][]string{}
-	for _, namespace := range world.Semantics {
-		for _, data := range namespace.Data {
-			for _, relation := range data.Relations {
-				for _, key := range relation.Keys {
-					keys[relation.ID] = append(keys[relation.ID], string(key.SourceAttribute))
-				}
-			}
-		}
-	}
-	return keys
-}
-
-// proposeLookupOutputs refuses a row that does not show the selected key: its
-// values could belong to another row, and a wrong proposal looks like a right one.
-func proposeLookupOutputs(read referenceRead, patternID core.CanonicalID, outputs []application.InteractionLookupOutput) (lookupProposal, error) {
-	proposal := lookupProposal{
-		Application: read.Application, Pattern: patternID, Environment: read.Environment, Lookup: read.Pattern,
-		Keys: read.Keys, RowCount: read.RowCount, Items: []lookupProposalItem{}, Note: lookupProposalNote,
-	}
-	if read.RowCount == 0 {
-		return proposal, nil
-	}
-	for _, key := range read.Keys {
-		if !key.MatchedInRow {
-			return lookupProposal{}, fmt.Errorf("Query %s does not return the key attribute %s, so the row cannot be shown to be the selected one; no value is proposed", read.Query, key.TargetAttribute)
-		}
-	}
-	for _, output := range outputs {
-		item := lookupProposalItem{Item: output.Item, SourceAttribute: output.SourceAttribute, State: lookupNotLoaded}
-		if value, returned := read.Rows[0][string(output.SourceAttribute)]; returned {
-			item.State, item.Value = lookupValue, value
-			if value == nil {
-				item.State = lookupNoValue
-			}
-		}
-		proposal.Items = append(proposal.Items, item)
-	}
-	return proposal, nil
-}
-
 func writeLookupProposalText(out io.Writer, proposal lookupProposal) (int, error) {
 	var text strings.Builder
 	fmt.Fprintf(&text, "proposal for %s from lookup %s (%s)\nrows: %d\n", proposal.Pattern, proposal.Lookup, proposal.Environment, proposal.RowCount)
@@ -226,6 +127,30 @@ func writeLookupProposalText(out io.Writer, proposal lookupProposal) (int, error
 		return 2, err
 	}
 	return 0, nil
+}
+
+const (
+	lookupValue        = referenceread.LookupValue
+	lookupNoValue      = referenceread.LookupNoValue
+	lookupNotLoaded    = referenceread.LookupNotReturned
+	lookupProposalNote = referenceread.ProposalNote
+)
+
+type (
+	lookupProposalItem = referenceread.ProposalItem
+	lookupProposal     = referenceread.Proposal
+)
+
+func lookupOutputs(world ir.World, appID, patternID core.CanonicalID) ([]core.CanonicalID, map[core.CanonicalID][]application.InteractionLookupOutput) {
+	return referenceread.LookupOutputs(world, appID, patternID)
+}
+
+func relationSourceKeys(world ir.World) map[core.CanonicalID][]string {
+	return referenceread.RelationSourceKeys(world)
+}
+
+func proposeLookupOutputs(read referenceRead, patternID core.CanonicalID, outputs []application.InteractionLookupOutput) (lookupProposal, error) {
+	return referenceread.Propose(read, patternID, outputs)
 }
 
 // splitTypedItems separates the values typed into the page from the selection

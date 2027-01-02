@@ -399,7 +399,7 @@ func TestCommandDeclExecutionClosedSetValue(t *testing.T) {
 // commands that call it in their own parser. The commands that dispatch before
 // the shared check and call it nowhere (version, view, decide, decisions,
 // operations-timeline, deployment-status, the three-element parent, rea-evidence
-// and the plugin-package-*/plugin-catalog-search family) are absent: for them a
+// plugin-catalog-search and the plugin-package commands not listed below) are absent: for them a
 // duplicate flag is not refused by this check, so the one-value assertion would
 // be false evidence.
 var declExecutionRepeatScanRoute = map[string]bool{
@@ -414,6 +414,10 @@ var declExecutionRepeatScanRoute = map[string]bool{
 	"requirements": true, "plugin-lock": true, "plugin-resolve": true,
 	"plugin-runtime-plan": true, "plugin-inventory": true, "plugin-plan": true,
 	"validate": true,
+	// Early-dispatched trust commands checked right after Parse (#7155).
+	"plugin-package-verify": true, "plugin-package-adoption": true,
+	"plugin-package-switch": true, "plugin-package-conformance": true,
+	"plugin-package-sign": true,
 	// Own-parser routes that call validateRepeatableArguments themselves.
 	"model catalog": true, "model locate": true, "model overview": true,
 	"model search": true, "model document-draft": true,

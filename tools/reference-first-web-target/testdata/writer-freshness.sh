@@ -38,7 +38,7 @@ SQL
 CREATE TABLE public.revocation_fixture(marker text);
 INSERT INTO public.revocation_fixture VALUES ('$TEI_REVOCATION_MARKER');
 SQL
-    go test . -run '^TestRevocation' -v -count=1 | tee -a "$report"
+    go test ./internal/revocation -run '^TestRevocation' -v -count=1 | tee -a "$report"
     export TEI_REVOCATION_LOCAL="postgres://writer_reader:$reader@$auth"
     export TEI_REVOCATION_OUTSIDE="postgres://writer_reader:$reader@$remote"
     export TEI_TEST_LOCAL_DISPATCH="postgres://writer_dispatch:$sender@$auth"

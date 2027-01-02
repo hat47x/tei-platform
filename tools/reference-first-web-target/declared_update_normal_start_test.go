@@ -38,6 +38,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"tei/internal/command"
 	"tei/internal/core"
@@ -55,6 +56,7 @@ import (
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 	webcomposition "tei/reference/web-composition/go-host"
+	"tei/tools/reference-first-web-target/internal/revocation"
 )
 
 const (
@@ -1510,8 +1512,9 @@ func TestADeclaredCreatePageThatWouldLoseAValueStopsTheStart(t *testing.T) {
 // two normal Host processes. The independent SQL connections never use the
 // application's writer selection or read route.
 type writerProbe struct {
-	oidc          map[string]string
-	changeAccount func(*testing.T, string)
+	edgeBinary, edgeConfig string
+	oidc                   map[string]string
+	changeAccount          func(*testing.T, string)
 	// refuseAt names the Host that answers a save whose first copy is held.
 	refuseAt                                atomic.Value
 	held                                    chan *http.Request
@@ -2216,6 +2219,7 @@ func runWriterPair(t *testing.T, scenario, hostBinary, cli string, changeAccount
 	// Keycloak lane every Host used from the first browser save onward
 	// instead verifies ID tokens from the disposable realm.
 	if os.Getenv("TEI_OIDC_ISSUER") != "" {
+		p.edgeBinary = hostBinary
 		rawConfig = p.startOIDC(t, configPath)
 		p.selectedHost = start(selectedWriter, selectedName, "dbname="+selectedName, "", "1001", authzPath)
 		p.otherHost = start(otherWriter, otherName, "dbname="+otherName, "", "1001", authzPath)
@@ -3106,6 +3110,12 @@ func checkWriterRecovery(t *testing.T, p *writerProbe) {
 		}
 		data, _ := json.Marshal(map[string]any{"attempt": attempt, "before": original, "after": current, "lookup": observed, "posts": p.attempts.Load() - before, "lost": p.dropped.Load()})
 		original[0].Pending = false
+		receipt, ok := original[0].Receipts[attempt]
+		if !ok || receipt[1] == nil {
+			t.Fatal("missing original receipt owner")
+		}
+		receipt[1] = nil
+		original[0].Receipts[attempt] = receipt
 		if !reflect.DeepEqual(original, current) {
 			t.Fatal("unexpected change at confirmation")
 		}
@@ -3175,21 +3185,54 @@ func (p *writerProbe) startOIDC(t *testing.T, configPath string) []byte {
 		t.Fatal("expected the disposable Keycloak realm")
 	}
 	origin := "http://" + parsed.Host
-	handler, err := newOIDCBrowser(cfg, origin, p.appURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	listener, err := net.Listen("tcp", parsed.Host)
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := httptest.NewUnstartedServer(handler)
-	_ = server.Listener.Close()
-	server.Listener = listener
-	server.Start()
-	t.Cleanup(server.Close)
-	if server.URL != origin {
-		t.Fatal("browser listener does not match registered redirect")
+	if os.Getenv("TEI_REVOCATION_ORIGIN") != "" {
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.edgeConfig = filepath.Join(t.TempDir(), "edge.json")
+		if err = os.WriteFile(p.edgeConfig, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := p.edgeCommand(t, "enforce", "-origin", origin, "-app", p.appURL, "-listen", parsed.Host)
+		cmd.Stderr = os.Stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			c, e := net.DialTimeout("tcp", parsed.Host, 200*time.Millisecond)
+			if e == nil {
+				c.Close()
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("OIDC browser CLI failed to listen")
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if out, e := p.edgeCommand(t, "status").Output(); e != nil || strings.TrimSpace(string(out)) != "current" {
+			t.Fatal("reader CLI did not report current")
+		}
+		t.Log("oidc-browser CLI enforce and status with reader credentials")
+	} else {
+		handler, err := newOIDCBrowser(cfg, origin, p.appURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listener, err := net.Listen("tcp", parsed.Host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := httptest.NewUnstartedServer(handler)
+		_ = server.Listener.Close()
+		server.Listener = listener
+		server.Start()
+		t.Cleanup(server.Close)
+		if server.URL != origin {
+			t.Fatal("browser listener does not match registered redirect")
+		}
 	}
 	p.appURL = origin
 	p.oidc = map[string]string{"issuer": cfg.Session.Issuer, "editor": required("EDITOR_PASSWORD"), "viewer": required("VIEWER_PASSWORD")}
@@ -3785,3 +3828,259 @@ func TestThePublishedCreateRequestNamesWhatTheHostTakes(t *testing.T) {
 }
 
 const notWritten = "not written"
+
+func (p *writerProbe) edgeCommand(t *testing.T, mode string, args ...string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), p.edgeBinary, append([]string{"oidc-browser", "-declared-update-config", p.edgeConfig, "-revocations=" + mode}, args...)...)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "TEI_REVOCATION_ORIGIN=" + os.Getenv("TEI_REVOCATION_ORIGIN")}
+	for _, side := range []string{"LOCAL", "OUTSIDE"} {
+		name := "TEI_REVOCATION_" + side
+		from := name
+		if mode == "deliver" {
+			from = "TEI_TEST_" + side + "_DISPATCH"
+		}
+		cmd.Env = append(cmd.Env, name+"="+os.Getenv(from))
+	}
+	return cmd
+}
+
+// Keep the coordinator's authentication database and fault-injection
+// credentials out of the generated application, generator and Host.
+func writerChildEnv() []string {
+	var child []string
+	for _, e := range os.Environ() {
+		if strings.HasPrefix(e, "TEI_REVOCATION_") || strings.HasPrefix(e, "TEI_TEST_OUTSIDE_") || strings.HasPrefix(e, "TEI_TEST_LOCAL_DISPATCH=") || strings.HasPrefix(e, "TEI_OIDC_") {
+			continue
+		}
+		child = append(child, e)
+	}
+	return child
+}
+
+// Only the isolated fixture's admin may inject faults. The browser always
+// observes the reader's route, never this administrative connection.
+func fixtureAdmin(t *testing.T, name string) *pgx.Conn {
+	t.Helper()
+	ctx := t.Context()
+	db, err := pgx.Connect(ctx, os.Getenv(name))
+	if err != nil {
+		t.Fatal("isolated checkpoint unavailable")
+	}
+	t.Cleanup(func() { db.Close(context.Background()) })
+	var marker string
+	if db.QueryRow(ctx, "select marker from public.revocation_fixture").Scan(&marker) != nil || marker == "" || marker != os.Getenv("TEI_REVOCATION_MARKER") {
+		t.Fatal("wrong checkpoint fixture")
+	}
+	return db
+}
+func checkpointFault(t *testing.T, sql string) {
+	t.Helper()
+	db := fixtureAdmin(t, "TEI_TEST_OUTSIDE_ADMIN")
+	if _, err := db.Exec(t.Context(), sql); err != nil {
+		t.Fatal("cannot change checkpoint availability")
+	}
+}
+
+func freshAccountChange(t *testing.T, p *writerProbe, action string, reject func(string)) {
+	t.Helper()
+	ctx := t.Context()
+	reader, err := revocation.Configured(os.Getenv("TEI_OIDC_ISSUER"))
+	if err != nil || reader == nil {
+		t.Fatal("missing reader")
+	}
+	deliver := func() error { return p.edgeCommand(t, "deliver").Run() }
+	before := reader.Observe(ctx)
+	if before.Reason != "current" {
+		t.Fatalf("before %s: %s", action, before.Reason)
+	}
+	// Simulate restoration of just the authority head and queue. Keep
+	// the actual Keycloak accounts and all browser cookies untouched.
+	admin := fixtureAdmin(t, "TEI_REVOCATION_DSN")
+	run := func(sql string) {
+		t.Helper()
+		if _, e := admin.Exec(ctx, sql); e != nil {
+			t.Fatal("restore fixture failed", e)
+		}
+	}
+	run("create temp table old_head as select * from writer_incarnation")
+	restore := func(reason string) {
+		t.Helper()
+		beforeRestore := reader.Observe(ctx)
+		boot := ""
+		if reason == "quarantined" {
+			boot = "update writer_incarnation set admitted_boot='-infinity';"
+		}
+		run(`begin;
+ create temp table saved_head as select * from writer_incarnation;
+ create temp table saved_pending as select * from writer_pending;
+ delete from writer_pending;delete from writer_incarnation;
+ insert into writer_incarnation select * from old_head;` + boot + "commit")
+		restored := reader.Observe(ctx)
+		if restored.Reason != reason || restored.Head != before.Head || deliver() == nil {
+			t.Fatalf("restored %s: %s", reason, restored.Reason)
+		}
+		reject(action + "-" + reason)
+		run(`begin;delete from writer_incarnation;
+ insert into writer_incarnation select * from saved_head;
+ insert into writer_pending select * from saved_pending;
+ drop table saved_head,saved_pending;commit`)
+		verified := reader.Observe(ctx)
+		if verified != beforeRestore {
+			t.Fatal("did not recover exact trusted state")
+		}
+		data, _ := json.Marshal([]revocation.State{beforeRestore, restored, verified})
+		t.Logf("restoration %s %s", action, data)
+	}
+	checkpointFault(t, "alter role writer_reader nologin; alter role writer_dispatch nologin")
+	p.changeAccount(t, action)
+	offline := reader.Observe(ctx)
+	if offline.Reason != "unreachable" || offline.Head.Number <= before.Head.Number || offline.Next.Previous != before.Head.ID || deliver() == nil {
+		t.Fatalf("%s did not commit independently: %s", action, offline.Reason)
+	}
+	reject(action + "-offline")
+	checkpointFault(t, "alter role writer_reader login; alter role writer_dispatch login; alter table writer_checkpoint enable row level security")
+	if reader.Observe(ctx).Reason != "missing" {
+		t.Fatal("invisible checkpoint treated as current")
+	}
+	reject(action + "-missing")
+	checkpointFault(t, "alter table writer_checkpoint disable row level security")
+	pending := reader.Observe(ctx)
+	if pending.Reason != "pending" || pending.Head != offline.Head || pending.Outside != before.Head {
+		t.Fatal("unexpected pending cut")
+	}
+	reject(action + "-pending")
+	restore("quarantined")
+	if err := deliver(); err != nil {
+		t.Fatal(err)
+	}
+	after := reader.Observe(ctx)
+	if after.Reason != "current" || after.Head != offline.Head || after.Outside != offline.Head {
+		t.Fatal("not the original committed cut")
+	}
+	restore("stale")
+	trace, _ := json.Marshal([]revocation.State{before, offline, pending, after})
+	t.Logf("revocation %s %s", action, trace)
+}
+
+type writerObservation struct {
+	DB, Schema, Role, System string
+	Orders, Lines, Audit     json.RawMessage
+	Receipt, Pending         bool
+	Receipts                 map[string][2]*string
+}
+
+func (p *writerProbe) observePair(t *testing.T, attempt string) []writerObservation {
+	t.Helper()
+	var pair []writerObservation
+	for _, db := range []*sql.DB{p.selectedDB, p.otherDB} {
+		table := "public.order_lines"
+		if db == p.selectedDB && p.legacy {
+			table = "public.legacy_items"
+		}
+		var row writerObservation
+		var receipts []byte
+		err := db.QueryRow(`select current_database(),current_schema(),current_user,
+ (select system_identifier::text from pg_control_system()),
+ (select jsonb_agg(to_jsonb(o) order by order_id) from public.orders o),
+ (select jsonb_agg(to_jsonb(l) order by to_jsonb(l)) from `+table+` l),
+ (select coalesce(jsonb_agg(jsonb_build_array(prior_price,price,version) order by id),'[]') from writer_audit),
+ coalesce((select jsonb_object_agg(operation_id,jsonb_build_array(
+ encode(sha256(convert_to((to_jsonb(r)-'pending_owner')::text,'UTF8')),'hex'),
+ encode(sha256(convert_to(pending_owner,'UTF8')),'hex'))) from public.tei_update_receipts r),'{}'),
+ exists(select from public.tei_update_receipts where operation_id=$1),
+ exists(select from public.tei_update_receipts where operation_id=$1 and pending_owner is not null)`, attempt).
+			Scan(&row.DB, &row.Schema, &row.Role, &row.System, &row.Orders, &row.Lines, &row.Audit, &receipts, &row.Receipt, &row.Pending)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if json.Unmarshal(receipts, &row.Receipts) != nil {
+			t.Fatal("invalid receipt set")
+		}
+		pair = append(pair, row)
+	}
+	return pair
+}
+
+func TestOIDCBrowserRetiresPreviousGeneration(t *testing.T) {
+	a := revocation.Cut{ID: "a", Number: 1}
+	b := revocation.Cut{ID: "b", Number: 2}
+	active := a
+	sessions := map[string]browserSession{"cookie-a": {cut: a.ID}}
+	logins := map[string]browserLogin{"state-a": {cut: a.ID}}
+	full := func() bool { return !browserRoom(len(sessions), 1) && !browserRoom(len(logins), 1) }
+	if !advanceBrowser(&active, a, logins, sessions) || !full() {
+		t.Fatal("same generation bypassed limit")
+	}
+	if !advanceBrowser(&active, b, logins, sessions) || !browserRoom(len(sessions), 1) || !browserRoom(len(logins), 1) {
+		t.Fatal("no room after recovery")
+	}
+	if _, ok := sessions["cookie-a"]; ok {
+		t.Fatal("retained old session")
+	}
+	if _, ok := logins["state-a"]; ok {
+		t.Fatal("retained old callback")
+	}
+	sessions["cookie-b"] = browserSession{cut: b.ID}
+	logins["state-b"] = browserLogin{cut: b.ID}
+	if advanceBrowser(&active, a, logins, sessions) || !full() || active != b || sessions["cookie-b"].cut != b.ID {
+		t.Fatal("late A retired B")
+	}
+}
+
+func TestOIDCBrowserRechecksAfterUserInfo(t *testing.T) {
+	a := revocation.Cut{ID: "a", Number: 1}
+	b := revocation.Cut{ID: "b", Number: 2}
+	for _, stage := range []string{"before", "during", "after"} {
+		t.Run(stage, func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				close(entered)
+				<-release
+				io.WriteString(w, `{"sub":"editor"}`)
+			}))
+			defer idp.Close()
+			session := browserSession{cut: a.ID}
+			session.principal.Issuer = idp.URL
+			session.principal.Subject = "editor"
+			now := a
+			if stage == "before" {
+				now = b
+			}
+			result := make(chan int, 1)
+			var latest atomic.Pointer[revocation.Cut]
+			latest.Store(&now)
+			go func() {
+				result <- session.validateAt(t.Context(), idp.Client(), now, func(context.Context) (revocation.Cut, bool) { return *latest.Load(), true })
+			}()
+			if stage == "before" {
+				select {
+				case <-entered:
+					close(release)
+					t.Fatal("obsolete session reached provider")
+				case code := <-result:
+					if code != 401 {
+						t.Fatal(code)
+					}
+				}
+				return
+			}
+			select {
+			case <-entered:
+			case <-time.After(10 * time.Second):
+				close(release)
+				t.Fatal("provider barrier not reached")
+			}
+			if stage == "during" {
+				latest.Store(&b)
+			}
+			close(release)
+			got := <-result
+			if stage == "after" {
+				latest.Store(&b)
+			}
+			if stage == "during" && got != 401 || stage == "after" && got != 200 {
+				t.Fatalf("admission at %s: %d", stage, got)
+			}
+		})
+	}
+}

@@ -1,4 +1,5 @@
 """Validate the synthetic --freshness log before packaging any hashes."""
+from copy import deepcopy
 import json
 from pathlib import Path
 import re
@@ -32,9 +33,38 @@ def database(row, name, selected, pending):
 
 def verify(log):
     assert "--- FAIL:" not in log and "--- SKIP:" not in log
-    assert log.count("--- PASS: TestRevocationLiveness/") == 10
-    assert "--- PASS: TestRevocationIsolation " in log
-    assert "--- PASS: TestRevocationDelivery " in log
+    names = [
+        "S0_witness_reachable",
+        "S1_restored_state_stays_closed",
+        "L1_disable_while_witness_is_unreachable",
+        "L1_end_session_while_witness_is_unreachable",
+        "L1_next_directory_generation_while_witness_is_unreachable",
+        "L2_revocation_resumes_when_the_witness_returns",
+        "L2_witness_refuses_at_commit_once",
+        "L2_acknowledgement_lost_after_the_witness_committed",
+        "L2_an_aborted_revocation_does_not_stop_the_next_one",
+        "L3_operator_can_tell_the_causes_apart",
+    ]
+    expected = ["TestRevocationLiveness/" + name for name in names]
+    expected.extend(["TestRevocationLiveness", "TestRevocationDelivery", "TestRevocationIsolation",
+                     "TestRevocationDispatchers", "TestGeneratedWriterPair",
+                     "TestGeneratedWriterPair/forward", "TestGeneratedWriterPair/reverse",
+                     "TestGeneratedWriterPair/legacy"])
+    for marker in ("=== RUN", "--- PASS:"):
+        actual = [line.strip()[len(marker):].split()[0] for line in log.splitlines()
+                  if line.strip().startswith(marker)]
+        assert sorted(actual) == sorted(expected), marker
+    race = records(log, "dispatcher")
+    assert [row["stage"] for row in race] == ["queued", "published", "suppressed", "acknowledged", "settled"]
+    a, b = race[0]["queue"]
+    base = race[0]["outside"]
+    for prev, nxt in ((base, a), (a, b)):
+        assert prev["Issuer"] == nxt["Issuer"] and prev["Origin"] == nxt["Origin"]
+        assert prev["ID"] == nxt["Previous"] and prev["Number"] + 1 == nxt["Number"]
+    for i, row in enumerate(race):
+        assert row["queue"] == [[a, b], [a, b], [a, b], [b], []][i]
+        assert row["head"] == b and row["outside"] == [base, a, a, a, b][i]
+        assert len(row["results"]) == 2 and sum(row["results"]) == [0, 1, 0, 2, 2][i]
     order, = records(log, "ordered-delivery")
     assert [s["Reason"] for s in order] == [
         "current", "pending", "pending", *(["unacknowledged"] * 5),
@@ -71,7 +101,14 @@ def verify(log):
         assert confirmed["lookup"] == 2 and confirmed["posts"] == confirmed["lost"] == 1
         before, after = confirmed["before"], confirmed["after"]
         assert len(before) == len(after) == 2
-        assert [dict(before[0], Pending=False), before[1]] == after
+        assert block.count("oidc-browser CLI enforce and status with reader credentials") == 1
+        expected_after = deepcopy(before)
+        expected_after[0]["Pending"] = False
+        assert attempt not in before[1]["Receipts"]
+        digest, owner = before[0]["Receipts"][attempt]
+        assert all(re.fullmatch("[0-9a-f]{64}", x) for x in (digest, owner))
+        expected_after[0]["Receipts"][attempt] = [digest, None]
+        assert expected_after == after
         for i, side in enumerate(sides):
             database(before[i], "tei_fixture_" + name + "_" + side, i == 0, i == 0)
             systems.add(before[i]["System"])
@@ -109,6 +146,31 @@ def verify(log):
     assert len(attempts) == 3 and len(systems) == 1
 
 
+def negative_controls(log):
+    rollback = next(line for line in log.splitlines() if "--- PASS: TestRevocationLiveness/L2_an_aborted" in line)
+    first = next(line for line in log.splitlines() if "--- PASS: TestRevocationLiveness/S0" in line)
+    event = next(line for line in log.splitlines() if ": writer-observation " in line)
+    label, raw = event.split(": writer-observation ")
+    bad = [log.replace(rollback, first), log.replace(rollback, ""), log + first,
+           log.replace("=== RUN   TestRevocationLiveness/S0", "=== RUN   TestRevocationLiveness/X0"),
+           log.replace("both DBs unchanged", "nine writes", 1)]
+    for side in ("before", "after"):
+        data = json.loads(raw)
+        data[side][0]["Receipts"][data["attempt"]][1] = "f" * 64
+        bad.append(log.replace(event, label + ": writer-observation " + json.dumps(data)))
+        data = json.loads(raw)
+        data[side][1]["Receipts"]["unrelated"] = ["e" * 64, None]
+        bad.append(log.replace(event, label + ": writer-observation " + json.dumps(data)))
+    for candidate in bad:
+        try:
+            verify(candidate)
+        except AssertionError:
+            continue
+        raise AssertionError("missed a negative control")
+
+
 if __name__ == "__main__":
-    verify(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    print("verified ordered delivery, 42 denied triples and 3 confirmations")
+    log = Path(sys.argv[1]).read_text(encoding="utf-8")
+    verify(log)
+    negative_controls(log)
+    print("verified ordered delivery, parallel ACK, 42 denied triples, 3 confirmations and 9 negative controls")

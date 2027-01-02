@@ -1,6 +1,6 @@
 //go:build !tei_order_only && !tei_repair_only
 
-package main
+package revocation
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ import (
 type revocationWorld struct {
 	t             *testing.T
 	admin, prefix string
-	source        revocationSource
+	source        Source
 }
 
 func (w *revocationWorld) dsn(db string) string {
@@ -79,7 +80,7 @@ func newRevocationWorld(t *testing.T) *revocationWorld {
 		name := w.prefix + db
 		w.must("", "create database "+name)
 		t.Cleanup(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			c, e := pgx.Connect(ctx, dsn)
 			if e != nil {
@@ -98,7 +99,7 @@ func newRevocationWorld(t *testing.T) *revocationWorld {
  insert into user_entity values ('a',true),('b',true),('c',true);
  insert into offline_user_session values ('s','0');`)
 	for db, path := range map[string]string{"identity": "revocations", "outside": "checkpoint"} {
-		b, err := os.ReadFile("keycloak/" + path + ".sql")
+		b, err := os.ReadFile("../../keycloak/" + path + ".sql")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,13 +107,13 @@ func newRevocationWorld(t *testing.T) *revocationWorld {
 	}
 	w.must("identity", `create trigger directory_change after insert on writer_seal for each row execute function record_writer_revocation();
  insert into writer_seal values ('i','',1,'\x01')`)
-	w.source = revocationSource{"i", fixtureOrigin, w.dsn("identity"), w.dsn("outside")}
+	w.source = Source{"i", fixtureOrigin, w.dsn("identity"), w.dsn("outside")}
 	if e := w.deliver(); e != nil {
 		t.Fatal(e)
 	}
 	return w
 }
-func (w *revocationWorld) deliver() error { return w.source.deliver(w.t.Context()) }
+func (w *revocationWorld) deliver() error { return w.source.Deliver(w.t.Context()) }
 func (w *revocationWorld) reachable(ok bool) {
 	w.source.outside = w.dsn("outside")
 	if !ok {
@@ -129,8 +130,8 @@ func (w *revocationWorld) witness() string {
 	return w.must("outside", "select incarnation from writer_checkpoint")
 }
 
-func (w *revocationWorld) open() bool             { _, ok := w.source.current(w.t.Context()); return ok }
-func (w *revocationWorld) state() revocationState { return w.source.observe(w.t.Context()) }
+func (w *revocationWorld) open() bool   { _, ok := w.source.Current(w.t.Context()); return ok }
+func (w *revocationWorld) state() State { return w.source.Observe(w.t.Context()) }
 
 type revocation struct{ name, sql, done string }
 
@@ -155,36 +156,36 @@ func (w *revocationWorld) revoke(r revocation) error {
 
 // Check the exact committed successor before allowing another action.
 // Admission alone could succeed if the trigger silently ignored this event.
-func (w *revocationWorld) record(r revocation, offline bool) (revocationCut, error) {
+func (w *revocationWorld) record(r revocation, offline bool) (Cut, error) {
 	before := w.state()
 	if before.Reason != "current" {
-		return revocationCut{}, errors.New("initial cut unavailable")
+		return Cut{}, errors.New("initial cut unavailable")
 	}
 	if offline {
 		w.reachable(false)
 	}
 	if err := w.revoke(r); err != nil {
-		return revocationCut{}, err
+		return Cut{}, err
 	}
 	if offline && w.open() {
-		return revocationCut{}, errors.New("admission open while the witness has not seen the revocation")
+		return Cut{}, errors.New("admission open while the witness has not seen the revocation")
 	}
 	w.reachable(true)
 	s := w.state()
 	if s.Reason != "pending" || s.Outside != before.Head || s.Next != s.Head || s.Head.Previous != before.Head.ID || s.Head.Number != before.Head.Number+1 || s.Head.ID == before.Head.ID {
-		return revocationCut{}, fmt.Errorf("%s did not queue its own successor: %s", r.name, s.Reason)
+		return Cut{}, fmt.Errorf("%s did not queue its own successor: %s", r.name, s.Reason)
 	}
 	return s.Head, nil
 }
 
-func (w *revocationWorld) converge(r revocation, owed revocationCut) error {
+func (w *revocationWorld) converge(r revocation, owed Cut) error {
 	if err := w.deliver(); err != nil {
 		return fmt.Errorf("%s was not delivered: %w", r.name, err)
 	}
 	if !w.open() {
 		return fmt.Errorf("admission stays closed after %s reached the witness", r.name)
 	}
-	if s := w.state(); s.Head != owed || s.Outside != owed || s.Next != (revocationCut{}) {
+	if s := w.state(); s.Head != owed || s.Outside != owed || s.Next != (Cut{}) {
 		return fmt.Errorf("%s did not converge on its original ID", r.name)
 	}
 	return nil
@@ -356,8 +357,8 @@ func TestRevocationDelivery(t *testing.T) {
 		t.Fatal("revocations must commit without delivery")
 	}
 	w.reachable(true)
-	trace := []revocationState{initial}
-	check := func(reason string, ids ...string) revocationState {
+	trace := []State{initial}
+	check := func(reason string, ids ...string) State {
 		t.Helper()
 		s := w.state()
 		got := w.must("identity", "select coalesce(string_agg(incarnation::text,',' order by cut_number),'') from writer_pending")
@@ -462,4 +463,80 @@ func TestRevocationIsolation(t *testing.T) {
 	if w.witness() != "" {
 		t.Fatal("missing row recreated")
 	}
+}
+
+func TestRevocationDispatchers(t *testing.T) {
+	w := newRevocationWorld(t)
+	ctx := t.Context()
+	for _, id := range []string{"a", "b"} {
+		if err := w.revoke(disable(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := w.state()
+	a, b := start.Next, start.Head
+	if start.Reason != "pending" || a.Previous != start.Outside.ID || b.Previous != a.ID {
+		t.Fatal("need two ordered obligations")
+	}
+	inspect := func(stage string, outside Cut, queue []Cut, results [2]bool) {
+		t.Helper()
+		var got []Cut
+		raw := w.must("identity", `select coalesce(json_agg(json_build_object('Issuer',issuer,'Origin',origin,'Number',cut_number,'Previous',previous,'ID',incarnation) order by cut_number),'[]') from writer_pending`)
+		s := w.state()
+		if json.Unmarshal([]byte(raw), &got) != nil || !slices.Equal(got, queue) || s.Outside != outside || s.Head != b || w.witness() != outside.ID {
+			t.Fatalf("bad independent state after %s", stage)
+		}
+		data, _ := json.Marshal(map[string]any{"stage": stage, "results": results, "outside": outside, "queue": got, "head": s.Head})
+		t.Logf("dispatcher %s", data)
+	}
+	race := func(want string) [2]bool {
+		ready := make(chan State, 2)
+		start := make(chan struct{})
+		done := make(chan int, 2)
+		var result [2]bool
+		for i := range result {
+			go func() {
+				sender := w.source
+				s := sender.Observe(ctx)
+				ready <- s
+				<-start
+				result[i] = sender.advance(ctx, s) == nil
+				done <- i
+			}()
+		}
+		left, right := <-ready, <-ready
+		close(start)
+		<-done
+		<-done
+		if left != right || left.Next != a || left.Reason != want {
+			t.Fatal("dispatch barrier not reached")
+		}
+		return result
+	}
+	inspect("queued", start.Outside, []Cut{a, b}, [2]bool{})
+	published := race("pending")
+	if published[0] == published[1] {
+		t.Fatal("expected one CAS winner")
+	}
+	inspect("published", a, []Cut{a, b}, published)
+	w.must("identity", `create function ignore_ack() returns trigger language plpgsql as 'begin return null; end';
+create trigger suppress before delete on writer_pending for each row execute function ignore_ack()`)
+	if err := w.source.advance(ctx, w.state()); err == nil || err.Error() != "checkpoint acknowledgement not confirmed" {
+		t.Fatal("undetected suppressed ACK")
+	}
+	inspect("suppressed", a, []Cut{a, b}, [2]bool{})
+	w.must("identity", "drop trigger suppress on writer_pending")
+	acked := race("unacknowledged")
+	if !acked[0] || !acked[1] {
+		t.Fatal("ACK race did not converge")
+	}
+	inspect("acknowledged", a, []Cut{b}, acked)
+	var retries [2]bool
+	for i := range retries {
+		retries[i] = w.deliver() == nil
+	}
+	if !retries[0] || !retries[1] || w.source.publish(ctx, a) || !w.open() {
+		t.Fatal("late delivery changed B")
+	}
+	inspect("settled", b, nil, retries)
 }

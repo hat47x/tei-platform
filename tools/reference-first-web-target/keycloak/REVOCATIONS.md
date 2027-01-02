@@ -74,8 +74,9 @@ queue and outside predecessor against independently retained recovery
 evidence. Restore lost obligations with their original IDs. Only after
 that verification may the trusted owner admit the verified boot (set
 `admitted_boot` on the verified row to `pg_postmaster_start_time()`),
-drain delivery and check `current`. Retire previously issued sessions
-and require fresh authentication before removing the fence. If verification
+drain delivery and check `current`. Restart every OIDC browser while fenced to discard all cookies'
+server-side sessions and outstanding login callbacks, even if the cut
+is unchanged. Require fresh authentication before removing the fence. If verification
 is unavailable, stay isolated. Never copy the outside row over the local
 head or initialize a missing row from its peer.
 
@@ -98,10 +99,12 @@ bash run-oidc-writer.sh
 bash run-oidc-writer.sh --freshness
 ```
 
-The third command runs the ten review cases plus concurrent delivery and
+The third command runs the ten review cases plus two-dispatcher contention, suppressed ACK and
 isolation on disposable PG. The directory event is synthetic. Then it uses
 real Keycloak admin actions, separate Chromium processes, generated routes
-and both business databases. It refuses connection at the outside roles,
+and both business databases. It launches the browser CLI with reader
+credentials, runs status as that reader and uses a separate dispatcher
+for delivery. The writer-pair workflow runs all three commands. It refuses connection at the outside roles,
 hides a row through RLS, delays delivery and restores the authority head
 and queue before and after delivery. The boot mismatch is injected. The
 test keeps trusted copies and restores them between probes. No VM, live
